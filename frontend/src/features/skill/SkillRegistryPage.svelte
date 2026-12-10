@@ -353,7 +353,7 @@
   }
   function versionAuthor(version: SkillVersion) {
     return (
-      version.published_by_name ||
+      version.published_by ||
       (version.origin === 'builtin' ? '平台内置' : '未记录')
     );
   }

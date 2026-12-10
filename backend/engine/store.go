@@ -8,7 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"opsseek/backend/authorization"
 )
 
 type EventStore interface {
@@ -16,8 +18,23 @@ type EventStore interface {
 	ListEvents(context.Context, string, int64, int) ([]Event, error)
 }
 
+// ExecutionAccessStore keeps the owner and scope of an execution separate
+// from its append-only event stream so reads and cancellation can be checked
+// before exposing or changing execution state.
+type ExecutionAccessStore interface {
+	EnsureExecution(context.Context, Request) error
+	CanAccessExecution(context.Context, string, authorization.ScopeFilter) (bool, error)
+}
+
+type ExecutionCancellationStore interface {
+	RequestExecutionCancel(context.Context, string) error
+	ExecutionCancelRequested(context.Context, string) (bool, error)
+}
+
 type ToolCallRecord struct {
 	ExecutionID string         `json:"execution_id"`
+	ScopeID     string         `json:"-"`
+	ActorID     string         `json:"-"`
 	Sequence    int            `json:"sequence"`
 	ProviderID  string         `json:"provider_id,omitempty"`
 	ModelName   string         `json:"model_name,omitempty"`
@@ -42,6 +59,69 @@ type PostgresStore struct{ pool *pgxpool.Pool }
 
 func NewPostgresStore(pool *pgxpool.Pool) *PostgresStore { return &PostgresStore{pool: pool} }
 
+func (s *PostgresStore) EnsureExecution(ctx context.Context, request Request) error {
+	if s == nil || s.pool == nil {
+		return fmt.Errorf("Engine execution store is unavailable")
+	}
+	tag, err := s.pool.Exec(ctx, `INSERT INTO engine_executions (execution_id, scope_id, actor_id, purpose, status)
+		VALUES ($1, $2, $3, $4, 'running') ON CONFLICT (execution_id) DO NOTHING`, request.ExecutionID, request.ScopeID, request.ActorID, request.Purpose)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	var scopeID, actorID string
+	if err := s.pool.QueryRow(ctx, `SELECT scope_id, actor_id FROM engine_executions WHERE execution_id=$1`, request.ExecutionID).Scan(&scopeID, &actorID); err != nil {
+		return err
+	}
+	if scopeID != request.ScopeID || actorID != request.ActorID {
+		return fmt.Errorf("execution ID is already owned by another request")
+	}
+	return fmt.Errorf("execution ID has already been used")
+}
+
+func (s *PostgresStore) CanAccessExecution(ctx context.Context, executionID string, filter authorization.ScopeFilter) (bool, error) {
+	if s == nil || s.pool == nil || len(filter.ScopeIDs) == 0 {
+		return false, nil
+	}
+	var scopeID string
+	err := s.pool.QueryRow(ctx, `SELECT scope_id FROM engine_executions WHERE execution_id=$1`, executionID).Scan(&scopeID)
+	if err == pgx.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return filter.Allows(scopeID), nil
+}
+
+func (s *PostgresStore) RequestExecutionCancel(ctx context.Context, executionID string) error {
+	if s == nil || s.pool == nil {
+		return fmt.Errorf("Engine execution store is unavailable")
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE engine_executions SET cancel_requested=true, updated_at=now() WHERE execution_id=$1 AND status='running'`, executionID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("execution %q is not running", executionID)
+	}
+	return nil
+}
+
+func (s *PostgresStore) ExecutionCancelRequested(ctx context.Context, executionID string) (bool, error) {
+	if s == nil || s.pool == nil {
+		return false, fmt.Errorf("Engine execution store is unavailable")
+	}
+	var requested bool
+	err := s.pool.QueryRow(ctx, `SELECT cancel_requested FROM engine_executions WHERE execution_id=$1 AND status='running'`, executionID).Scan(&requested)
+	if err == pgx.ErrNoRows {
+		return false, nil
+	}
+	return requested, err
+}
+
 func (s *PostgresStore) AppendEvent(ctx context.Context, event Event) error {
 	if s == nil || s.pool == nil || strings.TrimSpace(event.ExecutionID) == "" {
 		return fmt.Errorf("Engine event store is unavailable")
@@ -50,19 +130,42 @@ func (s *PostgresStore) AppendEvent(ctx context.Context, event Event) error {
 	if err != nil {
 		return fmt.Errorf("encode Engine event payload: %w", err)
 	}
+	executionStatus := event.Status
+	if executionStatus == "" {
+		executionStatus = StatusRunning
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(context.WithoutCancel(ctx))
+	// Workflow adapters emit events directly, so register their execution before
+	// the first event as well as normal Runtime.Execute calls.
+	_, err = tx.Exec(ctx, `INSERT INTO engine_executions (execution_id, scope_id, actor_id, purpose, status)
+		VALUES ($1, $2, $3, 'event', $4) ON CONFLICT (execution_id) DO NOTHING`, event.ExecutionID, event.ScopeID, event.ActorID, executionStatus)
+	if err != nil {
+		return err
+	}
+	var ownerScope, ownerActor string
+	if err = tx.QueryRow(ctx, `SELECT scope_id, actor_id FROM engine_executions WHERE execution_id=$1 FOR UPDATE`, event.ExecutionID).Scan(&ownerScope, &ownerActor); err != nil {
+		return err
+	}
+	if (event.ScopeID != "" && ownerScope != "" && event.ScopeID != ownerScope) ||
+		(event.ActorID != "" && ownerActor != "" && event.ActorID != ownerActor) {
+		return fmt.Errorf("execution event owner does not match execution")
+	}
 	if err = recordCapabilityUse(ctx, tx, event); err != nil {
 		return err
 	}
+	_, err = tx.Exec(ctx, `UPDATE engine_executions SET status=$2, updated_at=$3 WHERE execution_id=$1`, event.ExecutionID, executionStatus, event.Timestamp)
+	if err != nil {
+		return err
+	}
 	_, err = tx.Exec(ctx, `
-		INSERT INTO engine_execution_events (execution_id, sequence, type, status, occurred_at, payload)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO engine_execution_events (execution_id, scope_id, actor_id, sequence, type, status, occurred_at, payload)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (execution_id, sequence) DO UPDATE SET type = EXCLUDED.type, status = EXCLUDED.status, occurred_at = EXCLUDED.occurred_at, payload = EXCLUDED.payload`,
-		event.ExecutionID, event.Sequence, event.Type, event.Status, event.Timestamp, payload)
+		event.ExecutionID, event.ScopeID, event.ActorID, event.Sequence, event.Type, event.Status, event.Timestamp, payload)
 	if err != nil {
 		return err
 	}
@@ -111,10 +214,10 @@ func (s *PostgresStore) RecordToolCall(ctx context.Context, record ToolCallRecor
 		return err
 	}
 	_, err = s.pool.Exec(ctx, `
-		INSERT INTO engine_execution_tool_calls (execution_id, sequence, provider_id, model_name, resource_id, tool_name, arguments, output, status, error_code, error_message, started_at, completed_at, duration_ms)
-		VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), NULLIF($5, '')::text, $6, $7, $8, $9, NULLIF($10, ''), NULLIF($11, ''), COALESCE(NULLIF($12, '')::timestamptz, now()), NULLIF($13, '')::timestamptz, $14)
+		INSERT INTO engine_execution_tool_calls (execution_id, scope_id, actor_id, sequence, provider_id, model_name, resource_id, tool_name, arguments, output, status, error_code, error_message, started_at, completed_at, duration_ms)
+		VALUES ($1, $2, $3, $4, NULLIF($5, ''), NULLIF($6, ''), NULLIF($7, '')::text, $8, $9, $10, $11, NULLIF($12, ''), NULLIF($13, ''), COALESCE(NULLIF($14, '')::timestamptz, now()), NULLIF($15, '')::timestamptz, $16)
 		ON CONFLICT (execution_id, sequence) DO UPDATE SET provider_id = EXCLUDED.provider_id, model_name = EXCLUDED.model_name, resource_id = EXCLUDED.resource_id, arguments = EXCLUDED.arguments, output = EXCLUDED.output, status = EXCLUDED.status, error_code = EXCLUDED.error_code, error_message = EXCLUDED.error_message, started_at = EXCLUDED.started_at, completed_at = EXCLUDED.completed_at, duration_ms = EXCLUDED.duration_ms`,
-		record.ExecutionID, record.Sequence, record.ProviderID, record.ModelName, record.ResourceID, record.ToolName, args, output, record.Status, record.ErrorCode, record.Error, nullableTime(record.StartedAt), nullableTime(record.CompletedAt), record.DurationMS)
+		record.ExecutionID, record.ScopeID, record.ActorID, record.Sequence, record.ProviderID, record.ModelName, record.ResourceID, record.ToolName, args, output, record.Status, record.ErrorCode, record.Error, nullableTime(record.StartedAt), nullableTime(record.CompletedAt), record.DurationMS)
 	return err
 }
 

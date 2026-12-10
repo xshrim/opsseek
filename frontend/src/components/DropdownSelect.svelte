@@ -47,10 +47,16 @@
   export let variant: 'standard' | 'underline' | 'pill' | 'soft' = 'standard';
   export let iconTone: 'default' | 'scope' | 'resource' = 'default';
   export let menuClass = '';
+  export let tooltip = '';
+  export let placement: 'top' | 'bottom' = 'bottom';
+  export let menuWidth = '';
+  export let groups: { value: string; label: string; options: DropdownOption[] }[] = [];
+  export let group = '';
 
   const dispatch = createEventDispatcher<{
     value: string | string[];
     change: string | string[];
+    groupedchange: { group: string; value: string };
   }>();
 
   let open = false;
@@ -62,6 +68,9 @@
   let menuStyle = '';
   let draggedValue = '';
   let selectedValues: string[] = [];
+  let activeGroup = '';
+
+  $: allOptions = groups.length ? groups.flatMap((item) => item.options) : options;
 
   $: selectedValues = multiple
     ? Array.isArray(value)
@@ -74,18 +83,25 @@
       : [];
   $: selectedOptions = selectedValues
     .map((selectedValue) =>
-      options.find((option) => option.value === selectedValue)
+      allOptions.find((option) => option.value === selectedValue)
     )
     .filter((option): option is DropdownOption => Boolean(option));
   $: selected = Array.isArray(value)
     ? selectedOptions[0]
-    : (options.find((option) => option.value === value) ?? null);
+    : (allOptions.find((option) => option.value === value) ?? null);
+  $: selectedGroup = groups.find((item) => item.value === group) ??
+    groups.find((item) => item.options.some((option) => option.value === value));
+  $: if (trigger) {
+    (trigger as unknown as { disabled?: boolean }).disabled = disabled;
+  }
   $: displayValue = selectedValues.includes(allValue)
     ? allLabel
     : multiple
       ? selectedOptions.map((option) => option.label).join('、')
-      : (selected?.label ??
-        (allowCustom && typeof value === 'string' && value ? value : ''));
+      : (selectedGroup && selected
+        ? `${selectedGroup.label} · ${selected.label}`
+        : (selected?.label ??
+          (allowCustom && typeof value === 'string' && value ? value : '')));
   $: normalizedQuery = query.trim().toLocaleLowerCase();
   $: searchFieldPattern = fieldOptions
     .map((field) => field.key)
@@ -102,7 +118,7 @@
         .trim()
         .toLocaleLowerCase()
     : normalizedQuery;
-  $: filteredOptions = options.filter((option) => {
+  $: filteredOptions = allOptions.filter((option) => {
     if (
       multiple &&
       selectionBehavior === 'add-only' &&
@@ -124,6 +140,7 @@
         .includes(filterValue.toLocaleLowerCase())
     );
   });
+  $: activeGroupOptions = (groups.find((item) => item.value === activeGroup)?.options ?? []).filter((option) => filteredOptions.some((filtered) => filtered.value === option.value));
 
   function emit(next: string) {
     if (multiple) {
@@ -165,6 +182,7 @@
     if (open) {
       query = '';
       queryFields = {};
+      activeGroup = group || groups[0]?.value || '';
       positionMenu();
     } else {
       menuStyle = '';
@@ -182,7 +200,7 @@
       window.innerHeight - rect.bottom - gap - padding
     );
     const optionsHeight = Math.max(0, availableHeight - (searchable ? 48 : 0));
-    menuStyle = `max-height: ${Math.round(availableHeight)}px; --dropdown-select-options-height: ${Math.round(optionsHeight)}px;`;
+    menuStyle = `max-height: ${Math.round(availableHeight)}px; --dropdown-select-options-height: ${Math.round(optionsHeight)}px;${menuWidth ? ` --dropdown-select-menu-width: ${menuWidth};` : ''}`;
   }
 
   function handleViewportChange() {
@@ -289,6 +307,7 @@
 
 <div
   class={`dropdown-select variant-${variant}`}
+  class:grouped-select={groups.length > 0}
   class:open
   class:disabled
   class:invalid
@@ -299,9 +318,22 @@
   bind:this={root}
 >
   <div
-    class="dropdown-select-trigger"
+    class="dropdown-select-trigger grouped-select-trigger"
     class:editable={allowCustom}
+    data-tooltip={tooltip || undefined}
     bind:this={trigger}
+    role="button"
+    tabindex={disabled ? -1 : 0}
+    aria-haspopup="listbox"
+    aria-expanded={open}
+    aria-disabled={disabled}
+    on:click|preventDefault|stopPropagation={toggle}
+    on:keydown={(event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        toggle();
+      }
+    }}
   >
     {#if multiple && taggedSelection}
       <div
@@ -408,6 +440,8 @@
   {#if open}
     <div
       class={`dropdown-select-menu ${menuClass}`.trim()}
+      class:grouped-select-menu={groups.length > 0}
+      class:above={placement === 'top'}
       class:field-searchable={fieldSearchable}
       style={menuStyle}
       role="listbox"
@@ -435,6 +469,20 @@
                 ><span aria-hidden="true">✦</span></span
               >{/if}<span>{allLabel}</span></button
           >{/if}
+        {#if groups.length}
+          <div class="dropdown-select-grouped-options">
+            <div class="dropdown-select-group-list group-list" role="group" aria-label="分组">
+              {#each groups as item (item.value)}
+                <button type="button" class:active={activeGroup === item.value} on:click={() => (activeGroup = item.value)}><span>{item.label}</span><ChevronDown size={12} /></button>
+              {/each}
+            </div>
+            <div class="dropdown-select-group-items option-list" role="group" aria-label="选项">
+              {#each activeGroupOptions as option (option.value)}
+                <button type="button" data-tooltip={option.value} class:selected={value === option.value} on:click={() => { group = activeGroup; dispatch('groupedchange', { group, value: option.value }); select(option.value); }}><span>{option.label}</span>{#if option.description}<small>{option.description}</small>{/if}</button>
+              {:else}<small>暂无选项</small>{/each}
+            </div>
+          </div>
+        {:else}
         {#each filteredOptions as option}
           <button
             class:selected={multiple
@@ -469,6 +517,7 @@
             >
           </button>
         {:else}<span class="dropdown-select-empty">没有匹配项</span>{/each}
+        {/if}
       </div>
     </div>
   {/if}
@@ -676,12 +725,17 @@
     left: 0;
     z-index: 1000;
     width: 100%;
+    max-width: min(var(--dropdown-select-menu-width, 100%), calc(100vw - 16px));
     padding: 5px;
     overflow: hidden;
     background: var(--theme-bg-raised);
     border: 1px solid var(--theme-border-strong);
     border-radius: 5px;
     box-shadow: var(--theme-shadow);
+  }
+  .dropdown-select-menu.above {
+    top: auto;
+    bottom: calc(100% + 5px);
   }
   .dropdown-select-menu.field-searchable {
     overflow: visible;
@@ -694,6 +748,62 @@
     max-height: min(240px, var(--dropdown-select-options-height, 240px));
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+  .dropdown-select-grouped-options {
+    display: grid;
+    grid-template-columns: minmax(100px, 1fr) minmax(130px, 1.5fr);
+    min-height: 120px;
+    max-height: min(280px, var(--dropdown-select-options-height, 280px));
+    overflow: hidden;
+  }
+  .dropdown-select-group-list,
+  .dropdown-select-group-items {
+    min-width: 0;
+    overflow: auto;
+    padding: 2px;
+  }
+  .dropdown-select-group-items {
+    border-left: 1px solid var(--theme-border);
+  }
+  .dropdown-select-group-list button,
+  .dropdown-select-group-items button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%;
+    min-height: 28px;
+    padding: 5px 7px;
+    color: var(--theme-fg-muted);
+    background: transparent;
+    border: 0;
+    border-radius: 3px;
+    text-align: left;
+  }
+  .dropdown-select-group-list button {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .dropdown-select-group-list button:hover,
+  .dropdown-select-group-list button.active,
+  .dropdown-select-group-items button:hover,
+  .dropdown-select-group-items button.selected {
+    color: var(--theme-action);
+    background: var(--theme-bg-selected);
+  }
+  .dropdown-select-group-list button span,
+  .dropdown-select-group-items button span,
+  .dropdown-select-group-items button small {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dropdown-select-group-items > small {
+    display: block;
+    padding: 8px;
+    color: var(--theme-fg-muted);
   }
   .dropdown-select-option {
     display: flex;

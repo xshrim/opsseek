@@ -133,9 +133,13 @@ func NewRouter(logger *slog.Logger, healthService *health.Service, build version
 				}
 				registerAIRoutes(aiRouter, options.LLMs, options.Skills, options.Experts, options.Authorization, options.Auditor, connectionChecks, requirePermission)
 				registerEngineCatalogRoutes(aiRouter, options.EngineCatalog, requirePermission)
-				registerEngineRoutes(aiRouter, options.Engine, requirePermission)
-				registerEngineEventRoutes(aiRouter, options.EngineEvents, requirePermission)
-				registerEngineToolRoutes(aiRouter, options.EngineToolCalls, requirePermission)
+				var executionAccess engine.ExecutionAccessStore
+				if access, ok := options.EngineEvents.(engine.ExecutionAccessStore); ok {
+					executionAccess = access
+				}
+				registerEngineRoutes(aiRouter, options.Engine, executionAccess, requirePermission)
+				registerEngineEventRoutes(aiRouter, options.EngineEvents, executionAccess, requirePermission)
+				registerEngineToolRoutes(aiRouter, options.EngineToolCalls, executionAccess, requirePermission)
 				registerWorkflowRoutes(aiRouter, options.Resources, options.WorkflowRuns, options.WorkflowExecutor, options.EngineEvents, requirePermission)
 				registerKnowledgeRoutes(aiRouter, options.Resources, requirePermission)
 			}

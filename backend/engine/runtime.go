@@ -336,6 +336,13 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 		cancel()
 		r.active.Delete(request.ExecutionID)
 	}()
+	if access, ok := r.store.(ExecutionAccessStore); ok {
+		if err := access.EnsureExecution(ctx, request); err != nil {
+			return Result{ExecutionID: request.ExecutionID, Status: StatusFailed, ErrorCode: "execution_access", ErrorMessage: publicError(err)}, err
+		}
+	}
+	stopCancellationWatch := r.watchExecutionCancellation(request.ExecutionID, cancel)
+	defer stopCancellationWatch()
 
 	var sequence atomic.Int64
 	executionStartedAt := time.Now()
@@ -362,6 +369,7 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 		if event.Timestamp.IsZero() {
 			event.Timestamp = time.Now().UTC()
 		}
+		event.ScopeID, event.ActorID = request.ScopeID, request.ActorID
 		if event.Sequence <= 0 {
 			event.Sequence = sequence.Add(1)
 		} else {
@@ -735,11 +743,55 @@ func (r *Runtime) Stream(ctx context.Context, request Request) (<-chan Event, er
 }
 
 func (r *Runtime) Cancel(_ context.Context, executionID string) error {
-	if value, ok := r.active.Load(executionID); ok {
+	value, active := r.active.Load(executionID)
+	if active {
 		value.(activeExecution).cancel()
+	}
+	if store, ok := r.store.(ExecutionCancellationStore); ok {
+		if err := store.RequestExecutionCancel(context.Background(), executionID); err != nil {
+			if active {
+				return nil
+			}
+			return err
+		}
+		return nil
+	}
+	if active {
 		return nil
 	}
 	return fmt.Errorf("execution %q is not running", executionID)
+}
+
+func (r *Runtime) watchExecutionCancellation(executionID string, cancel context.CancelFunc) func() {
+	store, ok := r.store.(ExecutionCancellationStore)
+	if !ok {
+		return func() {}
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(250 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				checkCtx, checkCancel := context.WithTimeout(ctx, time.Second)
+				requested, err := store.ExecutionCancelRequested(checkCtx, executionID)
+				checkCancel()
+				if err == nil && requested {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return func() {
+		stop()
+		<-done
+	}
 }
 
 func failedRuntimeResult(request Request, sink EventSink, code, message string) (Result, error) {

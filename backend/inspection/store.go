@@ -33,7 +33,7 @@ type Store interface {
 	ListRuns(context.Context, string, int) ([]Run, error)
 	ListAlerts(context.Context, string, int) ([]Alert, error)
 	Summary(context.Context, string) (Summary, error)
-	SetTaskStatus(context.Context, string, string, string) error
+	SetTaskStatus(context.Context, string, string, string, *Task) error
 	CreateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
 	UpdateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
 	ListNotificationRules(context.Context, string) ([]NotificationRule, error)
@@ -171,10 +171,25 @@ func (s *store) ResolveTargets(ctx context.Context, task Task) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT target_id::text FROM (
-		SELECT resource.id target_id FROM resources resource WHERE resource.deleted_at IS NULL AND resource_scope_contains($1::text,resource.scope_id) AND (resource.id=ANY($3::text[]) OR EXISTS (SELECT 1 FROM unnest($4::text[]) scope WHERE resource_scope_contains(scope,resource.scope_id)) OR ($2::jsonb<>'null'::jsonb AND $2::jsonb<>'{}'::jsonb AND resource.labels @> $2::jsonb))
+	rows, err := s.pool.Query(ctx, `WITH selected_scopes AS (
+		SELECT scope.id FROM scopes scope WHERE scope.id=ANY($4::text[])
 		UNION
-		SELECT relation.target_resource_id FROM applications app JOIN projects project ON project.id=app.project_id AND project.deleted_at IS NULL JOIN (SELECT application_id,target_resource_id,status FROM application_instances UNION ALL SELECT application_id,target_resource_id,status FROM application_dependencies) relation ON relation.application_id=app.id AND relation.status<>'disabled' JOIN resources resource ON resource.id=relation.target_resource_id AND resource.deleted_at IS NULL WHERE app.id=ANY($5::text[]) AND app.deleted_at IS NULL AND resource_scope_contains($1::text,project.scope_id)
+		SELECT project.scope_id FROM projects project WHERE project.deleted_at IS NULL AND $2::jsonb<>'null'::jsonb AND $2::jsonb<>'{}'::jsonb AND project.labels @> $2::jsonb
+		UNION
+		SELECT team.scope_id FROM teams team WHERE team.deleted_at IS NULL AND $2::jsonb<>'null'::jsonb AND $2::jsonb<>'{}'::jsonb AND team.labels @> $2::jsonb
+	), selected_applications AS (
+		SELECT app.id FROM applications app JOIN projects project ON project.id=app.project_id AND project.deleted_at IS NULL
+		WHERE app.deleted_at IS NULL AND resource_scope_contains($1::text,project.scope_id)
+		AND (app.id=ANY($5::text[]) OR ($2::jsonb<>'null'::jsonb AND $2::jsonb<>'{}'::jsonb AND app.labels @> $2::jsonb) OR EXISTS (SELECT 1 FROM selected_scopes scope WHERE resource_scope_contains(scope.id,project.scope_id)))
+	)
+	SELECT DISTINCT target_id::text FROM (
+		SELECT resource.id target_id FROM resources resource
+		WHERE resource.deleted_at IS NULL AND resource_scope_contains($1::text,resource.scope_id)
+		AND (resource.id=ANY($3::text[]) OR EXISTS (SELECT 1 FROM selected_scopes scope WHERE resource_scope_contains(scope.id,resource.scope_id)) OR ($2::jsonb<>'null'::jsonb AND $2::jsonb<>'{}'::jsonb AND resource.labels @> $2::jsonb))
+		UNION
+		SELECT relation.target_resource_id FROM selected_applications app
+		JOIN (SELECT application_id,target_resource_id,status FROM application_instances UNION ALL SELECT application_id,target_resource_id,status FROM application_dependencies) relation ON relation.application_id=app.id AND relation.status<>'disabled'
+		JOIN resources resource ON resource.id=relation.target_resource_id AND resource.deleted_at IS NULL
 	) targets ORDER BY target_id::text`, task.ScopeID, labels, task.TargetResourceIDs, task.TargetScopeIDs, task.TargetApplicationIDs)
 	if err != nil {
 		return nil, mapError(err)
@@ -529,28 +544,47 @@ func (s *store) ListAlerts(ctx context.Context, scopeID string, limit int) ([]Al
 
 func (s *store) Summary(ctx context.Context, scopeID string) (Summary, error) {
 	var item Summary
+	now := time.Now().In(time.Local)
+	localDayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local).UTC()
 	err := s.pool.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM inspection_tasks WHERE deleted_at IS NULL AND resource_scope_contains($1::text,scope_id)),
 		(SELECT count(*) FROM inspection_tasks WHERE deleted_at IS NULL AND status='active' AND resource_scope_contains($1::text,scope_id)),
-		(SELECT count(*) FROM inspection_runs WHERE status='queued' AND window_start>=date_trunc('day',now()) AND resource_scope_contains($1::text,scope_id)),
-		(SELECT count(*) FROM inspection_runs WHERE window_start>=date_trunc('day',now()) AND resource_scope_contains($1::text,scope_id)),
-		(SELECT count(*) FROM inspection_runs WHERE status='succeeded' AND window_start>=date_trunc('day',now()) AND resource_scope_contains($1::text,scope_id)),
-		(SELECT count(*) FROM inspection_runs WHERE status='failed' AND window_start>=date_trunc('day',now()) AND resource_scope_contains($1::text,scope_id)),
-		(SELECT count(*) FROM inspection_alerts WHERE created_at>=date_trunc('day',now()) AND resource_scope_contains($1::text,scope_id))`, scopeID).Scan(&item.TaskCount, &item.ActiveTaskCount, &item.TodayQueuedRuns, &item.TodayRunCount, &item.TodaySucceededRuns, &item.TodayFailedRuns, &item.TodayAlertCount)
+		(SELECT count(*) FROM inspection_runs WHERE status='queued' AND window_start>=$2 AND resource_scope_contains($1::text,scope_id)),
+		(SELECT count(*) FROM inspection_runs WHERE window_start>=$2 AND resource_scope_contains($1::text,scope_id)),
+		(SELECT count(*) FROM inspection_runs WHERE status='succeeded' AND window_start>=$2 AND resource_scope_contains($1::text,scope_id)),
+		(SELECT count(*) FROM inspection_runs WHERE status='failed' AND window_start>=$2 AND resource_scope_contains($1::text,scope_id)),
+		(SELECT count(*) FROM inspection_alerts WHERE created_at>=$2 AND resource_scope_contains($1::text,scope_id))`, scopeID, localDayStart).Scan(&item.TaskCount, &item.ActiveTaskCount, &item.TodayQueuedRuns, &item.TodayRunCount, &item.TodaySucceededRuns, &item.TodayFailedRuns, &item.TodayAlertCount)
 	if err != nil {
 		return Summary{}, mapError(err)
 	}
 	return item, nil
 }
-func (s *store) SetTaskStatus(ctx context.Context, id, scopeID, status string) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE inspection_tasks SET status=$3,updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL`, id, scopeID, status)
+func (s *store) SetTaskStatus(ctx context.Context, id, scopeID, status string, prepared *Task) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return mapError(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var current Task
+	var targetLabels, labels []byte
+	err = tx.QueryRow(ctx, `SELECT id::text,scope_id::text,name,description,cron,status,target_labels,labels,COALESCE(expert_id::text,''),COALESCE(expert_version_id::text,''),COALESCE(expert_group_id::text,''),COALESCE(expert_group_version_id::text,''),COALESCE(skill_id::text,''),COALESCE(skill_version_id::text,''),timeout_seconds,retries,max_tool_calls,max_tokens,COALESCE(created_by::text,'') FROM inspection_tasks WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL FOR UPDATE`, id, scopeID).Scan(&current.ID, &current.ScopeID, &current.Name, &current.Description, &current.Cron, &current.Status, &targetLabels, &labels, &current.ExpertID, &current.ExpertVersionID, &current.ExpertGroupID, &current.ExpertGroupVersionID, &current.SkillID, &current.SkillVersionID, &current.Timeout, &current.Retries, &current.MaxToolCalls, &current.MaxTokens, &current.CreatedBy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return mapError(err)
+	}
+	if prepared != nil {
+		current = *prepared
+	}
+	tag, err := tx.Exec(ctx, `UPDATE inspection_tasks SET status=$3,updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL`, id, scopeID, status)
 	if err != nil {
 		return mapError(err)
 	}
 	if tag.RowsAffected() != 1 {
 		return ErrNotFound
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 func (s *store) ClaimNotification(ctx context.Context, owner string, lease time.Duration) (NotificationJob, bool, error) {

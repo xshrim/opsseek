@@ -193,7 +193,7 @@ func (g *PolicyGateway) rejectArguments(call ToolCall, code string, err error) e
 	_ = emitToolEvent(call.EventSink, Event{Type: "tool.failed", Status: StatusFailed, Payload: toolEventPayload(call, call.Name, map[string]any{
 		"error": message, "error_code": code, "output": map[string]any{"error": message}, "duration_ms": int64(0),
 	})})
-	g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: call.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: code, Error: message, StartedAt: at, CompletedAt: at})
+	g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, ScopeID: call.ScopeID, ActorID: call.ActorID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: call.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: code, Error: message, StartedAt: at, CompletedAt: at})
 	return err
 }
 
@@ -244,7 +244,7 @@ func (g *PolicyGateway) Invoke(ctx context.Context, call ToolCall) (ToolResult, 
 			"output":      map[string]any{"error": message},
 			"duration_ms": int64(0),
 		})})
-		g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: call.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: "tool_validation", Error: message, StartedAt: at, CompletedAt: at})
+		g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, ScopeID: call.ScopeID, ActorID: call.ActorID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: call.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: "tool_validation", Error: message, StartedAt: at, CompletedAt: at})
 		return ToolResult{}, err
 	}
 	if err := RejectModelInternalArguments(call.Arguments); err != nil {
@@ -261,7 +261,7 @@ func (g *PolicyGateway) Invoke(ctx context.Context, call ToolCall) (ToolResult, 
 		err := fmt.Errorf("%w: %s", ErrToolNotFound, call.Name)
 		message := publicError(err)
 		at := time.Now().UTC()
-		g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: call.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: "tool_not_found", Error: message, StartedAt: at, CompletedAt: at})
+		g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, ScopeID: call.ScopeID, ActorID: call.ActorID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: call.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: "tool_not_found", Error: message, StartedAt: at, CompletedAt: at})
 		// Keep registry races and stale context definitions visible in the
 		// same requested -> failed lifecycle as ordinary tool invocations.
 		_ = emitToolEvent(call.EventSink, Event{Type: "tool.requested", Status: StatusRunning, Payload: toolEventPayload(call, call.Name, map[string]any{"arguments": redactValue(call.Arguments)})})
@@ -288,7 +288,7 @@ func (g *PolicyGateway) Invoke(ctx context.Context, call ToolCall) (ToolResult, 
 				"output":      map[string]any{"error": message},
 				"duration_ms": int64(0),
 			})})
-			g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: definition.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: "tool_denied", Error: message, StartedAt: at, CompletedAt: at})
+			g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, ScopeID: call.ScopeID, ActorID: call.ActorID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: definition.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: "tool_denied", Error: message, StartedAt: at, CompletedAt: at})
 			return ToolResult{}, denied
 		}
 	}
@@ -298,7 +298,7 @@ func (g *PolicyGateway) Invoke(ctx context.Context, call ToolCall) (ToolResult, 
 	case <-ctx.Done():
 		message := publicError(ctx.Err())
 		at := time.Now().UTC()
-		g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: definition.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: "cancelled", Error: message, StartedAt: at, CompletedAt: at})
+		g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, ScopeID: call.ScopeID, ActorID: call.ActorID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: definition.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: "cancelled", Error: message, StartedAt: at, CompletedAt: at})
 		_ = emitToolEvent(call.EventSink, Event{Type: "tool.failed", Status: StatusFailed, Payload: toolEventPayload(call, definition.Name, map[string]any{
 			"error":       message,
 			"error_code":  "cancelled",
@@ -318,7 +318,7 @@ func (g *PolicyGateway) Invoke(ctx context.Context, call ToolCall) (ToolResult, 
 	durationMS := completedAt.Sub(started).Milliseconds()
 	if err != nil {
 		message := publicError(err)
-		g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: definition.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: "tool_execution", Error: message, StartedAt: started, CompletedAt: completedAt, DurationMS: durationMS})
+		g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, ScopeID: call.ScopeID, ActorID: call.ActorID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: definition.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: "tool_execution", Error: message, StartedAt: started, CompletedAt: completedAt, DurationMS: durationMS})
 		_ = emitToolEvent(call.EventSink, Event{Type: "tool.failed", Status: StatusFailed, Payload: toolEventPayload(call, definition.Name, map[string]any{"arguments": redactValue(call.Arguments), "output": map[string]any{"error": message}, "error": message, "duration_ms": time.Since(started).Milliseconds()})})
 		return ToolResult{}, err
 	}
@@ -329,7 +329,7 @@ func (g *PolicyGateway) Invoke(ctx context.Context, call ToolCall) (ToolResult, 
 	encoded, marshalErr := json.Marshal(result.Output)
 	if marshalErr != nil {
 		message := publicError(marshalErr)
-		g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: definition.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: "output_not_serializable", Error: message, StartedAt: started, CompletedAt: completedAt, DurationMS: durationMS})
+		g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, ScopeID: call.ScopeID, ActorID: call.ActorID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: definition.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: "output_not_serializable", Error: message, StartedAt: started, CompletedAt: completedAt, DurationMS: durationMS})
 		_ = emitToolEvent(call.EventSink, Event{Type: "tool.failed", Status: StatusFailed, Payload: toolEventPayload(call, definition.Name, map[string]any{
 			"arguments": redactValue(call.Arguments),
 			"output":    map[string]any{"error": message},
@@ -339,11 +339,11 @@ func (g *PolicyGateway) Invoke(ctx context.Context, call ToolCall) (ToolResult, 
 	}
 	if int64(len(encoded)) > g.MaxResponseBytes {
 		message := publicError(ErrToolLimited)
-		g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: definition.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: "response_too_large", Error: message, StartedAt: started, CompletedAt: completedAt, DurationMS: durationMS})
+		g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, ScopeID: call.ScopeID, ActorID: call.ActorID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: definition.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: "response_too_large", Error: message, StartedAt: started, CompletedAt: completedAt, DurationMS: durationMS})
 		_ = emitToolEvent(call.EventSink, Event{Type: "tool.failed", Status: StatusFailed, Payload: toolEventPayload(call, definition.Name, map[string]any{"arguments": redactValue(call.Arguments), "output": map[string]any{"error": message}, "error": message, "duration_ms": time.Since(started).Milliseconds()})})
 		return ToolResult{}, ErrToolLimited
 	}
-	g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: definition.Name, Arguments: call.Arguments, Output: result.Output, Status: StatusSucceeded, StartedAt: started, CompletedAt: completedAt, DurationMS: durationMS})
+	g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, ScopeID: call.ScopeID, ActorID: call.ActorID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: definition.Name, Arguments: call.Arguments, Output: result.Output, Status: StatusSucceeded, StartedAt: started, CompletedAt: completedAt, DurationMS: durationMS})
 	if err := emitToolEvent(call.EventSink, Event{Type: "tool.completed", Status: StatusSucceeded, Payload: toolEventPayload(call, definition.Name, map[string]any{"arguments": redactValue(call.Arguments), "output": summarizeObservation(result.Output), "duration_ms": time.Since(started).Milliseconds()})}); err != nil {
 		return ToolResult{}, err
 	}

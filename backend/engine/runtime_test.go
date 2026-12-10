@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"opsseek/backend/authorization"
 )
 
 type fakeRunner struct {
@@ -494,6 +497,54 @@ func (s *fakeEventStore) AppendEvent(_ context.Context, event Event) error {
 }
 func (s *fakeEventStore) ListEvents(_ context.Context, _ string, _ int64, _ int) ([]Event, error) {
 	return s.events, nil
+}
+
+type cancellationEventStore struct {
+	fakeEventStore
+	cancelRequested atomic.Bool
+}
+
+func (s *cancellationEventStore) EnsureExecution(context.Context, Request) error { return nil }
+func (s *cancellationEventStore) CanAccessExecution(context.Context, authorization.ScopeFilter) (bool, error) {
+	return true, nil
+}
+func (s *cancellationEventStore) RequestExecutionCancel(context.Context, string) error {
+	s.cancelRequested.Store(true)
+	return nil
+}
+func (s *cancellationEventStore) ExecutionCancelRequested(context.Context, string) (bool, error) {
+	return s.cancelRequested.Load(), nil
+}
+
+func TestRuntimeCancelPersistsCancellationRequest(t *testing.T) {
+	started := make(chan struct{})
+	store := &cancellationEventStore{}
+	runtime := NewWithContextAndStore(fakeRunner{run: func(ctx context.Context, _ Request) (Result, error) {
+		close(started)
+		<-ctx.Done()
+		return Result{Status: StatusCancelled}, ctx.Err()
+	}}, nil, nil, store)
+	resultCh := make(chan Result, 1)
+	go func() {
+		result, _ := runtime.Execute(context.Background(), Request{ExecutionID: "execution-cancel-store", ScopeID: "scope-1", Task: "cancel"})
+		resultCh <- result
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("execution did not start")
+	}
+	if err := runtime.Cancel(context.Background(), "execution-cancel-store"); err != nil {
+		t.Fatalf("Cancel() error = %v", err)
+	}
+	select {
+	case result := <-resultCh:
+		if result.Status != StatusCancelled || !store.cancelRequested.Load() {
+			t.Fatalf("result=%+v cancellation=%v", result, store.cancelRequested.Load())
+		}
+	case <-time.After(time.Second):
+		t.Fatal("execution did not stop after cancellation")
+	}
 }
 
 type failingEventStore struct{ err error }

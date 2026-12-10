@@ -57,7 +57,7 @@ func (e WorkflowExecutor) Execute(ctx context.Context, workflow Workflow, runID 
 		if node.ID != "" {
 			payload["node_id"], payload["node_name"], payload["node_type"] = node.ID, node.Name, node.Type
 		}
-		_ = e.Events.AppendEvent(context.Background(), Event{ExecutionID: run.ExecutionID, Sequence: eventSequence, Type: eventType, Status: status, Timestamp: time.Now().UTC(), Payload: payload})
+		_ = e.Events.AppendEvent(context.Background(), Event{ExecutionID: run.ExecutionID, ScopeID: run.ScopeID, ActorID: run.CreatedBy, Sequence: eventSequence, Type: eventType, Status: status, Timestamp: time.Now().UTC(), Payload: payload})
 	}
 	emit("workflow.started", StatusRunning, WorkflowNode{}, map[string]any{"status": run.Status})
 	state := cloneMap(run.State)

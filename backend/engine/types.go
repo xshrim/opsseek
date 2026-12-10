@@ -373,6 +373,8 @@ func (r *Request) Normalize() error {
 type Event struct {
 	Sequence    int64          `json:"sequence"`
 	ExecutionID string         `json:"execution_id"`
+	ScopeID     string         `json:"-"`
+	ActorID     string         `json:"-"`
 	Type        string         `json:"type"`
 	Status      Status         `json:"status,omitempty"`
 	Timestamp   time.Time      `json:"timestamp"`

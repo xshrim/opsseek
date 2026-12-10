@@ -50,6 +50,12 @@ func (r ExpertResolver) resolveGroup(ctx context.Context, scopeID, groupID, vers
 	if item.Status != "active" || item.Source == "" {
 		return engine.ExpertGroup{}, invalid("Expert group is not active")
 	}
+	if authorization.CapabilityContextPresent(ctx) {
+		filter, restricted := authorization.CapabilityFilterFromContext(ctx, authorization.ExpertGroupUse)
+		if !restricted || !filter.Allows(scopeID) {
+			return engine.ExpertGroup{}, authorization.ErrForbidden
+		}
+	}
 	versions, err := groups.ListExpertGroupVersions(ctx, item.ID)
 	if err != nil {
 		return engine.ExpertGroup{}, err
@@ -168,7 +174,17 @@ func (s *ExpertService) ListExpertGroups(ctx context.Context, scopeID string) ([
 	if !ok || !allowsScope(ctx, strings.TrimSpace(scopeID)) {
 		return nil, authorization.ErrForbidden
 	}
-	return groups.ListExpertGroups(ctx, strings.TrimSpace(scopeID))
+	items, err := groups.ListExpertGroups(ctx, strings.TrimSpace(scopeID))
+	if err != nil {
+		return nil, err
+	}
+	if authorization.CapabilityContextPresent(ctx) {
+		filter, restricted := authorization.CapabilityFilterFromContext(ctx, authorization.ExpertGroupUse)
+		if !restricted || !filter.Allows(scopeID) {
+			return []ExpertGroup{}, nil
+		}
+	}
+	return items, nil
 }
 
 func (s *ExpertService) CreateExpertGroup(ctx context.Context, input ExpertGroupInput) (ExpertGroup, error) {

@@ -55,7 +55,7 @@ func (o *Orchestrator) compileCausalChain(ctx context.Context, session Session, 
 		return CausalChain{}, fmt.Errorf("encode causal chain input: %w", err)
 	}
 	result, err := o.engine.Execute(ctx, engine.Request{
-		ExecutionID: diagnosisExecutionID(session.ID) + "-chain-" + run.ID,
+		ExecutionID: diagnosisExecutionID(session.ID, run.ID+"-chain"),
 		ActorID:     dereference(session.ActorUserID), ScopeID: session.ScopeID,
 		ProviderID: session.ProviderID, ModelName: session.ModelName,
 		Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive,

@@ -14,7 +14,10 @@ import (
 	"opsseek/backend/engine"
 )
 
-type engineHandler struct{ engine engine.Engine }
+type engineHandler struct {
+	engine engine.Engine
+	access engine.ExecutionAccessStore
+}
 
 type executeEngineRequest struct {
 	ExecutionID     string                `json:"execution_id,omitempty"`
@@ -41,7 +44,7 @@ type executeEngineRequest struct {
 	Stream          bool                  `json:"stream,omitempty"`
 }
 
-func registerEngineRoutes(router chi.Router, engine engine.Engine, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
+func registerEngineRoutes(router chi.Router, engine engine.Engine, access engine.ExecutionAccessStore, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
 	if engine == nil {
 		return
 	}
@@ -51,12 +54,12 @@ func registerEngineRoutes(router chi.Router, engine engine.Engine, requirePermis
 		}
 		return requirePermission(permission)
 	}
-	h := engineHandler{engine: engine}
+	h := engineHandler{engine: engine, access: access}
 	router.With(guard(authorization.DiagnosisStart)).Post("/ai-executions", h.execute)
 	router.With(guard(authorization.DiagnosisStart)).Post("/ai-executions/{executionID}/cancel", h.cancel)
 }
 
-func registerEngineEventRoutes(router chi.Router, store engine.EventStore, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
+func registerEngineEventRoutes(router chi.Router, store engine.EventStore, access engine.ExecutionAccessStore, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
 	if store == nil {
 		return
 	}
@@ -64,11 +67,11 @@ func registerEngineEventRoutes(router chi.Router, store engine.EventStore, requi
 	if requirePermission != nil {
 		guard = requirePermission(authorization.DiagnosisRead)
 	}
-	h := engineEventHandler{store: store}
+	h := engineEventHandler{store: store, access: access}
 	router.With(guard).Get("/ai-executions/{executionID}/events", h.events)
 }
 
-func registerEngineToolRoutes(router chi.Router, store engine.ToolCallStore, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
+func registerEngineToolRoutes(router chi.Router, store engine.ToolCallStore, access engine.ExecutionAccessStore, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
 	if store == nil {
 		return
 	}
@@ -76,16 +79,22 @@ func registerEngineToolRoutes(router chi.Router, store engine.ToolCallStore, req
 	if requirePermission != nil {
 		guard = requirePermission(authorization.DiagnosisRead)
 	}
-	h := engineToolHandler{store: store}
+	h := engineToolHandler{store: store, access: access}
 	router.With(guard).Get("/ai-executions/{executionID}/tool-calls", h.list)
 }
 
-type engineToolHandler struct{ store engine.ToolCallStore }
+type engineToolHandler struct {
+	store  engine.ToolCallStore
+	access engine.ExecutionAccessStore
+}
 
 func (h engineToolHandler) list(w http.ResponseWriter, r *http.Request) {
 	executionID := strings.TrimSpace(chi.URLParam(r, "executionID"))
 	if executionID == "" {
 		writeError(w, r, http.StatusBadRequest, "invalid_request", "executionID is required")
+		return
+	}
+	if !allowExecutionAccess(w, r, h.access, executionID) {
 		return
 	}
 	items, err := h.store.ListToolCalls(r.Context(), executionID, 200)
@@ -96,7 +105,10 @@ func (h engineToolHandler) list(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, items)
 }
 
-type engineEventHandler struct{ store engine.EventStore }
+type engineEventHandler struct {
+	store  engine.EventStore
+	access engine.ExecutionAccessStore
+}
 
 func (h engineEventHandler) events(w http.ResponseWriter, r *http.Request) {
 	after, err := eventCursor(r)
@@ -107,6 +119,9 @@ func (h engineEventHandler) events(w http.ResponseWriter, r *http.Request) {
 	executionID := strings.TrimSpace(chi.URLParam(r, "executionID"))
 	if executionID == "" {
 		writeError(w, r, http.StatusBadRequest, "invalid_request", "executionID is required")
+		return
+	}
+	if !allowExecutionAccess(w, r, h.access, executionID) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -188,6 +203,9 @@ func (h engineHandler) cancel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "invalid_request", "executionID is required")
 		return
 	}
+	if !allowExecutionAccess(w, r, h.access, executionID) {
+		return
+	}
 	if err := h.engine.Cancel(r.Context(), executionID); err != nil {
 		if strings.Contains(err.Error(), "not running") {
 			writeError(w, r, http.StatusNotFound, "not_found", "AI execution is not running")
@@ -197,6 +215,27 @@ func (h engineHandler) cancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func allowExecutionAccess(w http.ResponseWriter, r *http.Request, access engine.ExecutionAccessStore, executionID string) bool {
+	if access == nil {
+		return true
+	}
+	filter, ok := authorization.ScopeFilterFromContext(r.Context())
+	if !ok {
+		writeError(w, r, http.StatusForbidden, "forbidden", "Execution access is unavailable")
+		return false
+	}
+	allowed, err := access.CanAccessExecution(r.Context(), executionID, filter)
+	if err != nil {
+		writeInternalError(w, r, "execution access lookup", err)
+		return false
+	}
+	if !allowed {
+		writeError(w, r, http.StatusForbidden, "forbidden", "You do not have permission for this execution")
+		return false
+	}
+	return true
 }
 
 func writeEngineError(w http.ResponseWriter, r *http.Request, err error) {

@@ -752,6 +752,14 @@ func TestSafeTextRedactsBearerAndPreservesUTF8Boundaries(t *testing.T) {
 	}
 }
 
+func TestDiagnosisExecutionIDIsUniquePerRun(t *testing.T) {
+	first := diagnosisExecutionID("session-1", "run-1")
+	second := diagnosisExecutionID("session-1", "run-2")
+	if first == second || first != "diagnosis-session-1-run-1" || second != "diagnosis-session-1-run-2" {
+		t.Fatalf("execution IDs = %q and %q", first, second)
+	}
+}
+
 type fakeEngine struct {
 	execute func(context.Context, engine.Request) (engine.Result, error)
 	causal  func(context.Context, engine.Request) (engine.Result, error)

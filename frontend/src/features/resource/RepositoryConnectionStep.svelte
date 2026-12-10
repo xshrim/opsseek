@@ -2,7 +2,7 @@
   import { onMount, createEventDispatcher } from 'svelte';
   import { Eye } from 'lucide-svelte';
   import FormField from '../../components/FormField.svelte';
-  import GroupedSelect from '../../components/GroupedSelect.svelte';
+  import DropdownSelect from '../../components/DropdownSelect.svelte';
   import PasswordInput from '../../components/PasswordInput.svelte';
   import TextInput from '../../components/TextInput.svelte';
   import type { RepositoryBranchRevision } from './repositoryPreview';
@@ -94,18 +94,16 @@
         invalid={configurationAttempted && (!selectedBranch || !selectedCommit)}
         invalidMessage="请选择默认分支和 Commit ID。"
       >
-        <GroupedSelect
+        <DropdownSelect
           groups={revisionGroups}
           group={selectedBranch || defaultBranch}
           value={selectedCommit}
-          groupLabel="分支"
-          optionLabel="Commit ID"
           ariaLabel="选择默认分支和 Commit ID"
           placeholder={loadingRevisions
             ? '正在读取版本…'
             : '填写仓库地址以读取版本'}
           disabled={loadingRevisions || branches.length === 0}
-          on:change={(event) =>
+          on:groupedchange={(event) =>
             dispatch('revisionchange', {
               branch: event.detail.group,
               commitID: event.detail.value

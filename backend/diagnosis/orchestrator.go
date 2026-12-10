@@ -125,7 +125,16 @@ func (o *Orchestrator) Cancel(ctx context.Context, sessionID string) error {
 	if err := ensureSessionOwner(ctx, session); err != nil {
 		return err
 	}
-	return o.engine.Cancel(ctx, diagnosisExecutionID(session.ID))
+	runs, err := o.store.Runs(ctx, session.ID)
+	if err != nil {
+		return err
+	}
+	for index := len(runs) - 1; index >= 0; index-- {
+		if runs[index].Status == "running" {
+			return o.engine.Cancel(ctx, diagnosisExecutionID(session.ID, runs[index].ID))
+		}
+	}
+	return fmt.Errorf("diagnosis execution is not running")
 }
 
 func effectiveUserSkillSelection(messages []Message) (string, string) {
@@ -543,7 +552,7 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 		objectKinds = append(objectKinds, "application")
 	}
 	selection := &engine.SkillSelectionContext{ResourceIDs: targetIDs, ObjectKinds: objectKinds, Purpose: engine.PurposeDiagnosis, Question: diagnosisMessageContent(latestMessage), Versions: automaticSkillSnapshot(session.SkillSnapshot)}
-	result, err := o.engine.Execute(ctx, engine.Request{ExecutionID: diagnosisExecutionID(session.ID), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, ResourceBindings: buildApplicationResourceBindings(session.ApplicationContext)}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillVersionID: effectiveSkillVersionID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error {
+	result, err := o.engine.Execute(ctx, engine.Request{ExecutionID: diagnosisExecutionID(session.ID, run.ID), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, ResourceBindings: buildApplicationResourceBindings(session.ApplicationContext)}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillVersionID: effectiveSkillVersionID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error {
 		if event.Type == "execution.skill.activated" && strings.EqualFold(strings.TrimSpace(fmt.Sprint(event.Payload["source"])), "user") {
 			skillID, _ := event.Payload["skill_id"].(string)
 			skillVersionID, _ := event.Payload["skill_version_id"].(string)
@@ -915,7 +924,9 @@ func (o *Orchestrator) captureObservation(ctx context.Context, sessionID, runID 
 	}
 }
 
-func diagnosisExecutionID(sessionID string) string { return "diagnosis-" + sessionID }
+func diagnosisExecutionID(sessionID, runID string) string {
+	return "diagnosis-" + sessionID + "-" + runID
+}
 
 func (o *Orchestrator) fail(sessionID, code string, cause error) {
 	message := "Engine execution failed"

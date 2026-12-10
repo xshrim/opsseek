@@ -1,4 +1,4 @@
--- Current schema and builtin seed data; historical migrations live in archive.
+-- Current schema and builtin seed data. This project ships one initialization SQL file.
 CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public;
 
 SET statement_timeout = 0;
@@ -445,30 +445,9 @@ BEGIN
         NEW.skill_id IS DISTINCT FROM OLD.skill_id OR NEW.source_version_id IS DISTINCT FROM OLD.source_version_id OR
         NEW.version IS DISTINCT FROM OLD.version OR NEW.document IS DISTINCT FROM OLD.document OR
         NEW.content_sha256 IS DISTINCT FROM OLD.content_sha256 OR NEW.origin IS DISTINCT FROM OLD.origin OR
-        NEW.issues IS DISTINCT FROM OLD.issues OR NEW.release_note IS DISTINCT FROM OLD.release_note OR
-        NEW.published_by_name IS DISTINCT FROM OLD.published_by_name
+        NEW.issues IS DISTINCT FROM OLD.issues OR NEW.release_note IS DISTINCT FROM OLD.release_note
     ) THEN
         PERFORM assert_capability_mutable('skill', OLD.skill_id, OLD.id);
-    END IF;
-    RETURN NEW;
-END;
-$$;
-
-CREATE FUNCTION validate_skill_builtin_default() RETURNS trigger
-    LANGUAGE plpgsql AS $$
-DECLARE
-    version_skill text;
-    version_status text;
-BEGIN
-    IF NEW.builtin_default_version_id IS NULL THEN
-        RETURN NEW;
-    END IF;
-    SELECT skill_id, status INTO version_skill, version_status
-      FROM skill_versions WHERE id=NEW.builtin_default_version_id;
-    IF NEW.source <> 'built-in'
-       OR version_skill IS DISTINCT FROM NEW.id
-       OR version_status IS DISTINCT FROM 'published' THEN
-        RAISE EXCEPTION 'built-in default version must be a published version of the same built-in skill' USING ERRCODE='23514';
     END IF;
     RETURN NEW;
 END;
@@ -810,8 +789,23 @@ CREATE TABLE engine_capability_terms (
     CONSTRAINT engine_capability_terms_term_check CHECK (((length(btrim(term)) >= 1) AND (length(btrim(term)) <= 80)))
 );
 
+CREATE TABLE engine_executions (
+    execution_id text PRIMARY KEY,
+    scope_id text NOT NULL,
+    actor_id text NOT NULL,
+    purpose text NOT NULL,
+    status text DEFAULT 'running' NOT NULL CHECK (status IN ('running','succeeded','failed','cancelled')),
+    cancel_requested boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+CREATE INDEX engine_executions_scope_idx ON engine_executions (scope_id);
+
 CREATE TABLE engine_execution_events (
     execution_id text NOT NULL,
+    scope_id text DEFAULT '' NOT NULL,
+    actor_id text DEFAULT '' NOT NULL,
     sequence bigint NOT NULL,
     type text NOT NULL,
     status text,
@@ -832,6 +826,8 @@ CREATE TABLE capability_uses (
 
 CREATE TABLE engine_execution_tool_calls (
     execution_id text NOT NULL,
+    scope_id text DEFAULT '' NOT NULL,
+    actor_id text DEFAULT '' NOT NULL,
     sequence integer NOT NULL,
     resource_id text,
     tool_name text NOT NULL,
@@ -1522,7 +1518,6 @@ CREATE TABLE skill_versions (
     status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published','disabled')),
     created_by text,
     published_by text,
-    published_by_name text NOT NULL DEFAULT '',
     created_at timestamp with time zone NOT NULL DEFAULT now(),
     published_at timestamp with time zone,
     deleted_at timestamp with time zone,
@@ -1543,7 +1538,6 @@ CREATE TABLE skill_files (
 CREATE TABLE skills (
     description text NOT NULL DEFAULT '',
     source text NOT NULL DEFAULT 'user' CHECK (source IN ('user','imported','built-in')),
-    builtin_default_version_id text,
     id text NOT NULL,
     tenant_id text DEFAULT 'default'::text NOT NULL,
     scope_id text NOT NULL,
@@ -2003,13 +1997,7 @@ ALTER TABLE ONLY inspection_jobs
     ADD CONSTRAINT inspection_jobs_run_id_key UNIQUE (run_id);
 
 ALTER TABLE ONLY inspection_tasks
-    ADD CONSTRAINT inspection_tasks_id_scope_unique UNIQUE (id, scope_id);
-
-ALTER TABLE ONLY inspection_tasks
     ADD CONSTRAINT inspection_tasks_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY inspection_runs
-    ADD CONSTRAINT inspection_runs_id_scope_unique UNIQUE (id, scope_id);
 
 ALTER TABLE ONLY inspection_runs
     ADD CONSTRAINT inspection_runs_pkey PRIMARY KEY (id);
@@ -2031,12 +2019,6 @@ ALTER TABLE ONLY notification_channel_test_limits
 
 ALTER TABLE ONLY notification_channel_versions
     ADD CONSTRAINT notification_channel_versions_channel_id_version_key UNIQUE (channel_id, version);
-
-ALTER TABLE ONLY notification_channel_versions
-    ADD CONSTRAINT notification_channel_versions_id_scope_id_channel_id_key UNIQUE (id, scope_id, channel_id);
-
-ALTER TABLE ONLY notification_channel_versions
-    ADD CONSTRAINT notification_channel_versions_id_scope_id_key UNIQUE (id, scope_id);
 
 ALTER TABLE ONLY notification_channel_versions
     ADD CONSTRAINT notification_channel_versions_pkey PRIMARY KEY (id);
@@ -2145,9 +2127,6 @@ ALTER TABLE ONLY resource_schemas
 
 ALTER TABLE ONLY resource_schemas
     ADD CONSTRAINT resource_schemas_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY resources
-    ADD CONSTRAINT resources_id_scope_unique UNIQUE (id, scope_id);
 
 ALTER TABLE ONLY resources
     ADD CONSTRAINT resources_pkey PRIMARY KEY (id);
@@ -2490,8 +2469,6 @@ CREATE TRIGGER skill_versions_authorization_revision AFTER INSERT OR DELETE OR U
 CREATE TRIGGER skill_files_validate BEFORE INSERT OR UPDATE OR DELETE ON skill_files FOR EACH ROW EXECUTE FUNCTION validate_skill_file();
 
 CREATE TRIGGER skill_versions_validate BEFORE INSERT OR UPDATE ON skill_versions FOR EACH ROW EXECUTE FUNCTION validate_skill_version();
-
-CREATE TRIGGER skills_builtin_default_validate BEFORE INSERT OR UPDATE OF source,builtin_default_version_id ON skills FOR EACH ROW EXECUTE FUNCTION validate_skill_builtin_default();
 
 CREATE TRIGGER skills_authorization_revision AFTER INSERT OR DELETE OR UPDATE ON skills FOR EACH ROW EXECUTE FUNCTION bump_authorization_revision();
 
@@ -2869,9 +2846,6 @@ ALTER TABLE ONLY skill_versions
     ADD CONSTRAINT skill_versions_source_version_id_fkey FOREIGN KEY (source_version_id) REFERENCES skill_versions(id) ON DELETE RESTRICT;
 
 ALTER TABLE ONLY skills
-    ADD CONSTRAINT skills_builtin_default_version_id_fkey FOREIGN KEY (builtin_default_version_id) REFERENCES skill_versions(id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY skills
     ADD CONSTRAINT skills_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id);
 
 ALTER TABLE ONLY teams
@@ -2966,7 +2940,7 @@ BEGIN
         SELECT v.id INTO chosen FROM skills s JOIN skill_versions v ON v.skill_id=s.id
         WHERE s.id=p_id::text AND s.deleted_at IS NULL AND v.deleted_at IS NULL AND s.status='active' AND v.status='published'
           AND (NULLIF(p_version,'') IS NULL OR v.id=p_version::text)
-        ORDER BY (v.id=s.builtin_default_version_id) DESC NULLS LAST,v.version DESC LIMIT 1;
+        ORDER BY v.version DESC LIMIT 1;
     ELSIF p_kind='expert' THEN
         SELECT v.id INTO chosen FROM experts s JOIN expert_versions v ON v.expert_id=s.id
         WHERE s.id=p_id::text AND s.deleted_at IS NULL AND v.deleted_at IS NULL AND s.status='active' AND v.status='published'
@@ -3026,6 +3000,11 @@ BEGIN
         END IF;
     ELSIF TG_TABLE_NAME='inspection_tasks' THEN
         IF NEW.deleted_at IS NOT NULL THEN RETURN NEW; END IF;
+        IF NEW.status='active' THEN
+            PERFORM resolve_capability_version('skill',NEW.skill_id::text,NEW.skill_version_id::text) WHERE NEW.skill_id IS NOT NULL;
+            PERFORM resolve_capability_version('expert',NEW.expert_id::text,NEW.expert_version_id::text) WHERE NEW.expert_id IS NOT NULL;
+            PERFORM resolve_capability_version('expert_group',NEW.expert_group_id::text,NEW.expert_group_version_id::text) WHERE NEW.expert_group_id IS NOT NULL;
+        END IF;
         data:=pin_capability_bindings(to_jsonb(NEW));
         NEW.skill_version_id:=(data->>'skill_version_id')::text;
         NEW.expert_version_id:=(data->>'expert_version_id')::text;

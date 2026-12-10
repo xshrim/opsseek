@@ -62,14 +62,18 @@ func (w *Worker) run(ctx context.Context, job Job) error {
 	heartbeatDone := make(chan struct{})
 	go func() {
 		defer close(heartbeatDone)
-		ticker := time.NewTicker(w.lease / 3)
+		heartbeatInterval := w.lease / 3
+		if heartbeatInterval < time.Millisecond {
+			heartbeatInterval = time.Millisecond
+		}
+		ticker := time.NewTicker(heartbeatInterval)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-stop:
 				return
 			case <-ticker.C:
-				heartbeatCtx, heartbeatCancel := context.WithTimeout(ctx, minDuration(w.lease/3, 5*time.Second))
+				heartbeatCtx, heartbeatCancel := context.WithTimeout(ctx, minDuration(heartbeatInterval, 5*time.Second))
 				ok, heartbeatErr := w.store.Heartbeat(heartbeatCtx, job.ID, w.owner, w.lease)
 				heartbeatCancel()
 				if heartbeatErr != nil || !ok {

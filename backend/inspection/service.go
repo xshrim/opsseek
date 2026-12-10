@@ -342,7 +342,7 @@ type operationalStore interface {
 	ListRuns(context.Context, string, int) ([]Run, error)
 	ListAlerts(context.Context, string, int) ([]Alert, error)
 	Summary(context.Context, string) (Summary, error)
-	SetTaskStatus(context.Context, string, string, string) error
+	SetTaskStatus(context.Context, string, string, string, *Task) error
 }
 
 func (s *Service) StartManualRun(ctx context.Context, scopeID, taskID string, now time.Time) (string, error) {
@@ -707,27 +707,28 @@ func (s *Service) SetTaskStatus(ctx context.Context, scopeID, taskID, status str
 	if status != TaskActive && status != TaskDisabled {
 		return invalid("invalid task status")
 	}
+	store, ok := s.store.(operationalStore)
+	if !ok {
+		return invalid("inspection task store is unavailable")
+	}
+	var prepared *Task
 	if status == TaskActive {
 		items, err := s.ListTasks(ctx, scopeID)
 		if err != nil {
 			return err
 		}
-		for _, item := range items {
-			if item.ID == taskID {
-				item.Status = TaskActive
-				_, err = s.prepareTask(ctx, item)
-				if err != nil {
+		for index := range items {
+			if items[index].ID == taskID {
+				items[index].Status = TaskActive
+				if _, err := s.prepareTask(ctx, items[index]); err != nil {
 					return err
 				}
+				prepared = &items[index]
 				break
 			}
 		}
 	}
-	store, ok := s.store.(operationalStore)
-	if !ok {
-		return invalid("inspection task store is unavailable")
-	}
-	return store.SetTaskStatus(ctx, taskID, scopeID, status)
+	return store.SetTaskStatus(ctx, taskID, scopeID, status, prepared)
 }
 
 func (s *Service) validateResource(ctx context.Context, scopeID, id string) error {

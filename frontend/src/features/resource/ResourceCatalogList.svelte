@@ -4,7 +4,7 @@
   import ConnectionTest from '../../components/ConnectionTest.svelte';
   import { Pencil, Power, PowerOff, Trash2 } from 'lucide-svelte';
   import ResourceBrandIcon from '../../components/ResourceBrandIcon.svelte';
-  import ResourceTagList from '../../components/ResourceTagList.svelte';
+  import TagList from '../../components/TagList.svelte';
   import ScopeLevelBadge from '../../components/ScopeLevelBadge.svelte';
   import { labelTags } from '../../lib/labels';
   import { resourceHasConnector } from '../../lib/resources';
@@ -142,7 +142,13 @@
         /><small>{resourcePermissionLabel(resource)}</small></span
       >
     {:else if column.key === 'labels'}
-      <ResourceTagList tags={labelTags(resource.labels)} />
+      <TagList
+        tags={labelTags(resource.labels)}
+        fit
+        wrap={false}
+        maxWidth="180px"
+        emptyText="未设置标签"
+      />
     {:else if column.key === 'application'}
       <span class="resource-cell resource-application-cell"
         >{resource.application_count ?? 0}</span

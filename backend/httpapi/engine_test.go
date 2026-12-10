@@ -9,11 +9,22 @@ import (
 	"strings"
 	"testing"
 
+	"opsseek/backend/authorization"
 	enginepkg "opsseek/backend/engine"
 	"opsseek/backend/identity"
 )
 
 type fakeEngine struct{ request enginepkg.Request }
+
+type fakeExecutionAccess struct {
+	allowed bool
+	err     error
+}
+
+func (f fakeExecutionAccess) EnsureExecution(context.Context, enginepkg.Request) error { return nil }
+func (f fakeExecutionAccess) CanAccessExecution(context.Context, string, authorization.ScopeFilter) (bool, error) {
+	return f.allowed, f.err
+}
 
 func (f *fakeEngine) Name() string { return "fake" }
 func (f *fakeEngine) Execute(_ context.Context, request enginepkg.Request) (enginepkg.Result, error) {
@@ -57,6 +68,40 @@ func TestEngineHandlerPassesSkillAndExpertSelection(t *testing.T) {
 	}
 	if fake.request.Purpose != enginepkg.PurposeDiagnosis || fake.request.SkillID != "skill-1" || fake.request.SkillVersionID != "version-2" || fake.request.ExpertID != "agent-1" {
 		t.Fatalf("request selection=%+v", fake.request)
+	}
+}
+
+func TestAllowExecutionAccessRequiresScopeAndHonorsStore(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/ai-executions/run/events", nil).WithContext(
+		authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{ScopeIDs: []string{"scope-1"}}),
+	)
+	for _, test := range []struct {
+		name       string
+		access     enginepkg.ExecutionAccessStore
+		wantStatus int
+		wantAllow  bool
+	}{
+		{name: "allowed", access: fakeExecutionAccess{allowed: true}, wantStatus: http.StatusOK, wantAllow: true},
+		{name: "denied", access: fakeExecutionAccess{}, wantStatus: http.StatusForbidden},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			allowed := allowExecutionAccess(response, request, test.access, "run")
+			if allowed != test.wantAllow || (test.wantAllow && response.Code != http.StatusOK) || (!test.wantAllow && response.Code != test.wantStatus) {
+				t.Fatalf("allowed=%v status=%d", allowed, response.Code)
+			}
+		})
+	}
+}
+
+func TestAllowExecutionAccessRejectsMissingScopeFilter(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/ai-executions/run/events", nil)
+	response := httptest.NewRecorder()
+	if allowExecutionAccess(response, request, fakeExecutionAccess{allowed: true}, "run") {
+		t.Fatal("access granted without scope filter")
+	}
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("status=%d", response.Code)
 	}
 }
 

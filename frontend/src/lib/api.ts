@@ -505,7 +505,6 @@ export interface SkillVersion {
   status: string;
   created_by?: string;
   published_by?: string;
-  published_by_name?: string;
   created_at: string;
   published_at?: string;
 }

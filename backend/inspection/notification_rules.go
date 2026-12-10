@@ -64,36 +64,44 @@ func (s *store) saveNotificationRule(ctx context.Context, input NotificationRule
 }
 
 func (s *store) ListNotificationRules(ctx context.Context, scopeID string) ([]NotificationRule, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text,scope_id::text,name,status,conditions,condition_match,active_start,active_end,active_days,active_dates,priority,subject_template,body_template FROM inspection_notification_rules WHERE scope_id=$1::text AND deleted_at IS NULL ORDER BY priority DESC,created_at,id`, scopeID)
+	rows, err := s.pool.Query(ctx, `SELECT rule.id::text,rule.scope_id::text,rule.name,rule.status,rule.conditions,rule.condition_match,rule.active_start,rule.active_end,rule.active_days,rule.active_dates,rule.priority,rule.subject_template,rule.body_template,route.channel_id::text,route.subject_template,route.body_template,route.body_format
+	FROM inspection_notification_rules rule LEFT JOIN inspection_notification_rule_channels route ON route.rule_id=rule.id
+	WHERE rule.scope_id=$1::text AND rule.deleted_at IS NULL ORDER BY rule.priority DESC,rule.created_at,rule.id,route.channel_id`, scopeID)
 	if err != nil {
 		return nil, mapError(err)
 	}
 	defer rows.Close()
 	items := []NotificationRule{}
+	byID := make(map[string]int)
 	for rows.Next() {
-		item, err := scanNotificationRule(rows)
-		if err != nil {
+		var item NotificationRule
+		var conditions, activeDays, activeDates []byte
+		var channelID *string
+		var subject, body, format *string
+		if err = rows.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &conditions, &item.ConditionMatch, &item.ActiveStart, &item.ActiveEnd, &activeDays, &activeDates, &item.Priority, &item.SubjectTemplate, &item.BodyTemplate, &channelID, &subject, &body, &format); err != nil {
 			return nil, err
 		}
-		channelRows, queryErr := s.pool.Query(ctx, `SELECT channel_id::text,subject_template,body_template,body_format FROM inspection_notification_rule_channels WHERE rule_id=$1::text ORDER BY channel_id`, item.ID)
-		if queryErr != nil {
-			return nil, queryErr
-		}
-		for channelRows.Next() {
-			var channel RuleChannelTemplate
-			if queryErr = channelRows.Scan(&channel.ChannelID, &channel.SubjectTemplate, &channel.BodyTemplate, &channel.BodyFormat); queryErr != nil {
-				channelRows.Close()
-				return nil, queryErr
+		index, exists := byID[item.ID]
+		if !exists {
+			if err = json.Unmarshal(conditions, &item.Conditions); err != nil {
+				return nil, err
 			}
-			item.ChannelIDs = append(item.ChannelIDs, channel.ChannelID)
-			item.ChannelTemplates = append(item.ChannelTemplates, channel)
+			if err = json.Unmarshal(activeDays, &item.ActiveDays); err != nil {
+				return nil, err
+			}
+			if err = json.Unmarshal(activeDates, &item.ActiveDates); err != nil {
+				return nil, err
+			}
+			items = append(items, item)
+			index = len(items) - 1
+			byID[item.ID] = index
 		}
-		queryErr = channelRows.Err()
-		channelRows.Close()
-		if queryErr != nil {
-			return nil, queryErr
+		if channelID != nil {
+			var channel RuleChannelTemplate
+			channel.ChannelID, channel.SubjectTemplate, channel.BodyTemplate, channel.BodyFormat = *channelID, *subject, *body, *format
+			items[index].ChannelIDs = append(items[index].ChannelIDs, channel.ChannelID)
+			items[index].ChannelTemplates = append(items[index].ChannelTemplates, channel)
 		}
-		items = append(items, item)
 	}
 	return items, rows.Err()
 }

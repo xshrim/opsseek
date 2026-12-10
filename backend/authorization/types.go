@@ -145,10 +145,18 @@ func CapabilityFilterFromContext(ctx context.Context, permission Permission) (Sc
 	return filter, ok
 }
 
-// CapabilityAllowed is fail-closed only when the execution context carries a
-// filter for this permission. Management and read-only flows do not need to
-// construct capability filters.
+func CapabilityContextPresent(ctx context.Context) bool {
+	_, ok := ctx.Value(capabilityContextKey{}).(map[Permission]ScopeFilter)
+	return ok
+}
+
+// CapabilityAllowed is permissive only for management/read-only contexts that
+// carry no capability filters. Once execution capabilities are attached, a
+// missing permission filter is a denial.
 func CapabilityAllowed(ctx context.Context, permission Permission, scopeID string) bool {
+	if !CapabilityContextPresent(ctx) {
+		return true
+	}
 	filter, restricted := CapabilityFilterFromContext(ctx, permission)
-	return !restricted || filter.Allows(scopeID)
+	return restricted && filter.Allows(scopeID)
 }

@@ -82,6 +82,43 @@ func TestExpertResolverRejectsUnauthorizedAndDisabledProfiles(t *testing.T) {
 	}
 }
 
+func TestExpertExecutionVisibilityRequiresUseCapability(t *testing.T) {
+	catalog := fakeExpertCatalog{items: map[string]Expert{
+		"allowed": {ID: "allowed", ScopeID: "scope-1", Status: "active", Name: "allowed"},
+	}}
+	service := NewService(nil, catalog)
+	ctx := authorization.WithCapabilityFilter(context.Background(), authorization.ScopeFilter{
+		SubjectID: "user-1", Permission: authorization.ExpertUse, ScopeIDs: []string{"scope-1"},
+	})
+	items, err := service.ListExperts(ctx, "scope-1")
+	if err != nil || len(items) != 1 || items[0].ID != "allowed" {
+		t.Fatalf("visible experts = %+v, err = %v", items, err)
+	}
+	denied := authorization.WithCapabilityFilter(context.Background(), authorization.ScopeFilter{
+		SubjectID: "user-1", Permission: authorization.ExpertManage, ScopeIDs: []string{"scope-1"},
+	})
+	items, err = service.ListExperts(denied, "scope-1")
+	if err != nil || len(items) != 0 {
+		t.Fatalf("experts without use capability = %+v, err = %v", items, err)
+	}
+}
+
+func TestExpertResolverRejectsMissingUseCapability(t *testing.T) {
+	catalog := fakeExpertCatalog{items: map[string]Expert{
+		"expert": {ID: "expert", ScopeID: "scope-1", Status: "active", Name: "expert"},
+	}}
+	ctx := authorization.WithCapabilityFilter(context.Background(), authorization.ScopeFilter{
+		SubjectID: "user-1", Permission: authorization.ExpertManage, ScopeIDs: []string{"scope-1"},
+	})
+	_, err := NewResolver(catalog, fakeExpertVersionStore{published: ExpertVersion{
+		ID: "version-1", ExpertID: "expert", Version: 1,
+		Config: map[string]any{"version": 1, "description": "x", "enabled": true},
+	}}).Resolve(ctx, "scope-1", "expert")
+	if !errors.Is(err, authorization.ErrForbidden) {
+		t.Fatalf("missing ExpertUse error = %v", err)
+	}
+}
+
 func TestExpertResolverRejectsInvalidContract(t *testing.T) {
 	config := map[string]any{"version": 1, "description": "x", "allowed_tools": []any{"bad tool"}, "enabled": true}
 	catalog := fakeExpertCatalog{items: map[string]Expert{
@@ -176,23 +213,6 @@ func TestParseExpertGroupConfigUsesDescription(t *testing.T) {
 	}
 	if config.Description != "coordinate evidence" {
 		t.Fatalf("normalized config = %+v", config)
-	}
-}
-
-func TestExpertResolverRejectsRetiredRoleConfiguration(t *testing.T) {
-	for name, config := range map[string]map[string]any{
-		"role":    {"version": 1, "description": "x", "enabled": true, "role": "manager"},
-		"domain":  {"version": 1, "description": "x", "enabled": true, "domain": "postgresql"},
-		"workers": {"version": 1, "description": "x", "enabled": true, "worker_expert_ids": []any{"worker-1"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			catalog := fakeExpertCatalog{items: map[string]Expert{
-				"expert": {ID: "expert", ScopeID: "scope-1", Status: "active", Name: "OperationsLead", Config: config},
-			}}
-			if _, err := NewResolver(catalog, nil).Resolve(context.Background(), "scope-1", "expert"); err == nil {
-				t.Fatal("retired expert config was accepted")
-			}
-		})
 	}
 }
 

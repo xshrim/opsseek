@@ -1,5 +1,5 @@
 <script lang="ts">
-  import GroupedSelect from '../../components/GroupedSelect.svelte';
+  import DropdownSelect from '../../components/DropdownSelect.svelte';
   import { onDestroy, onMount, tick } from 'svelte';
   import {
     Bot,
@@ -1646,18 +1646,16 @@
             class="diagnosis-model-picker"
             style={`--diagnosis-model-width:${modelPickerWidth}`}
           >
-            <GroupedSelect
+            <DropdownSelect
               groups={modelGroups}
               group={selectedProviderId}
               value={llmModelName}
-              groupLabel="渠道"
-              optionLabel="模型"
               ariaLabel="选择渠道和模型"
               placeholder="暂无可用渠道"
               tooltip={modelCapabilityTooltip()}
               placement="top"
               menuWidth={modelPickerWidth}
-              on:change={(event) => {
+              on:groupedchange={(event) => {
                 selectDiagnosisModelProvider(event.detail.group);
                 selectDiagnosisModel(event.detail.value);
               }}

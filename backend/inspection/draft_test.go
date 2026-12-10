@@ -39,7 +39,7 @@ func (s *draftStore) CreateManualRun(_ context.Context, task Task, _ time.Time, 
 func (s *draftStore) ListRuns(context.Context, string, int) ([]Run, error)     { return nil, nil }
 func (s *draftStore) ListAlerts(context.Context, string, int) ([]Alert, error) { return nil, nil }
 func (s *draftStore) Summary(context.Context, string) (Summary, error)         { return Summary{}, nil }
-func (s *draftStore) SetTaskStatus(context.Context, string, string, string) error {
+func (s *draftStore) SetTaskStatus(context.Context, string, string, string, *Task) error {
 	s.saved++
 	return nil
 }

@@ -87,6 +87,18 @@ func (h authorizationHandler) requirePermission(permission authorization.Permiss
 				return
 			}
 			ctx := authorization.WithScopeFilter(request.Context(), filter)
+			if permission == authorization.ExpertRead || permission == authorization.ExpertGroupRead {
+				if execution, ok := h.service.(interface {
+					WithExecutionCapabilities(context.Context, authorization.Subject) (context.Context, error)
+				}); ok {
+					var capabilityErr error
+					ctx, capabilityErr = execution.WithExecutionCapabilities(ctx, authorization.Subject{UserID: user.ID})
+					if capabilityErr != nil {
+						writeInternalError(writer, request, "expert visibility permission lookup", capabilityErr)
+						return
+					}
+				}
+			}
 			next.ServeHTTP(writer, request.WithContext(ctx))
 		})
 	}

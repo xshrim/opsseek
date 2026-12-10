@@ -92,7 +92,17 @@ func (s *ExpertService) ListExperts(ctx context.Context, scopeID string) ([]Expe
 	if s.Catalog == nil || !allowsScope(ctx, strings.TrimSpace(scopeID)) {
 		return nil, authorization.ErrForbidden
 	}
-	return s.Catalog.ListExperts(ctx, strings.TrimSpace(scopeID))
+	items, err := s.Catalog.ListExperts(ctx, strings.TrimSpace(scopeID))
+	if err != nil {
+		return nil, err
+	}
+	if authorization.CapabilityContextPresent(ctx) {
+		filter, restricted := authorization.CapabilityFilterFromContext(ctx, authorization.ExpertUse)
+		if !restricted || !filter.Allows(scopeID) {
+			return []Expert{}, nil
+		}
+	}
+	return items, nil
 }
 
 func (s *ExpertService) CreateExpert(ctx context.Context, input ExpertInput) (Expert, error) {
@@ -347,6 +357,12 @@ func (r ExpertResolver) resolve(ctx context.Context, scopeID, expertID, versionI
 	if item.Status != "active" {
 		return engine.Expert{}, invalid("Expert is not active")
 	}
+	if authorization.CapabilityContextPresent(ctx) {
+		filter, restricted := authorization.CapabilityFilterFromContext(ctx, authorization.ExpertUse)
+		if !restricted || !filter.Allows(scopeID) {
+			return engine.Expert{}, authorization.ErrForbidden
+		}
+	}
 	if r.Versions == nil {
 		return engine.Expert{}, invalid("expert version resolver is unavailable")
 	}
@@ -428,14 +444,8 @@ type skillBinding struct {
 }
 
 func parseExpertConfig(encoded []byte) (expertConfig, error) {
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(encoded, &raw); err != nil {
+	if !json.Valid(encoded) {
 		return expertConfig{}, invalid("Expert config is invalid")
-	}
-	for _, legacy := range []string{"role", "domain", "worker_expert_ids"} {
-		if _, exists := raw[legacy]; exists {
-			return expertConfig{}, invalid("Expert config uses retired " + legacy + "")
-		}
 	}
 	var config expertConfig
 	if err := json.Unmarshal(encoded, &config); err != nil {

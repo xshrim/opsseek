@@ -368,7 +368,7 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 	}
 	var source, currentHash string
 	var versions, published int
-	if err = pool.QueryRow(ctx, `SELECT source,(SELECT content_sha256 FROM skill_versions v WHERE v.id=s.builtin_default_version_id),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id AND v.status='published') FROM skills s WHERE name='builtin-example-builtin'`).Scan(&source, &currentHash, &versions, &published); err != nil {
+	if err = pool.QueryRow(ctx, `SELECT source,(SELECT content_sha256 FROM skill_versions v WHERE v.skill_id=s.id AND v.status='published' ORDER BY v.version DESC LIMIT 1),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id AND v.status='published') FROM skills s WHERE name='builtin-example-builtin'`).Scan(&source, &currentHash, &versions, &published); err != nil {
 		t.Fatal(err)
 	}
 	if source != "built-in" || currentHash != pkg.SHA256 || versions != 2 || published != 2 {

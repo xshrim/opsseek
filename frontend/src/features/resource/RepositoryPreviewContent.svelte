@@ -9,7 +9,7 @@
     ListTree,
     RefreshCw
   } from 'lucide-svelte';
-  import GroupedSelect from '../../components/GroupedSelect.svelte';
+  import DropdownSelect from '../../components/DropdownSelect.svelte';
   import { formatFileSize } from '../../lib/format';
   import {
     buildRepositoryPreviewTree,
@@ -100,15 +100,13 @@
     </div>
     <div class="preview-actions">
       {#if showPreviewArea && showRevisionSelector && branches.length}
-        <GroupedSelect
+        <DropdownSelect
           groups={revisionGroups}
           group={selectedBranch}
           value={selectedCommit}
-          groupLabel="分支"
-          optionLabel="Commit ID"
           ariaLabel="选择分支和 Commit ID"
           disabled={!revisionEditable || busy}
-          on:change={changeRevision}
+          on:groupedchange={changeRevision}
         />
       {/if}
       {#if showRefresh}

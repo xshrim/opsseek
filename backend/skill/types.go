@@ -61,7 +61,6 @@ type Version struct {
 	Status          string         `json:"status"`
 	CreatedBy       *string        `json:"created_by,omitempty"`
 	PublishedBy     *string        `json:"published_by,omitempty"`
-	PublishedByName string         `json:"published_by_name,omitempty"`
 	CreatedAt       time.Time      `json:"created_at"`
 	PublishedAt     *time.Time     `json:"published_at,omitempty"`
 }

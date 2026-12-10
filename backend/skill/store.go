@@ -44,8 +44,7 @@ func NewCatalog(pool *pgxpool.Pool) SkillReader { return &store{pool} }
 const skillSelect = `SELECT s.id::text,s.scope_id::text,s.name,s.description,
  COALESCE((SELECT v.document #>> '{frontmatter,metadata,objects}' FROM skill_versions v WHERE v.skill_id=s.id AND v.deleted_at IS NULL ORDER BY (v.status='published') DESC,v.version DESC LIMIT 1),''),
  COALESCE((SELECT v.document #>> '{frontmatter,metadata,version}' FROM skill_versions v WHERE v.skill_id=s.id AND v.deleted_at IS NULL ORDER BY (v.status='published') DESC,v.version DESC LIMIT 1),''),s.source,
- COALESCE(CASE WHEN s.source='built-in' THEN s.builtin_default_version_id::text ELSE
- (SELECT id::text FROM skill_versions WHERE skill_id=s.id AND status='published' AND deleted_at IS NULL ORDER BY version DESC LIMIT 1) END,''),
+ COALESCE((SELECT id::text FROM skill_versions WHERE skill_id=s.id AND status='published' AND deleted_at IS NULL ORDER BY version DESC LIMIT 1),''),
  s.tags,s.maintainer,s.status,s.created_at,s.updated_at,
  (SELECT count(*) FROM capability_references('skill',s.id,NULL)) FROM skills s`
 
@@ -292,7 +291,7 @@ func (s *store) InstallBuiltins(ctx context.Context, packages []Package) (int, e
 		} else if err != nil {
 			return 0, err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE skills SET name=$2,description=$3,tags=$4::jsonb,status='active',builtin_default_version_id=$5::text,updated_at=now() WHERE id=$1::text`, skillID, name, pkg.Document.FrontMatter.Description, tags, versionID); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE skills SET name=$2,description=$3,tags=$4::jsonb,status='active',updated_at=now() WHERE id=$1::text`, skillID, name, pkg.Document.FrontMatter.Description, tags); err != nil {
 			return 0, mapStoreError(err)
 		}
 	}
@@ -326,12 +325,12 @@ func insertPackage(ctx context.Context, tx pgx.Tx, id, actorID, origin, sourceVe
 	return getVersion(ctx, tx, versionID)
 }
 
-const versionSelect = `SELECT v.id::text,v.skill_id::text,COALESCE(v.source_version_id::text,''),v.version,v.document,v.content_sha256,v.origin,v.release_note,v.issues,v.status,v.created_by::text,v.published_by::text,v.published_by_name,v.created_at,v.published_at FROM skill_versions v`
+const versionSelect = `SELECT v.id::text,v.skill_id::text,COALESCE(v.source_version_id::text,''),v.version,v.document,v.content_sha256,v.origin,v.release_note,v.issues,v.status,v.created_by::text,v.published_by::text,v.created_at,v.published_at FROM skill_versions v`
 
 func scanVersion(row rowScanner) (Version, error) {
 	var v Version
 	var document, issues []byte
-	err := row.Scan(&v.ID, &v.SkillID, &v.SourceVersionID, &v.Version, &document, &v.ContentSHA256, &v.Origin, &v.ReleaseNote, &issues, &v.Status, &v.CreatedBy, &v.PublishedBy, &v.PublishedByName, &v.CreatedAt, &v.PublishedAt)
+	err := row.Scan(&v.ID, &v.SkillID, &v.SourceVersionID, &v.Version, &document, &v.ContentSHA256, &v.Origin, &v.ReleaseNote, &issues, &v.Status, &v.CreatedBy, &v.PublishedBy, &v.CreatedAt, &v.PublishedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Version{}, ErrNotFound
 	}
@@ -576,7 +575,7 @@ func (s *store) PublishVersion(ctx context.Context, id, versionID, releaseNote, 
 			return Version{}, invalid("metadata.version must be greater than every published skill version")
 		}
 	}
-	if _, err = tx.Exec(ctx, `UPDATE skill_versions SET release_note=$2,status='published',published_at=COALESCE(published_at,now()),published_by=NULLIF($3,'')::text,published_by_name=COALESCE((SELECT name FROM users WHERE id=NULLIF($3,'')::text),'') WHERE id=$1::text`, versionID, releaseNote, actorID); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE skill_versions SET release_note=$2,status='published',published_at=COALESCE(published_at,now()),published_by=NULLIF($3,'')::text WHERE id=$1::text`, versionID, releaseNote, actorID); err != nil {
 		return Version{}, mapStoreError(err)
 	}
 	tags, err := json.Marshal(normalizeSkillValues(skillMetadataValues(v.Document.FrontMatter.Metadata["tags"])))
