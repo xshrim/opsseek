@@ -33,6 +33,17 @@ func newExecutionBudget(budget Budget) *executionBudget {
 	}
 }
 
+func (b *executionBudget) remainingTokens() int64 {
+	if b == nil {
+		return 0
+	}
+	remaining := b.maxTokens - b.tokens.Load()
+	if remaining < 0 {
+		return 0
+	}
+	return remaining
+}
+
 func executionBudgetFromContext(ctx context.Context) *executionBudget {
 	if ctx == nil {
 		return nil

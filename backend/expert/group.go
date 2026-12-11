@@ -110,6 +110,8 @@ type ExpertGroup struct {
 	Tags        []string       `json:"tags"`
 	Config      map[string]any `json:"config"`
 	Status      string         `json:"status"`
+	CreatedBy   string         `json:"created_by,omitempty"`
+	UpdatedBy   string         `json:"updated_by,omitempty"`
 }
 
 type ExpertGroupMember struct {
@@ -127,6 +129,7 @@ type ExpertGroupVersion struct {
 	Members     []ExpertGroupMember `json:"members"`
 	Status      string              `json:"status"`
 	CreatedBy   *string             `json:"created_by,omitempty"`
+	UpdatedBy   *string             `json:"updated_by,omitempty"`
 	CreatedAt   time.Time           `json:"created_at"`
 	PublishedAt *time.Time          `json:"published_at,omitempty"`
 	Revision    int64               `json:"revision"`

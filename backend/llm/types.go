@@ -52,6 +52,10 @@ type Provider struct {
 	Tags               []Purpose               `json:"tags,omitempty"`
 	Config             ProviderConfig          `json:"config"`
 	LastConnectionTest *ProviderConnectionTest `json:"last_connection_test,omitempty"`
+	CreatedBy          string                  `json:"created_by,omitempty"`
+	UpdatedBy          string                  `json:"updated_by,omitempty"`
+	CreatedAt          time.Time               `json:"created_at"`
+	UpdatedAt          time.Time               `json:"updated_at"`
 }
 
 type ProviderConnectionTest struct {
@@ -83,6 +87,8 @@ type ScopeProviderBinding struct {
 	Tag        Purpose   `json:"tag"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	CreatedBy  string    `json:"created_by,omitempty"`
+	UpdatedBy  string    `json:"updated_by,omitempty"`
 }
 
 type ResolvedProvider struct {
@@ -106,6 +112,7 @@ type ConnectionResult struct {
 type DraftConnection struct {
 	ScopeID        string
 	ProviderType   string
+	Protocol       string
 	BaseURL        string
 	ModelName      string
 	APIKey         string

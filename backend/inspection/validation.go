@@ -55,8 +55,8 @@ func normalizeTask(input Task) (Task, error) {
 		return Task{}, invalid("task timeout must be between 1 second and 1 hour")
 	}
 	input.TimeoutSeconds = int(input.Timeout / time.Second)
-	if input.Retries < 0 || input.Retries > 10 || input.MaxToolCalls < 1 || input.MaxToolCalls > 100 || input.MaxTokens < 1 || input.MaxTokens > 1000000 {
-		return Task{}, invalid("task retries or budget is out of range")
+	if input.Retries < 0 || input.Retries > 10 || input.MaxToolCalls < 1 || input.MaxToolCalls > 100 || input.MaxTokens < 1000 || input.MaxTokens > 1000000 {
+		return Task{}, invalid("task retries or budget is out of range; token budget must be between 1000 and 1000000")
 	}
 	return input, nil
 }

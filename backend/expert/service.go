@@ -32,6 +32,8 @@ type Expert struct {
 	Tags        []string       `json:"tags"`
 	Config      map[string]any `json:"config"`
 	Status      string         `json:"status"`
+	CreatedBy   string         `json:"created_by,omitempty"`
+	UpdatedBy   string         `json:"updated_by,omitempty"`
 }
 
 type ExpertCatalog interface {

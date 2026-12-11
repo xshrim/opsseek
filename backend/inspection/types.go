@@ -50,6 +50,7 @@ type Task struct {
 	MaxToolCalls         int               `json:"max_tool_calls"`
 	MaxTokens            int64             `json:"max_tokens"`
 	CreatedBy            string            `json:"created_by,omitempty"`
+	UpdatedBy            string            `json:"updated_by,omitempty"`
 }
 
 type Run struct {
@@ -130,6 +131,8 @@ type NotificationChannel struct {
 	Inherited            bool              `json:"inherited,omitempty"`
 	ShareWithChildrenSet bool              `json:"-"`
 	WebhookURL           string            `json:"-"`
+	CreatedBy            string            `json:"created_by,omitempty"`
+	UpdatedBy            string            `json:"updated_by,omitempty"`
 }
 
 type NotificationProvider = notification.ProviderDescriptor
@@ -152,6 +155,8 @@ type NotificationRule struct {
 	BodyTemplate     string                `json:"body_template"`
 	ChannelIDs       []string              `json:"channel_ids"`
 	ChannelTemplates []RuleChannelTemplate `json:"channel_templates"`
+	CreatedBy        string                `json:"created_by,omitempty"`
+	UpdatedBy        string                `json:"updated_by,omitempty"`
 }
 
 // RuleCondition applies an operator to task scope type, task label, or result

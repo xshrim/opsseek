@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"opsseek/backend/authorization"
 )
 
 func (s *store) CreateConfiguredChannel(ctx context.Context, item NotificationChannel, ciphertext []byte, keyVersion, configHash string) (NotificationChannel, error) {
@@ -14,7 +15,7 @@ func (s *store) CreateConfiguredChannel(ctx context.Context, item NotificationCh
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var id string
-	err = tx.QueryRow(ctx, `INSERT INTO notification_channels(scope_id,name,kind,webhook_url,status,rate_limit_per_minute,share_with_children) VALUES($1::text,$2,$3,'configured',$4,$5,$6) RETURNING id::text`, item.ScopeID, item.Name, item.Kind, item.Status, item.RateLimitPerMinute, item.ShareWithChildren).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO notification_channels(scope_id,name,kind,webhook_url,status,rate_limit_per_minute,share_with_children,created_by,updated_by) VALUES($1::text,$2,$3,'configured',$4,$5,$6,NULLIF($7,'')::text,NULLIF($7,'')::text) RETURNING id::text`, item.ScopeID, item.Name, item.Kind, item.Status, item.RateLimitPerMinute, item.ShareWithChildren, authorization.ActorID(ctx)).Scan(&id)
 	if err != nil {
 		return NotificationChannel{}, mapError(err)
 	}
@@ -26,10 +27,12 @@ func (s *store) CreateConfiguredChannel(ctx context.Context, item NotificationCh
 	}
 	item.ID = id
 	item.ConfigVersion = 1
+	item.CreatedBy = authorization.ActorID(ctx)
+	item.UpdatedBy = item.CreatedBy
 	return item, nil
 }
 func (s *store) ListConfiguredChannels(ctx context.Context, scopeID string) ([]encryptedChannel, error) {
-	rows, err := s.pool.Query(ctx, `SELECT channel.id::text,channel.scope_id::text,channel.name,channel.kind,channel.status,channel.rate_limit_per_minute,channel.share_with_children,channel.config_version,version.provider_config_ciphertext,version.key_version FROM notification_channels channel JOIN notification_channel_versions version ON version.channel_id=channel.id AND version.scope_id=channel.scope_id AND version.version=channel.config_version WHERE channel.deleted_at IS NULL AND (channel.scope_id=$1::text OR (channel.share_with_children AND resource_scope_contains(channel.scope_id,$1::text))) ORDER BY lower(channel.name),channel.id`, scopeID)
+	rows, err := s.pool.Query(ctx, `SELECT channel.id::text,channel.scope_id::text,channel.name,channel.kind,channel.status,channel.rate_limit_per_minute,channel.share_with_children,channel.config_version,version.provider_config_ciphertext,version.key_version,COALESCE(channel.created_by,''),COALESCE(channel.updated_by,'') FROM notification_channels channel JOIN notification_channel_versions version ON version.channel_id=channel.id AND version.scope_id=channel.scope_id AND version.version=channel.config_version WHERE channel.deleted_at IS NULL AND (channel.scope_id=$1::text OR (channel.share_with_children AND resource_scope_contains(channel.scope_id,$1::text))) ORDER BY lower(channel.name),channel.id`, scopeID)
 	if err != nil {
 		return nil, mapError(err)
 	}
@@ -37,7 +40,7 @@ func (s *store) ListConfiguredChannels(ctx context.Context, scopeID string) ([]e
 	items := []encryptedChannel{}
 	for rows.Next() {
 		var item encryptedChannel
-		if err := rows.Scan(&item.Channel.ID, &item.Channel.ScopeID, &item.Channel.Name, &item.Channel.Kind, &item.Channel.Status, &item.Channel.RateLimitPerMinute, &item.Channel.ShareWithChildren, &item.Channel.ConfigVersion, &item.Ciphertext, &item.KeyVersion); err != nil {
+		if err := rows.Scan(&item.Channel.ID, &item.Channel.ScopeID, &item.Channel.Name, &item.Channel.Kind, &item.Channel.Status, &item.Channel.RateLimitPerMinute, &item.Channel.ShareWithChildren, &item.Channel.ConfigVersion, &item.Ciphertext, &item.KeyVersion, &item.Channel.CreatedBy, &item.Channel.UpdatedBy); err != nil {
 			return nil, err
 		}
 		item.Channel.Inherited = item.Channel.ScopeID != scopeID
@@ -47,7 +50,7 @@ func (s *store) ListConfiguredChannels(ctx context.Context, scopeID string) ([]e
 }
 func (s *store) GetConfiguredChannel(ctx context.Context, id, scopeID string) (encryptedChannel, error) {
 	var item encryptedChannel
-	err := s.pool.QueryRow(ctx, `SELECT channel.id::text,channel.scope_id::text,channel.name,channel.kind,channel.status,channel.rate_limit_per_minute,channel.share_with_children,channel.config_version,version.provider_config_ciphertext,version.key_version FROM notification_channels channel JOIN notification_channel_versions version ON version.channel_id=channel.id AND version.scope_id=channel.scope_id AND version.version=channel.config_version WHERE channel.id=$1::text AND channel.scope_id=$2::text AND channel.deleted_at IS NULL`, id, scopeID).Scan(&item.Channel.ID, &item.Channel.ScopeID, &item.Channel.Name, &item.Channel.Kind, &item.Channel.Status, &item.Channel.RateLimitPerMinute, &item.Channel.ShareWithChildren, &item.Channel.ConfigVersion, &item.Ciphertext, &item.KeyVersion)
+	err := s.pool.QueryRow(ctx, `SELECT channel.id::text,channel.scope_id::text,channel.name,channel.kind,channel.status,channel.rate_limit_per_minute,channel.share_with_children,channel.config_version,version.provider_config_ciphertext,version.key_version,COALESCE(channel.created_by,''),COALESCE(channel.updated_by,'') FROM notification_channels channel JOIN notification_channel_versions version ON version.channel_id=channel.id AND version.scope_id=channel.scope_id AND version.version=channel.config_version WHERE channel.id=$1::text AND channel.scope_id=$2::text AND channel.deleted_at IS NULL`, id, scopeID).Scan(&item.Channel.ID, &item.Channel.ScopeID, &item.Channel.Name, &item.Channel.Kind, &item.Channel.Status, &item.Channel.RateLimitPerMinute, &item.Channel.ShareWithChildren, &item.Channel.ConfigVersion, &item.Ciphertext, &item.KeyVersion, &item.Channel.CreatedBy, &item.Channel.UpdatedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return encryptedChannel{}, ErrNotFound
 	}
@@ -55,7 +58,7 @@ func (s *store) GetConfiguredChannel(ctx context.Context, id, scopeID string) (e
 }
 func (s *store) GetAccessibleConfiguredChannel(ctx context.Context, id, scopeID string) (encryptedChannel, error) {
 	var item encryptedChannel
-	err := s.pool.QueryRow(ctx, `SELECT channel.id::text,channel.scope_id::text,channel.name,channel.kind,channel.status,channel.rate_limit_per_minute,channel.share_with_children,channel.config_version,version.provider_config_ciphertext,version.key_version FROM notification_channels channel JOIN notification_channel_versions version ON version.channel_id=channel.id AND version.scope_id=channel.scope_id AND version.version=channel.config_version WHERE channel.id=$1::text AND channel.deleted_at IS NULL AND (channel.scope_id=$2::text OR (channel.share_with_children AND resource_scope_contains(channel.scope_id,$2::text)))`, id, scopeID).Scan(&item.Channel.ID, &item.Channel.ScopeID, &item.Channel.Name, &item.Channel.Kind, &item.Channel.Status, &item.Channel.RateLimitPerMinute, &item.Channel.ShareWithChildren, &item.Channel.ConfigVersion, &item.Ciphertext, &item.KeyVersion)
+	err := s.pool.QueryRow(ctx, `SELECT channel.id::text,channel.scope_id::text,channel.name,channel.kind,channel.status,channel.rate_limit_per_minute,channel.share_with_children,channel.config_version,version.provider_config_ciphertext,version.key_version,COALESCE(channel.created_by,''),COALESCE(channel.updated_by,'') FROM notification_channels channel JOIN notification_channel_versions version ON version.channel_id=channel.id AND version.scope_id=channel.scope_id AND version.version=channel.config_version WHERE channel.id=$1::text AND channel.deleted_at IS NULL AND (channel.scope_id=$2::text OR (channel.share_with_children AND resource_scope_contains(channel.scope_id,$2::text)))`, id, scopeID).Scan(&item.Channel.ID, &item.Channel.ScopeID, &item.Channel.Name, &item.Channel.Kind, &item.Channel.Status, &item.Channel.RateLimitPerMinute, &item.Channel.ShareWithChildren, &item.Channel.ConfigVersion, &item.Ciphertext, &item.KeyVersion, &item.Channel.CreatedBy, &item.Channel.UpdatedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return encryptedChannel{}, ErrNotFound
 	}
@@ -68,7 +71,7 @@ func (s *store) UpdateConfiguredChannel(ctx context.Context, item NotificationCh
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var version int
-	err = tx.QueryRow(ctx, `UPDATE notification_channels SET name=$3,status=$4,rate_limit_per_minute=$5,share_with_children=$6,config_version=config_version+1,updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL RETURNING config_version`, item.ID, item.ScopeID, item.Name, item.Status, item.RateLimitPerMinute, item.ShareWithChildren).Scan(&version)
+	err = tx.QueryRow(ctx, `UPDATE notification_channels SET name=$3,status=$4,rate_limit_per_minute=$5,share_with_children=$6,config_version=config_version+1,updated_by=NULLIF($7,'')::text,updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL RETURNING config_version`, item.ID, item.ScopeID, item.Name, item.Status, item.RateLimitPerMinute, item.ShareWithChildren, authorization.ActorID(ctx)).Scan(&version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return NotificationChannel{}, ErrNotFound
 	}
@@ -82,6 +85,7 @@ func (s *store) UpdateConfiguredChannel(ctx context.Context, item NotificationCh
 		return NotificationChannel{}, err
 	}
 	item.ConfigVersion = version
+	item.UpdatedBy = authorization.ActorID(ctx)
 	return item, nil
 }
 func (s *store) DeleteConfiguredChannel(ctx context.Context, id, scopeID string) error {

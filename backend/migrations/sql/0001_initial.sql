@@ -552,6 +552,8 @@ CREATE TABLE applications (
     labels jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+	created_by text,
+	updated_by text,
     deleted_at timestamp with time zone,
     runtime_kind text DEFAULT 'virtual_machine'::text NOT NULL,
     critical boolean DEFAULT false NOT NULL,
@@ -851,6 +853,7 @@ CREATE TABLE engine_scope_bindings (
     engine_id text NOT NULL,
     tag text NOT NULL,
     created_by text,
+    updated_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT engine_scope_bindings_tag_check CHECK ((tag = ANY (ARRAY['general'::text, 'diagnosis'::text, 'inspection'::text, 'workflow'::text])))
@@ -867,6 +870,8 @@ CREATE TABLE engines (
     status text DEFAULT 'active'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+	created_by text,
+	updated_by text,
     deleted_at timestamp with time zone,
     CONSTRAINT engines_config_check CHECK ((jsonb_typeof(config) = 'object'::text)),
     CONSTRAINT engines_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200))),
@@ -888,6 +893,8 @@ CREATE TABLE groups (
     status text DEFAULT 'active'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+	created_by text,
+	updated_by text,
     deleted_at timestamp with time zone,
     CONSTRAINT groups_description_check CHECK ((length(description) <= 500)),
     CONSTRAINT groups_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 120))),
@@ -930,6 +937,7 @@ CREATE TABLE inspection_tasks (
     max_tool_calls integer DEFAULT 12 NOT NULL,
     max_tokens bigint DEFAULT 1000000 NOT NULL,
     created_by text,
+    updated_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
@@ -940,7 +948,7 @@ CREATE TABLE inspection_tasks (
     skill_id text,
     skill_version_id text,
     CONSTRAINT inspection_tasks_cron_check CHECK (((status = 'draft' OR length(btrim(cron)) >= 1) AND (length(btrim(cron)) <= 200))),
-    CONSTRAINT inspection_tasks_max_tokens_check CHECK (((max_tokens >= 1) AND (max_tokens <= 1000000))),
+    CONSTRAINT inspection_tasks_max_tokens_check CHECK (((max_tokens >= 1000) AND (max_tokens <= 1000000))),
     CONSTRAINT inspection_tasks_max_tool_calls_check CHECK (((max_tool_calls >= 1) AND (max_tool_calls <= 100))),
     CONSTRAINT inspection_tasks_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200))),
     CONSTRAINT inspection_tasks_retries_check CHECK (((retries >= 0) AND (retries <= 10))),
@@ -1051,6 +1059,8 @@ CREATE TABLE notification_channels (
     rate_limit_per_minute integer DEFAULT 30 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+	created_by text,
+	updated_by text,
     deleted_at timestamp with time zone,
     config_version integer DEFAULT 1 NOT NULL,
     share_with_children boolean DEFAULT false NOT NULL,
@@ -1078,6 +1088,8 @@ CREATE TABLE inspection_notification_rules (
     body_template text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+	created_by text,
+	updated_by text,
     deleted_at timestamp with time zone,
     CONSTRAINT inspection_notification_rules_active_window_check CHECK ((active_start = ''::text AND active_end = ''::text) OR (active_start ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'::text AND active_end ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'::text)),
     CONSTRAINT inspection_notification_rules_conditions_check CHECK ((jsonb_typeof(conditions) = 'array'::text)),
@@ -1132,6 +1144,7 @@ CREATE TABLE expert_versions (
     config jsonb NOT NULL,
     status text DEFAULT 'draft'::text NOT NULL,
     created_by text,
+	updated_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     published_at timestamp with time zone,
     deleted_at timestamp with time zone,
@@ -1152,6 +1165,8 @@ CREATE TABLE experts (
     status text DEFAULT 'active'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+	created_by text,
+	updated_by text,
     deleted_at timestamp with time zone,
     CONSTRAINT experts_config_check CHECK ((jsonb_typeof(config) = 'object'::text)),
     CONSTRAINT experts_id_check CHECK (((length(btrim(id)) >= 1) AND (length(btrim(id)) <= 200))),
@@ -1175,6 +1190,8 @@ CREATE TABLE expert_groups (
     status text DEFAULT 'active'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+	created_by text,
+	updated_by text,
     deleted_at timestamp with time zone,
     CONSTRAINT expert_groups_config_check CHECK ((jsonb_typeof(config) = 'object'::text)),
     CONSTRAINT expert_groups_id_check CHECK (((length(btrim(id)) >= 1) AND (length(btrim(id)) <= 200))),
@@ -1193,6 +1210,7 @@ CREATE TABLE expert_group_versions (
     config jsonb NOT NULL,
     status text DEFAULT 'draft'::text NOT NULL,
     created_by text,
+	updated_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     published_at timestamp with time zone,
     deleted_at timestamp with time zone,
@@ -1218,6 +1236,8 @@ CREATE TABLE platforms (
     name text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+	created_by text,
+	updated_by text,
     deleted_at timestamp with time zone,
     icon text DEFAULT 'platform'::text NOT NULL,
     CONSTRAINT platforms_id_check CHECK ((id ~ '^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$'::text)),
@@ -1274,6 +1294,8 @@ CREATE TABLE projects (
     labels jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+	created_by text,
+	updated_by text,
     deleted_at timestamp with time zone,
     icon text DEFAULT 'project'::text NOT NULL,
     description text DEFAULT ''::text NOT NULL,
@@ -1292,6 +1314,7 @@ CREATE TABLE provider_scope_bindings (
     provider_id text NOT NULL,
     tag text NOT NULL,
     created_by text,
+    updated_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT provider_scope_bindings_tag_check CHECK ((tag = ANY (ARRAY['general'::text, 'diagnosis'::text, 'inspection'::text, 'workflow'::text])))
@@ -1309,6 +1332,8 @@ CREATE TABLE providers (
     credential_purpose text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+	created_by text,
+	updated_by text,
     deleted_at timestamp with time zone,
     last_connection_test_status text DEFAULT ''::text NOT NULL,
     last_connection_test_message text DEFAULT ''::text NOT NULL,
@@ -1319,6 +1344,20 @@ CREATE TABLE providers (
     CONSTRAINT providers_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 200))),
     CONSTRAINT providers_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text, 'unknown'::text])))
 );
+
+CREATE TABLE provider_execution_leases (
+    id text DEFAULT gen_random_uuid()::text NOT NULL PRIMARY KEY,
+    provider_id text NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+    expires_at timestamp with time zone NOT NULL
+);
+CREATE INDEX provider_execution_leases_provider_expiry_idx ON provider_execution_leases(provider_id, expires_at);
+
+CREATE TABLE provider_request_events (
+    id text DEFAULT gen_random_uuid()::text NOT NULL PRIMARY KEY,
+    provider_id text NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+    requested_at timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE INDEX provider_request_events_provider_time_idx ON provider_request_events(provider_id, requested_at);
 
 CREATE TABLE repository_bundles (
     resource_id text NOT NULL,
@@ -1420,6 +1459,7 @@ CREATE TABLE resources (
     credential_key_version text DEFAULT ''::text NOT NULL,
     credential_purpose text DEFAULT ''::text NOT NULL,
     updated_by text,
+	created_by text,
     updated_by_name text NOT NULL DEFAULT '系统',
     CONSTRAINT resources_config_check CHECK ((jsonb_typeof(config) = 'object'::text)),
     CONSTRAINT resources_credential_purpose_check CHECK ((length(credential_purpose) <= 500)),
@@ -1501,6 +1541,7 @@ CREATE TABLE skill_scope_defaults (
     skill_id text NOT NULL,
     skill_version_id text NOT NULL,
     created_by text,
+    updated_by text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -1517,6 +1558,7 @@ CREATE TABLE skill_versions (
     issues jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(issues)='array'),
     status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published','disabled')),
     created_by text,
+	updated_by text,
     published_by text,
     created_at timestamp with time zone NOT NULL DEFAULT now(),
     published_at timestamp with time zone,
@@ -1547,6 +1589,8 @@ CREATE TABLE skills (
     status text DEFAULT 'active'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+	created_by text,
+	updated_by text,
     deleted_at timestamp with time zone,
     CONSTRAINT skills_id_check CHECK (((length(btrim(id)) >= 1) AND (length(btrim(id)) <= 200))),
     CONSTRAINT skills_id_no_whitespace CHECK ((id !~ '[[:space:]]'::text)),
@@ -1563,6 +1607,8 @@ CREATE TABLE teams (
     labels jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+	created_by text,
+	updated_by text,
     deleted_at timestamp with time zone,
     icon text DEFAULT 'team'::text NOT NULL,
     description text DEFAULT ''::text NOT NULL,
@@ -1580,6 +1626,8 @@ CREATE TABLE users (
     status text DEFAULT 'active'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+	created_by text,
+	updated_by text,
     deleted_at timestamp with time zone,
     phone text,
     theme text DEFAULT 'auto'::text NOT NULL,
@@ -2604,6 +2652,8 @@ ALTER TABLE ONLY inspection_jobs
 
 ALTER TABLE ONLY inspection_tasks
     ADD CONSTRAINT inspection_tasks_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY inspection_tasks
+    ADD CONSTRAINT inspection_tasks_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY inspection_tasks
     ADD CONSTRAINT inspection_tasks_expert_id_fkey FOREIGN KEY (expert_id) REFERENCES experts(id) ON DELETE SET NULL;
@@ -2838,6 +2888,40 @@ ALTER TABLE ONLY skill_versions
 
 ALTER TABLE ONLY resources
     ADD CONSTRAINT resources_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY applications ADD CONSTRAINT applications_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY applications ADD CONSTRAINT applications_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY platforms ADD CONSTRAINT platforms_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY platforms ADD CONSTRAINT platforms_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY teams ADD CONSTRAINT teams_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY teams ADD CONSTRAINT teams_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY projects ADD CONSTRAINT projects_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY projects ADD CONSTRAINT projects_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY resources ADD CONSTRAINT resources_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY providers ADD CONSTRAINT providers_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY providers ADD CONSTRAINT providers_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY skills ADD CONSTRAINT skills_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY skills ADD CONSTRAINT skills_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY skill_versions ADD CONSTRAINT skill_versions_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY experts ADD CONSTRAINT experts_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY experts ADD CONSTRAINT experts_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY expert_versions ADD CONSTRAINT expert_versions_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY expert_groups ADD CONSTRAINT expert_groups_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY expert_groups ADD CONSTRAINT expert_groups_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY expert_group_versions ADD CONSTRAINT expert_group_versions_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY notification_channels ADD CONSTRAINT notification_channels_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY notification_channels ADD CONSTRAINT notification_channels_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY inspection_notification_rules ADD CONSTRAINT inspection_notification_rules_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY inspection_notification_rules ADD CONSTRAINT inspection_notification_rules_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY engines ADD CONSTRAINT engines_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY engines ADD CONSTRAINT engines_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY groups ADD CONSTRAINT groups_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY groups ADD CONSTRAINT groups_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY users ADD CONSTRAINT users_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY users ADD CONSTRAINT users_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY engine_scope_bindings ADD CONSTRAINT engine_scope_bindings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY provider_scope_bindings ADD CONSTRAINT provider_scope_bindings_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE ONLY skill_scope_defaults ADD CONSTRAINT skill_scope_defaults_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY skill_versions
     ADD CONSTRAINT skill_versions_skill_id_fkey FOREIGN KEY (skill_id) REFERENCES skills(id) ON DELETE RESTRICT;

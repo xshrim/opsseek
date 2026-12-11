@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -138,11 +139,7 @@ func (m *ChatCompletionsModel) GenerateContent(ctx context.Context, request *mod
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
 			body, _ := io.ReadAll(io.LimitReader(response.Body, 32<<10))
 			message := upstreamErrorMessage(body)
-			if message == "" {
-				yield(nil, fmt.Errorf("Chat Completions returned status %d", response.StatusCode))
-			} else {
-				yield(nil, fmt.Errorf("Chat Completions returned status %d: %s", response.StatusCode, message))
-			}
+			yield(nil, &providerHTTPError{service: "Chat Completions", status: response.StatusCode, message: message, retryAfter: parseRetryAfter(response.Header.Get("Retry-After"))})
 			return
 		}
 		if stream {
@@ -208,6 +205,34 @@ func upstreamErrorMessage(body []byte) string {
 		return ""
 	}
 	return redactUpstreamMessage(string(body))
+}
+
+type providerHTTPError struct {
+	service    string
+	status     int
+	message    string
+	retryAfter time.Duration
+}
+
+func (e *providerHTTPError) Error() string {
+	if e.message == "" {
+		return fmt.Sprintf("%s returned status %d", e.service, e.status)
+	}
+	return fmt.Sprintf("%s returned status %d: %s", e.service, e.status, e.message)
+}
+func (e *providerHTTPError) RetryAfter() time.Duration { return e.retryAfter }
+func parseRetryAfter(value string) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0
+	}
+	if seconds, err := strconv.Atoi(value); err == nil && seconds > 0 {
+		return min(time.Duration(seconds)*time.Second, time.Minute)
+	}
+	if at, err := http.ParseTime(value); err == nil {
+		return min(max(time.Until(at), 0), time.Minute)
+	}
+	return 0
 }
 
 func redactUpstreamMessage(message string) string {

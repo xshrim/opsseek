@@ -16,7 +16,7 @@ import (
 
 const platformSelect = `
 	SELECT p.id::text, p.scope_id::text, s.scope_type, s.parent_scope_id::text,
-	       s.status, p.name, p.id, p.icon, p.created_at, p.updated_at
+	       s.status, p.name, p.id, p.icon, p.created_at, p.updated_at, COALESCE(p.created_by,''), COALESCE(p.updated_by,'')
 	  FROM platforms p
 	  JOIN scopes s ON s.id = p.scope_id
 	 WHERE p.deleted_at IS NULL AND s.deleted_at IS NULL`
@@ -25,7 +25,7 @@ const teamSelect = `
 	SELECT t.id::text, t.platform_id::text, t.scope_id::text, s.scope_type,
 	       s.parent_scope_id::text, s.status, t.name, t.description, t.icon, t.labels,
 	       t.owner_ids,
-	       t.created_at, t.updated_at
+	       t.created_at, t.updated_at, COALESCE(t.created_by,''), COALESCE(t.updated_by,'')
 	  FROM teams t
 	  JOIN scopes s ON s.id = t.scope_id
 	 WHERE t.deleted_at IS NULL AND s.deleted_at IS NULL`
@@ -33,7 +33,7 @@ const teamSelect = `
 const projectSelect = `
 	SELECT p.id::text, p.platform_id::text, p.team_id::text, p.scope_id::text,
 	       s.scope_type, s.parent_scope_id::text, s.status, p.name, p.id,
-	       p.description, p.icon, p.labels, p.importance_level, p.technical_owner_ids, p.operations_owner_ids, p.created_at, p.updated_at,
+	       p.description, p.icon, p.labels, p.importance_level, p.technical_owner_ids, p.operations_owner_ids, p.created_at, p.updated_at, COALESCE(p.created_by,''), COALESCE(p.updated_by,''),
        (SELECT count(*)::int
           FROM applications a
          WHERE a.project_id = p.id AND a.deleted_at IS NULL) AS application_count,
@@ -148,9 +148,9 @@ func (s *store) CreateTeam(ctx context.Context, input CreateTeamInput) (Team, er
 	}
 	var teamID string
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO teams (scope_id, platform_id, name, description, icon, labels, owner_ids)
-		VALUES ($1::text, $2::text, $3, $4, $5, $6, $7::text[])
-		RETURNING id::text`, scopeID, platform.ID, input.Name, input.Description, input.Icon, labels, input.OwnerIDs).Scan(&teamID); err != nil {
+		INSERT INTO teams (scope_id, platform_id, name, description, icon, labels, owner_ids, created_by,updated_by)
+		VALUES ($1::text, $2::text, $3, $4, $5, $6, $7::text[], NULLIF($8,'')::text,NULLIF($8,'')::text)
+		RETURNING id::text`, scopeID, platform.ID, input.Name, input.Description, input.Icon, labels, input.OwnerIDs, authorization.ActorID(ctx)).Scan(&teamID); err != nil {
 		return Team{}, mapStoreError(err)
 	}
 
@@ -251,8 +251,8 @@ func (s *store) UpdateTeam(ctx context.Context, teamID string, input UpdateTeamI
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE teams
-		   SET name = $2, description = $3, icon = $4, labels = $5, owner_ids = $6::text[], updated_at = now()
-		 WHERE id = $1::text AND deleted_at IS NULL`, teamID, current.Name, current.Description, current.Icon, labels, current.OwnerIDs); err != nil {
+		   SET name = $2, description = $3, icon = $4, labels = $5, owner_ids = $6::text[], updated_by=NULLIF($7,'')::text, updated_at = now()
+		 WHERE id = $1::text AND deleted_at IS NULL`, teamID, current.Name, current.Description, current.Icon, labels, current.OwnerIDs, authorization.ActorID(ctx)); err != nil {
 		return Team{}, mapStoreError(err)
 	}
 
@@ -305,9 +305,9 @@ func (s *store) CreateProject(ctx context.Context, input CreateProjectInput) (Pr
 	}
 	var projectID string
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO projects (scope_id, platform_id, team_id, name, id, description, icon, labels, importance_level, technical_owner_ids, operations_owner_ids)
-		VALUES ($1::text, $2::text, $3::text, $4, $5, $6, $7, $8, $9, $10::text[], $11::text[])
-		RETURNING id::text`, scopeID, team.PlatformID, team.ID, input.Name, input.ID, input.Description, input.Icon, labels, input.ImportanceLevel, input.TechnicalOwnerIDs, input.OperationsOwnerIDs).Scan(&projectID); err != nil {
+		INSERT INTO projects (scope_id, platform_id, team_id, name, id, description, icon, labels, importance_level, technical_owner_ids, operations_owner_ids, created_by,updated_by)
+		VALUES ($1::text, $2::text, $3::text, $4, $5, $6, $7, $8, $9, $10::text[], $11::text[], NULLIF($12,'')::text,NULLIF($12,'')::text)
+		RETURNING id::text`, scopeID, team.PlatformID, team.ID, input.Name, input.ID, input.Description, input.Icon, labels, input.ImportanceLevel, input.TechnicalOwnerIDs, input.OperationsOwnerIDs, authorization.ActorID(ctx)).Scan(&projectID); err != nil {
 		return Project{}, mapStoreError(err)
 	}
 	for _, app := range input.Applications {
@@ -316,8 +316,8 @@ func (s *store) CreateProject(ctx context.Context, input CreateProjectInput) (Pr
 			return Project{}, fmt.Errorf("encode application labels: %w", err)
 		}
 		var appID string
-		if err := tx.QueryRow(ctx, `INSERT INTO applications(project_id,name,id,description,icon,runtime_kind,external_uid,labels,critical,technical_owner_ids,operations_owner_ids)
-			VALUES($1::text,$2,$3,$4,$5,$6,$7,$8,$9,$10::text[],$11::text[]) RETURNING id::text`, projectID, app.Name, app.ID, app.Description, app.Icon, app.RuntimeKind, app.ExternalUID, appLabels, app.Critical, app.TechnicalOwnerIDs, app.OperationsOwnerIDs).Scan(&appID); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO applications(project_id,name,id,description,icon,runtime_kind,external_uid,labels,critical,technical_owner_ids,operations_owner_ids,created_by,updated_by)
+			VALUES($1::text,$2,$3,$4,$5,$6,$7,$8,$9,$10::text[],$11::text[],NULLIF($12,'')::text,NULLIF($12,'')::text) RETURNING id::text`, projectID, app.Name, app.ID, app.Description, app.Icon, app.RuntimeKind, app.ExternalUID, appLabels, app.Critical, app.TechnicalOwnerIDs, app.OperationsOwnerIDs, authorization.ActorID(ctx)).Scan(&appID); err != nil {
 			return Project{}, mapStoreError(err)
 		}
 		for _, instance := range app.Instances {
@@ -461,8 +461,8 @@ func (s *store) UpdateProject(ctx context.Context, projectID string, input Updat
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE projects
-		   SET name = $2, description = $3, icon = $4, labels = $5, importance_level = $6, technical_owner_ids = $7::text[], operations_owner_ids = $8::text[], updated_at = now()
-		 WHERE id = $1::text AND deleted_at IS NULL`, projectID, current.Name, current.Description, current.Icon, labels, current.ImportanceLevel, current.TechnicalOwnerIDs, current.OperationsOwnerIDs); err != nil {
+		   SET name = $2, description = $3, icon = $4, labels = $5, importance_level = $6, technical_owner_ids = $7::text[], operations_owner_ids = $8::text[], updated_by=NULLIF($9,'')::text, updated_at = now()
+		 WHERE id = $1::text AND deleted_at IS NULL`, projectID, current.Name, current.Description, current.Icon, labels, current.ImportanceLevel, current.TechnicalOwnerIDs, current.OperationsOwnerIDs, authorization.ActorID(ctx)); err != nil {
 		return Project{}, mapStoreError(err)
 	}
 
@@ -697,6 +697,8 @@ func scanPlatform(row scanner) (Platform, error) {
 		&platform.Icon,
 		&platform.CreatedAt,
 		&platform.UpdatedAt,
+		&platform.CreatedBy,
+		&platform.UpdatedBy,
 	); err != nil {
 		return Platform{}, err
 	}
@@ -723,6 +725,8 @@ func scanTeam(row scanner) (Team, error) {
 		&team.OwnerIDs,
 		&team.CreatedAt,
 		&team.UpdatedAt,
+		&team.CreatedBy,
+		&team.UpdatedBy,
 	); err != nil {
 		return Team{}, err
 	}
@@ -756,6 +760,8 @@ func scanProject(row scanner) (Project, error) {
 		&project.OperationsOwnerIDs,
 		&project.CreatedAt,
 		&project.UpdatedAt,
+		&project.CreatedBy,
+		&project.UpdatedBy,
 		&project.Summary.Applications,
 		&project.Summary.ApplicationsHealthy,
 		&project.Summary.Instances,

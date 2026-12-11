@@ -96,6 +96,19 @@ func ScopeFilterFromContext(ctx context.Context) (ScopeFilter, bool) {
 	return filter, ok
 }
 
+// ActorID returns the authenticated subject for audit metadata. It must never
+// be used as an authorization decision; callers must continue to use the
+// permission filters attached to the context for access control.
+func ActorID(ctx context.Context) string {
+	if filter, ok := ScopeFilterFromContext(ctx); ok {
+		return filter.SubjectID
+	}
+	if filter, ok := ResourceFilterFromContext(ctx); ok {
+		return filter.SubjectID
+	}
+	return ""
+}
+
 func WithResourceFilter(ctx context.Context, filter ResourceFilter) context.Context {
 	ctx = WithScopeFilter(ctx, ScopeFilter{SubjectID: filter.SubjectID, Permission: filter.Permission, ScopeIDs: filter.ScopeIDs})
 	return context.WithValue(ctx, resourceContextKey{}, filter)

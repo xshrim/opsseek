@@ -21,6 +21,8 @@ type Skill struct {
 	Status            string    `json:"status"`
 	CreatedAt         time.Time `json:"created_at"`
 	UpdatedAt         time.Time `json:"updated_at"`
+	CreatedBy         string    `json:"created_by,omitempty"`
+	UpdatedBy         string    `json:"updated_by,omitempty"`
 }
 
 // SkillPatch changes management metadata only. Portable skill content remains
@@ -60,6 +62,7 @@ type Version struct {
 	Files           []PackageFile  `json:"files"`
 	Status          string         `json:"status"`
 	CreatedBy       *string        `json:"created_by,omitempty"`
+	UpdatedBy       *string        `json:"updated_by,omitempty"`
 	PublishedBy     *string        `json:"published_by,omitempty"`
 	CreatedAt       time.Time      `json:"created_at"`
 	PublishedAt     *time.Time     `json:"published_at,omitempty"`
@@ -115,4 +118,6 @@ type Default struct {
 	SkillVersionID string    `json:"skill_version_id"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
+	CreatedBy      string    `json:"created_by,omitempty"`
+	UpdatedBy      string    `json:"updated_by,omitempty"`
 }

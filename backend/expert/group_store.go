@@ -8,11 +8,12 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"opsseek/backend/authorization"
 	"opsseek/backend/capability"
 )
 
 func (s *expertCatalog) ListExpertGroups(ctx context.Context, scopeID string) ([]ExpertGroup, error) {
-	rows, err := s.pool.Query(ctx, `SELECT g.id::text,g.scope_id::text,g.source,g.name,COALESCE(v.config->>'description',g.description),g.tags,COALESCE(v.config,g.config),g.status
+	rows, err := s.pool.Query(ctx, `SELECT g.id::text,g.scope_id::text,g.source,g.name,COALESCE(v.config->>'description',g.description),g.tags,COALESCE(v.config,g.config),g.status,COALESCE(g.created_by,''),COALESCE(g.updated_by,'')
  FROM expert_groups g LEFT JOIN LATERAL (
    SELECT config FROM expert_group_versions WHERE group_id=g.id AND status='published' AND deleted_at IS NULL ORDER BY version DESC LIMIT 1
  ) v ON true WHERE g.deleted_at IS NULL AND resource_scope_contains(g.scope_id,$1::text) ORDER BY g.name`, scopeID)
@@ -32,7 +33,7 @@ func (s *expertCatalog) ListExpertGroups(ctx context.Context, scopeID string) ([
 }
 
 func (s *expertCatalog) GetExpertGroup(ctx context.Context, id string) (ExpertGroup, error) {
-	return scanExpertGroup(s.pool.QueryRow(ctx, `SELECT id::text,scope_id::text,source,name,description,tags,config,status FROM expert_groups WHERE id=$1::text AND deleted_at IS NULL`, id))
+	return scanExpertGroup(s.pool.QueryRow(ctx, `SELECT id::text,scope_id::text,source,name,description,tags,config,status,COALESCE(created_by,''),COALESCE(updated_by,'') FROM expert_groups WHERE id=$1::text AND deleted_at IS NULL`, id))
 }
 
 func (s *expertCatalog) CreateExpertGroup(ctx context.Context, input ExpertGroupInput) (ExpertGroup, error) {
@@ -45,15 +46,15 @@ func (s *expertCatalog) CreateExpertGroup(ctx context.Context, input ExpertGroup
 		return ExpertGroup{}, fmt.Errorf("encode expert group config: %w", err)
 	}
 	var id string
-	if err := s.pool.QueryRow(ctx, `INSERT INTO expert_groups(id,scope_id,source,name,description,tags,config,status)
- VALUES($1,$2::text,'user',$3,$4,$5::jsonb,$6::jsonb,$7) RETURNING id::text`, input.ID, input.ScopeID, input.Name, input.Description, tags, config, input.Status).Scan(&id); err != nil {
+	if err := s.pool.QueryRow(ctx, `INSERT INTO expert_groups(id,scope_id,source,name,description,tags,config,status,created_by,updated_by)
+	VALUES($1,$2::text,'user',$3,$4,$5::jsonb,$6::jsonb,$7,NULLIF($8,'')::text,NULLIF($8,'')::text) RETURNING id::text`, input.ID, input.ScopeID, input.Name, input.Description, tags, config, input.Status, authorization.ActorID(ctx)).Scan(&id); err != nil {
 		return ExpertGroup{}, mapStoreError(err)
 	}
 	return s.GetExpertGroup(ctx, id)
 }
 
 func (s *expertCatalog) UpdateExpertGroup(ctx context.Context, id string, patch ExpertGroupPatch) (ExpertGroup, error) {
-	set, args := make([]string, 0, 3), make([]any, 0, 4)
+	set, args := make([]string, 0, 4), make([]any, 0, 5)
 	if patch.Description != nil {
 		set, args = append(set, "description=$1"), append(args, *patch.Description)
 	}
@@ -93,6 +94,8 @@ func (s *expertCatalog) UpdateExpertGroup(ctx context.Context, id string, patch 
 			}
 		}
 	}
+	set = append(set, fmt.Sprintf("updated_by=NULLIF($%d,'')::text", len(args)+1))
+	args = append(args, authorization.ActorID(ctx))
 	args = append(args, id)
 	query := `UPDATE expert_groups SET ` + strings.Join(set, ", ") + `,updated_at=now() WHERE id=$` + fmt.Sprint(len(args)) + `::text AND source<>'built-in' AND deleted_at IS NULL`
 	tag, err := tx.Exec(ctx, query, args...)
@@ -149,8 +152,8 @@ func (s *expertCatalog) CreateExpertGroupVersion(ctx context.Context, groupID st
 		return ExpertGroupVersion{}, invalid("expert group version must be the next sequential version")
 	}
 	var versionID string
-	if err = tx.QueryRow(ctx, `INSERT INTO expert_group_versions(group_id,version,config,status,created_by)
-	VALUES($1::text,$2,$3::jsonb,'draft',NULLIF($4,'')::text)
+	if err = tx.QueryRow(ctx, `INSERT INTO expert_group_versions(group_id,version,config,status,created_by,updated_by)
+	VALUES($1::text,$2,$3::jsonb,'draft',NULLIF($4,'')::text,NULLIF($4,'')::text)
 	RETURNING id::text`, groupID, version, encoded, actorID).Scan(&versionID); err != nil {
 		return ExpertGroupVersion{}, mapStoreError(err)
 	}
@@ -221,7 +224,7 @@ func (s *expertCatalog) PublishExpertGroupVersion(ctx context.Context, groupID, 
 	if members == 0 {
 		return ExpertGroupVersion{}, invalid("Expert group version must contain at least one member")
 	}
-	if tag, err := tx.Exec(ctx, `UPDATE expert_group_versions SET status='published',published_at=now() WHERE id=$1::text AND group_id=$2::text AND status IN ('draft','disabled')`, versionID, groupID); err != nil {
+	if tag, err := tx.Exec(ctx, `UPDATE expert_group_versions SET status='published',updated_by=NULLIF($3,'')::text,published_at=now() WHERE id=$1::text AND group_id=$2::text AND status IN ('draft','disabled')`, versionID, groupID, authorization.ActorID(ctx)); err != nil {
 		return ExpertGroupVersion{}, mapStoreError(err)
 	} else if tag.RowsAffected() == 0 {
 		return ExpertGroupVersion{}, ErrNotFound
@@ -251,14 +254,14 @@ func (s *expertCatalog) DisableExpertGroupVersion(ctx context.Context, groupID, 
 	return getExpertGroupVersion(ctx, s.pool, versionID)
 }
 
-const expertGroupVersionSelect = `SELECT id::text,group_id::text,version,config,status,created_by::text,created_at,published_at,revision FROM expert_group_versions`
+const expertGroupVersionSelect = `SELECT id::text,group_id::text,version,config,status,created_by::text,updated_by::text,created_at,published_at,revision FROM expert_group_versions`
 
 type groupRowScanner interface{ Scan(...any) error }
 
 func scanExpertGroup(row groupRowScanner) (ExpertGroup, error) {
 	var item ExpertGroup
 	var tags, config []byte
-	if err := row.Scan(&item.ID, &item.ScopeID, &item.Source, &item.Name, &item.Description, &tags, &config, &item.Status); err != nil {
+	if err := row.Scan(&item.ID, &item.ScopeID, &item.Source, &item.Name, &item.Description, &tags, &config, &item.Status, &item.CreatedBy, &item.UpdatedBy); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ExpertGroup{}, ErrNotFound
 		}
@@ -276,7 +279,7 @@ func scanExpertGroup(row groupRowScanner) (ExpertGroup, error) {
 func scanExpertGroupVersion(row groupRowScanner) (ExpertGroupVersion, error) {
 	var item ExpertGroupVersion
 	var config []byte
-	if err := row.Scan(&item.ID, &item.GroupID, &item.Version, &config, &item.Status, &item.CreatedBy, &item.CreatedAt, &item.PublishedAt, &item.Revision); err != nil {
+	if err := row.Scan(&item.ID, &item.GroupID, &item.Version, &config, &item.Status, &item.CreatedBy, &item.UpdatedBy, &item.CreatedAt, &item.PublishedAt, &item.Revision); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ExpertGroupVersion{}, ErrNotFound
 		}

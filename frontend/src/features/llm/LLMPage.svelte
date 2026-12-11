@@ -650,6 +650,7 @@
     providerDraft = {
       ...providerDraft,
       providerType: value,
+      protocol: value === 'anthropic' ? 'anthropic_messages' : 'chat_completions',
       baseUrl: option?.baseURL ?? ''
     };
   }
@@ -1564,13 +1565,9 @@
                   <div class="provider-connection-row">
                     <label
                       ><FieldLabel text="协议" /><DropdownSelect
-                        options={[
-                          {
-                            value: 'chat_completions',
-                            label: 'Chat Completions'
-                          },
-                          { value: 'messages', label: 'Messages API' }
-                        ]}
+                        options={providerDraft.providerType === 'anthropic'
+                          ? [{ value: 'anthropic_messages', label: 'Anthropic Messages API' }]
+                          : [{ value: 'chat_completions', label: 'Chat Completions' }]}
                         bind:value={providerDraft.protocol}
                         ariaLabel="协议"
                       /></label

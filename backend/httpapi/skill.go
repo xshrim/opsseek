@@ -98,6 +98,7 @@ type testProviderRequest struct {
 type testDraftProviderRequest struct {
 	ScopeID        string   `json:"scope_id"`
 	ProviderType   string   `json:"provider_type"`
+	Protocol       string   `json:"protocol"`
 	BaseURL        string   `json:"base_url"`
 	ModelName      string   `json:"model_name"`
 	APIKey         string   `json:"api_key"`
@@ -496,7 +497,7 @@ func (h aiHandler) testDraftProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item, err := h.llms.TestDraftConnection(r.Context(), llm.DraftConnection{
-		ScopeID: body.ScopeID, ProviderType: body.ProviderType, BaseURL: body.BaseURL,
+		ScopeID: body.ScopeID, ProviderType: body.ProviderType, Protocol: body.Protocol, BaseURL: body.BaseURL,
 		ModelName: body.ModelName, APIKey: body.APIKey, TimeoutSeconds: body.TimeoutSeconds, ContextWindow: body.ContextWindow,
 		Temperature:  body.Temperature,
 		Capabilities: body.Capabilities,

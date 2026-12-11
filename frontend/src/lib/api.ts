@@ -9,6 +9,8 @@ export interface User {
   must_change_password: boolean;
   created_at: string;
   updated_at: string;
+  created_by?: string;
+  updated_by?: string;
   can_manage?: boolean;
 }
 
@@ -65,6 +67,8 @@ export interface Team {
   status: string;
   created_at: string;
   updated_at: string;
+  created_by?: string;
+  updated_by?: string;
 }
 
 export interface Project {
@@ -91,6 +95,8 @@ export interface Project {
   status: string;
   created_at: string;
   updated_at: string;
+  created_by?: string;
+  updated_by?: string;
 }
 
 export interface DeleteSummary {
@@ -153,6 +159,8 @@ export interface Application {
   relations: ApplicationRelation[];
   created_at: string;
   updated_at: string;
+  created_by?: string;
+  updated_by?: string;
 }
 export interface ProjectWorkspace {
   summary: {
@@ -230,6 +238,7 @@ export interface Resource {
   application_count?: number;
   created_at: string;
   updated_at: string;
+  created_by?: string;
   updated_by?: string;
   updated_by_name?: string;
 }
@@ -367,6 +376,20 @@ export interface Provider {
     latency_ms: number;
     checked_at: string;
   };
+  created_by?: string;
+  updated_by?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ScopeProviderBinding {
+  scope_id: string;
+  provider_id: string;
+  tag: string;
+  created_at: string;
+  updated_at: string;
+  created_by?: string;
+  updated_by?: string;
 }
 
 export interface EngineCatalogItem {
@@ -378,6 +401,16 @@ export interface EngineCatalogItem {
   config: Record<string, unknown>;
   status: string;
   tags?: string[];
+  created_by?: string;
+  updated_by?: string;
+}
+
+export interface EngineBinding {
+  scope_id: string;
+  engine_id: string;
+  tag: string;
+  created_by?: string;
+  updated_by?: string;
 }
 
 export interface SkillCatalogItem {
@@ -393,6 +426,8 @@ export interface SkillCatalogItem {
   tags: string[];
   maintainer: string;
   status: string;
+  created_by?: string;
+  updated_by?: string;
 }
 
 export interface SkillToolParameter {
@@ -435,6 +470,8 @@ export interface ExpertCatalogItem {
   tags: string[];
   config: Record<string, unknown>;
   status: string;
+  created_by?: string;
+  updated_by?: string;
 }
 
 export interface ExpertGroupCatalogItem {
@@ -446,6 +483,8 @@ export interface ExpertGroupCatalogItem {
   tags: string[];
   config: Record<string, unknown>;
   status: string;
+  created_by?: string;
+  updated_by?: string;
 }
 
 export interface SkillDocument {
@@ -504,6 +543,7 @@ export interface SkillVersion {
   files: SkillFile[];
   status: string;
   created_by?: string;
+  updated_by?: string;
   published_by?: string;
   created_at: string;
   published_at?: string;
@@ -515,6 +555,8 @@ export interface ExpertVersion {
   version: number;
   config: Record<string, unknown>;
   status: string;
+  created_by?: string;
+  updated_by?: string;
   created_at: string;
   published_at?: string;
 }
@@ -534,6 +576,7 @@ export interface ExpertGroupVersion {
   members: ExpertGroupMember[];
   status: string;
   created_by?: string;
+  updated_by?: string;
   created_at: string;
   published_at?: string;
 }
@@ -561,6 +604,8 @@ export interface InspectionTask {
   retries: number;
   max_tool_calls: number;
   max_tokens: number;
+  created_by?: string;
+  updated_by?: string;
 }
 export interface InspectionRun {
   id: string;
@@ -623,6 +668,8 @@ export interface InspectionNotificationRule {
     body_template: string;
     body_format: 'plain' | 'markdown' | 'html';
   }[];
+  created_by?: string;
+  updated_by?: string;
 }
 export interface NotificationRecord {
   id: string;
@@ -657,6 +704,8 @@ export interface NotificationChannel {
   rate_limit_per_minute: number;
   share_with_children?: boolean;
   inherited?: boolean;
+  created_by?: string;
+  updated_by?: string;
 }
 export interface NotificationProviderField {
   name: string;
@@ -911,6 +960,18 @@ export interface Group {
   status: string;
   created_at: string;
   updated_at: string;
+  created_by?: string;
+  updated_by?: string;
+}
+
+export interface SkillDefaultBinding {
+  scope_id: string;
+  skill_id: string;
+  skill_version_id: string;
+  created_at: string;
+  updated_at: string;
+  created_by?: string;
+  updated_by?: string;
 }
 
 export interface RoleDefinition {

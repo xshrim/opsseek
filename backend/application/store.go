@@ -30,7 +30,7 @@ const appSelect = `SELECT a.id::text, a.project_id::text, p.scope_id::text,
          ELSE 'active'
 	       END, a.runtime_kind,
 	       a.external_uid, a.labels, a.critical,
-	       a.technical_owner_ids, a.operations_owner_ids, a.created_at, a.updated_at
+	       a.technical_owner_ids, a.operations_owner_ids, a.created_at, a.updated_at,COALESCE(a.created_by,''),COALESCE(a.updated_by,'')
   FROM applications a
   JOIN projects p ON p.id = a.project_id
   JOIN scopes s ON s.id = p.scope_id
@@ -44,7 +44,7 @@ func scanApp(row rowScanner) (Application, error) {
 	if err := row.Scan(&item.ID, &item.ProjectID, &item.ProjectScopeID, &item.Name,
 		&item.Description, &item.Icon, &item.Status, &item.RuntimeKind, &item.ExternalUID,
 		&labels, &item.Critical,
-		&item.TechnicalOwnerIDs, &item.OperationsOwnerIDs, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		&item.TechnicalOwnerIDs, &item.OperationsOwnerIDs, &item.CreatedAt, &item.UpdatedAt, &item.CreatedBy, &item.UpdatedBy); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Application{}, ErrNotFound
 		}
@@ -119,9 +119,9 @@ func (s *store) CreateMany(ctx context.Context, inputs []CreateInput) ([]Applica
 			return nil, fmt.Errorf("encode application labels: %w", err)
 		}
 		var id string
-		if err := tx.QueryRow(ctx, `INSERT INTO applications(project_id,name,id,description,icon,runtime_kind,external_uid,labels,critical,technical_owner_ids,operations_owner_ids)
-VALUES($1::text,$2,$3,$4,$5,$6,$7,$8,$9,$10::text[],$11::text[]) RETURNING id::text`, input.ProjectID, input.Name, input.ID,
-			input.Description, input.Icon, input.RuntimeKind, input.ExternalUID, labels, input.Critical, input.TechnicalOwnerIDs, input.OperationsOwnerIDs).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO applications(project_id,name,id,description,icon,runtime_kind,external_uid,labels,critical,technical_owner_ids,operations_owner_ids,created_by,updated_by)
+VALUES($1::text,$2,$3,$4,$5,$6,$7,$8,$9,$10::text[],$11::text[],NULLIF($12,'')::text,NULLIF($12,'')::text) RETURNING id::text`, input.ProjectID, input.Name, input.ID,
+			input.Description, input.Icon, input.RuntimeKind, input.ExternalUID, labels, input.Critical, input.TechnicalOwnerIDs, input.OperationsOwnerIDs, authorization.ActorID(ctx)).Scan(&id); err != nil {
 			return nil, mapStoreError(err)
 		}
 		if err := insertInstances(ctx, tx, id, input.Instances); err != nil {
@@ -567,13 +567,18 @@ FROM jsonb_each($2::jsonb) entry WHERE i.application_id=$1::text AND i.id::text=
 }
 
 func applicationUpdateQuery(ctx context.Context, projectID string, args []any) (string, []any) {
-	query := `UPDATE applications a SET name=$2,description=$3,icon=$4,status=$5,runtime_kind=$6,external_uid=$7,labels=$8,critical=$9,technical_owner_ids=$10::text[],operations_owner_ids=$11::text[],updated_at=now()
-FROM projects p
-WHERE a.id=$1::text AND a.project_id=p.id AND a.deleted_at IS NULL AND p.deleted_at IS NULL`
+	query := `UPDATE applications a SET name=$2,description=$3,icon=$4,status=$5,runtime_kind=$6,external_uid=$7,labels=$8,critical=$9,technical_owner_ids=$10::text[],operations_owner_ids=$11::text[]`
 	if strings.TrimSpace(projectID) != "" {
 		args = append(args, projectID)
-		query += ` AND a.project_id=$12::text`
+		query += `,updated_by=NULLIF($13,'')::text,updated_at=now()
+FROM projects p
+		WHERE a.id=$1::text AND a.project_id=p.id AND a.deleted_at IS NULL AND p.deleted_at IS NULL AND a.project_id=$12::text`
+	} else {
+		query += `,updated_by=NULLIF($12,'')::text,updated_at=now()
+FROM projects p
+WHERE a.id=$1::text AND a.project_id=p.id AND a.deleted_at IS NULL AND p.deleted_at IS NULL`
 	}
+	args = append(args, authorization.ActorID(ctx))
 	query, args = visibleApplications(query, args, ctx)
 	return query + ` RETURNING a.id`, args
 }

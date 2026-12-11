@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"opsseek/backend/authorization"
 	"opsseek/backend/capability"
 )
 
@@ -23,6 +24,7 @@ type ExpertVersion struct {
 	Config      map[string]any `json:"config"`
 	Status      string         `json:"status"`
 	CreatedBy   *string        `json:"created_by,omitempty"`
+	UpdatedBy   *string        `json:"updated_by,omitempty"`
 	CreatedAt   time.Time      `json:"created_at"`
 	PublishedAt *time.Time     `json:"published_at,omitempty"`
 	Revision    int64          `json:"revision"`
@@ -45,8 +47,8 @@ func NewExpertCatalog(pool *pgxpool.Pool) ExpertCatalog { return &expertCatalog{
 func (s *expertCatalog) GetExpert(ctx context.Context, id string) (Expert, error) {
 	var item Expert
 	var encoded, tags []byte
-	err := s.pool.QueryRow(ctx, `SELECT id::text, scope_id::text, source, name, description, tags, config, status FROM experts WHERE id = $1::text AND deleted_at IS NULL`, id).
-		Scan(&item.ID, &item.ScopeID, &item.Source, &item.Name, &item.Description, &tags, &encoded, &item.Status)
+	err := s.pool.QueryRow(ctx, `SELECT id::text, scope_id::text, source, name, description, tags, config, status,COALESCE(created_by,''),COALESCE(updated_by,'') FROM experts WHERE id = $1::text AND deleted_at IS NULL`, id).
+		Scan(&item.ID, &item.ScopeID, &item.Source, &item.Name, &item.Description, &tags, &encoded, &item.Status, &item.CreatedBy, &item.UpdatedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Expert{}, ErrNotFound
 	}
@@ -65,7 +67,7 @@ func (s *expertCatalog) GetExpert(ctx context.Context, id string) (Expert, error
 func (s *expertCatalog) ListExperts(ctx context.Context, scopeID string) ([]Expert, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT p.id::text, p.scope_id::text, p.source, p.name, COALESCE(published.config->>'description',p.description), p.tags,
-			COALESCE(published.config, p.config), p.status
+			COALESCE(published.config, p.config), p.status,COALESCE(p.created_by,''),COALESCE(p.updated_by,'')
 		FROM experts p
 		LEFT JOIN LATERAL (
 			SELECT config FROM expert_versions
@@ -82,7 +84,7 @@ func (s *expertCatalog) ListExperts(ctx context.Context, scopeID string) ([]Expe
 	for rows.Next() {
 		var item Expert
 		var encoded, tags []byte
-		if err := rows.Scan(&item.ID, &item.ScopeID, &item.Source, &item.Name, &item.Description, &tags, &encoded, &item.Status); err != nil {
+		if err := rows.Scan(&item.ID, &item.ScopeID, &item.Source, &item.Name, &item.Description, &tags, &encoded, &item.Status, &item.CreatedBy, &item.UpdatedBy); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(encoded, &item.Config); err != nil {
@@ -107,9 +109,9 @@ func (s *expertCatalog) CreateExpert(ctx context.Context, input ExpertInput) (Ex
 	}
 	var id string
 	err = s.pool.QueryRow(ctx, `
-		INSERT INTO experts (id, scope_id, source, name, description, tags, config, status)
-		VALUES ($1, $2::text, 'user', $3, $4, $5::jsonb, $6::jsonb, $7)
-		RETURNING id::text`, input.ID, input.ScopeID, input.Name, input.Description, tags, config, input.Status).Scan(&id)
+		INSERT INTO experts (id, scope_id, source, name, description, tags, config, status,created_by,updated_by)
+		VALUES ($1, $2::text, 'user', $3, $4, $5::jsonb, $6::jsonb, $7,NULLIF($8,'')::text,NULLIF($8,'')::text)
+		RETURNING id::text`, input.ID, input.ScopeID, input.Name, input.Description, tags, config, input.Status, authorization.ActorID(ctx)).Scan(&id)
 	if err != nil {
 		return Expert{}, mapStoreError(err)
 	}
@@ -215,6 +217,9 @@ func (s *expertCatalog) UpdateExpert(ctx context.Context, id string, patch Exper
 			}
 		}
 	}
+	set = append(set, fmt.Sprintf("updated_by=NULLIF($%d,'')::text", len(args)+1))
+	args = append(args, authorization.ActorID(ctx))
+	arg++
 	args = append(args, id)
 	query := `UPDATE experts SET ` + strings.Join(set, ", ") + `, updated_at = now() WHERE id = $` + fmt.Sprint(arg) + `::text AND deleted_at IS NULL`
 	result, err := tx.Exec(ctx, query, args...)
@@ -263,8 +268,8 @@ func (s *expertVersionStore) CreateExpertVersion(ctx context.Context, expertID s
 	}
 	var id string
 	if err := tx.QueryRow(ctx, `
-		INSERT INTO expert_versions (expert_id, version, config, status, created_by)
-		VALUES ($1::text, $2, $3::jsonb, 'draft', NULLIF($4, '')::text)
+		INSERT INTO expert_versions (expert_id, version, config, status, created_by,updated_by)
+		VALUES ($1::text, $2, $3::jsonb, 'draft', NULLIF($4, '')::text,NULLIF($4, '')::text)
 		RETURNING id::text`, expertID, version, encoded, actorID).Scan(&id); err != nil {
 		return ExpertVersion{}, mapStoreError(err)
 	}
@@ -334,7 +339,7 @@ func (s *expertVersionStore) PublishExpertVersion(ctx context.Context, expertID,
 	if latestVersion <= publishedVersion {
 		return ExpertVersion{}, invalid("expert version must increase before publishing")
 	}
-	if tag, err := tx.Exec(ctx, `UPDATE expert_versions SET status = 'published', published_at = now() WHERE id = $1::text AND expert_id = $2::text AND status IN ('draft', 'disabled')`, versionID, expertID); err != nil {
+	if tag, err := tx.Exec(ctx, `UPDATE expert_versions SET status = 'published',updated_by=NULLIF($3,'')::text, published_at = now() WHERE id = $1::text AND expert_id = $2::text AND status IN ('draft', 'disabled')`, versionID, expertID, authorization.ActorID(ctx)); err != nil {
 		return ExpertVersion{}, mapStoreError(err)
 	} else if tag.RowsAffected() == 0 {
 		return ExpertVersion{}, ErrNotFound
@@ -360,14 +365,14 @@ func (s *expertVersionStore) DisableExpertVersion(ctx context.Context, expertID,
 	return getExpertVersion(ctx, s.pool, versionID)
 }
 
-const expertVersionSelect = `SELECT id::text, expert_id::text, version, config, status, created_by::text, created_at, published_at,revision FROM expert_versions`
+const expertVersionSelect = `SELECT id::text, expert_id::text, version, config, status, created_by::text,updated_by::text, created_at, published_at,revision FROM expert_versions`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanExpertVersion(row rowScanner) (ExpertVersion, error) {
 	var item ExpertVersion
 	var encoded []byte
-	if err := row.Scan(&item.ID, &item.ExpertID, &item.Version, &encoded, &item.Status, &item.CreatedBy, &item.CreatedAt, &item.PublishedAt, &item.Revision); err != nil {
+	if err := row.Scan(&item.ID, &item.ExpertID, &item.Version, &encoded, &item.Status, &item.CreatedBy, &item.UpdatedBy, &item.CreatedAt, &item.PublishedAt, &item.Revision); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ExpertVersion{}, ErrNotFound
 		}

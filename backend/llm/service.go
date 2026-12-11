@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"google.golang.org/adk/v2/model"
-	"google.golang.org/adk/v2/model/openaimodel"
 	"google.golang.org/genai"
 	"opsseek/backend/authorization"
 )
@@ -129,10 +128,16 @@ func (s *Service) UpdateProvider(ctx context.Context, id string, patch ProviderP
 		}
 		patch.Status = &status
 		if status == "disabled" && current.Status != "disabled" {
-			if checker, ok := s.providers.(interface { IsProviderReferenced(context.Context, string) (bool, error) }); ok {
+			if checker, ok := s.providers.(interface {
+				IsProviderReferenced(context.Context, string) (bool, error)
+			}); ok {
 				referenced, checkErr := checker.IsProviderReferenced(ctx, current.ID)
-				if checkErr != nil { return Provider{}, checkErr }
-				if referenced { return Provider{}, invalid("provider is referenced by an active binding and cannot be disabled") }
+				if checkErr != nil {
+					return Provider{}, checkErr
+				}
+				if referenced {
+					return Provider{}, invalid("provider is referenced by an active binding and cannot be disabled")
+				}
 			}
 		}
 	}
@@ -293,12 +298,28 @@ func (s *Service) BuildModel(ctx context.Context, scopeID, providerID, modelName
 	if err != nil {
 		return ResolvedProvider{}, nil, err
 	}
-	if resolved.Provider.Config.ProviderType == "openai" {
-		client, err := openaimodel.NewModel(ctx, resolved.Model.Name, &openaimodel.ClientConfig{APIKey: resolved.APIKey, BaseURL: resolved.Provider.Config.BaseURL, HTTPClient: providerHTTPClient(resolved.Provider.Config.TimeoutSeconds)})
+	if protocolFor(resolved.Provider.Config) == "anthropic_messages" {
+		var client model.LLM
+		client, err := NewAnthropicMessagesModel(AnthropicMessagesConfig{APIKey: resolved.APIKey, BaseURL: resolved.Provider.Config.BaseURL, ModelName: resolved.Model.Name, HTTPClient: providerHTTPClient(resolved.Provider.Config.TimeoutSeconds)})
+		if err == nil {
+			client = s.limitProviderModel(client, resolved)
+		}
 		return resolved, client, err
 	}
-	client, err := NewChatCompletionsModel(ChatCompletionsConfig{APIKey: resolved.APIKey, BaseURL: resolved.Provider.Config.BaseURL, ModelName: resolved.Model.Name, HTTPClient: providerHTTPClient(resolved.Provider.Config.TimeoutSeconds)})
+	var client model.LLM
+	client, err = NewChatCompletionsModel(ChatCompletionsConfig{APIKey: resolved.APIKey, BaseURL: resolved.Provider.Config.BaseURL, ModelName: resolved.Model.Name, HTTPClient: providerHTTPClient(resolved.Provider.Config.TimeoutSeconds)})
+	if err == nil {
+		client = s.limitProviderModel(client, resolved)
+	}
 	return resolved, client, err
+}
+
+func (s *Service) limitProviderModel(client model.LLM, resolved ResolvedProvider) model.LLM {
+	gate, ok := s.providers.(ProviderExecutionGate)
+	if !ok || client == nil {
+		return client
+	}
+	return &limitedModel{delegate: client, gate: gate, providerID: resolved.Provider.ID, concurrency: resolved.Provider.Config.MaxConcurrency, perMinute: resolved.Provider.Config.RateLimitPerMinute}
 }
 
 func (s *Service) TestConnection(ctx context.Context, scopeID, providerID, modelName string, stream bool) (ConnectionResult, error) {
@@ -328,14 +349,14 @@ func (s *Service) TestDraftConnection(ctx context.Context, draft DraftConnection
 	if draft.ScopeID == "" || !allowsScope(ctx, draft.ScopeID) {
 		return ConnectionResult{}, authorization.ErrForbidden
 	}
-	config := ProviderConfig{ProviderType: draft.ProviderType, BaseURL: draft.BaseURL, Enabled: true, Models: []ProviderModel{{Name: draft.ModelName, ContextWindowTokens: draft.ContextWindow, Temperature: draft.Temperature, Capabilities: draft.Capabilities, Enabled: true}}, DefaultModel: draft.ModelName, TimeoutSeconds: int(timeout / time.Second)}
+	config := ProviderConfig{ProviderType: draft.ProviderType, Protocol: draft.Protocol, BaseURL: draft.BaseURL, Enabled: true, Models: []ProviderModel{{Name: draft.ModelName, ContextWindowTokens: draft.ContextWindow, Temperature: draft.Temperature, Capabilities: draft.Capabilities, Enabled: true}}, DefaultModel: draft.ModelName, TimeoutSeconds: int(timeout / time.Second)}
 	if err := validateProviderConfig(config); err != nil {
 		return ConnectionResult{}, err
 	}
 	var client model.LLM
 	var err error
-	if config.ProviderType == "openai" {
-		client, err = openaimodel.NewModel(ctx, draft.ModelName, &openaimodel.ClientConfig{APIKey: draft.APIKey, BaseURL: draft.BaseURL, HTTPClient: providerHTTPClient(int(timeout / time.Second))})
+	if protocolFor(config) == "anthropic_messages" {
+		client, err = NewAnthropicMessagesModel(AnthropicMessagesConfig{APIKey: draft.APIKey, BaseURL: draft.BaseURL, ModelName: draft.ModelName, HTTPClient: providerHTTPClient(int(timeout / time.Second))})
 	} else {
 		client, err = NewChatCompletionsModel(ChatCompletionsConfig{APIKey: draft.APIKey, BaseURL: draft.BaseURL, ModelName: draft.ModelName, HTTPClient: providerHTTPClient(int(timeout / time.Second))})
 	}
@@ -410,6 +431,15 @@ func validateProviderConfig(config ProviderConfig) error {
 	if !supportedProviderType(config.ProviderType) {
 		return invalid("provider_type is not supported")
 	}
+	protocol := protocolFor(config)
+	switch {
+	case protocol == "anthropic_messages" && config.ProviderType != "anthropic":
+		return invalid("anthropic_messages protocol requires an anthropic provider")
+	case protocol == "chat_completions" && config.ProviderType == "anthropic":
+		return invalid("anthropic providers must use anthropic_messages protocol")
+	case protocol != "anthropic_messages" && protocol != "chat_completions":
+		return invalid("protocol must be chat_completions or anthropic_messages")
+	}
 	parsed, err := url.ParseRequestURI(config.BaseURL)
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return invalid("base_url must be an absolute HTTP URL")
@@ -447,7 +477,20 @@ func validateProviderConfig(config ProviderConfig) error {
 	if config.TimeoutSeconds < 0 || config.TimeoutSeconds > int((5*time.Minute).Seconds()) {
 		return invalid("timeout_seconds must not exceed 300")
 	}
+	if config.MaxConcurrency < 0 || config.MaxConcurrency > 1000 || config.RateLimitPerMinute < 0 || config.RateLimitPerMinute > 100000 {
+		return invalid("max_concurrency must be 0-1000 and rate_limit_per_minute must be 0-100000")
+	}
 	return nil
+}
+
+func protocolFor(config ProviderConfig) string {
+	if strings.TrimSpace(config.Protocol) != "" {
+		return strings.TrimSpace(config.Protocol)
+	}
+	if config.ProviderType == "anthropic" {
+		return "anthropic_messages"
+	}
+	return "chat_completions"
 }
 
 func supportedProviderType(provider string) bool {

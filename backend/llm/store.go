@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"opsseek/backend/authorization"
 	"opsseek/backend/secret"
 )
 
@@ -30,6 +31,10 @@ type ProviderConnectionTestWriter interface {
 	RecordConnectionTest(context.Context, string, string, string, int64, time.Time) error
 }
 
+type ProviderExecutionGate interface {
+	AcquireProviderSlot(context.Context, string, int, int) (func(), error)
+}
+
 type Store interface {
 	SetBinding(context.Context, ScopeProviderBinding, string) (ScopeProviderBinding, error)
 	RemoveBinding(context.Context, string, Purpose) error
@@ -38,6 +43,89 @@ type Store interface {
 }
 
 type store struct{ pool *pgxpool.Pool }
+
+func (s *store) AcquireProviderSlot(ctx context.Context, providerID string, maxConcurrency, perMinute int) (func(), error) {
+	return acquireProviderSlot(ctx, s.pool, providerID, maxConcurrency, perMinute)
+}
+
+func (s *ProviderStore) AcquireProviderSlot(ctx context.Context, providerID string, maxConcurrency, perMinute int) (func(), error) {
+	return acquireProviderSlot(ctx, s.pool, providerID, maxConcurrency, perMinute)
+}
+
+func acquireProviderSlot(ctx context.Context, pool *pgxpool.Pool, providerID string, maxConcurrency, perMinute int) (func(), error) {
+	if maxConcurrency <= 0 {
+		maxConcurrency = 5
+	}
+	for {
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, providerID); err != nil {
+			_ = tx.Rollback(ctx)
+			return nil, err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM provider_execution_leases WHERE expires_at<=now()`)
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return nil, err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM provider_request_events WHERE provider_id=$1 AND requested_at<=now()-interval '1 minute'`, providerID)
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			return nil, err
+		}
+		var active int
+		if err = tx.QueryRow(ctx, `SELECT count(*) FROM provider_execution_leases WHERE provider_id=$1`, providerID).Scan(&active); err != nil {
+			_ = tx.Rollback(ctx)
+			return nil, err
+		}
+		wait := time.Second
+		allowed := active < maxConcurrency
+		if allowed && perMinute > 0 {
+			var used int
+			if err = tx.QueryRow(ctx, `SELECT count(*) FROM provider_request_events WHERE provider_id=$1 AND requested_at>now()-interval '1 minute'`, providerID).Scan(&used); err != nil {
+				_ = tx.Rollback(ctx)
+				return nil, err
+			}
+			if used >= perMinute {
+				allowed = false
+				var waitMS int64
+				_ = tx.QueryRow(ctx, `SELECT GREATEST(100, (EXTRACT(EPOCH FROM (min(requested_at)+interval '1 minute'-now()))*1000)::bigint) FROM provider_request_events WHERE provider_id=$1 AND requested_at>now()-interval '1 minute'`, providerID).Scan(&waitMS)
+				if waitMS > 0 {
+					wait = time.Duration(waitMS) * time.Millisecond
+				}
+			}
+		}
+		if allowed {
+			var leaseID string
+			err = tx.QueryRow(ctx, `INSERT INTO provider_execution_leases(provider_id,expires_at) VALUES($1,now()+interval '5 minutes') RETURNING id::text`, providerID).Scan(&leaseID)
+			if err == nil && perMinute > 0 {
+				_, err = tx.Exec(ctx, `INSERT INTO provider_request_events(provider_id,requested_at) VALUES($1,now())`, providerID)
+			}
+			if err != nil {
+				_ = tx.Rollback(ctx)
+				return nil, err
+			}
+			if err = tx.Commit(ctx); err != nil {
+				return nil, err
+			}
+			return func() {
+				releaseCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				_, _ = pool.Exec(releaseCtx, `DELETE FROM provider_execution_leases WHERE id=$1::text`, leaseID)
+			}, nil
+		}
+		_ = tx.Rollback(ctx)
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
 
 func NewStore(pool *pgxpool.Pool) Store { return &store{pool: pool} }
 
@@ -64,7 +152,7 @@ func (s *ProviderStore) GetProvider(ctx context.Context, id string) (Provider, e
 	var testStatus, testMessage string
 	var testLatency int64
 	var testAt *time.Time
-	err := s.pool.QueryRow(ctx, `SELECT id::text, scope_id::text, name, status, config, last_connection_test_status, last_connection_test_message, last_connection_test_latency_ms, last_connection_test_at FROM providers WHERE id = $1::text AND deleted_at IS NULL`, id).Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &encoded, &testStatus, &testMessage, &testLatency, &testAt)
+	err := s.pool.QueryRow(ctx, `SELECT id::text, scope_id::text, name, status, config, last_connection_test_status, last_connection_test_message, last_connection_test_latency_ms, last_connection_test_at,COALESCE(created_by,''),COALESCE(updated_by,''),created_at,updated_at FROM providers WHERE id = $1::text AND deleted_at IS NULL`, id).Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &encoded, &testStatus, &testMessage, &testLatency, &testAt, &item.CreatedBy, &item.UpdatedBy, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Provider{}, ErrNotFound
 	}
@@ -103,7 +191,7 @@ WITH RECURSIVE chain(id, depth) AS (
 SELECT v.id::text, v.scope_id::text, v.name, v.status, v.config,
        v.last_connection_test_status, v.last_connection_test_message,
        v.last_connection_test_latency_ms, v.last_connection_test_at,
-       COALESCE((SELECT jsonb_agg(t.tag ORDER BY t.tag) FROM effective_tags t WHERE t.provider_id = v.id AND t.rank = 1), '[]'::jsonb)
+       COALESCE((SELECT jsonb_agg(t.tag ORDER BY t.tag) FROM effective_tags t WHERE t.provider_id = v.id AND t.rank = 1), '[]'::jsonb),COALESCE(v.created_by,''),COALESCE(v.updated_by,''),v.created_at,v.updated_at
 FROM visible v ORDER BY v.name`, scopeID)
 	if err != nil {
 		return nil, fmt.Errorf("list providers: %w", err)
@@ -116,7 +204,7 @@ FROM visible v ORDER BY v.name`, scopeID)
 		var testStatus, testMessage string
 		var testLatency int64
 		var testAt *time.Time
-		if err := rows.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &encoded, &testStatus, &testMessage, &testLatency, &testAt, &tags); err != nil {
+		if err := rows.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &encoded, &testStatus, &testMessage, &testLatency, &testAt, &tags, &item.CreatedBy, &item.UpdatedBy, &item.CreatedAt, &item.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan provider: %w", err)
 		}
 		if err := json.Unmarshal(encoded, &item.Config); err != nil {
@@ -163,7 +251,7 @@ func (s *ProviderStore) CreateProvider(ctx context.Context, input ProviderInput)
 	// Migration 0060 created providers.id without a database default. Generate
 	// the UUID in the insert so creates work against both existing and fresh
 	// databases without requiring a rewrite of an already-applied migration.
-	err = s.pool.QueryRow(ctx, `INSERT INTO providers(id,scope_id,name,config,status,credential_ciphertext,credential_key_version) VALUES(gen_random_uuid(),$1::text,$2,$3,$4,$5,$6) RETURNING id::text`, input.ScopeID, input.Name, encoded, input.Status, ciphertext, keyVersion).Scan(&id)
+	err = s.pool.QueryRow(ctx, `INSERT INTO providers(id,scope_id,name,config,status,credential_ciphertext,credential_key_version,created_by,updated_by) VALUES(gen_random_uuid(),$1::text,$2,$3,$4,$5,$6,NULLIF($7,'')::text,NULLIF($7,'')::text) RETURNING id::text`, input.ScopeID, input.Name, encoded, input.Status, ciphertext, keyVersion, authorization.ActorID(ctx)).Scan(&id)
 	if err != nil {
 		return Provider{}, mapStoreError(err)
 	}
@@ -205,9 +293,9 @@ func (s *ProviderStore) UpdateProvider(ctx context.Context, id string, patch Pro
 		if encryptErr != nil {
 			return Provider{}, encryptErr
 		}
-		_, err = tx.Exec(ctx, `UPDATE providers SET scope_id=$2::text,name=$3,status=$4,config=$5,credential_ciphertext=$6,credential_key_version=$7,updated_at=now() WHERE id=$1::text AND deleted_at IS NULL`, id, current.ScopeID, current.Name, current.Status, encoded, ciphertext, keyVersion)
+		_, err = tx.Exec(ctx, `UPDATE providers SET scope_id=$2::text,name=$3,status=$4,config=$5,credential_ciphertext=$6,credential_key_version=$7,updated_by=NULLIF($8,'')::text,updated_at=now() WHERE id=$1::text AND deleted_at IS NULL`, id, current.ScopeID, current.Name, current.Status, encoded, ciphertext, keyVersion, authorization.ActorID(ctx))
 	} else {
-		_, err = tx.Exec(ctx, `UPDATE providers SET scope_id=$2::text,name=$3,status=$4,config=$5,updated_at=now() WHERE id=$1::text AND deleted_at IS NULL`, id, current.ScopeID, current.Name, current.Status, encoded)
+		_, err = tx.Exec(ctx, `UPDATE providers SET scope_id=$2::text,name=$3,status=$4,config=$5,updated_by=NULLIF($6,'')::text,updated_at=now() WHERE id=$1::text AND deleted_at IS NULL`, id, current.ScopeID, current.Name, current.Status, encoded, authorization.ActorID(ctx))
 	}
 	if err != nil {
 		return Provider{}, mapStoreError(err)
@@ -284,14 +372,14 @@ func (s *ProviderStore) RevealProviderSecret(ctx context.Context, id string) ([]
 func (s *store) SetBinding(ctx context.Context, input ScopeProviderBinding, actorID string) (ScopeProviderBinding, error) {
 	var item ScopeProviderBinding
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO provider_scope_bindings (scope_id, provider_id, tag, created_by)
-		VALUES ($1::text, $2::text, $3, NULLIF($4, '')::text)
+		INSERT INTO provider_scope_bindings (scope_id, provider_id, tag, created_by,updated_by)
+		VALUES ($1::text, $2::text, $3, NULLIF($4, '')::text,NULLIF($4, '')::text)
 		ON CONFLICT (scope_id, tag) DO UPDATE SET
 			provider_id = EXCLUDED.provider_id,
-			updated_at = now()
-		RETURNING scope_id::text, provider_id::text, tag, created_at, updated_at`,
+			updated_by=NULLIF($4,'')::text,updated_at = now()
+		RETURNING scope_id::text, provider_id::text, tag, created_at, updated_at,COALESCE(created_by,''),COALESCE(updated_by,'')`,
 		input.ScopeID, input.ProviderID, input.Tag, actorID).Scan(
-		&item.ScopeID, &item.ProviderID, &item.Tag, &item.CreatedAt, &item.UpdatedAt)
+		&item.ScopeID, &item.ProviderID, &item.Tag, &item.CreatedAt, &item.UpdatedAt, &item.CreatedBy, &item.UpdatedBy)
 	if err != nil {
 		return ScopeProviderBinding{}, mapStoreError(err)
 	}
@@ -308,7 +396,7 @@ func (s *store) RemoveBinding(ctx context.Context, scopeID string, purpose Purpo
 
 func (s *store) ListBindings(ctx context.Context, scopeID string) ([]ScopeProviderBinding, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT scope_id::text, provider_id::text, tag, created_at, updated_at
+		SELECT scope_id::text, provider_id::text, tag, created_at, updated_at,COALESCE(created_by,''),COALESCE(updated_by,'')
 		FROM provider_scope_bindings WHERE scope_id = $1::text ORDER BY tag`, scopeID)
 	if err != nil {
 		return nil, fmt.Errorf("list provider bindings: %w", err)
@@ -317,7 +405,7 @@ func (s *store) ListBindings(ctx context.Context, scopeID string) ([]ScopeProvid
 	items := make([]ScopeProviderBinding, 0)
 	for rows.Next() {
 		var item ScopeProviderBinding
-		if err := rows.Scan(&item.ScopeID, &item.ProviderID, &item.Tag, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		if err := rows.Scan(&item.ScopeID, &item.ProviderID, &item.Tag, &item.CreatedAt, &item.UpdatedAt, &item.CreatedBy, &item.UpdatedBy); err != nil {
 			return nil, fmt.Errorf("scan provider binding: %w", err)
 		}
 		items = append(items, item)
@@ -337,13 +425,13 @@ func (s *store) ResolveBinding(ctx context.Context, scopeID string, purpose Purp
 			 WHERE parent.deleted_at IS NULL AND parent.status = 'active'
 		)
 		SELECT bindings.scope_id::text, bindings.provider_id::text,
-		       bindings.tag, bindings.created_at, bindings.updated_at
+		       bindings.tag, bindings.created_at, bindings.updated_at,COALESCE(bindings.created_by,''),COALESCE(bindings.updated_by,'')
 		  FROM chain JOIN provider_scope_bindings bindings ON bindings.scope_id = chain.id
 		 WHERE bindings.tag IN ($2, 'general')
 		 ORDER BY chain.depth ASC,
 		          CASE WHEN bindings.tag = $2 THEN 0 ELSE 1 END
 		 LIMIT 1`, scopeID, purpose).Scan(
-		&item.ScopeID, &item.ProviderID, &item.Tag, &item.CreatedAt, &item.UpdatedAt)
+		&item.ScopeID, &item.ProviderID, &item.Tag, &item.CreatedAt, &item.UpdatedAt, &item.CreatedBy, &item.UpdatedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ScopeProviderBinding{}, ErrNotFound
 	}

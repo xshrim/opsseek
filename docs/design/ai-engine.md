@@ -167,7 +167,7 @@ Provider 作为独立领域对象保存在 `providers` 表中。连接密文保�
 ```json
 {
   "provider_type": "openai_compatible",
-  "protocol": "openai_chat_completions",
+  "protocol": "chat_completions",
   "base_url": "https://api.example.com/v1",
   "timeout_seconds": 60,
   "max_concurrency": 8,
@@ -198,7 +198,7 @@ Provider 作为独立领域对象保存在 `providers` 表中。连接密文保�
 | 属性 | 必填 | 说明 |
 |---|---:|---|
 | `provider_type` | 是 | 服务商类型，如 `openai`、`anthropic`、`gemini`、`openai_compatible` |
-| `protocol` | 是 | 请求协议适配器，如 `openai_chat_completions`、`openai_responses`、`anthropic_messages` |
+| `protocol` | 是 | 请求协议适配器。目前支持 `chat_completions`（OpenAI 与 OpenAI 兼容渠道）和 `anthropic_messages`（仅 Anthropic 渠道）；服务端会校验渠道类型与协议组合。 |
 | `base_url` | 是 | 服务地址；禁止由业务请求覆盖 |
 | `timeout_seconds` | 否 | Provider 默认请求超时 |
 | `max_concurrency` | 否 | Provider 级并发上限 |
@@ -378,7 +378,7 @@ Engine 在调用模型前生成一份不可变的选择快照：
 {
   "provider_id": "provider-id",
   "provider_type": "openai_compatible",
-  "protocol": "openai_chat_completions",
+  "protocol": "chat_completions",
   "model_name": "deepseek-chat",
   "context_window_tokens": 128000,
   "temperature": 0.7,

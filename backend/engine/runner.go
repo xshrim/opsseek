@@ -509,6 +509,9 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 		if req == nil {
 			return nil, nil
 		}
+		if sharedBudget != nil && sharedBudget.tokens.Load() >= sharedBudget.maxTokens {
+			return nil, fmt.Errorf("total token budget exhausted before model request (%d / %d)", sharedBudget.tokens.Load(), sharedBudget.maxTokens)
+		}
 		compactionStarted := time.Now()
 		compactedObservationIDs, evictedMessageCount := trimContext(req, modelResult.ContextWindowTokens)
 		compactedObservations := state.markCompacted(compactedObservationIDs)
@@ -543,6 +546,9 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 			req.Config.SystemInstruction.Parts = parts
 		}
 		maxOut := modelResult.MaxOutputTokens
+		if sharedBudget != nil && int64(maxOut) > sharedBudget.remainingTokens() {
+			maxOut = int(sharedBudget.remainingTokens())
+		}
 		if requestedMaxOutputTokens > 0 {
 			maxOut = requestedMaxOutputTokens
 		}
@@ -561,7 +567,7 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 			}
 		}
 		if maxOut < 1 {
-			maxOut = 1
+			return nil, fmt.Errorf("model context window has no room for output after prompt and safety margin")
 		}
 		req.Config.MaxOutputTokens = int32(maxOut)
 		return nil, nil

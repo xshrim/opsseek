@@ -650,7 +650,7 @@
           <FormField label="超时（秒）"
             ><TextInput
               type="number"
-              min="1"
+              min="1000"
               max="3600"
               bind:value={timeoutSeconds}
             /></FormField
@@ -671,7 +671,7 @@
           ><FormField label="Token 预算"
             ><TextInput
               type="number"
-              min="1"
+              min="1000"
               max="1000000"
               bind:value={maxTokens}
             />

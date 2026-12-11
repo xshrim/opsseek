@@ -39,6 +39,8 @@ type CatalogEngine struct {
 	Config      map[string]any `json:"config"`
 	Status      string         `json:"status"`
 	Tags        []string       `json:"tags,omitempty"`
+	CreatedBy   string         `json:"created_by,omitempty"`
+	UpdatedBy   string         `json:"updated_by,omitempty"`
 }
 
 type EngineInput struct {
@@ -59,9 +61,11 @@ type EnginePatch struct {
 }
 
 type Binding struct {
-	ScopeID  string `json:"scope_id"`
-	EngineID string `json:"engine_id"`
-	Tag      string `json:"tag"`
+	ScopeID   string `json:"scope_id"`
+	EngineID  string `json:"engine_id"`
+	Tag       string `json:"tag"`
+	CreatedBy string `json:"created_by,omitempty"`
+	UpdatedBy string `json:"updated_by,omitempty"`
 }
 
 type Catalog interface {
@@ -95,7 +99,7 @@ WITH RECURSIVE chain(id, depth) AS (
  FROM engine_scope_bindings b JOIN chain c ON c.id = b.scope_id
 )
 SELECT v.id::text, v.scope_id::text, v.name, v.description, v.icon, v.config, v.status,
-       COALESCE((SELECT jsonb_agg(t.tag ORDER BY t.tag) FROM effective_tags t WHERE t.engine_id = v.id AND t.rank = 1), '[]'::jsonb)
+       COALESCE((SELECT jsonb_agg(t.tag ORDER BY t.tag) FROM effective_tags t WHERE t.engine_id = v.id AND t.rank = 1), '[]'::jsonb),COALESCE(v.created_by,''),COALESCE(v.updated_by,'')
 FROM visible v ORDER BY v.name`
 	rows, err := s.pool.Query(ctx, query, scopeID)
 	if err != nil {
@@ -106,7 +110,7 @@ FROM visible v ORDER BY v.name`
 	for rows.Next() {
 		var item CatalogEngine
 		var config, tags []byte
-		if err := rows.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Description, &item.Icon, &config, &item.Status, &tags); err != nil {
+		if err := rows.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Description, &item.Icon, &config, &item.Status, &tags, &item.CreatedBy, &item.UpdatedBy); err != nil {
 			return nil, fmt.Errorf("scan engine: %w", err)
 		}
 		if err := json.Unmarshal(config, &item.Config); err != nil {
@@ -123,7 +127,7 @@ FROM visible v ORDER BY v.name`
 func (s *CatalogStore) Get(ctx context.Context, id string) (CatalogEngine, error) {
 	var item CatalogEngine
 	var config []byte
-	err := s.pool.QueryRow(ctx, `SELECT id::text, scope_id::text, name, description, icon, config, status FROM engines WHERE id = $1::text AND deleted_at IS NULL`, id).Scan(&item.ID, &item.ScopeID, &item.Name, &item.Description, &item.Icon, &config, &item.Status)
+	err := s.pool.QueryRow(ctx, `SELECT id::text, scope_id::text, name, description, icon, config, status,COALESCE(created_by,''),COALESCE(updated_by,'') FROM engines WHERE id = $1::text AND deleted_at IS NULL`, id).Scan(&item.ID, &item.ScopeID, &item.Name, &item.Description, &item.Icon, &config, &item.Status, &item.CreatedBy, &item.UpdatedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CatalogEngine{}, errors.New("engine not found")
 	}
@@ -142,7 +146,7 @@ func (s *CatalogStore) Create(ctx context.Context, input EngineInput) (CatalogEn
 		return CatalogEngine{}, err
 	}
 	var id string
-	err = s.pool.QueryRow(ctx, `INSERT INTO engines (scope_id, name, description, icon, config, status) VALUES ($1::text,$2,$3,$4,$5,$6) RETURNING id::text`, input.ScopeID, input.Name, input.Description, input.Icon, config, input.Status).Scan(&id)
+	err = s.pool.QueryRow(ctx, `INSERT INTO engines (scope_id, name, description, icon, config, status,created_by,updated_by) VALUES ($1::text,$2,$3,$4,$5,$6,NULLIF($7,'')::text,NULLIF($7,'')::text) RETURNING id::text`, input.ScopeID, input.Name, input.Description, input.Icon, config, input.Status, authorization.ActorID(ctx)).Scan(&id)
 	if err != nil {
 		return CatalogEngine{}, mapCatalogError(err)
 	}
@@ -173,7 +177,7 @@ func (s *CatalogStore) Update(ctx context.Context, id string, patch EnginePatch)
 	if err != nil {
 		return CatalogEngine{}, err
 	}
-	_, err = s.pool.Exec(ctx, `UPDATE engines SET name=$2, description=$3, icon=$4, config=$5, status=$6, updated_at=now() WHERE id=$1::text AND deleted_at IS NULL`, id, current.Name, current.Description, current.Icon, config, current.Status)
+	_, err = s.pool.Exec(ctx, `UPDATE engines SET name=$2, description=$3, icon=$4, config=$5, status=$6, updated_by=NULLIF($7,'')::text,updated_at=now() WHERE id=$1::text AND deleted_at IS NULL`, id, current.Name, current.Description, current.Icon, config, current.Status, authorization.ActorID(ctx))
 	if err != nil {
 		return CatalogEngine{}, mapCatalogError(err)
 	}
@@ -211,7 +215,7 @@ func (s *CatalogStore) AddCapabilityTerm(ctx context.Context, actorID, term stri
 }
 
 func (s *CatalogStore) ListBindings(ctx context.Context, scopeID string) ([]Binding, error) {
-	rows, err := s.pool.Query(ctx, `SELECT scope_id::text, engine_id::text, tag FROM engine_scope_bindings WHERE scope_id=$1::text ORDER BY tag`, scopeID)
+	rows, err := s.pool.Query(ctx, `SELECT scope_id::text, engine_id::text, tag,COALESCE(created_by,''),COALESCE(updated_by,'') FROM engine_scope_bindings WHERE scope_id=$1::text ORDER BY tag`, scopeID)
 	if err != nil {
 		return nil, fmt.Errorf("list engine bindings: %w", err)
 	}
@@ -219,7 +223,7 @@ func (s *CatalogStore) ListBindings(ctx context.Context, scopeID string) ([]Bind
 	items := make([]Binding, 0)
 	for rows.Next() {
 		var item Binding
-		if err := rows.Scan(&item.ScopeID, &item.EngineID, &item.Tag); err != nil {
+		if err := rows.Scan(&item.ScopeID, &item.EngineID, &item.Tag, &item.CreatedBy, &item.UpdatedBy); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -229,7 +233,7 @@ func (s *CatalogStore) ListBindings(ctx context.Context, scopeID string) ([]Bind
 
 func (s *CatalogStore) SetBinding(ctx context.Context, actorID, scopeID, tag, engineID string) (Binding, error) {
 	var item Binding
-	err := s.pool.QueryRow(ctx, `INSERT INTO engine_scope_bindings(scope_id, engine_id, tag, created_by) VALUES($1::text,$2::text,$3,NULLIF($4,'')::text) ON CONFLICT(scope_id,tag) DO UPDATE SET engine_id=EXCLUDED.engine_id, updated_at=now() RETURNING scope_id::text, engine_id::text, tag`, scopeID, engineID, tag, actorID).Scan(&item.ScopeID, &item.EngineID, &item.Tag)
+	err := s.pool.QueryRow(ctx, `INSERT INTO engine_scope_bindings(scope_id, engine_id, tag, created_by,updated_by) VALUES($1::text,$2::text,$3,NULLIF($4,'')::text,NULLIF($4,'')::text) ON CONFLICT(scope_id,tag) DO UPDATE SET engine_id=EXCLUDED.engine_id,updated_by=EXCLUDED.updated_by, updated_at=now() RETURNING scope_id::text, engine_id::text, tag,COALESCE(created_by,''),COALESCE(updated_by,'')`, scopeID, engineID, tag, actorID).Scan(&item.ScopeID, &item.EngineID, &item.Tag, &item.CreatedBy, &item.UpdatedBy)
 	if err != nil {
 		return Binding{}, mapCatalogError(err)
 	}

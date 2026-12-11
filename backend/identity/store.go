@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"opsseek/backend/authorization"
 )
 
 const bootstrapAdvisoryLockID int64 = 0x4f50534b42535452
@@ -193,9 +194,9 @@ func (s *store) RotateSession(ctx context.Context, oldRefreshHash, accessHash, r
 		   AND session.refresh_expires_at > $4
 		   AND usr.status = 'active'
 		   AND usr.deleted_at IS NULL
-		RETURNING usr.id::text, COALESCE(usr.email, ''), COALESCE(usr.phone, ''), usr.name, usr.status, usr.must_change_password, usr.created_at, usr.updated_at`,
+		RETURNING usr.id::text, COALESCE(usr.email, ''), COALESCE(usr.phone, ''), usr.name, usr.status, usr.must_change_password, usr.created_at, usr.updated_at,COALESCE(usr.created_by,''),COALESCE(usr.updated_by,'')`,
 		oldRefreshHash, accessHash, refreshHash, now, accessExpiresAt, refreshExpiresAt, lastSeenAt, metadata.UserAgent, metadata.ClientIP).
-		Scan(&user.ID, &user.Email, &user.Phone, &user.Name, &user.Status, &user.MustChangePassword, &user.CreatedAt, &user.UpdatedAt)
+		Scan(&user.ID, &user.Email, &user.Phone, &user.Name, &user.Status, &user.MustChangePassword, &user.CreatedAt, &user.UpdatedAt, &user.CreatedBy, &user.UpdatedBy)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return User{}, ErrInvalidSession
@@ -217,9 +218,9 @@ func (s *store) Authenticate(ctx context.Context, accessHash []byte, now time.Ti
 		   AND session.access_expires_at > $2
 		   AND usr.status = 'active'
 		   AND usr.deleted_at IS NULL
-		RETURNING usr.id::text, COALESCE(usr.email, ''), COALESCE(usr.phone, ''), usr.name, usr.status, usr.must_change_password, usr.created_at, usr.updated_at`,
+		RETURNING usr.id::text, COALESCE(usr.email, ''), COALESCE(usr.phone, ''), usr.name, usr.status, usr.must_change_password, usr.created_at, usr.updated_at,COALESCE(usr.created_by,''),COALESCE(usr.updated_by,'')`,
 		accessHash, now).
-		Scan(&user.ID, &user.Email, &user.Phone, &user.Name, &user.Status, &user.MustChangePassword, &user.CreatedAt, &user.UpdatedAt)
+		Scan(&user.ID, &user.Email, &user.Phone, &user.Name, &user.Status, &user.MustChangePassword, &user.CreatedAt, &user.UpdatedAt, &user.CreatedBy, &user.UpdatedBy)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return User{}, ErrInvalidSession
@@ -253,7 +254,7 @@ func (s *store) RevokeAllSessions(ctx context.Context, userID string, now time.T
 
 func (s *store) ListUsers(ctx context.Context) ([]User, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id::text, COALESCE(email, ''), COALESCE(phone, ''), name, status, created_at, updated_at
+		SELECT id::text, COALESCE(email, ''), COALESCE(phone, ''), name, status, created_at, updated_at,COALESCE(created_by,''),COALESCE(updated_by,'')
 		  FROM users WHERE deleted_at IS NULL ORDER BY created_at, id`)
 	if err != nil {
 		return nil, fmt.Errorf("list users: %w", err)
@@ -262,7 +263,7 @@ func (s *store) ListUsers(ctx context.Context) ([]User, error) {
 	users := make([]User, 0)
 	for rows.Next() {
 		var user User
-		if err := rows.Scan(&user.ID, &user.Email, &user.Phone, &user.Name, &user.Status, &user.CreatedAt, &user.UpdatedAt); err != nil {
+		if err := rows.Scan(&user.ID, &user.Email, &user.Phone, &user.Name, &user.Status, &user.CreatedAt, &user.UpdatedAt, &user.CreatedBy, &user.UpdatedBy); err != nil {
 			return nil, fmt.Errorf("scan user: %w", err)
 		}
 		users = append(users, user)
@@ -289,9 +290,9 @@ func (s *store) CreateUser(ctx context.Context, id, email, phone, name, password
 func (s *store) GetUser(ctx context.Context, userID string) (User, error) {
 	var user User
 	err := s.pool.QueryRow(ctx, `
-		SELECT id::text, COALESCE(email, ''), COALESCE(phone, ''), name, status, created_at, updated_at
+		SELECT id::text, COALESCE(email, ''), COALESCE(phone, ''), name, status, created_at, updated_at,COALESCE(created_by,''),COALESCE(updated_by,'')
 		  FROM users WHERE id = $1::text AND deleted_at IS NULL`, userID).
-		Scan(&user.ID, &user.Email, &user.Phone, &user.Name, &user.Status, &user.CreatedAt, &user.UpdatedAt)
+		Scan(&user.ID, &user.Email, &user.Phone, &user.Name, &user.Status, &user.CreatedAt, &user.UpdatedAt, &user.CreatedBy, &user.UpdatedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -320,11 +321,11 @@ func (s *store) UpdateUser(ctx context.Context, userID string, input UpdateUserI
 	}
 	var user User
 	err = s.pool.QueryRow(ctx, `
-		UPDATE users SET name = $2, email = NULLIF($3, ''), phone = NULLIF($4, ''), status = $5, updated_at = now()
+		UPDATE users SET name = $2, email = NULLIF($3, ''), phone = NULLIF($4, ''), status = $5,updated_by=NULLIF($6,'')::text, updated_at = now()
 		 WHERE id = $1::text AND deleted_at IS NULL
-		RETURNING id::text, COALESCE(email, ''), COALESCE(phone, ''), name, status, created_at, updated_at`,
-		userID, current.Name, current.Email, current.Phone, current.Status).
-		Scan(&user.ID, &user.Email, &user.Phone, &user.Name, &user.Status, &user.CreatedAt, &user.UpdatedAt)
+		RETURNING id::text, COALESCE(email, ''), COALESCE(phone, ''), name, status, created_at, updated_at,COALESCE(created_by,''),COALESCE(updated_by,'')`,
+		userID, current.Name, current.Email, current.Phone, current.Status, authorization.ActorID(ctx)).
+		Scan(&user.ID, &user.Email, &user.Phone, &user.Name, &user.Status, &user.CreatedAt, &user.UpdatedAt, &user.CreatedBy, &user.UpdatedBy)
 	if err != nil {
 		return User{}, mapStoreError(err)
 	}
@@ -409,10 +410,10 @@ type queryer interface {
 func insertUser(ctx context.Context, query queryer, id, email, phone, name, passwordHash string, mustChangePassword bool) (User, error) {
 	var user User
 	err := query.QueryRow(ctx, `
-		INSERT INTO users (id, email, phone, name, password_hash, must_change_password)
-		VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), $4, $5, $6)
-		RETURNING id::text, COALESCE(email, ''), COALESCE(phone, ''), name, status, created_at, updated_at`, id, email, phone, name, passwordHash, mustChangePassword).
-		Scan(&user.ID, &user.Email, &user.Phone, &user.Name, &user.Status, &user.CreatedAt, &user.UpdatedAt)
+		INSERT INTO users (id, email, phone, name, password_hash, must_change_password,created_by,updated_by)
+		VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), $4, $5, $6,NULLIF($7,'')::text,NULLIF($7,'')::text)
+		RETURNING id::text, COALESCE(email, ''), COALESCE(phone, ''), name, status, created_at, updated_at,COALESCE(created_by,''),COALESCE(updated_by,'')`, id, email, phone, name, passwordHash, mustChangePassword, authorization.ActorID(ctx)).
+		Scan(&user.ID, &user.Email, &user.Phone, &user.Name, &user.Status, &user.CreatedAt, &user.UpdatedAt, &user.CreatedBy, &user.UpdatedBy)
 	return user, err
 }
 

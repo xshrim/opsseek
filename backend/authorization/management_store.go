@@ -23,17 +23,17 @@ func NewManagementStore(pool *pgxpool.Pool) ManagementStore {
 func (s *managementStore) CreateGroup(ctx context.Context, input CreateGroupInput) (Group, error) {
 	var group Group
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO groups (scope_id, name, description)
-		VALUES ($1::text, $2, $3)
-		RETURNING id::text, scope_id::text, name, description, status, created_at, updated_at`,
-		input.ScopeID, input.Name, input.Description).
-		Scan(&group.ID, &group.ScopeID, &group.Name, &group.Description, &group.Status, &group.CreatedAt, &group.UpdatedAt)
+		INSERT INTO groups (scope_id, name, description,created_by,updated_by)
+		VALUES ($1::text, $2, $3,NULLIF($4,'')::text,NULLIF($4,'')::text)
+		RETURNING id::text, scope_id::text, name, description, status, created_at, updated_at,COALESCE(created_by,''),COALESCE(updated_by,'')`,
+		input.ScopeID, input.Name, input.Description, ActorID(ctx)).
+		Scan(&group.ID, &group.ScopeID, &group.Name, &group.Description, &group.Status, &group.CreatedAt, &group.UpdatedAt, &group.CreatedBy, &group.UpdatedBy)
 	return group, mapManagementError(err)
 }
 
 func (s *managementStore) ListGroups(ctx context.Context, scopeIDs []string) ([]Group, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id::text, scope_id::text, name, description, status, created_at, updated_at
+		SELECT id::text, scope_id::text, name, description, status, created_at, updated_at,COALESCE(created_by,''),COALESCE(updated_by,'')
 		  FROM groups
 		 WHERE deleted_at IS NULL AND scope_id = ANY($1::text[])
 		 ORDER BY name, id`, scopeIDs)
@@ -44,7 +44,7 @@ func (s *managementStore) ListGroups(ctx context.Context, scopeIDs []string) ([]
 	groups := make([]Group, 0)
 	for rows.Next() {
 		var group Group
-		if err := rows.Scan(&group.ID, &group.ScopeID, &group.Name, &group.Description, &group.Status, &group.CreatedAt, &group.UpdatedAt); err != nil {
+		if err := rows.Scan(&group.ID, &group.ScopeID, &group.Name, &group.Description, &group.Status, &group.CreatedAt, &group.UpdatedAt, &group.CreatedBy, &group.UpdatedBy); err != nil {
 			return nil, fmt.Errorf("scan group: %w", err)
 		}
 		groups = append(groups, group)
@@ -55,9 +55,9 @@ func (s *managementStore) ListGroups(ctx context.Context, scopeIDs []string) ([]
 func (s *managementStore) GetGroup(ctx context.Context, groupID string) (Group, error) {
 	var group Group
 	err := s.pool.QueryRow(ctx, `
-		SELECT id::text, scope_id::text, name, description, status, created_at, updated_at
+		SELECT id::text, scope_id::text, name, description, status, created_at, updated_at,COALESCE(created_by,''),COALESCE(updated_by,'')
 		  FROM groups WHERE id = $1::text AND deleted_at IS NULL`, groupID).
-		Scan(&group.ID, &group.ScopeID, &group.Name, &group.Description, &group.Status, &group.CreatedAt, &group.UpdatedAt)
+		Scan(&group.ID, &group.ScopeID, &group.Name, &group.Description, &group.Status, &group.CreatedAt, &group.UpdatedAt, &group.CreatedBy, &group.UpdatedBy)
 	return group, mapManagementError(err)
 }
 
@@ -78,11 +78,11 @@ func (s *managementStore) UpdateGroup(ctx context.Context, groupID string, input
 	var group Group
 	err = s.pool.QueryRow(ctx, `
 		UPDATE groups
-		   SET name = $2, description = $3, status = $4, updated_at = now()
+		   SET name = $2, description = $3, status = $4,updated_by=NULLIF($5,'')::text, updated_at = now()
 		 WHERE id = $1::text AND deleted_at IS NULL
-		RETURNING id::text, scope_id::text, name, description, status, created_at, updated_at`,
-		groupID, current.Name, current.Description, current.Status).
-		Scan(&group.ID, &group.ScopeID, &group.Name, &group.Description, &group.Status, &group.CreatedAt, &group.UpdatedAt)
+		RETURNING id::text, scope_id::text, name, description, status, created_at, updated_at,COALESCE(created_by,''),COALESCE(updated_by,'')`,
+		groupID, current.Name, current.Description, current.Status, ActorID(ctx)).
+		Scan(&group.ID, &group.ScopeID, &group.Name, &group.Description, &group.Status, &group.CreatedAt, &group.UpdatedAt, &group.CreatedBy, &group.UpdatedBy)
 	return group, mapManagementError(err)
 }
 

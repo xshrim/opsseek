@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"opsseek/backend/authorization"
 )
 
 func (s *store) CreateNotificationRule(ctx context.Context, input NotificationRule) (NotificationRule, error) {
@@ -39,9 +40,9 @@ func (s *store) saveNotificationRule(ctx context.Context, input NotificationRule
 	defer func() { _ = tx.Rollback(ctx) }()
 	var id string
 	if update {
-		err = tx.QueryRow(ctx, `UPDATE inspection_notification_rules SET name=$3,status=$4,conditions=$5::jsonb,condition_match=$6,active_start=$7,active_end=$8,active_days=$9::jsonb,active_dates=$10::jsonb,priority=$11,subject_template=$12,body_template=$13,updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL RETURNING id::text`, input.ID, input.ScopeID, input.Name, input.Status, conditions, input.ConditionMatch, input.ActiveStart, input.ActiveEnd, activeDays, activeDates, input.Priority, input.SubjectTemplate, input.BodyTemplate).Scan(&id)
+		err = tx.QueryRow(ctx, `UPDATE inspection_notification_rules SET name=$3,status=$4,conditions=$5::jsonb,condition_match=$6,active_start=$7,active_end=$8,active_days=$9::jsonb,active_dates=$10::jsonb,priority=$11,subject_template=$12,body_template=$13,updated_by=NULLIF($14,'')::text,updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL RETURNING id::text`, input.ID, input.ScopeID, input.Name, input.Status, conditions, input.ConditionMatch, input.ActiveStart, input.ActiveEnd, activeDays, activeDates, input.Priority, input.SubjectTemplate, input.BodyTemplate, authorization.ActorID(ctx)).Scan(&id)
 	} else {
-		err = tx.QueryRow(ctx, `INSERT INTO inspection_notification_rules(scope_id,name,status,conditions,condition_match,active_start,active_end,active_days,active_dates,priority,subject_template,body_template) VALUES($1::text,$2,$3,$4::jsonb,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12) RETURNING id::text`, input.ScopeID, input.Name, input.Status, conditions, input.ConditionMatch, input.ActiveStart, input.ActiveEnd, activeDays, activeDates, input.Priority, input.SubjectTemplate, input.BodyTemplate).Scan(&id)
+		err = tx.QueryRow(ctx, `INSERT INTO inspection_notification_rules(scope_id,name,status,conditions,condition_match,active_start,active_end,active_days,active_dates,priority,subject_template,body_template,created_by,updated_by) VALUES($1::text,$2,$3,$4::jsonb,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12,NULLIF($13,'')::text,NULLIF($13,'')::text) RETURNING id::text`, input.ScopeID, input.Name, input.Status, conditions, input.ConditionMatch, input.ActiveStart, input.ActiveEnd, activeDays, activeDates, input.Priority, input.SubjectTemplate, input.BodyTemplate, authorization.ActorID(ctx)).Scan(&id)
 	}
 	if err != nil {
 		return NotificationRule{}, mapError(err)
@@ -60,11 +61,18 @@ func (s *store) saveNotificationRule(ctx context.Context, input NotificationRule
 		return NotificationRule{}, err
 	}
 	input.ID = id
+	actorID := authorization.ActorID(ctx)
+	if update {
+		input.UpdatedBy = actorID
+	} else {
+		input.CreatedBy = actorID
+		input.UpdatedBy = actorID
+	}
 	return input, nil
 }
 
 func (s *store) ListNotificationRules(ctx context.Context, scopeID string) ([]NotificationRule, error) {
-	rows, err := s.pool.Query(ctx, `SELECT rule.id::text,rule.scope_id::text,rule.name,rule.status,rule.conditions,rule.condition_match,rule.active_start,rule.active_end,rule.active_days,rule.active_dates,rule.priority,rule.subject_template,rule.body_template,route.channel_id::text,route.subject_template,route.body_template,route.body_format
+	rows, err := s.pool.Query(ctx, `SELECT rule.id::text,rule.scope_id::text,rule.name,rule.status,rule.conditions,rule.condition_match,rule.active_start,rule.active_end,rule.active_days,rule.active_dates,rule.priority,rule.subject_template,rule.body_template,COALESCE(rule.created_by,''),COALESCE(rule.updated_by,''),route.channel_id::text,route.subject_template,route.body_template,route.body_format
 	FROM inspection_notification_rules rule LEFT JOIN inspection_notification_rule_channels route ON route.rule_id=rule.id
 	WHERE rule.scope_id=$1::text AND rule.deleted_at IS NULL ORDER BY rule.priority DESC,rule.created_at,rule.id,route.channel_id`, scopeID)
 	if err != nil {
@@ -78,7 +86,7 @@ func (s *store) ListNotificationRules(ctx context.Context, scopeID string) ([]No
 		var conditions, activeDays, activeDates []byte
 		var channelID *string
 		var subject, body, format *string
-		if err = rows.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &conditions, &item.ConditionMatch, &item.ActiveStart, &item.ActiveEnd, &activeDays, &activeDates, &item.Priority, &item.SubjectTemplate, &item.BodyTemplate, &channelID, &subject, &body, &format); err != nil {
+		if err = rows.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &conditions, &item.ConditionMatch, &item.ActiveStart, &item.ActiveEnd, &activeDays, &activeDates, &item.Priority, &item.SubjectTemplate, &item.BodyTemplate, &item.CreatedBy, &item.UpdatedBy, &channelID, &subject, &body, &format); err != nil {
 			return nil, err
 		}
 		index, exists := byID[item.ID]

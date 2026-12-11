@@ -77,10 +77,10 @@ func (s *store) saveTask(ctx context.Context, input Task, actorID string, update
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var id string
-	query := `INSERT INTO inspection_tasks (scope_id,name,description,cron,status,target_labels,labels,expert_id,expert_version_id,expert_group_id,expert_group_version_id,skill_id,skill_version_id,timeout_seconds,retries,max_tool_calls,max_tokens,created_by)
-		VALUES ($1::text,$2,$3,$4,$5,$6::jsonb,$7::jsonb,NULLIF($8,'')::text,NULLIF($9,'')::text,NULLIF($10,'')::text,NULLIF($11,'')::text,NULLIF($12,'')::text,NULLIF($13,'')::text,$14,$15,$16,$17,NULLIF($18,'')::text) RETURNING id::text`
+	query := `INSERT INTO inspection_tasks (scope_id,name,description,cron,status,target_labels,labels,expert_id,expert_version_id,expert_group_id,expert_group_version_id,skill_id,skill_version_id,timeout_seconds,retries,max_tool_calls,max_tokens,created_by,updated_by)
+		VALUES ($1::text,$2,$3,$4,$5,$6::jsonb,$7::jsonb,NULLIF($8,'')::text,NULLIF($9,'')::text,NULLIF($10,'')::text,NULLIF($11,'')::text,NULLIF($12,'')::text,NULLIF($13,'')::text,$14,$15,$16,$17,NULLIF($18,'')::text,NULLIF($18,'')::text) RETURNING id::text,COALESCE(created_by::text,''),COALESCE(updated_by::text,'')`
 	if update {
-		query = `UPDATE inspection_tasks SET name=$2,description=$3,cron=$4,status=$5,target_labels=$6::jsonb,labels=$7::jsonb,expert_id=NULLIF($8,'')::text,expert_version_id=NULLIF($9,'')::text,expert_group_id=NULLIF($10,'')::text,expert_group_version_id=NULLIF($11,'')::text,skill_id=NULLIF($12,'')::text,skill_version_id=NULLIF($13,'')::text,timeout_seconds=$14,retries=$15,max_tool_calls=$16,max_tokens=$17,created_by=NULLIF($18,'')::text,updated_at=now() WHERE scope_id=$1::text AND id=$19::text AND deleted_at IS NULL RETURNING id::text`
+		query = `UPDATE inspection_tasks SET name=$2,description=$3,cron=$4,status=$5,target_labels=$6::jsonb,labels=$7::jsonb,expert_id=NULLIF($8,'')::text,expert_version_id=NULLIF($9,'')::text,expert_group_id=NULLIF($10,'')::text,expert_group_version_id=NULLIF($11,'')::text,skill_id=NULLIF($12,'')::text,skill_version_id=NULLIF($13,'')::text,timeout_seconds=$14,retries=$15,max_tool_calls=$16,max_tokens=$17,updated_by=NULLIF($18,'')::text,updated_at=now() WHERE scope_id=$1::text AND id=$19::text AND deleted_at IS NULL RETURNING id::text,COALESCE(created_by::text,''),COALESCE(updated_by::text,'')`
 	}
 	args := []any{
 		input.ScopeID, input.Name, input.Description, input.Cron, input.Status, targetLabels, labels,
@@ -89,7 +89,11 @@ func (s *store) saveTask(ctx context.Context, input Task, actorID string, update
 	if update {
 		args = append(args, input.ID)
 	}
-	err = tx.QueryRow(ctx, query, args...).Scan(&id)
+	if update {
+		err = tx.QueryRow(ctx, query, args...).Scan(&id, &input.CreatedBy, &input.UpdatedBy)
+	} else {
+		err = tx.QueryRow(ctx, query, args...).Scan(&id, &input.CreatedBy, &input.UpdatedBy)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Task{}, ErrNotFound
 	}
@@ -119,12 +123,17 @@ func (s *store) saveTask(ctx context.Context, input Task, actorID string, update
 	if err := tx.Commit(ctx); err != nil {
 		return Task{}, err
 	}
-	input.ID, input.CreatedBy = id, actorID
+	input.ID = id
+	if !update {
+		input.CreatedBy = actorID
+	} else {
+		input.UpdatedBy = actorID
+	}
 	return input, nil
 }
 
 func (s *store) ListTasks(ctx context.Context, scopeID string) ([]Task, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text,scope_id::text,name,description,cron,status,target_labels,labels,COALESCE(expert_id::text,''),COALESCE(expert_version_id::text,''),COALESCE(expert_group_id::text,''),COALESCE(expert_group_version_id::text,''),COALESCE(skill_id::text,''),COALESCE(skill_version_id::text,''),timeout_seconds,retries,max_tool_calls,max_tokens,COALESCE(created_by::text,'') FROM inspection_tasks WHERE scope_id=$1::text AND deleted_at IS NULL ORDER BY created_at DESC`, scopeID)
+	rows, err := s.pool.Query(ctx, `SELECT id::text,scope_id::text,name,description,cron,status,target_labels,labels,COALESCE(expert_id::text,''),COALESCE(expert_version_id::text,''),COALESCE(expert_group_id::text,''),COALESCE(expert_group_version_id::text,''),COALESCE(skill_id::text,''),COALESCE(skill_version_id::text,''),timeout_seconds,retries,max_tool_calls,max_tokens,COALESCE(created_by::text,''),COALESCE(updated_by::text,'') FROM inspection_tasks WHERE scope_id=$1::text AND deleted_at IS NULL ORDER BY created_at DESC`, scopeID)
 	if err != nil {
 		return nil, mapError(err)
 	}
@@ -149,7 +158,7 @@ func scanTask(row taskScanner) (Task, error) {
 	var item Task
 	var targetLabels, labels []byte
 	var seconds int
-	if err := row.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Description, &item.Cron, &item.Status, &targetLabels, &labels, &item.ExpertID, &item.ExpertVersionID, &item.ExpertGroupID, &item.ExpertGroupVersionID, &item.SkillID, &item.SkillVersionID, &seconds, &item.Retries, &item.MaxToolCalls, &item.MaxTokens, &item.CreatedBy); err != nil {
+	if err := row.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Description, &item.Cron, &item.Status, &targetLabels, &labels, &item.ExpertID, &item.ExpertVersionID, &item.ExpertGroupID, &item.ExpertGroupVersionID, &item.SkillID, &item.SkillVersionID, &seconds, &item.Retries, &item.MaxToolCalls, &item.MaxTokens, &item.CreatedBy, &item.UpdatedBy); err != nil {
 		return Task{}, err
 	}
 	item.Timeout = time.Duration(seconds) * time.Second
@@ -224,7 +233,7 @@ func (s *store) ScheduleDue(ctx context.Context, now time.Time) (created int, ru
 	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, lockID).Scan(&locked); err != nil || !locked {
 		return 0, err
 	}
-	rows, err := tx.Query(ctx, `SELECT id::text,scope_id::text,name,description,cron,status,target_labels,labels,COALESCE(expert_id::text,''),COALESCE(expert_version_id::text,''),COALESCE(expert_group_id::text,''),COALESCE(expert_group_version_id::text,''),COALESCE(skill_id::text,''),COALESCE(skill_version_id::text,''),timeout_seconds,retries,max_tool_calls,max_tokens,COALESCE(created_by::text,'') FROM inspection_tasks WHERE status='active' AND deleted_at IS NULL`)
+	rows, err := tx.Query(ctx, `SELECT id::text,scope_id::text,name,description,cron,status,target_labels,labels,COALESCE(expert_id::text,''),COALESCE(expert_version_id::text,''),COALESCE(expert_group_id::text,''),COALESCE(expert_group_version_id::text,''),COALESCE(skill_id::text,''),COALESCE(skill_version_id::text,''),timeout_seconds,retries,max_tool_calls,max_tokens,COALESCE(created_by::text,''),COALESCE(updated_by::text,'') FROM inspection_tasks WHERE status='active' AND deleted_at IS NULL`)
 	if err != nil {
 		return 0, mapError(err)
 	}
@@ -442,9 +451,18 @@ func (s *store) CompleteRun(ctx context.Context, runID, jobID, owner string, res
 	if err = capability.Lock(ctx, tx); err != nil {
 		return err
 	}
-	var owned bool
-	if err := tx.QueryRow(ctx, `SELECT true FROM inspection_jobs WHERE id=$1::text AND run_id=$2::text AND lease_owner=$3 AND status='leased' AND lease_expires_at>now() FOR UPDATE`, jobID, runID, owner).Scan(&owned); err != nil {
+	var attempt, maxAttempts int
+	if err := tx.QueryRow(ctx, `SELECT attempt,max_attempts FROM inspection_jobs WHERE id=$1::text AND run_id=$2::text AND lease_owner=$3 AND status='leased' AND lease_expires_at>now() FOR UPDATE`, jobID, runID, owner).Scan(&attempt, &maxAttempts); err != nil {
 		return ErrConflict
+	}
+	var taskDeleted bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM inspection_runs r JOIN inspection_tasks t ON t.id=r.task_id WHERE r.id=$1::text AND t.deleted_at IS NOT NULL)`, runID).Scan(&taskDeleted); err != nil {
+		return err
+	}
+	retrying := runErr != nil && attempt < maxAttempts && !taskDeleted
+	if retrying {
+		status = RunQueued
+		result.NotificationRequested = false
 	}
 	// A retry can fail before generating output; keep the preceding evidence.
 	if runErr != nil && strings.TrimSpace(result.ReportMarkdown) == "" {
@@ -457,12 +475,20 @@ func (s *store) CompleteRun(ctx context.Context, runID, jobID, owner string, res
 	var windowStart, windowEnd time.Time
 	var trigger string
 	var startedAt, completedAt *time.Time
-	tag, err := tx.Exec(ctx, `UPDATE inspection_runs SET status=$2,report_markdown=$3,result_level=$4,notification_requested=$5,notification_reason=$6,tool_call_count=$7,total_tokens=$8,partial=$9,error_code=$10,error_message=$11,completed_at=now(),updated_at=now() WHERE id=$1::text`, runID, status, result.ReportMarkdown, result.ResultLevel, result.NotificationRequested, result.NotificationReason, result.ToolCallCount, result.TotalTokens, partial, errorCode(runErr), errorText(runErr))
+	completedAtSQL := "now()"
+	if retrying {
+		completedAtSQL = "NULL"
+	}
+	updateRunSQL := `UPDATE inspection_runs SET status=$2,report_markdown=$3,result_level=$4,notification_requested=$5,notification_reason=$6,tool_call_count=$7,total_tokens=$8,partial=$9,error_code=$10,error_message=$11,completed_at=` + completedAtSQL + `,updated_at=now() WHERE id=$1::text`
+	tag, err := tx.Exec(ctx, updateRunSQL, runID, status, result.ReportMarkdown, result.ResultLevel, result.NotificationRequested, result.NotificationReason, result.ToolCallCount, result.TotalTokens, partial, errorCode(runErr), errorText(runErr))
 	if err != nil {
 		return mapError(err)
 	}
 	if tag.RowsAffected() != 1 {
 		return ErrNotFound
+	}
+	if retrying {
+		return tx.Commit(ctx)
 	}
 	if err := tx.QueryRow(ctx, `SELECT task_snapshot,target_snapshot,trigger,window_start,window_end,started_at,completed_at FROM inspection_runs WHERE id=$1::text`, runID).Scan(&taskRaw, &targetsRaw, &trigger, &windowStart, &windowEnd, &startedAt, &completedAt); err != nil {
 		return mapError(err)
@@ -567,7 +593,7 @@ func (s *store) SetTaskStatus(ctx context.Context, id, scopeID, status string, p
 	defer func() { _ = tx.Rollback(ctx) }()
 	var current Task
 	var targetLabels, labels []byte
-	err = tx.QueryRow(ctx, `SELECT id::text,scope_id::text,name,description,cron,status,target_labels,labels,COALESCE(expert_id::text,''),COALESCE(expert_version_id::text,''),COALESCE(expert_group_id::text,''),COALESCE(expert_group_version_id::text,''),COALESCE(skill_id::text,''),COALESCE(skill_version_id::text,''),timeout_seconds,retries,max_tool_calls,max_tokens,COALESCE(created_by::text,'') FROM inspection_tasks WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL FOR UPDATE`, id, scopeID).Scan(&current.ID, &current.ScopeID, &current.Name, &current.Description, &current.Cron, &current.Status, &targetLabels, &labels, &current.ExpertID, &current.ExpertVersionID, &current.ExpertGroupID, &current.ExpertGroupVersionID, &current.SkillID, &current.SkillVersionID, &current.Timeout, &current.Retries, &current.MaxToolCalls, &current.MaxTokens, &current.CreatedBy)
+	err = tx.QueryRow(ctx, `SELECT id::text,scope_id::text,name,description,cron,status,target_labels,labels,COALESCE(expert_id::text,''),COALESCE(expert_version_id::text,''),COALESCE(expert_group_id::text,''),COALESCE(expert_group_version_id::text,''),COALESCE(skill_id::text,''),COALESCE(skill_version_id::text,''),timeout_seconds,retries,max_tool_calls,max_tokens,COALESCE(created_by::text,''),COALESCE(updated_by::text,'') FROM inspection_tasks WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL FOR UPDATE`, id, scopeID).Scan(&current.ID, &current.ScopeID, &current.Name, &current.Description, &current.Cron, &current.Status, &targetLabels, &labels, &current.ExpertID, &current.ExpertVersionID, &current.ExpertGroupID, &current.ExpertGroupVersionID, &current.SkillID, &current.SkillVersionID, &current.Timeout, &current.Retries, &current.MaxToolCalls, &current.MaxTokens, &current.CreatedBy, &current.UpdatedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
