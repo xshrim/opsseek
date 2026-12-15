@@ -10,8 +10,8 @@ func TestLoadOrderedMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load() error = %v", err)
 	}
-	if len(items) != 8 {
-		t.Fatalf("load() returned %d migrations, want baseline and seven forward migrations", len(items))
+	if len(items) != 9 {
+		t.Fatalf("load() returned %d migrations, want baseline and eight forward migrations", len(items))
 	}
 	if items[0].version != 1 || items[0].name != "initial" {
 		t.Fatalf("loaded migrations = %#v, want initial baseline", items)
@@ -36,6 +36,9 @@ func TestLoadOrderedMigrations(t *testing.T) {
 	}
 	if items[7].version != 8 || items[7].name != "knowledge_source_version" {
 		t.Fatalf("eighth migration = %#v, want knowledge source version", items[7])
+	}
+	if items[8].version != 9 || items[8].name != "remove_diagnosis_full_coverage" {
+		t.Fatalf("ninth migration = %#v, want diagnosis full coverage removal", items[8])
 	}
 	for _, expected := range []string{"knowledge_source_hash", "knowledge_embedding_provider_id", "knowledge_embedding_model", "knowledge_document_count", "resources_knowledge_source_metadata"} {
 		if !strings.Contains(items[4].sql, expected) {

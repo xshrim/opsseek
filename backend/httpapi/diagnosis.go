@@ -60,7 +60,6 @@ type diagnosisHandler struct {
 }
 
 type startDiagnosisRequest struct {
-	RequireCoverage      bool                   `json:"require_coverage,omitempty"`
 	Collaboration        int                    `json:"collaboration,omitempty"`
 	ScopeID              string                 `json:"scope_id"`
 	ApplicationID        string                 `json:"application_id,omitempty"`
@@ -206,7 +205,7 @@ func (h diagnosisHandler) start(w http.ResponseWriter, r *http.Request) {
 		(body.ExpertGroupID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.ExpertGroupUse)) {
 		return
 	}
-	item, err := h.service.Start(r.Context(), diagnosis.StartInput{RequireCoverage: body.RequireCoverage, Collaboration: body.Collaboration, ScopeID: body.ScopeID, ApplicationID: body.ApplicationID, ApplicationIDs: body.ApplicationIDs, ActorUserID: currentUser(r).ID, Title: body.Title, Question: body.Question, TargetResourceIDs: body.TargetResourceIDs, ProviderID: body.ProviderID, ModelName: body.ModelName, SkillID: body.SkillID, SkillVersionID: body.SkillVersionID, ExpertID: body.ExpertID, ExpertVersionID: body.ExpertVersionID, ExpertGroupID: body.ExpertGroupID, ExpertGroupVersionID: body.ExpertGroupVersionID, Links: body.Links, Attachments: body.Attachments, ScopeShared: body.ScopeShared})
+	item, err := h.service.Start(r.Context(), diagnosis.StartInput{Collaboration: body.Collaboration, ScopeID: body.ScopeID, ApplicationID: body.ApplicationID, ApplicationIDs: body.ApplicationIDs, ActorUserID: currentUser(r).ID, Title: body.Title, Question: body.Question, TargetResourceIDs: body.TargetResourceIDs, ProviderID: body.ProviderID, ModelName: body.ModelName, SkillID: body.SkillID, SkillVersionID: body.SkillVersionID, ExpertID: body.ExpertID, ExpertVersionID: body.ExpertVersionID, ExpertGroupID: body.ExpertGroupID, ExpertGroupVersionID: body.ExpertGroupVersionID, Links: body.Links, Attachments: body.Attachments, ScopeShared: body.ScopeShared})
 	if err != nil {
 		writeDiagnosisError(w, r, err)
 		return

@@ -18,7 +18,7 @@ func (r *Runtime) executeAgentAndFinalize(ctx context.Context, request Request, 
 	result.Evidence, persistErr = lifecycle.evidenceSnapshot()
 	request.RequireEvidence = request.RequireEvidence || evidenceOnUse && (len(result.Evidence) > 0 || persistErr != nil)
 	if request.Context.coverage != nil {
-		result.TargetStates = request.Context.coverage.snapshot(ctx.Err() != nil || result.Status == StatusCancelled)
+		result.TargetStates = request.Context.coverage.snapshot(ctx.Err() != nil || result.Status == StatusCancelled, request.Context.RequireCoverage)
 	}
 	if runErr != nil {
 		return finishAgentFailure(ctx, request, lifecycle, sink, result, runErr)

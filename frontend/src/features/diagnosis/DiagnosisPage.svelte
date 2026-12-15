@@ -128,7 +128,6 @@
   let diagnosisApplicationCandidates: Application[] = [];
   let selectedApplicationResourceIDs = new Set<string>();
   let diagnosisCollaboration = 2;
-  let requireCoverage = false;
   let diagnosisCollaborationExplicit = false;
   let diagnosisGenerating = false;
   export let busy = false;
@@ -356,7 +355,6 @@
       links: diagnosisComposerLinks,
       attachments: diagnosisComposerAttachments,
       targetIDs: diagnosisTargetIds,
-      requireCoverage,
       providerID: selectedProviderId,
       modelName: llmModelName,
       collaboration: diagnosisCollaboration,
@@ -975,7 +973,6 @@
     diagnosisTargetIds = [];
     diagnosisApplicationCandidates = [];
     diagnosisAvailableProviders = [];
-    requireCoverage = false;
     diagnosisApplicationIds = [];
     resetDiagnosisStreamState();
     if (scopeId) void loadDiagnosis(diagnosisLoadToken);
@@ -1183,10 +1180,10 @@
     };
   });
 
-  const diagnosisResourceName = (resourceID?: string) =>
-    getDiagnosisResourceName(resources, diagnosisTargets, resourceID);
   const isLastDiagnosisUser = (index: number) =>
     getIsLastDiagnosisUser(diagnosisSnapshot, index);
+  const diagnosisResourceName = (resourceID?: string) =>
+    getDiagnosisResourceName(resources, diagnosisTargets, resourceID);
   const diagnosisHasPersistedNewAnswer = (snapshot: DiagnosisSnapshot | null) =>
     getDiagnosisHasPersistedNewAnswer(
       snapshot,
@@ -1302,7 +1299,7 @@
     <aside class="diagnosis-history-panel">
       <div class="diagnosis-panel-top">
         <div>
-          <h2>会话历史</h2>
+          <h2>会话历史 <small>HISTORY</small></h2>
           <small>{diagnosisSessions.length} 个会话</small>
         </div>
         <div class="diagnosis-heading-actions">
@@ -1401,7 +1398,10 @@
   <section class="diagnosis-conversation-f">
     <header class="diagnosis-conversation-head">
       <div class="diagnosis-conversation-title">
-        <h1>{diagnosisSnapshot?.session.title || '新建会话'}</h1>
+        <h1>
+          {diagnosisSnapshot?.session.title ||
+            '新建会话'}{#if !diagnosisSnapshot}<small>SESSION</small>{/if}
+        </h1>
         <small>{scopeLabel} · 只读证据链</small>
       </div>
       {#if diagnosisTargetIds.length > 0}<div class="diagnosis-loaded-context">
@@ -1608,14 +1608,6 @@
               on:click={(event) => toggleComposerMenu('expert-group', event)}
               ><UsersRound size={15} />专家组</button
             >
-            {#if !selectedDiagnosisId}
-              <label class="diagnosis-tool">
-                <input type="checkbox" bind:checked={requireCoverage} />
-                {diagnosisTargetIds.length || diagnosisApplicationIds.length
-                  ? '覆盖全部所选目标'
-                  : '覆盖当前范围的资源'}
-              </label>
-            {/if}
             <div
               class="diagnosis-collaboration-picker"
               bind:this={diagnosisCollaborationPicker}

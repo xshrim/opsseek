@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"opsseek/backend/authorization"
 )
 
 type Store interface {
@@ -94,28 +93,11 @@ func (s *store) Start(ctx context.Context, input StartInput) (Session, error) {
 	if len(applicationIDs) > 0 {
 		input.ApplicationID = applicationIDs[0]
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO diagnosis_sessions (scope_id, application_id, application_ids, actor_user_id, scope_shared, provider_id, model_name, application_context, status, title, collaboration, require_coverage) VALUES ($1::text, NULLIF($2, '')::text, $3::text[], NULLIF($4, '')::text, $5, NULLIF($6, '')::text, NULLIF($7, ''), $8::jsonb, 'queued', $9, $10, $11) RETURNING id::text`, input.ScopeID, input.ApplicationID, applicationIDs, input.ActorUserID, input.ScopeShared, input.ProviderID, input.ModelName, contextJSON, input.Title, collaborationOrDefault(input.Collaboration), input.RequireCoverage).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO diagnosis_sessions (scope_id, application_id, application_ids, actor_user_id, scope_shared, provider_id, model_name, application_context, status, title, collaboration) VALUES ($1::text, NULLIF($2, '')::text, $3::text[], NULLIF($4, '')::text, $5, NULLIF($6, '')::text, NULLIF($7, ''), $8::jsonb, 'queued', $9, $10) RETURNING id::text`, input.ScopeID, input.ApplicationID, applicationIDs, input.ActorUserID, input.ScopeShared, input.ProviderID, input.ModelName, contextJSON, input.Title, collaborationOrDefault(input.Collaboration)).Scan(&id)
 	if err != nil {
 		return Session{}, mapStoreError(err)
 	}
-	targetCount := int64(len(input.TargetResourceIDs))
-	if input.RequireCoverage && targetCount == 0 {
-		filter, ok := authorization.ResourceUseFilterFromContext(ctx)
-		if !ok {
-			return Session{}, authorization.ErrForbidden
-		}
-		tag, err := tx.Exec(ctx, `INSERT INTO diagnosis_targets(session_id, resource_id)
-			SELECT $1, item.id FROM resources item WHERE item.deleted_at IS NULL AND item.status='active'
-			AND item.kind=ANY($3::text[]) AND resource_scope_contains($2,item.scope_id)
-			AND (item.scope_id=ANY($4::text[]) OR item.id=ANY($5::text[]))`, id, input.ScopeID, input.coverageKinds, filter.ScopeIDs, filter.ResourceIDs)
-		if err != nil {
-			return Session{}, mapStoreError(err)
-		}
-		targetCount = tag.RowsAffected()
-		if targetCount == 0 {
-			return Session{}, invalid("the selected scope has no authorized inspection targets")
-		}
-	} else if targetCount > 0 {
+	if len(input.TargetResourceIDs) > 0 {
 		if _, err := tx.Exec(ctx, `INSERT INTO diagnosis_targets(session_id, resource_id)
 			SELECT $1, resource_id FROM unnest($2::text[]) AS target(resource_id)`, id, input.TargetResourceIDs); err != nil {
 			return Session{}, mapStoreError(err)
@@ -128,7 +110,7 @@ func (s *store) Start(ctx context.Context, input StartInput) (Session, error) {
 	if _, err := tx.Exec(ctx, `INSERT INTO diagnosis_messages (session_id, role, content, metadata) VALUES ($1::text, 'user', $2, $3::jsonb)`, id, input.Question, metadata); err != nil {
 		return Session{}, mapStoreError(err)
 	}
-	payload, _ := json.Marshal(map[string]any{"status": StatusQueued, "target_count": targetCount})
+	payload, _ := json.Marshal(map[string]any{"status": StatusQueued, "target_count": len(input.TargetResourceIDs)})
 	if _, err := tx.Exec(ctx, `INSERT INTO diagnosis_events (session_id, event_type, payload) VALUES ($1::text, 'session.created', $2)`, id, payload); err != nil {
 		return Session{}, mapStoreError(err)
 	}
@@ -741,14 +723,14 @@ func (s *store) Plan(ctx context.Context, sessionID string) (Plan, error) {
 	return s.plan(ctx, sessionID)
 }
 
-const sessionFields = `id::text, scope_id::text, COALESCE(application_id::text, ''), application_ids::text[], actor_user_id::text, scope_shared, COALESCE(provider_id::text, ''), COALESCE(model_name, ''), application_context, skill_snapshot, status, title, error_code, error_message, started_at, completed_at, created_at, updated_at, collaboration, require_coverage`
+const sessionFields = `id::text, scope_id::text, COALESCE(application_id::text, ''), application_ids::text[], actor_user_id::text, scope_shared, COALESCE(provider_id::text, ''), COALESCE(model_name, ''), application_context, skill_snapshot, status, title, error_code, error_message, started_at, completed_at, created_at, updated_at, collaboration`
 const sessionSelect = `SELECT ` + sessionFields + ` FROM diagnosis_sessions`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanSession(row rowScanner) (Session, error) {
 	var item Session
-	if err := row.Scan(&item.ID, &item.ScopeID, &item.ApplicationID, &item.ApplicationIDs, &item.ActorUserID, &item.ScopeShared, &item.ProviderID, &item.ModelName, &item.ApplicationContext, &item.SkillSnapshot, &item.Status, &item.Title, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.CreatedAt, &item.UpdatedAt, &item.Collaboration, &item.RequireCoverage); err != nil {
+	if err := row.Scan(&item.ID, &item.ScopeID, &item.ApplicationID, &item.ApplicationIDs, &item.ActorUserID, &item.ScopeShared, &item.ProviderID, &item.ModelName, &item.ApplicationContext, &item.SkillSnapshot, &item.Status, &item.Title, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.CreatedAt, &item.UpdatedAt, &item.Collaboration); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Session{}, ErrNotFound
 		}

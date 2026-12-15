@@ -32,6 +32,9 @@
   width: min(100%, var(--diagnosis-model-width, 300px));
   min-width: 0;
 }
+.diagnosis-model-picker .dropdown-select.open {
+  z-index: 1001;
+}
 /* Feature styles migrated from app.css. */
 .diagnosis-start,
 .diagnosis-history,
@@ -531,6 +534,16 @@
   margin-top: 3px;
   color: var(--diagnosis-subtle);
   font-size: 12px;
+}
+.diagnosis-panel-top h2 small,
+.diagnosis-conversation-title h1 small {
+  display: inline;
+  margin: 0 0 0 6px;
+  color: var(--diagnosis-subtle);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  vertical-align: middle;
 }
 .diagnosis-heading-actions {
   display: flex;
@@ -2239,6 +2252,33 @@
 }
 .diagnosis-context-section {
   margin-bottom: 14px;
+}
+.diagnosis-target-state-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.diagnosis-target-state-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  color: var(--diagnosis-muted);
+  font-size: 10px;
+}
+.diagnosis-target-state-list li span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diagnosis-target-state-list li small {
+  flex: 0 0 auto;
+  color: var(--diagnosis-subtle);
+  font-size: 9px;
 }
 .diagnosis-resource-group {
   border: 1px solid var(--diagnosis-line);

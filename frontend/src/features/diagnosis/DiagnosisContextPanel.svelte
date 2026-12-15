@@ -76,6 +76,27 @@
   export let formatDate: (value: string) => string;
 
   $: coverageTargets = diagnosisSnapshot?.runs?.at(-1)?.target_states ?? [];
+  $: observedTargetCount = coverageTargets.filter(
+    (target) =>
+      target.status === 'context_loaded' ||
+      target.status === 'observed' ||
+      target.status === 'succeeded'
+  ).length;
+
+  function targetStatusLabel(status: string) {
+    return (
+      {
+        context_loaded: '已加载上下文',
+        observed: '已有读取结果',
+        succeeded: '读取完成',
+        running: '读取中',
+        pending: '尚未读取',
+        not_checked: '尚未读取',
+        forbidden: '无权限',
+        cancelled: '已取消'
+      }[status] ?? '读取失败'
+    );
+  }
 
   function visibleResourceCount(application: Application) {
     const ids = new Set(
@@ -134,7 +155,7 @@
 <aside class="diagnosis-context-panel-f">
   <div class="diagnosis-panel-top">
     <div>
-      <h2>诊断工作台</h2>
+      <h2>诊断工作台 <small>WORKBENCH</small></h2>
       <small
         >{diagnosisApplicationIds.length} 个应用 · {diagnosisTargetIds.length} 个资源已选</small
       >
@@ -153,27 +174,20 @@
   />
   {#if diagnosisContextTab === 'context'}
     <div class="diagnosis-context-scroll">
-      {#if diagnosisSnapshot?.session.require_coverage}
+      {#if coverageTargets.length > 0}
         <section class="diagnosis-context-section">
           <div class="diagnosis-context-section-title">
-            <strong>目标覆盖</strong>
+            <strong>对象覆盖状态</strong>
             <small
-              >{coverageTargets.filter(
-                (target) => target.status === 'succeeded'
-              ).length} / {coverageTargets.length} 已完成</small
+              >{observedTargetCount} / {coverageTargets.length} 个本轮对象已加载或读取</small
             >
           </div>
-          <ul>
-            {#each coverageTargets.filter((target) => target.status !== 'succeeded') as target (target.resource_id)}
+          <ul class="diagnosis-target-state-list">
+            {#each coverageTargets as target (target.resource_id)}
               <li>
-                {diagnosisResourceName(target.resource_id)} · {target.status ===
-                'pending'
-                  ? '待检查'
-                  : target.status === 'forbidden'
-                    ? '无权限'
-                    : target.status === 'cancelled'
-                      ? '已取消'
-                      : '未完成'}
+                <span>{diagnosisResourceName(target.resource_id)}</span><small
+                  >{targetStatusLabel(target.status)}</small
+                >
               </li>
             {/each}
           </ul>

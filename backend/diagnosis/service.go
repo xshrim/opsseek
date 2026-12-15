@@ -26,7 +26,6 @@ type ApplicationReader interface {
 
 type Service struct {
 	defaultCollaboration int
-	coverageKinds        []string
 	store                Store
 	resources            ResourceReader
 	applications         ApplicationReader
@@ -41,11 +40,6 @@ func NewService(store Store, resources ResourceReader, applications ApplicationR
 
 func (s *Service) WithDefaultCollaboration(value int) *Service {
 	s.defaultCollaboration = collaborationOrDefault(value)
-	return s
-}
-
-func (s *Service) WithCoverageKinds(kinds []string) *Service {
-	s.coverageKinds = distinctIDs(kinds)
 	return s
 }
 
@@ -195,17 +189,8 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 		input.ApplicationContext = applicationContextJSON
 	}
 	input.TargetResourceIDs = distinctIDs(input.TargetResourceIDs)
-	if input.RequireCoverage && len(input.TargetResourceIDs) == 0 {
-		if len(input.ApplicationIDs) > 0 {
-			return Session{}, invalid("selected applications have no authorized inspection targets")
-		}
-		if len(s.coverageKinds) == 0 {
-			return Session{}, invalid("scope coverage is unavailable")
-		}
-		input.coverageKinds = s.coverageKinds
-	}
-	if !input.RequireCoverage && len(input.TargetResourceIDs) > 20 {
-		return Session{}, invalid("a session may load at most 20 context resources")
+	if len(input.TargetResourceIDs) > 20 {
+		return Session{}, invalid("a session may include at most 20 context resources")
 	}
 	for _, resourceID := range input.TargetResourceIDs {
 		if _, associated := associatedTargetSet[resourceID]; associated {
@@ -320,9 +305,6 @@ func (s *Service) AddTarget(ctx context.Context, sessionID, resourceID string) (
 	if err := ensureSessionOwner(ctx, session); err != nil {
 		return Target{}, err
 	}
-	if session.RequireCoverage {
-		return Target{}, invalid("start a new full-coverage session to change the frozen targets")
-	}
 	if session.Status == StatusSucceeded || session.Status == StatusFailed || session.Status == StatusCancelled {
 		if _, err := s.store.Reopen(ctx, session.ID); err != nil {
 			return Target{}, err
@@ -347,9 +329,6 @@ func (s *Service) RemoveTarget(ctx context.Context, sessionID, resourceID string
 	}
 	if err := ensureSessionOwner(ctx, session); err != nil {
 		return err
-	}
-	if session.RequireCoverage {
-		return invalid("start a new full-coverage session to change the frozen targets")
 	}
 	if session.Status == StatusSucceeded || session.Status == StatusFailed || session.Status == StatusCancelled {
 		if _, err := s.store.Reopen(ctx, session.ID); err != nil {

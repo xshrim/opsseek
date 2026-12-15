@@ -209,7 +209,9 @@
     const gap = 5;
     const availableHeight = Math.max(
       0,
-      window.innerHeight - rect.bottom - gap - padding
+      placement === 'top'
+        ? rect.top - gap - padding
+        : window.innerHeight - rect.bottom - gap - padding
     );
     const optionsHeight = Math.max(0, availableHeight - (searchable ? 48 : 0));
     menuStyle = `max-height: ${Math.round(availableHeight)}px; --dropdown-select-options-height: ${Math.round(optionsHeight)}px;${menuWidth ? ` --dropdown-select-menu-width: ${menuWidth};` : ''}`;

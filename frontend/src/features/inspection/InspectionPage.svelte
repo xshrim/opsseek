@@ -7,6 +7,7 @@
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import FormField from '../../components/FormField.svelte';
   import TextInput from '../../components/TextInput.svelte';
+  import SearchInput from '../../components/SearchInput.svelte';
   import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
   import {
     api,
@@ -25,7 +26,7 @@
   } from '../../lib/api';
   import { errorMessage as formatErrorMessage } from '../../lib/errorMessage';
   import { renderDiagnosisMarkdown } from '../diagnosis/diagnosisMarkdown';
-  import { Power, PowerOff } from 'lucide-svelte';
+  import { Plus, Power, PowerOff, RefreshCw } from 'lucide-svelte';
 
   export let scopeId = '';
   export let executableTargets: Resource[] = [];
@@ -120,6 +121,8 @@
     today_alert_count: 0
   };
   let alertSeverity = 'all';
+  let taskQuery = '';
+  let taskSearchFields: Record<string, string> = {};
   let applications: Application[] = [];
   let name = '';
   let description = '';
@@ -180,6 +183,50 @@
     { key: 'status', label: '状态', width: '10%' },
     { key: 'actions', label: '操作', width: '31%' }
   ];
+  const taskSearchOptions = [
+    { key: 'name', label: '名称', placeholder: '输入任务名称' },
+    { key: 'schedule', label: '计划', placeholder: '输入 Cron 计划' },
+    { key: 'target', label: '目标', placeholder: '输入目标 ID' },
+    { key: 'status', label: '状态', placeholder: '输入任务状态' }
+  ];
+
+  $: taskSearchPattern = taskSearchOptions.map((field) => field.key).join('|');
+  $: freeTaskQuery = taskQuery
+    .replace(
+      new RegExp(
+        `(?:^|\\s)(?:${taskSearchPattern}):(?:"[^"]*"|'[^']*'|\\S*)`,
+        'g'
+      ),
+      ' '
+    )
+    .trim()
+    .toLocaleLowerCase();
+  $: filteredTasks = tasks.filter((task) => {
+    const values: Record<string, string> = {
+      name: `${task.name} ${task.description ?? ''}`,
+      schedule: task.cron,
+      target: [
+        ...task.target_scope_ids,
+        ...task.target_resource_ids,
+        ...task.target_application_ids
+      ].join(' '),
+      status: `${task.status} ${statusLabel(task.status)}`
+    };
+    const matchesFreeQuery =
+      !freeTaskQuery ||
+      Object.values(values)
+        .join(' ')
+        .toLocaleLowerCase()
+        .includes(freeTaskQuery);
+    return (
+      matchesFreeQuery &&
+      Object.entries(taskSearchFields).every(
+        ([key, value]) =>
+          !value ||
+          values[key]?.toLocaleLowerCase().includes(value.toLocaleLowerCase())
+      )
+    );
+  });
 
   $: expertOptions = experts
     .filter((item) => item.status === 'active')
@@ -307,6 +354,8 @@
     runEvidence = {};
     evidenceErrors = {};
     alerts = [];
+    taskQuery = '';
+    taskSearchFields = {};
     void load(scopeId);
   }
 
@@ -780,25 +829,45 @@
 <section class="content-grid">
   <section class="inspection-list-grid wide-panel">
     <section class="panel">
-      <div class="panel-heading">
-        <div>
-          <p class="eyebrow">TASKS</p>
-          <h2>巡检任务</h2>
+      <div class="panel-heading inspection-task-heading">
+        <div class="inspection-heading-copy">
+          <h2>巡检任务 <small>TASKS</small></h2>
+          <p>{tasks.length} 条巡检任务</p>
         </div>
+        <SearchInput
+          className="inspection-task-search"
+          bind:value={taskQuery}
+          fieldSearchable
+          fieldOptions={taskSearchOptions}
+          width="100%"
+          height="34px"
+          placeholder="搜索巡检任务或输入 name:"
+          ariaLabel="搜索巡检任务"
+          on:fields={(event) => (taskSearchFields = event.detail)}
+        />
         <div class="inspection-task-heading-actions">
-          <span class="count">{tasks.length}</span>
-          <button class="primary" type="button" on:click={addTask}
-            >新增巡检</button
+          <button
+            class="secondary"
+            type="button"
+            disabled={loading}
+            on:click={() => void load(scopeId)}
+            data-tooltip="刷新巡检任务"
+            aria-label="刷新巡检任务"
+            ><RefreshCw size={15} class={loading ? 'spin' : ''} />刷新</button
+          ><button class="primary" type="button" on:click={addTask}
+            ><Plus size={16} />新增巡检</button
           >
         </div>
       </div>
       <ExpandableTable
         columns={taskColumns}
-        rows={tasks}
+        rows={filteredTasks}
         rowKey={(task) => task.id}
         expandable
         onRowToggle={handleTaskRowToggle}
-        emptyText="当前作用域还没有巡检任务。"
+        emptyText={taskQuery.trim()
+          ? '没有匹配的巡检任务。'
+          : '当前作用域还没有巡检任务。'}
       >
         <svelte:fragment slot="cell" let:row={task} let:column>
           {#if column.key === 'name'}<span class="task-name-cell"
@@ -962,21 +1031,23 @@
       </ExpandableTable>
     </section>
     <section class="panel">
-      <div class="panel-heading">
-        <div>
-          <p class="eyebrow">ALERTS</p>
-          <h2>巡检告警</h2>
+      <div class="panel-heading inspection-alert-heading">
+        <div class="inspection-heading-copy">
+          <h2>巡检告警 <small>ALERTS</small></h2>
+          <p>{filteredAlerts.length} 条巡检告警</p>
         </div>
-        <DropdownSelect
-          bind:value={alertSeverity}
-          options={[
-            { value: 'all', label: '全部级别' },
-            { value: 'critical', label: '严重' },
-            { value: 'warning', label: '警告' },
-            { value: 'info', label: '提示' }
-          ]}
-          ariaLabel="告警级别"
-        />
+        <div class="inspection-alert-filter">
+          <DropdownSelect
+            bind:value={alertSeverity}
+            options={[
+              { value: 'all', label: '全部级别' },
+              { value: 'critical', label: '严重' },
+              { value: 'warning', label: '警告' },
+              { value: 'info', label: '提示' }
+            ]}
+            ariaLabel="告警级别"
+          />
+        </div>
       </div>
       <div class="table-list alert-list">
         {#each filteredAlerts as alert}<article class="list-row alert-row">
@@ -1002,6 +1073,59 @@
 </section>
 
 <style>
+  .inspection-task-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(170px, 250px) minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+  }
+  .inspection-alert-heading {
+    align-items: center;
+  }
+  .inspection-heading-copy {
+    min-width: 0;
+  }
+  .inspection-heading-copy h2 {
+    margin: 0;
+    color: var(--theme-fg-strong);
+    font-size: 16px;
+    white-space: nowrap;
+  }
+  .inspection-heading-copy h2 small {
+    margin-left: 5px;
+    color: var(--theme-fg-muted);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    vertical-align: middle;
+  }
+  .inspection-heading-copy p {
+    margin: 5px 0 0;
+    color: var(--theme-fg-muted);
+    font-size: 12px;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  .inspection-task-search {
+    width: 100%;
+  }
+  .inspection-task-heading-actions {
+    justify-content: flex-end;
+    gap: 8px;
+    min-width: 0;
+  }
+  .inspection-task-heading-actions button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .inspection-alert-filter {
+    width: 126px;
+    flex: 0 0 126px;
+  }
   .inspection-metrics {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -1114,8 +1238,12 @@
   .inspection-assignment-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .inspection-description-actions,
   .inspection-task-heading-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .inspection-description-actions {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1138,6 +1266,17 @@
     max-height: min(800px, calc(100vh - 32px));
   }
   @media (max-width: 760px) {
+    .inspection-task-heading {
+      grid-template-columns: minmax(0, 1fr) auto;
+      row-gap: 10px;
+    }
+    .inspection-task-search {
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
+    .inspection-task-heading-actions {
+      justify-content: flex-end;
+    }
     .inspection-primary-fields {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -1168,6 +1307,11 @@
     }
   }
   @media (max-width: 640px) {
+    .inspection-task-heading-actions button {
+      min-height: 33px;
+      padding-right: 9px;
+      padding-left: 9px;
+    }
     .inspection-primary-fields {
       grid-template-columns: 1fr;
     }

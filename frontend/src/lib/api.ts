@@ -766,7 +766,6 @@ export type DiagnosisStatus =
 
 export interface DiagnosisSession {
   id: string;
-  require_coverage?: boolean;
   collaboration?: number;
   scope_id: string;
   provider_id?: string;
@@ -1995,7 +1994,6 @@ export const api = {
     request<DiagnosisSnapshot>(`api/v1/diagnosis-sessions/${id}/`),
   startDiagnosis: (body: {
     scope_id: string;
-    require_coverage?: boolean;
     application_id?: string;
     application_ids?: string[];
     title?: string;

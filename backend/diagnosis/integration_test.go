@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"opsseek/backend/authorization"
 	"opsseek/backend/diagnosis"
 	"opsseek/backend/llm"
 	"opsseek/backend/migrations"
@@ -121,42 +120,4 @@ func diagnosisIntegrationPool(t *testing.T) *pgxpool.Pool {
 		adminPool.Close()
 	})
 	return pool
-}
-
-func TestScopeCoverageFreezesOnlyAuthorizedActiveTargets(t *testing.T) {
-	pool := diagnosisIntegrationPool(t)
-	ctx := t.Context()
-	var scope, actor string
-	if err := pool.QueryRow(ctx, "SELECT scope_id FROM platforms LIMIT 1").Scan(&scope); err != nil {
-		t.Fatal(err)
-	}
-	if err := pool.QueryRow(ctx, "INSERT INTO users(id,name,password_hash) VALUES(gen_random_uuid()::text,'operator','unused') RETURNING id").Scan(&actor); err != nil {
-		t.Fatal(err)
-	}
-	store := diagnosis.NewStore(pool)
-	service := diagnosis.NewService(store, nil, nil).WithCoverageKinds([]string{"PostgreSQL"})
-	var allowed string
-	for _, candidate := range []struct{ name, kind, status string }{
-		{"selected", "PostgreSQL", "active"},
-		{"unauthorized", "PostgreSQL", "active"},
-		{"disabled", "PostgreSQL", "disabled"},
-		{"knowledge", "KnowledgeBase", "active"},
-	} {
-		var id string
-		if err := pool.QueryRow(ctx, "INSERT INTO resources(scope_id,name,kind,status) VALUES($1,$2,$3,$4) RETURNING id", scope, candidate.name, candidate.kind, candidate.status).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		if candidate.name == "selected" {
-			allowed = id
-		}
-	}
-	ctx = authorization.WithResourceUseFilter(ctx, authorization.ResourceFilter{SubjectID: actor, ResourceIDs: []string{allowed}})
-	session, err := service.Start(ctx, diagnosis.StartInput{ScopeID: scope, ActorUserID: actor, Question: "检查当前范围", RequireCoverage: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	targets, err := store.Targets(ctx, session.ID)
-	if err != nil || len(targets) != 1 || targets[0].ResourceID != allowed {
-		t.Fatalf("frozen targets=%+v err=%v", targets, err)
-	}
 }

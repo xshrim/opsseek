@@ -68,7 +68,10 @@ type ContextRequest struct {
 	MetadataOnly     bool                      `json:"-"`
 	// DynamicResources enables single-resource resolution after the Agent
 	// selects an ID from this server-owned, authorized set.
-	DynamicResources     bool `json:"-"`
+	DynamicResources bool `json:"-"`
+	// TrackTargetStates records loaded context and tool observations without
+	// requiring every target to reach a completed check state.
+	TrackTargetStates    bool `json:"-"`
 	RequireCoverage      bool `json:"-"`
 	dynamicResourceCount int
 	registerResources    func([]ContextResource) []map[string]string

@@ -276,7 +276,7 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 		return serve(ctx, logger, cfg, handler)
 	}
 	engineCatalog := engine.NewCatalogService(engine.NewCatalogStore(pool))
-	diagnosisService := diagnosis.NewOrchestrator(diagnosis.NewService(diagnosis.NewStore(pool), resourceService, applicationService).WithDefaultCollaboration(cfg.DiagnosisCollaboration).WithCoverageKinds(append(connectorProvider.Kinds(), mcpProvider.Kinds()...)), engineRuntime, 0).
+	diagnosisService := diagnosis.NewOrchestrator(diagnosis.NewService(diagnosis.NewStore(pool), resourceService, applicationService).WithDefaultCollaboration(cfg.DiagnosisCollaboration), engineRuntime, 0).
 		WithAuthorization(authorizationService).
 		WithSubagentLimits(cfg.DiagnosisMaxSubagents, cfg.DiagnosisSubagentConcurrency)
 	diagnosisService.StartRecoveryWorker(ctx)

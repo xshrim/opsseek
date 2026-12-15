@@ -25,6 +25,14 @@
   color: var(--theme-fg-strong);
   font-size: 16px;
 }
+.skill-list-title h2 small {
+  margin-left: 5px;
+  color: var(--theme-fg-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  vertical-align: middle;
+}
 .skill-list-title small {
   color: var(--theme-fg-subtle);
   font-size: 12px;

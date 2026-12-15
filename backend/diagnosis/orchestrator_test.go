@@ -84,6 +84,41 @@ func TestOrchestratorCreatesTraceableReportFromObservedEvidence(t *testing.T) {
 	}
 }
 
+func TestOrchestratorPersistsDiagnosticTargetStatesWithoutRequiringCoverage(t *testing.T) {
+	store := &targetStateRecordingStore{recordingStore: newRecordingStore(), failAfter: 2}
+	orchestrator := NewOrchestrator(&Service{store: store}, fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
+		if len(store.targetStateWrites) != 1 {
+			t.Fatalf("target states were not persisted before Engine execution: %d writes", len(store.targetStateWrites))
+		}
+		var initial []engine.TargetExecutionState
+		if err := json.Unmarshal(store.targetStateWrites[0], &initial); err != nil {
+			t.Fatal(err)
+		}
+		if len(initial) != 1 || initial[0].ResourceID != "target-1" || initial[0].Status != "pending" {
+			t.Fatalf("initial target state = %#v, want pending selected target", initial)
+		}
+		if request.Context.RequireCoverage || !request.Context.TrackTargetStates {
+			t.Fatalf("diagnosis context = %#v, want tracking without mandatory coverage", request.Context)
+		}
+		return engine.Result{Output: "只需分析相关目标。", TargetStates: []engine.TargetExecutionState{{ResourceID: "target-1", Status: "observed", ToolCalls: 1}}}, nil
+	}}, time.Second)
+	orchestrator.run(context.Background(), "session-1")
+
+	if store.session.Status != StatusSucceeded || store.report.Status != "warning" {
+		t.Fatalf("session/report = %#v / %#v, ancillary state persistence failure must not fail diagnosis", store.session, store.report)
+	}
+	if len(store.targetStateWrites) != 2 {
+		t.Fatalf("target state writes = %d, want initial and final state writes", len(store.targetStateWrites))
+	}
+	var final []engine.TargetExecutionState
+	if err := json.Unmarshal(store.targetStateWrites[1], &final); err != nil {
+		t.Fatal(err)
+	}
+	if len(final) != 1 || final[0].Status != "observed" {
+		t.Fatalf("final target state = %#v, want observed", final)
+	}
+}
+
 func TestOrchestratorMarksResourceAnswerWithoutEvidenceAsNeedsVerification(t *testing.T) {
 	store := newRecordingStore()
 	causalCalls := 0
@@ -807,6 +842,20 @@ type recordingStore struct {
 	events   []Event
 	log      []string
 	claimed  bool
+}
+
+type targetStateRecordingStore struct {
+	*recordingStore
+	targetStateWrites [][]byte
+	failAfter         int
+}
+
+func (s *targetStateRecordingStore) saveTargetStates(_ context.Context, _ string, states json.RawMessage) error {
+	s.targetStateWrites = append(s.targetStateWrites, append([]byte(nil), states...))
+	if s.failAfter > 0 && len(s.targetStateWrites) >= s.failAfter {
+		return errors.New("target state storage unavailable")
+	}
+	return nil
 }
 
 func newRecordingStore() *recordingStore {

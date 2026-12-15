@@ -147,7 +147,7 @@ func (r *Runtime) setupDynamicContext(ctx context.Context, request *Request) (fu
 			return ToolResult{Output: output, Untrusted: true}, listCtx.Err()
 		}})
 	}
-	if request.Context.RequireCoverage {
+	if request.Context.TrackTargetStates || request.Context.RequireCoverage {
 		request.Context.coverage = coverage
 	}
 	request.Context.ResourceIDs = nil
@@ -186,6 +186,7 @@ func (r *Runtime) setupDynamicContext(ctx context.Context, request *Request) (fu
 		active.close()
 		*active = resolved
 		activeID = id
+		coverage.markLoaded(id)
 		item := resolved.Resources[0]
 		return ToolResult{Output: map[string]any{
 			"resource_ref": ref, "resource": map[string]string{"name": item.Name, "kind": item.Kind},
@@ -225,6 +226,8 @@ func newExecutionCoverage() *executionCoverage {
 }
 
 func (c *executionCoverage) add(id, ref string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	target := &trackedTarget{
 		TargetExecutionState: TargetExecutionState{ResourceID: id, Ref: ref, Status: "pending"},
 		observations:         make(map[string]bool), latestCalls: make(map[checkOperation]checkAcquisition),
@@ -241,6 +244,14 @@ func (c *executionCoverage) loadFailed(id string, err error) {
 	target.Status, target.ErrorCode = "failed", code
 	if code == "forbidden" || code == "cancelled" {
 		target.Status = code
+	}
+}
+
+func (c *executionCoverage) markLoaded(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if target := c.byID[id]; target != nil && target.Status != "cancelled" {
+		target.Status, target.ErrorCode = "context_loaded", ""
 	}
 }
 
@@ -310,7 +321,7 @@ func (c *executionCoverage) finishTool(refs map[string]string) Tool {
 	}}
 }
 
-func (c *executionCoverage) snapshot(cancelled bool) []TargetExecutionState {
+func (c *executionCoverage) snapshot(cancelled, requireExplicitCompletion bool) []TargetExecutionState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	states := make([]TargetExecutionState, 0, len(c.targets))
@@ -322,10 +333,19 @@ func (c *executionCoverage) snapshot(cancelled bool) []TargetExecutionState {
 			if cancelled {
 				state.Status, state.ErrorCode = "cancelled", "cancelled"
 			}
-		case "running":
-			state.Status, state.ErrorCode = "failed", "outcome_not_recorded"
+		case "context_loaded":
 			if cancelled {
 				state.Status, state.ErrorCode = "cancelled", "cancelled"
+			} else if requireExplicitCompletion {
+				state.Status, state.ErrorCode = "failed", "outcome_not_recorded"
+			}
+		case "running":
+			if cancelled {
+				state.Status, state.ErrorCode = "cancelled", "cancelled"
+			} else if !requireExplicitCompletion && hasCompleteObservation(target.observations) {
+				state.Status, state.ErrorCode = "observed", ""
+			} else {
+				state.Status, state.ErrorCode = "failed", "outcome_not_recorded"
 			}
 		}
 		if len(state.EvidenceIDs) == 0 {
@@ -339,4 +359,13 @@ func (c *executionCoverage) snapshot(cancelled bool) []TargetExecutionState {
 		states = append(states, state)
 	}
 	return states
+}
+
+func hasCompleteObservation(observations map[string]bool) bool {
+	for _, complete := range observations {
+		if complete {
+			return true
+		}
+	}
+	return false
 }

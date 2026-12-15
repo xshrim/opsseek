@@ -21,7 +21,6 @@ type DiagnosisSessionAPI = {
   cancelDiagnosis: (id: string) => Promise<void>;
   startDiagnosis: (body: {
     scope_id: string;
-    require_coverage?: boolean;
     title?: string;
     question: string;
     target_resource_ids: string[];

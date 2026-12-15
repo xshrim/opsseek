@@ -18,7 +18,6 @@ const (
 )
 
 type Session struct {
-	RequireCoverage    bool            `json:"require_coverage,omitempty"`
 	Collaboration      int             `json:"collaboration"`
 	ID                 string          `json:"id"`
 	ScopeID            string          `json:"scope_id"`
@@ -200,8 +199,6 @@ type Snapshot struct {
 }
 
 type StartInput struct {
-	coverageKinds                                                                           []string
-	RequireCoverage                                                                         bool
 	Collaboration                                                                           int
 	ScopeID, ActorUserID, Title, Question                                                   string
 	ApplicationID                                                                           string

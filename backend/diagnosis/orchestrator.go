@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -368,52 +369,18 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 	for _, target := range targets {
 		targetIDs = append(targetIDs, target.ResourceID)
 	}
-	coverageStore, persistsCoverage := o.store.(interface {
-		saveTargetStates(context.Context, string, json.RawMessage) error
-	})
-	var plannedTargets []engine.TargetExecutionState
-	if session.RequireCoverage {
-		for _, id := range targetIDs {
-			plannedTargets = append(plannedTargets, engine.TargetExecutionState{ResourceID: id, Status: "pending"})
-		}
-		if !persistsCoverage || len(plannedTargets) == 0 {
-			o.fail(session.ID, "target_coverage", errors.New("coverage snapshot is unavailable"))
-			return
-		}
-		if err := coverageStore.saveTargetStates(ctx, run.ID, mustJSON(plannedTargets)); err != nil {
-			o.fail(session.ID, "target_coverage", err)
-			return
-		}
-	}
-	request, batchCoverage, requireEvidence, events, requestReady := o.buildDiagnosisRequest(ctx, &session, run, targets, messages)
+	request, requireEvidence, events, requestReady := o.buildDiagnosisRequest(ctx, &session, run, targets, messages)
 	if !requestReady {
 		return
 	}
-	var result engine.Result
-	if batchCoverage {
-		result, err = o.executeCoverageBatches(ctx, request)
-	} else {
-		result, err = o.engine.Execute(ctx, request)
+	initialTargetStates := make([]engine.TargetExecutionState, 0, len(targetIDs))
+	for _, id := range targetIDs {
+		initialTargetStates = append(initialTargetStates, engine.TargetExecutionState{ResourceID: id, Status: "pending"})
 	}
-	coverageIncomplete := false
-	if session.RequireCoverage {
-		states := result.TargetStates
-		if len(states) == 0 {
-			states = plannedTargets
-			for index := range states {
-				states[index].Status = "not_checked"
-			}
-		}
-		for _, state := range states {
-			coverageIncomplete = coverageIncomplete || state.Status != "succeeded"
-		}
-		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		saveErr := coverageStore.saveTargetStates(saveCtx, run.ID, mustJSON(states))
-		cancel()
-		if saveErr != nil {
-			o.fail(session.ID, "target_coverage", saveErr)
-			return
-		}
+	o.persistTargetStates(run.ID, initialTargetStates)
+	result, err := o.engine.Execute(ctx, request)
+	if result.TargetStates != nil {
+		o.persistTargetStates(run.ID, result.TargetStates)
 	}
 	if err != nil && leased && o.workerCtx != nil && o.workerCtx.Err() != nil {
 		runStatus = "cancelled"
@@ -421,8 +388,7 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 		finishRun("cancelled")
 		return
 	}
-	acceptedPartialReport := coverageIncomplete && result.ErrorCode == "target_coverage_incomplete" && strings.TrimSpace(result.Output) != ""
-	if !acceptedPartialReport && o.finishDiagnosisExecutionFailure(ctx, session.ID, result, err, requireEvidence, events, &runStatus, finishRun) {
+	if o.finishDiagnosisExecutionFailure(ctx, session.ID, result, err, requireEvidence, events, &runStatus, finishRun) {
 		return
 	}
 	assistantError, assistantDone, persistedAssistantText := events.AssistantState()
@@ -459,7 +425,24 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) {
 		o.fail(session.ID, "assistant_event", err)
 		return
 	}
-	o.completeDiagnosisReport(ctx, session, run, plan, result, output, targetIDs, requireEvidence, coverageIncomplete, &runStatus, finishRun)
+	o.completeDiagnosisReport(ctx, session, run, plan, result, output, targetIDs, requireEvidence, &runStatus, finishRun)
+}
+
+func (o *Orchestrator) persistTargetStates(runID string, states []engine.TargetExecutionState) {
+	if len(states) == 0 {
+		return
+	}
+	targetStateStore, ok := o.store.(interface {
+		saveTargetStates(context.Context, string, json.RawMessage) error
+	})
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := targetStateStore.saveTargetStates(ctx, runID, mustJSON(states)); err != nil {
+		slog.Error("diagnosis object read states could not be saved", "run_id", runID, "error", err)
+	}
 }
 
 func (o *Orchestrator) finishDiagnosisExecutionFailure(
@@ -523,7 +506,7 @@ func (o *Orchestrator) buildDiagnosisRequest(
 	run Run,
 	targets []Target,
 	messages []Message,
-) (request engine.Request, batchCoverage bool, requireEvidence bool, events *executionEventCoordinator, ready bool) {
+) (request engine.Request, requireEvidence bool, events *executionEventCoordinator, ready bool) {
 	targetIDs := make([]string, 0, len(targets))
 	for _, target := range targets {
 		targetIDs = append(targetIDs, target.ResourceID)
@@ -536,9 +519,6 @@ func (o *Orchestrator) buildDiagnosisRequest(
 	instruction := "你是 OpsSeek AI 助手。当前没有选择资源，请按用户意图进行自然、直接的普通对话，不要把问候或一般问题强行解释为故障诊断。"
 	if len(targetIDs) > 0 {
 		instruction = "你是 OpsSeek AI 助手。用户选择了受控资源；仅在问题需要时调用可用的只读工具，并清楚区分工具事实、推断和待验证内容。"
-	}
-	if session.RequireCoverage {
-		instruction += " 本会话开启全覆盖，每轮调查所有冻结的目标，并明确记录每个目标的完成情况。"
 	}
 	hasApplicationContext := session.ApplicationID != "" || len(session.ApplicationIDs) > 0 || len(session.ApplicationContext) > 0 && string(session.ApplicationContext) != "{}" && string(session.ApplicationContext) != "null"
 	if hasApplicationContext {
@@ -558,16 +538,13 @@ func (o *Orchestrator) buildDiagnosisRequest(
 	effectiveExpertID, effectiveExpertVersionID := profile.expertID, profile.expertVersionID
 	effectiveExpertGroupID, effectiveExpertGroupVersionID := profile.expertGroupID, profile.expertGroupVersionID
 	resolvedExpert, resolvedExpertGroup := profile.resolvedExpert, profile.resolvedExpertGroup
-	batchCoverage = session.RequireCoverage && len(targetIDs) > engine.TargetBatchSize
-	if !batchCoverage {
-		investigationTools, investigationInstruction, investigationErr := o.investigationTools(ctx, *session, run, resolvedExpert, resolvedExpertGroup)
-		if investigationErr != nil {
-			o.fail(session.ID, "investigation_context", investigationErr)
-			return
-		}
-		scopeTools = append(scopeTools, investigationTools...)
-		instruction += investigationInstruction
+	investigationTools, investigationInstruction, investigationErr := o.investigationTools(ctx, *session, run, resolvedExpert, resolvedExpertGroup)
+	if investigationErr != nil {
+		o.fail(session.ID, "investigation_context", investigationErr)
+		return
 	}
+	scopeTools = append(scopeTools, investigationTools...)
+	instruction += investigationInstruction
 	// IDs remain in Context for server-side resource resolution and authorization,
 	// but are deliberately absent from the model-facing input. Exposing them
 	// invites the model to mistake database identities for external locators.
@@ -646,10 +623,10 @@ func (o *Orchestrator) buildDiagnosisRequest(
 		}
 		return nil
 	})
-	request = engine.Request{ExecutionID: diagnosisExecutionID(session.ID, run.ID), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, ResourceBindings: buildApplicationResourceBindings(session.ApplicationContext), DynamicResources: true, RequireCoverage: session.RequireCoverage}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillVersionID: effectiveSkillVersionID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error { return events.Handle(ctx, event) }, EvidenceSink: func(evidenceCtx context.Context, observed engine.ToolObservation) (string, error) {
+	request = engine.Request{ExecutionID: diagnosisExecutionID(session.ID, run.ID), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, ResourceBindings: buildApplicationResourceBindings(session.ApplicationContext), DynamicResources: true, TrackTargetStates: true}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillVersionID: effectiveSkillVersionID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error { return events.Handle(ctx, event) }, EvidenceSink: func(evidenceCtx context.Context, observed engine.ToolObservation) (string, error) {
 		return o.captureObservation(evidenceCtx, session.ID, run.ID, observed)
 	}, RequireEvidence: requireEvidence, EvidenceAccess: o.canUseEvidence}
-	return request, batchCoverage, requireEvidence, events, true
+	return request, requireEvidence, events, true
 }
 
 func (o *Orchestrator) completeDiagnosisReport(
@@ -661,7 +638,6 @@ func (o *Orchestrator) completeDiagnosisReport(
 	output string,
 	targetIDs []string,
 	requireEvidence bool,
-	coverageIncomplete bool,
 	runStatus *string,
 	finishRun func(string),
 ) {
@@ -717,9 +693,6 @@ func (o *Orchestrator) completeDiagnosisReport(
 	if len(evidenceIDs) > 0 {
 		recommendations, _ = json.Marshal([]string{"查看已引用 Evidence 的来源、时间窗口和原始内容后再执行任何变更。"})
 	}
-	if coverageIncomplete {
-		reportStatus = "warning"
-	}
 	report, err := o.store.SaveReport(ctx, Report{SessionID: session.ID, Status: reportStatus, Conclusion: conclusion, Recommendations: recommendations, EvidenceIDs: evidenceIDs})
 	if err != nil {
 		o.fail(session.ID, "report", err)
@@ -733,12 +706,6 @@ func (o *Orchestrator) completeDiagnosisReport(
 			}
 			_, _ = o.store.UpdateStep(ctx, step.ID, "succeeded", detail)
 		}
-	}
-	if coverageIncomplete {
-		_ = o.appendEvent(context.Background(), session.ID, CreateEventInput{Type: "report.ready", Payload: map[string]any{"report_id": report.ID, "evidence_ids": evidenceIDs, "status": report.Status}})
-		o.fail(session.ID, "target_coverage_incomplete", errors.New("部分目标尚未完成，请查看覆盖记录和证据。"))
-		finishRun("failed")
-		return
 	}
 	if _, err = o.store.Finish(ctx, session.ID, StatusSucceeded, "", ""); err != nil {
 		*runStatus = "failed"

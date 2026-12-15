@@ -3501,9 +3501,10 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   .drawer-placeholder {
-    display: grid;
-    place-items: center;
-    gap: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
     min-height: 360px;
     color: var(--theme-fg-muted);
     font-size: 12px;

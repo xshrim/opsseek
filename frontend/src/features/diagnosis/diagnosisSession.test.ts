@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DiagnosisSnapshot } from '../../lib/api';
 import {
   appendDiagnosisEvent,
-  diagnosisEventTypes,
   diagnosisInterruptionReason,
   mergeDiagnosisSnapshot,
   openDiagnosisEventStream,
@@ -72,112 +71,6 @@ function snapshot(
 }
 
 describe('diagnosis session event handling', () => {
-  it('subscribes to coverage batch lifecycle events', () => {
-    vi.stubGlobal('EventSource', FakeEventSource);
-    const close = openDiagnosisEventStream(
-      'session-1',
-      0,
-      () => '/events',
-      () => {}
-    );
-    const listeners = FakeEventSource.current?.listeners;
-
-    expect(listeners?.has('coverage.batch.started')).toBe(true);
-    expect(listeners?.has('coverage.batch.completed')).toBe(true);
-    expect(listeners?.has('coverage.batch.cancelled')).toBe(true);
-    expect(listeners?.has('coverage.batch.failed')).toBe(true);
-    expect(diagnosisEventTypes).toContain('coverage.batch.started');
-    close();
-  });
-
-  it('keeps coverage batch events and tools in one diagnosis timeline', () => {
-    const current = snapshot({
-      session: {
-        ...snapshot().session,
-        status: 'succeeded'
-      },
-      messages: [
-        {
-          id: 'question-1',
-          session_id: 'session-1',
-          role: 'user',
-          content: '检查所有资源',
-          created_at: '2026-01-01T00:00:00Z'
-        }
-      ],
-      events: [
-        {
-          id: 1,
-          session_id: 'session-1',
-          type: 'phase.changed',
-          payload: { phase: 'planning' },
-          created_at: '2026-01-01T00:00:00Z'
-        },
-        {
-          id: 2,
-          session_id: 'session-1',
-          type: 'plan.created',
-          payload: {},
-          created_at: '2026-01-01T00:00:01Z'
-        },
-        {
-          id: 3,
-          session_id: 'session-1',
-          type: 'coverage.batch.started',
-          payload: { coverage_batch: 1, execution_id: 'exec-batch-1' },
-          created_at: '2026-01-01T00:00:02Z'
-        },
-        {
-          id: 4,
-          session_id: 'session-1',
-          type: 'tool.completed',
-          payload: {
-            coverage_batch: 1,
-            execution_id: 'exec-batch-1',
-            call_id: 'call-1',
-            resource_id: 'resource-1',
-            tool: 'database_status',
-            output: { healthy: true }
-          },
-          created_at: '2026-01-01T00:00:03Z'
-        },
-        {
-          id: 5,
-          session_id: 'session-1',
-          type: 'coverage.batch.completed',
-          payload: { coverage_batch: 1, execution_id: 'exec-batch-1' },
-          created_at: '2026-01-01T00:00:04Z'
-        },
-        {
-          id: 6,
-          session_id: 'session-1',
-          type: 'execution.started',
-          payload: {},
-          created_at: '2026-01-01T00:00:05Z'
-        },
-        {
-          id: 7,
-          session_id: 'session-1',
-          type: 'report.ready',
-          payload: {},
-          created_at: '2026-01-01T00:00:06Z'
-        }
-      ]
-    });
-
-    const timeline = diagnosisEvidenceTimeline(current);
-    expect(timeline).toHaveLength(1);
-    expect(timeline[0].title).toBe('检查所有资源');
-    expect(timeline[0].children?.map((item) => item.title)).toContain(
-      '第 1 批执行完成'
-    );
-    expect(
-      timeline[0].children?.some(
-        (item) => item.title === '第 1 批 · 连续调用工具'
-      )
-    ).toBe(true);
-  });
-
   it('keeps investigation task updates in one ongoing diagnosis timeline', () => {
     const current = snapshot({
       events: [

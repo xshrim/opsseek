@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import DiagnosisContextPanel from './DiagnosisContextPanel.svelte';
-import type { Application, Resource } from '../../lib/api';
+import type { Application, DiagnosisSnapshot, Resource } from '../../lib/api';
 
 let component: ReturnType<typeof mount>;
 afterEach(async () => {
@@ -51,11 +51,12 @@ function mountPanel(props: {
   applications: Application[];
   targetIds: string[];
   applicationIds: string[];
+  snapshot?: DiagnosisSnapshot | null;
 }) {
   component = mount(DiagnosisContextPanel, {
     target: document.body,
     props: {
-      diagnosisSnapshot: null,
+      diagnosisSnapshot: props.snapshot ?? null,
       diagnosisTargets: props.targets,
       diagnosisApplications: props.applications,
       diagnosisApplicationIds: props.applicationIds,
@@ -172,4 +173,55 @@ it('shows empty hints when there are no applications or resources', () => {
     '当前作用域没有可用于诊断的活动资源。'
   );
   expect(document.querySelector('.diagnosis-resource-group')).toBeNull();
+});
+
+it('shows actual resource read results without requiring every target to be read', () => {
+  mountPanel({
+    targets: [
+      resource('r1', 'Host', '主机一'),
+      resource('r2', 'PostgreSQL', '数据库一')
+    ],
+    applications: [],
+    targetIds: ['r1', 'r2'],
+    applicationIds: [],
+    snapshot: {
+      session: {
+        id: 'session-1',
+        scope_id: 'scope',
+        status: 'succeeded',
+        title: '诊断',
+        error_code: '',
+        error_message: '',
+        started_at: '',
+        created_at: '',
+        updated_at: ''
+      },
+      targets: [],
+      messages: [],
+      evidence: [],
+      runs: [
+        {
+          id: 'run-1',
+          session_id: 'session-1',
+          sequence: 1,
+          status: 'succeeded',
+          started_at: '',
+          target_states: [
+            {
+              resource_id: 'r1',
+              status: 'context_loaded',
+              tool_calls: 1,
+              evidence_ids: ['evidence-1']
+            },
+            { resource_id: 'r2', status: 'not_checked', tool_calls: 0 }
+          ]
+        }
+      ],
+      causal_chains: []
+    }
+  });
+
+  expect(document.body.textContent).toContain('1 / 2 个本轮对象已加载或读取');
+  expect(document.body.textContent).toContain('已加载上下文');
+  expect(document.body.textContent).toContain('尚未读取');
 });

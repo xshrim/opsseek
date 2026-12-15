@@ -297,7 +297,6 @@ async function pageData(
           scope_id: ids.project,
           title: '支付服务诊断',
           status: 'succeeded',
-          require_coverage: true,
           question: '检查健康状态',
           created_at: user.created_at,
           updated_at: user.updated_at

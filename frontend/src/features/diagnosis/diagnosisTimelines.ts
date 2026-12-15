@@ -94,10 +94,6 @@ export function diagnosisEvidenceTimeline(
     }
   };
   const toolName = (value: unknown) => String(value ?? '').trim() || '受控工具';
-  const coverageBatchLabel = (payload: Record<string, unknown>) => {
-    const batch = Number(payload.coverage_batch);
-    return Number.isInteger(batch) && batch > 0 ? `第 ${batch} 批` : '';
-  };
   const collectedEvidence = (snapshot.evidence ?? []).map((evidence) => ({
     id: evidence.id,
     sourceResourceID:
@@ -159,25 +155,6 @@ export function diagnosisEvidenceTimeline(
       currentToolGroup = null;
       currentKnowledgeGroup = null;
       tools.clear();
-      continue;
-    }
-    if (event.type.startsWith('coverage.batch.')) {
-      const batch = coverageBatchLabel(payload);
-      const stage = event.type.slice('coverage.batch.'.length);
-      const title =
-        stage === 'started'
-          ? `${batch}开始执行`
-          : stage === 'completed'
-            ? `${batch}执行完成`
-            : stage === 'cancelled'
-              ? `${batch}执行已取消`
-              : `${batch}执行失败`;
-      addChild({
-        id: `event-${event.id}`,
-        kind: 'phase',
-        title,
-        detail: String(payload.error ?? '') || undefined
-      });
       continue;
     }
     if (event.type === 'model.started') {
@@ -293,11 +270,10 @@ export function diagnosisEvidenceTimeline(
       ? currentKnowledgeGroup
       : currentToolGroup;
     if (!activeGroup) {
-      const batch = coverageBatchLabel(payload);
       const nextGroup: DiagnosisEvidenceTimelineItem = {
         id: `tool-group-${event.id}`,
         kind: knowledgeEvent ? 'knowledge-group' : 'tool-group',
-        title: `${batch ? `${batch} · ` : ''}${knowledgeEvent ? '知识检索' : '连续调用工具'}`,
+        title: knowledgeEvent ? '知识检索' : '连续调用工具',
         status: '执行中',
         children: []
       };

@@ -35,7 +35,6 @@ type DiagnosisSessionActions = {
   ) => Promise<{ result: T; stopRequested: boolean }>;
   startDiagnosis: (body: {
     scope_id: string;
-    require_coverage?: boolean;
     application_id?: string;
     application_ids?: string[];
     question: string;
@@ -78,7 +77,6 @@ export type DiagnosisCommandState = {
   links: string[];
   attachments: DiagnosisAttachment[];
   targetIDs: string[];
-  requireCoverage: boolean;
   providerID: string;
   modelName: string;
   collaboration: number;
@@ -135,7 +133,6 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
         () =>
           options.session.startDiagnosis({
             scope_id: state.scopeID,
-            require_coverage: state.requireCoverage,
             application_id: state.applicationID || undefined,
             application_ids: state.applicationIDs,
             question: content,

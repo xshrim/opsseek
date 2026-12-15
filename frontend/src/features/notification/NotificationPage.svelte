@@ -17,7 +17,6 @@
     Plus,
     RefreshCw,
     Send,
-    ShieldCheck,
     Trash2,
     X
   } from 'lucide-svelte';
@@ -79,10 +78,6 @@
     loadedScopeId = scopeId;
     void loadData(scopeId);
   }
-  $: activeChannels = channels.filter(
-    (channel) => channel.status === 'active'
-  ).length;
-
   function describeError(error: unknown, fallback: string) {
     return formatErrorMessage(error, fallback, {
       forbidden: '当前范围没有通知管理权限。',
@@ -387,29 +382,28 @@
 
 <section class="content-grid notification-page">
   <section class="panel wide-panel">
-    <div class="panel-heading">
-      <div>
-        <p class="eyebrow">CHANNELS</p>
-        <h2>通知渠道</h2>
-        <p>
-          巡检结果由通知规则集中匹配渠道与内容；任务只负责声明结果级别和是否请求通知。
-        </p>
+    <div class="panel-heading notification-heading">
+      <div class="notification-heading-copy">
+        <h2>通知渠道 <small>CHANNELS</small></h2>
+        <p>{channels.length} 条通知渠道</p>
       </div>
-      <button
-        class="primary compact"
-        type="button"
-        on:click={() => (channelDialogOpen = true)}
-        ><Plus size={15} />新增渠道</button
-      >
-      <button
-        class="secondary compact"
-        type="button"
-        disabled={refreshing}
-        on:click={() => loadData(scopeId, true)}
-        aria-label="刷新通知渠道"
-      >
-        <RefreshCw size={15} class={refreshing ? 'spin' : ''} />刷新
-      </button>
+      <div class="notification-heading-actions">
+        <button
+          class="secondary"
+          type="button"
+          disabled={refreshing}
+          on:click={() => loadData(scopeId, true)}
+          aria-label="刷新通知渠道"
+          data-tooltip="刷新通知渠道"
+          ><RefreshCw size={15} class={refreshing ? 'spin' : ''} />刷新</button
+        >
+        <button
+          class="primary"
+          type="button"
+          on:click={() => (channelDialogOpen = true)}
+          ><Plus size={16} />新增渠道</button
+        >
+      </div>
     </div>
     {#if loadError}<div class="notification-error">
         <AlertTriangle size={15} />{loadError}
@@ -419,10 +413,6 @@
         <RefreshCw class="spin" size={22} /><span>正在读取通知渠道。</span>
       </div>
     {:else}
-      <div class="notification-summary">
-        <span><ShieldCheck size={16} />{activeChannels} 个启用渠道</span>
-        <span><Bell size={16} />{channels.length} 个可选渠道</span>
-      </div>
       <div class="channel-list">
         {#each channels as channel}
           <article class="channel-row">
@@ -773,19 +763,30 @@
     >{/if}
 
   <section class="panel wide-panel">
-    <div class="panel-heading">
-      <div>
-        <p class="eyebrow">ACTIVE RULES</p>
-        <h2>通知规则</h2>
+    <div class="panel-heading notification-heading">
+      <div class="notification-heading-copy">
+        <h2>通知规则 <small>RULES</small></h2>
+        <p>{rules.length} 条通知规则</p>
       </div>
-      <button
-        class="primary compact"
-        type="button"
-        on:click={() => {
-          resetRule();
-          ruleDialogOpen = true;
-        }}><Plus size={15} />新增规则</button
-      >
+      <div class="notification-heading-actions">
+        <button
+          class="secondary"
+          type="button"
+          disabled={refreshing}
+          on:click={() => loadData(scopeId, true)}
+          aria-label="刷新通知规则"
+          data-tooltip="刷新通知规则"
+          ><RefreshCw size={15} class={refreshing ? 'spin' : ''} />刷新</button
+        >
+        <button
+          class="primary"
+          type="button"
+          on:click={() => {
+            resetRule();
+            ruleDialogOpen = true;
+          }}><Plus size={16} />新增规则</button
+        >
+      </div>
     </div>
     <div class="rule-list">
       {#each rules as rule}<article class="rule-row">
@@ -906,8 +907,47 @@
 </section>
 
 <style>
-  .notification-error,
-  .notification-summary {
+  .notification-heading {
+    align-items: center;
+  }
+  .notification-heading-copy {
+    min-width: 0;
+  }
+  .notification-heading-copy h2 {
+    margin: 0;
+    color: var(--theme-fg-strong);
+    font-size: 16px;
+    white-space: nowrap;
+  }
+  .notification-heading-copy h2 small {
+    margin-left: 5px;
+    color: var(--theme-fg-muted);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    vertical-align: middle;
+  }
+  .notification-heading-copy p {
+    margin: 5px 0 0;
+    color: var(--theme-fg-muted);
+    font-size: 12px;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  .notification-heading-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+  }
+  .notification-heading-actions button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .notification-error {
     display: flex;
     align-items: center;
     gap: 0.45rem;
@@ -916,15 +956,6 @@
   .notification-error {
     color: var(--theme-danger);
     margin-bottom: 0.75rem;
-  }
-  .notification-summary {
-    margin: 0.25rem 0 1rem;
-    gap: 1rem;
-  }
-  .notification-summary span {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
   }
   .notification-state {
     display: flex;
@@ -1081,6 +1112,16 @@
     }
     .notification-record-row time {
       grid-column: 1 / -1;
+    }
+  }
+  @media (max-width: 640px) {
+    .notification-heading {
+      align-items: stretch;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .notification-heading-actions {
+      justify-content: flex-end;
     }
   }
 </style>
