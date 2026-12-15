@@ -1,0 +1,1894 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>诊断工作台范围与长列表预览</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f2f4f6;
+        --surface: #fff;
+        --surface-2: #f8f9fa;
+        --ink: #20282e;
+        --muted: #697780;
+        --subtle: #8b979e;
+        --line: #e0e5e8;
+        --accent: #148f80;
+        --accent-soft: #e6f4f1;
+        --blue: #477ca8;
+        --purple: #7862aa;
+        --orange: #c27839;
+        --shadow: 0 14px 40px rgb(27 43 52 / 11%);
+        font-family:
+          Inter,
+          ui-sans-serif,
+          system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+        color: var(--ink);
+        background: var(--bg);
+        font-synthesis: none;
+        text-rendering: optimizeLegibility;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-width: 320px;
+      }
+      button,
+      select {
+        font: inherit;
+      }
+      .page {
+        max-width: 1240px;
+        margin: 0 auto;
+        padding: 34px 28px 48px;
+      }
+      .page-intro {
+        margin-bottom: 22px;
+      }
+      .eyebrow {
+        margin: 0 0 8px;
+        color: var(--accent);
+        font-size: 11px;
+        font-weight: 750;
+        letter-spacing: 0.1em;
+      }
+      h1 {
+        margin: 0;
+        font-size: 25px;
+        letter-spacing: -0.02em;
+      }
+      .intro-copy {
+        margin: 8px 0 0;
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.6;
+      }
+      .scope-bar {
+        display: flex;
+        align-items: end;
+        gap: 12px;
+        margin-bottom: 14px;
+        padding: 14px 16px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        box-shadow: 0 3px 12px rgb(27 43 52 / 4%);
+      }
+      .scope-field {
+        display: grid;
+        gap: 6px;
+        min-width: 190px;
+      }
+      .scope-field label {
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 650;
+      }
+      select {
+        height: 37px;
+        padding: 0 34px 0 11px;
+        color: var(--ink);
+        background: var(--surface);
+        border: 1px solid #ccd5da;
+        border-radius: 6px;
+      }
+      select:disabled {
+        color: #9aa4a9;
+        background: #f2f4f5;
+      }
+      .scope-summary {
+        margin-left: auto;
+        padding: 8px 11px;
+        color: #42667a;
+        background: #edf4f7;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 650;
+        white-space: nowrap;
+      }
+      .preview-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 360px;
+        gap: 16px;
+        align-items: stretch;
+        min-height: 790px;
+      }
+      .conversation-preview {
+        display: flex;
+        flex-direction: column;
+        min-height: 790px;
+        padding: 20px 24px;
+        overflow: hidden;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        box-shadow: var(--shadow);
+      }
+      .conversation-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-bottom: 14px;
+        border-bottom: 1px solid var(--line);
+      }
+      .conversation-title {
+        font-size: 14px;
+        font-weight: 700;
+      }
+      .conversation-title small {
+        margin-left: 6px;
+        color: var(--subtle);
+        font-size: 10px;
+        letter-spacing: 0.07em;
+      }
+      .conversation-body {
+        display: grid;
+        place-items: center;
+        flex: 1;
+        color: var(--subtle);
+        font-size: 13px;
+        text-align: center;
+      }
+      .conversation-placeholder {
+        max-width: 380px;
+        line-height: 1.7;
+      }
+      .chat-input {
+        min-height: 64px;
+        padding: 14px;
+        color: #9aa4aa;
+        background: #fafbfb;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        font-size: 12px;
+      }
+      .workbench {
+        display: flex;
+        min-width: 0;
+        height: 790px;
+        flex-direction: column;
+        overflow: hidden;
+        padding: 14px 13px 12px;
+        background: var(--surface-2);
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        box-shadow: var(--shadow);
+      }
+      .workbench-head {
+        flex: 0 0 auto;
+        padding: 2px 2px 12px;
+      }
+      .workbench-head h2 {
+        margin: 0;
+        font-size: 16px;
+      }
+      .workbench-head h2 small {
+        margin-left: 6px;
+        color: var(--subtle);
+        font-size: 10px;
+        font-weight: 650;
+        letter-spacing: 0.07em;
+      }
+      .workbench-head p {
+        margin: 5px 0 0;
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .tabs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        flex: 0 0 auto;
+        gap: 3px;
+        margin-bottom: 10px;
+        padding: 3px;
+        background: #f1f3f4;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+      }
+      .tabs button {
+        min-height: 28px;
+        color: var(--muted);
+        background: transparent;
+        border: 0;
+        border-radius: 4px;
+        font-size: 11px;
+      }
+      .tabs button.active {
+        color: var(--ink);
+        background: var(--surface);
+        box-shadow: 0 1px 3px rgb(20 37 46 / 10%);
+      }
+      .scheme-picker {
+        display: grid;
+        flex: 0 0 auto;
+        gap: 5px;
+        margin: 0 0 9px;
+      }
+      .scheme-picker label {
+        color: var(--muted);
+        font-size: 9px;
+        font-weight: 650;
+      }
+      .scheme-picker select {
+        width: 100%;
+        height: 32px;
+        padding: 0 9px;
+        font-size: 10px;
+      }
+      .scheme-description {
+        margin: -3px 0 9px;
+        color: var(--subtle);
+        font-size: 9px;
+        line-height: 1.45;
+      }
+      .context-scroll {
+        min-height: 0;
+        flex: 1 1 auto;
+        overflow: auto;
+        overscroll-behavior: contain;
+        padding: 0 2px 4px 0;
+        scrollbar-color: #c4cdd1 transparent;
+        scrollbar-width: thin;
+      }
+      .budget {
+        margin-bottom: 13px;
+        padding: 9px 10px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+      }
+      .budget-head,
+      .section-title {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .budget-head {
+        font-size: 10px;
+        font-weight: 650;
+      }
+      .budget-head span,
+      .section-title small {
+        color: var(--subtle);
+        font-size: 9px;
+        font-weight: 450;
+      }
+      .budget-track {
+        height: 6px;
+        margin-top: 8px;
+        overflow: hidden;
+        background: #e8edef;
+        border-radius: 99px;
+      }
+      .budget-track span {
+        display: block;
+        width: 28%;
+        height: 100%;
+        background: var(--accent);
+        border-radius: inherit;
+      }
+      .context-section {
+        margin-bottom: 14px;
+      }
+      .section-title {
+        margin-bottom: 6px;
+        color: var(--muted);
+        font-size: 10px;
+        font-weight: 700;
+      }
+      .item-list {
+        display: grid;
+        gap: 3px;
+      }
+      .entry {
+        display: grid;
+        grid-template-columns: 27px minmax(0, 1fr) 15px;
+        align-items: center;
+        gap: 7px;
+        min-height: 45px;
+        padding: 5px 5px;
+        border: 1px solid transparent;
+        border-radius: 5px;
+        cursor: pointer;
+      }
+      .entry:hover,
+      .entry.selected {
+        background: var(--surface);
+        border-color: var(--line);
+      }
+      .entry-icon {
+        display: grid;
+        place-items: center;
+        width: 25px;
+        height: 25px;
+        color: var(--accent);
+        background: var(--accent-soft);
+        border-radius: 5px;
+        font-size: 11px;
+        font-weight: 700;
+      }
+      .entry-copy {
+        min-width: 0;
+      }
+      .entry-title {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+      }
+      .entry-title strong {
+        min-width: 0;
+        overflow: hidden;
+        font-size: 10px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .scope-badge {
+        flex: 0 0 auto;
+        padding: 1px 4px;
+        color: #596b75;
+        background: #edf1f3;
+        border-radius: 3px;
+        font-size: 8px;
+      }
+      .entry-copy > small {
+        display: block;
+        margin-top: 3px;
+        overflow: hidden;
+        color: var(--subtle);
+        font-size: 9px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      input[type="checkbox"] {
+        width: 14px;
+        height: 14px;
+        margin: 0;
+        accent-color: var(--accent);
+      }
+      .resource-group {
+        overflow: hidden;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+      }
+      .resource-group + .resource-group {
+        margin-top: 6px;
+      }
+      .resource-group summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 7px;
+        min-height: 31px;
+        padding: 6px 8px;
+        cursor: pointer;
+        list-style: none;
+      }
+      .resource-group summary::-webkit-details-marker {
+        display: none;
+      }
+      .resource-group summary:hover {
+        background: #f2f8f6;
+      }
+      .group-name {
+        color: var(--ink);
+        font-size: 10px;
+        font-weight: 700;
+      }
+      .group-count {
+        margin-left: auto;
+        color: var(--subtle);
+        font-size: 9px;
+        white-space: nowrap;
+      }
+      .chevron {
+        color: var(--subtle);
+        font-size: 12px;
+        transition: transform 0.12s ease;
+      }
+      details[open] .chevron {
+        transform: rotate(90deg);
+      }
+      .resource-group .item-list {
+        padding: 4px 3px 6px;
+        border-top: 1px solid var(--line);
+      }
+      .tree-root {
+        margin: 2px 0 10px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--surface);
+      }
+      .tree-node {
+        min-width: 0;
+      }
+      .tree-node > summary {
+        display: grid;
+        grid-template-columns: 12px 14px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 6px;
+        min-height: 30px;
+        padding: 4px 7px;
+        cursor: pointer;
+        list-style: none;
+        user-select: none;
+      }
+      .tree-node > summary::-webkit-details-marker {
+        display: none;
+      }
+      .tree-node > summary:hover {
+        background: #f2f8f6;
+      }
+      .tree-node > summary input {
+        width: 13px;
+        height: 13px;
+        margin: 0;
+        accent-color: var(--accent);
+      }
+      .tree-caret {
+        color: var(--subtle);
+        font-size: 11px;
+        transition: transform 0.12s ease;
+      }
+      .tree-node[open] > summary .tree-caret {
+        transform: rotate(90deg);
+      }
+      .tree-node-label {
+        min-width: 0;
+        overflow: hidden;
+        font-size: 10px;
+        font-weight: 650;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .tree-node-count {
+        color: var(--subtle);
+        font-size: 9px;
+        white-space: nowrap;
+      }
+      .tree-children {
+        margin-left: 13px;
+        padding: 2px 3px 5px 7px;
+        border-left: 1px solid var(--line);
+      }
+      .tree-children > .tree-node {
+        margin-bottom: 2px;
+      }
+      .tree-leaf {
+        margin: 1px 2px 2px 3px;
+      }
+      .tree-mode-title {
+        margin: 2px 0 6px;
+        color: var(--muted);
+        font-size: 10px;
+        font-weight: 700;
+      }
+      .scheme-view[hidden] {
+        display: none;
+      }
+      .compact-row {
+        display: grid;
+        grid-template-columns: 15px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 6px;
+        min-height: 31px;
+        padding: 4px 6px;
+        border: 1px solid transparent;
+        border-radius: 5px;
+        cursor: pointer;
+      }
+      .compact-row:hover,
+      .compact-row.selected {
+        background: var(--surface);
+        border-color: var(--line);
+      }
+      .compact-row strong {
+        overflow: hidden;
+        font-size: 10px;
+        font-weight: 550;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .compact-row small {
+        color: var(--subtle);
+        font-size: 8px;
+        white-space: nowrap;
+      }
+      .alt-group {
+        margin: 0 0 7px;
+        padding: 6px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+      }
+      .alt-group-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 25px;
+        margin-bottom: 4px;
+        font-size: 10px;
+        font-weight: 700;
+      }
+      .alt-group-head small {
+        margin-left: auto;
+        color: var(--subtle);
+        font-size: 8px;
+        font-weight: 450;
+      }
+      .mini-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 5px;
+      }
+      .mini-card {
+        display: grid;
+        grid-template-columns: 14px minmax(0, 1fr);
+        align-content: start;
+        gap: 5px;
+        min-height: 55px;
+        padding: 7px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .mini-card.selected {
+        border-color: #a8d6cd;
+        background: #f3faf8;
+      }
+      .mini-card strong,
+      .mini-card small {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .mini-card strong {
+        font-size: 9px;
+        font-weight: 600;
+      }
+      .mini-card small {
+        margin-top: 3px;
+        color: var(--subtle);
+        font-size: 8px;
+      }
+      .facet-row {
+        display: flex;
+        gap: 4px;
+        margin: 0 0 7px;
+        overflow-x: auto;
+        padding-bottom: 2px;
+      }
+      .facet-row button {
+        flex: 0 0 auto;
+        min-height: 24px;
+        padding: 0 7px;
+        color: var(--muted);
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 99px;
+        font-size: 8px;
+      }
+      .facet-row button.active {
+        color: #28766d;
+        background: var(--accent-soft);
+        border-color: #b9ded6;
+      }
+      .alt-search {
+        width: 100%;
+        height: 31px;
+        margin: 0 0 7px;
+        padding: 0 9px;
+        border: 1px solid #ccd5da;
+        border-radius: 5px;
+        font: inherit;
+        font-size: 10px;
+      }
+      .selection-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin: 5px 0 8px;
+      }
+      .selection-chip {
+        padding: 3px 6px;
+        color: #28766d;
+        background: var(--accent-soft);
+        border: 0;
+        border-radius: 99px;
+        font-size: 8px;
+      }
+      .alt-table {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        font-size: 9px;
+      }
+      .alt-table th,
+      .alt-table td {
+        padding: 5px 4px;
+        overflow: hidden;
+        border-bottom: 1px solid #edf0f1;
+        text-align: left;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .alt-table th {
+        color: var(--muted);
+        background: #f6f8f8;
+        font-size: 8px;
+        font-weight: 650;
+      }
+      .alt-table th:first-child,
+      .alt-table td:first-child {
+        width: 25px;
+        text-align: center;
+      }
+      .alt-table th:last-child,
+      .alt-table td:last-child {
+        width: 58px;
+      }
+      .alt-empty {
+        padding: 14px 8px;
+        color: var(--subtle);
+        font-size: 9px;
+        text-align: center;
+      }
+      .domain-runtime .entry-icon {
+        color: var(--blue);
+        background: #eaf2f8;
+      }
+      .domain-database .entry-icon {
+        color: var(--purple);
+        background: #f0edf8;
+      }
+      .domain-material .entry-icon {
+        color: var(--orange);
+        background: #faf1e8;
+      }
+      .preview-note {
+        margin: 10px 0 0;
+        color: var(--subtle);
+        font-size: 10px;
+        line-height: 1.5;
+      }
+      @media (max-width: 920px) {
+        .page {
+          padding: 22px 16px 36px;
+        }
+        .preview-layout {
+          grid-template-columns: minmax(0, 1fr) 340px;
+        }
+        .conversation-preview {
+          padding: 18px;
+        }
+      }
+      @media (max-width: 720px) {
+        .page {
+          padding: 18px 12px 28px;
+        }
+        .scope-bar {
+          align-items: stretch;
+          flex-direction: column;
+        }
+        .scope-field {
+          min-width: 0;
+        }
+        .scope-summary {
+          margin-left: 0;
+        }
+        .preview-layout {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .conversation-preview {
+          display: none;
+        }
+        .workbench {
+          height: min(78vh, 790px);
+          min-height: 580px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="page-intro">
+        <p class="eyebrow">DIAGNOSIS WORKBENCH / SCOPE PREVIEW</p>
+        <h1>诊断工作台 · 范围与长列表预览</h1>
+        <p class="intro-copy">
+          使用上方范围选择器，查看全部团队与项目、团队内全部项目、单个项目三种范围下，诊断工作台右侧应用与资源列表的呈现和滚动效果。示例数据为静态预览，不连接后端。
+        </p>
+      </header>
+
+      <section class="scope-bar" aria-label="诊断范围预览">
+        <div class="scope-field">
+          <label for="team-select">团队</label>
+          <select id="team-select">
+            <option value="all">全部团队</option>
+            <option value="payments">支付业务</option>
+            <option value="data">数据平台</option>
+            <option value="platform">平台工程</option>
+          </select>
+        </div>
+        <div class="scope-field">
+          <label for="project-select">项目</label>
+          <select id="project-select" disabled>
+            <option value="all">全部项目</option>
+          </select>
+        </div>
+        <span class="scope-summary" id="scope-summary"
+          >全部团队 · 全部项目</span
+        >
+      </section>
+
+      <div class="preview-layout">
+        <section class="conversation-preview" aria-label="诊断会话示意">
+          <header class="conversation-top">
+            <span class="conversation-title"
+              >诊断会话 <small>DIAGNOSIS</small></span
+            >
+            <span class="scope-badge">示意布局</span>
+          </header>
+          <div class="conversation-body">
+            <p class="conversation-placeholder">
+              右侧工作台展示当前范围内可用于诊断的应用和资源。列表在工作台内独立滚动，切换团队或项目后同步收窄范围。
+            </p>
+          </div>
+          <div class="chat-input">描述问题，或选择应用和资源后开始诊断…</div>
+        </section>
+
+        <aside class="workbench" aria-label="诊断工作台">
+          <header class="workbench-head">
+            <h2>诊断工作台 <small>WORKBENCH</small></h2>
+            <p id="selection-summary">0 个应用 · 0 个资源已选</p>
+          </header>
+          <div class="tabs" role="tablist" aria-label="工作台面板">
+            <button
+              class="active"
+              type="button"
+              role="tab"
+              aria-selected="true"
+            >
+              上下文
+            </button>
+            <button type="button" role="tab" aria-selected="false">
+              证据链
+            </button>
+          </div>
+          <div class="scheme-picker">
+            <label for="scheme-select">展示方案 · 10 种可切换对比</label>
+            <select id="scheme-select">
+              <option value="grouped">01 · 列表分组</option>
+              <option value="tree">02 · 层级树</option>
+              <option value="flat">03 · 平铺清单</option>
+              <option value="cascade">04 · 分层导航</option>
+              <option value="facet">05 · 分类切换</option>
+              <option value="cards">06 · 卡片选择</option>
+              <option value="app-centric">07 · 应用关联</option>
+              <option value="resource-centric">08 · 资源类型</option>
+              <option value="table">09 · 紧凑表格</option>
+              <option value="search">10 · 搜索与已选</option>
+            </select>
+          </div>
+          <p class="scheme-description" id="scheme-description"></p>
+          <div class="context-scroll" id="context-scroll">
+            <div class="budget">
+              <div class="budget-head">
+                <strong>上下文窗口</strong><span>18,420 / 65,536 Token</span>
+              </div>
+              <div class="budget-track"><span></span></div>
+            </div>
+            <div id="list-view" class="scheme-view">
+              <section class="context-section">
+                <div class="section-title">
+                  <strong>应用</strong
+                  ><small id="application-count">0 已选</small>
+                </div>
+                <div class="item-list" id="application-list"></div>
+              </section>
+              <section class="context-section">
+                <div class="section-title">
+                  <strong>资源</strong><small id="resource-count">0 已选</small>
+                </div>
+                <div id="resource-groups"></div>
+              </section>
+            </div>
+            <div id="tree-view" class="scheme-view" hidden>
+              <section class="context-section">
+                <div class="section-title">
+                  <strong>应用</strong
+                  ><small id="tree-application-count">0 已选</small>
+                </div>
+                <div id="application-tree"></div>
+              </section>
+              <section class="context-section">
+                <div class="section-title">
+                  <strong>资源</strong
+                  ><small id="tree-resource-count">0 已选</small>
+                </div>
+                <div id="resource-tree"></div>
+              </section>
+            </div>
+            <div id="alternate-view" class="scheme-view" hidden></div>
+          </div>
+        </aside>
+      </div>
+      <p class="preview-note">
+        提示：10
+        种方案共用同一批示例数据和选择状态。切换上方团队或项目范围后，可以继续比较长列表、分层选择、关联视图和搜索视图的空间利用与查找效率。
+      </p>
+    </main>
+    <script>
+      const teamProjects = {
+        payments: ["支付网关", "结算服务", "账务中心", "风控引擎"],
+        data: ["指标中心", "数据仓库", "实时计算"],
+        platform: ["集群管理", "发布平台", "服务治理"],
+      };
+      const projectSelect = document.querySelector("#project-select");
+      const teamSelect = document.querySelector("#team-select");
+      const appNames = [
+        "支付网关 API",
+        "清算编排服务",
+        "账单中心",
+        "商户控制台",
+        "风险评分服务",
+        "退款处理服务",
+        "支付通知中心",
+        "对账任务调度器",
+        "交易查询 API",
+        "结算批处理",
+        "账户余额服务",
+        "优惠券服务",
+        "交易事件消费者",
+        "支付配置服务",
+        "银行卡绑定服务",
+        "分账计算服务",
+        "订单状态同步",
+        "资金流水服务",
+        "指标采集器",
+        "实时指标聚合",
+        "数据质量巡检",
+        "离线报表服务",
+        "用户画像任务",
+        "数据交换网关",
+        "Kubernetes 控制面",
+        "镜像同步服务",
+        "发布控制器",
+        "服务目录 API",
+        "证书轮换任务",
+        "节点健康检查",
+      ];
+      const appResources = [
+        ["PostgreSQL · payment-primary", "Redis · payment-cache"],
+        ["Kafka · settlement-events", "PostgreSQL · ledger-db"],
+        ["MySQL · billing-db"],
+        ["Kubernetes · merchant-web", "Prometheus · merchant-metrics"],
+        ["PostgreSQL · risk-features", "Redis · risk-cache"],
+        ["RabbitMQ · refund-jobs"],
+        ["NATS · payment-notify"],
+        ["MySQL · reconcile-db", "Host · batch-runner"],
+        ["PostgreSQL · transaction-db"],
+        ["Oracle · settlement-core", "Kafka · settle-results"],
+        ["Redis · account-cache"],
+        ["PostgreSQL · promotion-db"],
+        ["Kafka · transaction-stream", "Kubernetes · event-consumer"],
+        ["Nacos · payment-config"],
+        ["MySQL · card-vault"],
+        ["OceanBase · split-ledger"],
+        ["NATS · order-events"],
+        ["PostgreSQL · cashflow-db"],
+        ["Prometheus · metrics-cluster"],
+        ["Kafka · metric-stream"],
+        ["MinIO · quality-reports"],
+        ["ClickHouse · analytics"],
+        ["Spark · profile-batch"],
+        ["S3 · exchange-bucket"],
+        ["Kubernetes · core-cluster"],
+        ["Docker · image-cache"],
+        ["Kubernetes · release-cluster"],
+        ["Nacos · service-registry"],
+        ["Host · certificate-runner"],
+        ["Prometheus · node-exporter"],
+      ];
+      const applications = appNames.map((name, index) => {
+        const team = index < 24 ? "payments" : index < 30 ? "data" : "platform";
+        const projects = teamProjects[team];
+        return {
+          id: `app-${index}`,
+          name,
+          team,
+          project: projects[index % projects.length],
+          scope: index % 7 === 0 ? "平台" : index % 3 === 0 ? "团队" : "项目",
+          resources: appResources[index] ?? [],
+        };
+      });
+      const resourceTypes = [
+        ["PostgreSQL", "数据库", "DB"],
+        ["MySQL", "数据库", "DB"],
+        ["Oracle", "数据库", "DB"],
+        ["Redis", "数据库", "DB"],
+        ["OceanBase", "数据库", "DB"],
+        ["MongoDB", "数据库", "DB"],
+        ["Kafka", "微服务", "MQ"],
+        ["RabbitMQ", "微服务", "MQ"],
+        ["NATS", "微服务", "MQ"],
+        ["Nacos", "微服务", "SV"],
+        ["Kubernetes", "运行时", "K8"],
+        ["Docker", "运行时", "DK"],
+        ["Host", "运行时", "OS"],
+        ["Prometheus", "可观测", "PM"],
+        ["Loki", "可观测", "LK"],
+        ["Jaeger", "可观测", "TR"],
+        ["MinIO", "存储池", "S3"],
+        ["Artifact", "物料仓", "AR"],
+        ["Repository", "物料仓", "Git"],
+        ["KnowledgeBase", "物料仓", "KB"],
+      ];
+      const resourceNames = [
+        "payment-primary",
+        "billing-main",
+        "settlement-core",
+        "account-cache",
+        "ledger-cluster",
+        "merchant-docs",
+        "transaction-events",
+        "refund-queue",
+        "notification-bus",
+        "service-registry",
+        "core-cluster-a",
+        "image-builder",
+        "batch-runner-01",
+        "metrics-prod",
+        "application-logs",
+        "trace-collector",
+        "archive-store",
+        "release-artifacts",
+        "payment-service-repo",
+        "operations-handbook",
+        "reconcile-db",
+        "risk-features",
+        "order-cache",
+        "card-vault",
+        "split-ledger",
+        "event-consumer",
+        "payment-config",
+        "settlement-events",
+        "cashflow-db",
+        "metric-stream",
+        "quality-reports",
+        "analytics-warehouse",
+        "profile-batch",
+        "exchange-bucket",
+        "release-cluster",
+        "registry-edge",
+        "certificate-runner",
+        "node-exporter",
+        "gateway-dashboard",
+        "service-map",
+        "audit-index",
+        "backup-volume",
+      ];
+      const resources = resourceNames.map((name, index) => {
+        const team = index < 27 ? "payments" : index < 34 ? "data" : "platform";
+        const projects = teamProjects[team];
+        const [kind, domain, icon] =
+          resourceTypes[index % resourceTypes.length];
+        return {
+          id: `resource-${index}`,
+          name,
+          kind,
+          domain,
+          icon,
+          team,
+          project: projects[index % projects.length],
+          scope: index % 9 === 0 ? "平台" : index % 4 === 0 ? "团队" : "项目",
+        };
+      });
+      const selectedApplications = new Set();
+      const selectedResources = new Set();
+      const collapsedTreeNodes = new Set();
+      const summary = document.querySelector("#scope-summary");
+      const schemeSelect = document.querySelector("#scheme-select");
+      const schemeDescription = document.querySelector("#scheme-description");
+      const alternateView = document.querySelector("#alternate-view");
+      let activeFacetType = "应用";
+      let activeFacetValue = "全部";
+      let searchQuery = "";
+
+      const schemeDescriptions = {
+        grouped: "按应用清单和资源分组展示，信息密度适中，接近当前工作台。",
+        tree: "应用按平台、团队、项目展开；资源按资源、分组、类型展开，每一层均可全选。",
+        flat: "应用和资源分别平铺，适合对象数量较少、希望快速扫视完整清单的场景。",
+        cascade:
+          "按团队与项目逐层折叠浏览应用，资源按分组与类型展开，减少首屏长度。",
+        facet: "先切换应用/资源，再用分类标签缩小列表，适合分类明确的长清单。",
+        cards:
+          "用卡片承载名称和范围信息，视觉区分更强，适合对象属性需要突出时。",
+        "app-centric": "以应用为主线显示关联资源摘要，同时保留独立资源选择区。",
+        "resource-centric":
+          "按资源分组和类型查看，适合从基础设施或依赖类型开始排查。",
+        table: "压缩成名称、类型和范围列，适合高密度浏览与快速对照。",
+        search:
+          "先搜索名称，已选对象固定显示在顶部，适合对象很多、需要反复核对选择的工作台。",
+      };
+
+      function renderProjects() {
+        const team = teamSelect.value;
+        projectSelect.replaceChildren();
+        const all = document.createElement("option");
+        all.value = "all";
+        all.textContent = "全部项目";
+        projectSelect.append(all);
+        if (team === "all") {
+          projectSelect.disabled = true;
+          return;
+        }
+        projectSelect.disabled = false;
+        for (const name of teamProjects[team]) {
+          const option = document.createElement("option");
+          option.value = name;
+          option.textContent = name;
+          projectSelect.append(option);
+        }
+      }
+
+      function inScope(item) {
+        const team = teamSelect.value;
+        const project = projectSelect.value;
+        if (team !== "all" && item.team !== team) return false;
+        if (project !== "all" && item.project !== project) return false;
+        return true;
+      }
+
+      function entry(item, selectedSet, resource = false) {
+        const label = document.createElement("label");
+        label.className = `entry${selectedSet.has(item.id) ? " selected" : ""}`;
+        if (resource)
+          label.classList.add(
+            `domain-${item.domain === "数据库" ? "database" : item.domain === "运行时" ? "runtime" : "other"}`,
+          );
+        const icon = document.createElement("span");
+        icon.className = "entry-icon";
+        icon.textContent = resource ? item.icon : "APP";
+        const copy = document.createElement("span");
+        copy.className = "entry-copy";
+        const title = document.createElement("span");
+        title.className = "entry-title";
+        const strong = document.createElement("strong");
+        strong.textContent = item.name;
+        const badge = document.createElement("span");
+        badge.className = "scope-badge";
+        badge.textContent = item.scope;
+        title.append(strong, badge);
+        const detail = document.createElement("small");
+        detail.textContent = resource
+          ? `${item.kind} · ${item.project}`
+          : `${item.project} · ${item.resources.length} 个可用关联资源`;
+        copy.append(title, detail);
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = selectedSet.has(item.id);
+        checkbox.setAttribute(
+          "aria-label",
+          `选择${resource ? "资源" : "应用"} ${item.name}`,
+        );
+        checkbox.addEventListener("change", () => {
+          if (checkbox.checked) selectedSet.add(item.id);
+          else selectedSet.delete(item.id);
+          render();
+        });
+        label.append(icon, copy, checkbox);
+        return label;
+      }
+
+      function treeBranch({
+        id,
+        label,
+        level,
+        items,
+        selectedSet,
+        children = [],
+      }) {
+        const details = document.createElement("details");
+        details.className = "tree-node";
+        details.dataset.treeId = id;
+        details.dataset.treeLevel = String(level);
+        details.open = !collapsedTreeNodes.has(id);
+        details.addEventListener("toggle", () => {
+          if (details.open) collapsedTreeNodes.delete(id);
+          else collapsedTreeNodes.add(id);
+        });
+
+        const summaryRow = document.createElement("summary");
+        summaryRow.style.paddingLeft = `${7 + level * 11}px`;
+        const caret = document.createElement("span");
+        caret.className = "tree-caret";
+        caret.textContent = "›";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        const selected = items.filter((item) =>
+          selectedSet.has(item.id),
+        ).length;
+        checkbox.checked = items.length > 0 && selected === items.length;
+        checkbox.indeterminate = selected > 0 && selected < items.length;
+        checkbox.setAttribute("aria-label", `全选 ${label}`);
+        checkbox.addEventListener("click", (event) => event.stopPropagation());
+        checkbox.addEventListener("change", () => {
+          for (const item of items) {
+            if (checkbox.checked) selectedSet.add(item.id);
+            else selectedSet.delete(item.id);
+          }
+          render();
+        });
+        const title = document.createElement("span");
+        title.className = "tree-node-label";
+        title.textContent = label;
+        const count = document.createElement("span");
+        count.className = "tree-node-count";
+        count.textContent =
+          selected > 0
+            ? `已选 ${selected} / ${items.length}`
+            : `${items.length} 个`;
+        summaryRow.append(caret, checkbox, title, count);
+        details.append(summaryRow);
+
+        if (children.length) {
+          const childRoot = document.createElement("div");
+          childRoot.className = "tree-children";
+          childRoot.append(...children);
+          details.append(childRoot);
+        }
+        return details;
+      }
+
+      function treeLeaf(item, selectedSet, resource = false) {
+        const row = entry(item, selectedSet, resource);
+        row.classList.add("tree-leaf");
+        return row;
+      }
+
+      function renderApplicationTree(visibleApps) {
+        const teams = [...new Set(visibleApps.map((app) => app.team))];
+        const teamNodes = teams.map((team) => {
+          const teamApps = visibleApps.filter((app) => app.team === team);
+          const projects = [...new Set(teamApps.map((app) => app.project))];
+          const projectNodes = projects.map((project) => {
+            const projectApps = teamApps.filter(
+              (app) => app.project === project,
+            );
+            return treeBranch({
+              id: `app-project:${team}:${project}`,
+              label: project,
+              level: 2,
+              items: projectApps,
+              selectedSet: selectedApplications,
+              children: projectApps.map((app) =>
+                treeLeaf(app, selectedApplications),
+              ),
+            });
+          });
+          const teamLabel =
+            teamSelect.querySelector(`option[value="${team}"]`)?.textContent ??
+            team;
+          return treeBranch({
+            id: `app-team:${team}`,
+            label: teamLabel,
+            level: 1,
+            items: teamApps,
+            selectedSet: selectedApplications,
+            children: projectNodes,
+          });
+        });
+        const root = treeBranch({
+          id: "app-platform",
+          label: "OpsSeek 平台",
+          level: 0,
+          items: visibleApps,
+          selectedSet: selectedApplications,
+          children: teamNodes,
+        });
+        document.querySelector("#application-tree").replaceChildren(root);
+      }
+
+      function renderResourceTree(visibleResources) {
+        const domains = [
+          ...new Set(visibleResources.map((resource) => resource.domain)),
+        ];
+        const domainNodes = domains.map((domain) => {
+          const domainResources = visibleResources.filter(
+            (resource) => resource.domain === domain,
+          );
+          const kinds = [
+            ...new Set(domainResources.map((resource) => resource.kind)),
+          ];
+          const kindNodes = kinds.map((kind) => {
+            const kindResources = domainResources.filter(
+              (resource) => resource.kind === kind,
+            );
+            return treeBranch({
+              id: `resource-kind:${domain}:${kind}`,
+              label: kind,
+              level: 3,
+              items: kindResources,
+              selectedSet: selectedResources,
+              children: kindResources.map((resource) =>
+                treeLeaf(resource, selectedResources, true),
+              ),
+            });
+          });
+          return treeBranch({
+            id: `resource-domain:${domain}`,
+            label: domain,
+            level: 2,
+            items: domainResources,
+            selectedSet: selectedResources,
+            children: kindNodes,
+          });
+        });
+        const root = treeBranch({
+          id: "resource-root",
+          label: "全部资源",
+          level: 1,
+          items: visibleResources,
+          selectedSet: selectedResources,
+          children: domainNodes,
+        });
+        document.querySelector("#resource-tree").replaceChildren(root);
+      }
+
+      function compactRow(item, selectedSet, resource = false) {
+        const row = document.createElement("label");
+        row.className = `compact-row${selectedSet.has(item.id) ? " selected" : ""}`;
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = selectedSet.has(item.id);
+        checkbox.setAttribute(
+          "aria-label",
+          `选择${resource ? "资源" : "应用"} ${item.name}`,
+        );
+        checkbox.addEventListener("change", () => {
+          if (checkbox.checked) selectedSet.add(item.id);
+          else selectedSet.delete(item.id);
+          render();
+        });
+        const name = document.createElement("strong");
+        name.textContent = item.name;
+        const meta = document.createElement("small");
+        meta.textContent = resource
+          ? `${item.kind} · ${item.project}`
+          : `${item.project} · ${item.resources.length} 个关联资源`;
+        row.append(checkbox, name, meta);
+        return row;
+      }
+
+      function selectionControl(label, items, selectedSet) {
+        const wrapper = document.createElement("label");
+        wrapper.className = "alt-group-head";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        const selected = items.filter((item) =>
+          selectedSet.has(item.id),
+        ).length;
+        checkbox.checked = items.length > 0 && selected === items.length;
+        checkbox.indeterminate = selected > 0 && selected < items.length;
+        checkbox.setAttribute("aria-label", `全选 ${label}`);
+        checkbox.addEventListener("click", (event) => event.stopPropagation());
+        checkbox.addEventListener("change", () => {
+          for (const item of items) {
+            if (checkbox.checked) selectedSet.add(item.id);
+            else selectedSet.delete(item.id);
+          }
+          render();
+        });
+        const title = document.createElement("span");
+        title.textContent = label;
+        const count = document.createElement("small");
+        count.textContent = selected
+          ? `已选 ${selected} / ${items.length}`
+          : `${items.length} 个`;
+        wrapper.append(checkbox, title, count);
+        return wrapper;
+      }
+
+      function sectionTitle(label, count) {
+        const title = document.createElement("div");
+        title.className = "section-title";
+        const strong = document.createElement("strong");
+        strong.textContent = label;
+        const small = document.createElement("small");
+        small.textContent = `${count} 个`;
+        title.append(strong, small);
+        return title;
+      }
+
+      function appendRows(root, items, selectedSet, resource = false) {
+        if (!items.length) {
+          const empty = document.createElement("div");
+          empty.className = "alt-empty";
+          empty.textContent = "当前范围没有匹配对象";
+          root.append(empty);
+          return;
+        }
+        for (const item of items)
+          root.append(compactRow(item, selectedSet, resource));
+      }
+
+      function appendDetails(
+        root,
+        label,
+        items,
+        selectedSet,
+        makeChildren,
+        open = false,
+      ) {
+        const details = document.createElement("details");
+        details.className = "resource-group";
+        details.open = open;
+        const summaryRow = document.createElement("summary");
+        const groupTitle = document.createElement("span");
+        groupTitle.className = "group-name";
+        groupTitle.textContent = label;
+        const count = document.createElement("span");
+        count.className = "group-count";
+        count.textContent = `${items.length} 个`;
+        const caret = document.createElement("span");
+        caret.className = "chevron";
+        caret.textContent = "›";
+        summaryRow.append(groupTitle, count, caret);
+        const body = document.createElement("div");
+        body.className = "item-list";
+        body.append(makeChildren());
+        details.append(summaryRow, body);
+        root.append(details);
+      }
+
+      function renderAlternative(scheme, visibleApps, visibleResources) {
+        alternateView.replaceChildren();
+        const appSection = document.createElement("section");
+        appSection.className = "context-section";
+        const resourceSection = document.createElement("section");
+        resourceSection.className = "context-section";
+
+        if (scheme === "flat") {
+          appSection.append(sectionTitle("应用清单", visibleApps.length));
+          appendRows(appSection, visibleApps, selectedApplications);
+          resourceSection.append(
+            sectionTitle("资源清单", visibleResources.length),
+          );
+          appendRows(
+            resourceSection,
+            visibleResources,
+            selectedResources,
+            true,
+          );
+          alternateView.append(appSection, resourceSection);
+        } else if (scheme === "cascade") {
+          appSection.append(
+            sectionTitle("按团队和项目浏览", visibleApps.length),
+          );
+          for (const team of [...new Set(visibleApps.map((app) => app.team))]) {
+            const teamApps = visibleApps.filter((app) => app.team === team);
+            const teamName =
+              teamSelect.querySelector(`option[value="${team}"]`)
+                ?.textContent ?? team;
+            const teamDetails = document.createElement("details");
+            teamDetails.className = "resource-group";
+            teamDetails.open = true;
+            const teamSummary = document.createElement("summary");
+            teamSummary.append(
+              selectionControl(teamName, teamApps, selectedApplications),
+            );
+            const projectRoot = document.createElement("div");
+            projectRoot.className = "item-list";
+            for (const project of [
+              ...new Set(teamApps.map((app) => app.project)),
+            ]) {
+              const projectApps = teamApps.filter(
+                (app) => app.project === project,
+              );
+              const projectGroup = document.createElement("details");
+              projectGroup.className = "resource-group";
+              projectGroup.open = true;
+              const projectSummary = document.createElement("summary");
+              projectSummary.append(
+                selectionControl(project, projectApps, selectedApplications),
+              );
+              const projectItems = document.createElement("div");
+              projectItems.className = "item-list";
+              appendRows(projectItems, projectApps, selectedApplications);
+              projectGroup.append(projectSummary, projectItems);
+              projectRoot.append(projectGroup);
+            }
+            teamDetails.append(teamSummary, projectRoot);
+            appSection.append(teamDetails);
+          }
+          const byDomain = new Map();
+          for (const resource of visibleResources) {
+            if (!byDomain.has(resource.domain))
+              byDomain.set(resource.domain, []);
+            byDomain.get(resource.domain).push(resource);
+          }
+          resourceSection.append(
+            sectionTitle("按分组和类型浏览", visibleResources.length),
+          );
+          for (const [domain, items] of byDomain) {
+            appendDetails(
+              resourceSection,
+              domain,
+              items,
+              selectedResources,
+              () => {
+                const body = document.createElement("div");
+                for (const kind of [
+                  ...new Set(items.map((item) => item.kind)),
+                ]) {
+                  const typed = items.filter((item) => item.kind === kind);
+                  const group = document.createElement("div");
+                  group.className = "alt-group";
+                  group.append(
+                    selectionControl(kind, typed, selectedResources),
+                  );
+                  appendRows(group, typed, selectedResources, true);
+                  body.append(group);
+                }
+                return body;
+              },
+            );
+          }
+          alternateView.append(appSection, resourceSection);
+        } else if (scheme === "facet") {
+          const allTeams = [...new Set(visibleApps.map((app) => app.team))];
+          const allDomains = [
+            ...new Set(visibleResources.map((item) => item.domain)),
+          ];
+          if (
+            activeFacetType === "应用" &&
+            !allTeams.includes(activeFacetValue)
+          )
+            activeFacetValue = "全部";
+          if (
+            activeFacetType === "资源" &&
+            !allDomains.includes(activeFacetValue)
+          )
+            activeFacetValue = "全部";
+          const typeButtons = document.createElement("div");
+          typeButtons.className = "facet-row";
+          for (const type of ["应用", "资源"]) {
+            const button = document.createElement("button");
+            button.classList.toggle("active", type === activeFacetType);
+            button.textContent = type;
+            button.addEventListener("click", () => {
+              activeFacetType = type;
+              activeFacetValue = "全部";
+              render();
+            });
+            typeButtons.append(button);
+          }
+          const source =
+            activeFacetType === "应用" ? visibleApps : visibleResources;
+          const facets = activeFacetType === "应用" ? allTeams : allDomains;
+          const facetButtons = document.createElement("div");
+          facetButtons.className = "facet-row";
+          for (const [key, label] of [
+            ["全部", "全部"],
+            ...facets.map((facet) => [facet, facet]),
+          ]) {
+            const button = document.createElement("button");
+            button.classList.toggle("active", key === activeFacetValue);
+            button.textContent = label;
+            button.addEventListener("click", () => {
+              activeFacetValue = key;
+              render();
+            });
+            facetButtons.append(button);
+          }
+          const filtered =
+            activeFacetValue === "全部"
+              ? source
+              : source.filter((item) =>
+                  activeFacetType === "应用"
+                    ? item.team === activeFacetValue
+                    : item.domain === activeFacetValue,
+                );
+          const selectedSet =
+            activeFacetType === "应用"
+              ? selectedApplications
+              : selectedResources;
+          alternateView.append(
+            typeButtons,
+            facetButtons,
+            sectionTitle(
+              `${activeFacetType} · ${activeFacetValue}`,
+              filtered.length,
+            ),
+          );
+          appendRows(
+            alternateView,
+            filtered,
+            selectedSet,
+            activeFacetType === "资源",
+          );
+        } else if (scheme === "cards") {
+          appSection.append(sectionTitle("应用卡片", visibleApps.length));
+          const appGrid = document.createElement("div");
+          appGrid.className = "mini-grid";
+          for (const item of visibleApps) {
+            const card = document.createElement("label");
+            card.className = `mini-card${selectedApplications.has(item.id) ? " selected" : ""}`;
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.checked = selectedApplications.has(item.id);
+            checkbox.addEventListener("change", () => {
+              if (checkbox.checked) selectedApplications.add(item.id);
+              else selectedApplications.delete(item.id);
+              render();
+            });
+            const copy = document.createElement("span");
+            const name = document.createElement("strong");
+            name.textContent = item.name;
+            const detail = document.createElement("small");
+            detail.textContent = `${item.project} · ${item.resources.length} 个资源`;
+            copy.append(name, detail);
+            card.append(checkbox, copy);
+            appGrid.append(card);
+          }
+          appSection.append(appGrid);
+          resourceSection.append(
+            sectionTitle("资源卡片", visibleResources.length),
+          );
+          const resourceGrid = document.createElement("div");
+          resourceGrid.className = "mini-grid";
+          for (const item of visibleResources) {
+            const card = document.createElement("label");
+            card.className = `mini-card${selectedResources.has(item.id) ? " selected" : ""}`;
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.checked = selectedResources.has(item.id);
+            checkbox.addEventListener("change", () => {
+              if (checkbox.checked) selectedResources.add(item.id);
+              else selectedResources.delete(item.id);
+              render();
+            });
+            const copy = document.createElement("span");
+            const name = document.createElement("strong");
+            name.textContent = item.name;
+            const detail = document.createElement("small");
+            detail.textContent = `${item.kind} · ${item.project}`;
+            copy.append(name, detail);
+            card.append(checkbox, copy);
+            resourceGrid.append(card);
+          }
+          resourceSection.append(resourceGrid);
+          alternateView.append(appSection, resourceSection);
+        } else if (scheme === "app-centric") {
+          appSection.append(sectionTitle("应用及关联资源", visibleApps.length));
+          for (const item of visibleApps) {
+            const group = document.createElement("div");
+            group.className = "alt-group";
+            group.append(
+              selectionControl(item.name, [item], selectedApplications),
+            );
+            const relation = document.createElement("div");
+            relation.className = "selection-chips";
+            for (const name of item.resources) {
+              const chip = document.createElement("span");
+              chip.className = "selection-chip";
+              chip.textContent = name;
+              relation.append(chip);
+            }
+            if (!item.resources.length) {
+              const note = document.createElement("small");
+              note.textContent = "暂无关联资源";
+              relation.append(note);
+            }
+            group.append(relation);
+            appSection.append(group);
+          }
+          resourceSection.append(
+            sectionTitle("可单独选择的资源", visibleResources.length),
+          );
+          appendRows(
+            resourceSection,
+            visibleResources,
+            selectedResources,
+            true,
+          );
+          alternateView.append(appSection, resourceSection);
+        } else if (scheme === "resource-centric") {
+          appSection.append(sectionTitle("应用", visibleApps.length));
+          appendRows(appSection, visibleApps, selectedApplications);
+          resourceSection.append(
+            sectionTitle("资源分组与类型", visibleResources.length),
+          );
+          const byDomain = new Map();
+          for (const item of visibleResources) {
+            if (!byDomain.has(item.domain))
+              byDomain.set(item.domain, new Map());
+            const byKind = byDomain.get(item.domain);
+            if (!byKind.has(item.kind)) byKind.set(item.kind, []);
+            byKind.get(item.kind).push(item);
+          }
+          for (const [domain, byKind] of byDomain) {
+            const group = document.createElement("div");
+            group.className = "alt-group";
+            const all = [...byKind.values()].flat();
+            group.append(selectionControl(domain, all, selectedResources));
+            for (const [kind, items] of byKind) {
+              const typeGroup = document.createElement("div");
+              typeGroup.className = "alt-group";
+              typeGroup.append(
+                selectionControl(kind, items, selectedResources),
+              );
+              appendRows(typeGroup, items, selectedResources, true);
+              group.append(typeGroup);
+            }
+            resourceSection.append(group);
+          }
+          alternateView.append(appSection, resourceSection);
+        } else if (scheme === "table") {
+          const table = document.createElement("table");
+          table.className = "alt-table";
+          const head = document.createElement("thead");
+          const header = document.createElement("tr");
+          for (const label of ["", "对象名称", "类型", "范围"]) {
+            const cell = document.createElement("th");
+            cell.textContent = label;
+            header.append(cell);
+          }
+          head.append(header);
+          const body = document.createElement("tbody");
+          const rows = [
+            ...visibleApps.map((item) => ({ item, resource: false })),
+            ...visibleResources.map((item) => ({ item, resource: true })),
+          ];
+          for (const { item, resource } of rows) {
+            const row = document.createElement("tr");
+            const checkCell = document.createElement("td");
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            const selectedSet = resource
+              ? selectedResources
+              : selectedApplications;
+            checkbox.checked = selectedSet.has(item.id);
+            checkbox.addEventListener("change", () => {
+              if (checkbox.checked) selectedSet.add(item.id);
+              else selectedSet.delete(item.id);
+              render();
+            });
+            checkCell.append(checkbox);
+            const name = document.createElement("td");
+            name.textContent = item.name;
+            const type = document.createElement("td");
+            type.textContent = resource ? item.kind : "应用";
+            const scope = document.createElement("td");
+            scope.textContent = item.project;
+            row.append(checkCell, name, type, scope);
+            body.append(row);
+          }
+          table.append(head, body);
+          alternateView.append(sectionTitle(`全部对象`, rows.length), table);
+        } else if (scheme === "search") {
+          const selectedItems = document.createElement("section");
+          selectedItems.className = "context-section";
+          const selectedApps = visibleApps.filter((item) =>
+            selectedApplications.has(item.id),
+          );
+          const selectedResourcesInScope = visibleResources.filter((item) =>
+            selectedResources.has(item.id),
+          );
+          selectedItems.append(
+            sectionTitle(
+              "已选择 · 固定在顶部",
+              selectedApps.length + selectedResourcesInScope.length,
+            ),
+          );
+          const selectedChips = document.createElement("div");
+          selectedChips.className = "selection-chips";
+          for (const [items, selectedSet, type] of [
+            [selectedApps, selectedApplications, "应用"],
+            [selectedResourcesInScope, selectedResources, "资源"],
+          ]) {
+            for (const item of items) {
+              const chip = document.createElement("button");
+              chip.className = "selection-chip";
+              chip.type = "button";
+              chip.textContent = `${type} · ${item.name} ×`;
+              chip.addEventListener("click", () => {
+                selectedSet.delete(item.id);
+                render();
+              });
+              selectedChips.append(chip);
+            }
+          }
+          if (!selectedChips.childElementCount) {
+            const note = document.createElement("div");
+            note.className = "alt-empty";
+            note.textContent = "已选对象会显示在这里，可随时移除";
+            selectedChips.append(note);
+          }
+          selectedItems.append(selectedChips);
+          const input = document.createElement("input");
+          input.className = "alt-search";
+          input.type = "search";
+          input.placeholder = "搜索应用、资源或类型…";
+          input.value = searchQuery;
+          input.setAttribute("aria-label", "搜索应用、资源或类型");
+          const results = document.createElement("div");
+          const populate = () => {
+            const query = searchQuery.trim().toLocaleLowerCase();
+            const apps = visibleApps.filter((item) =>
+              `${item.name} ${item.project} ${item.team}`
+                .toLocaleLowerCase()
+                .includes(query),
+            );
+            const resources = visibleResources.filter((item) =>
+              `${item.name} ${item.kind} ${item.domain} ${item.project}`
+                .toLocaleLowerCase()
+                .includes(query),
+            );
+            results.replaceChildren();
+            results.append(
+              sectionTitle(`应用 · ${apps.length} 项`, apps.length),
+            );
+            appendRows(results, apps, selectedApplications);
+            results.append(
+              sectionTitle(`资源 · ${resources.length} 项`, resources.length),
+            );
+            appendRows(results, resources, selectedResources, true);
+          };
+          input.addEventListener("input", () => {
+            searchQuery = input.value;
+            populate();
+          });
+          populate();
+          alternateView.append(selectedItems, input, results);
+        }
+      }
+
+      function setScheme(scheme) {
+        const isGrouped = scheme === "grouped";
+        const isTree = scheme === "tree";
+        document.querySelector("#list-view").hidden = !isGrouped;
+        document.querySelector("#tree-view").hidden = !isTree;
+        alternateView.hidden = isGrouped || isTree;
+        schemeSelect.value = scheme;
+        schemeDescription.textContent = schemeDescriptions[scheme];
+      }
+
+      function renderCounts() {
+        document.querySelector("#application-count").textContent =
+          `${selectedApplications.size} 已选`;
+        document.querySelector("#resource-count").textContent =
+          `${selectedResources.size} 已选`;
+        document.querySelector("#tree-application-count").textContent =
+          `${selectedApplications.size} 已选`;
+        document.querySelector("#tree-resource-count").textContent =
+          `${selectedResources.size} 已选`;
+        document.querySelector("#selection-summary").textContent =
+          `${selectedApplications.size} 个应用 · ${selectedResources.size} 个资源已选`;
+      }
+
+      function render() {
+        const contextScroll = document.querySelector("#context-scroll");
+        const scrollTop = contextScroll.scrollTop;
+        const team = teamSelect.value;
+        const project = projectSelect.value;
+        const teamName =
+          team === "all"
+            ? "全部团队"
+            : teamSelect.selectedOptions[0].textContent;
+        const projectName = project === "all" ? "全部项目" : project;
+        summary.textContent = `${teamName} · ${projectName}`;
+        const visibleApps = applications.filter(inScope);
+        const appRoot = document.querySelector("#application-list");
+        appRoot.replaceChildren(
+          ...visibleApps.map((app) => entry(app, selectedApplications)),
+        );
+        const visibleResources = resources.filter(inScope);
+        const groups = new Map();
+        for (const resource of visibleResources) {
+          if (!groups.has(resource.domain)) groups.set(resource.domain, []);
+          groups.get(resource.domain).push(resource);
+        }
+        const groupRoot = document.querySelector("#resource-groups");
+        groupRoot.replaceChildren();
+        const domainOrder = [
+          "运行时",
+          "大模型",
+          "物料仓",
+          "数据库",
+          "存储池",
+          "微服务",
+          "可观测",
+        ];
+        for (const domain of domainOrder) {
+          const items = groups.get(domain);
+          if (!items?.length) continue;
+          const details = document.createElement("details");
+          details.className = "resource-group";
+          details.open = true;
+          const summaryRow = document.createElement("summary");
+          const title = document.createElement("span");
+          title.className = "group-name";
+          title.textContent = domain;
+          const count = document.createElement("span");
+          count.className = "group-count";
+          const selectedCount = items.filter((item) =>
+            selectedResources.has(item.id),
+          ).length;
+          count.textContent = selectedCount
+            ? `已选 ${selectedCount} / ${items.length} 个`
+            : `${items.length} 个`;
+          const chevron = document.createElement("span");
+          chevron.className = "chevron";
+          chevron.textContent = "›";
+          summaryRow.append(title, count, chevron);
+          const list = document.createElement("div");
+          list.className = "item-list";
+          for (const resource of items)
+            list.append(entry(resource, selectedResources, true));
+          details.append(summaryRow, list);
+          groupRoot.append(details);
+        }
+        renderApplicationTree(visibleApps);
+        renderResourceTree(visibleResources);
+        const scheme = schemeSelect.value;
+        setScheme(scheme);
+        if (!["grouped", "tree"].includes(scheme))
+          renderAlternative(scheme, visibleApps, visibleResources);
+        renderCounts();
+        contextScroll.scrollTop = scrollTop;
+      }
+
+      function clearSelection() {
+        selectedApplications.clear();
+        selectedResources.clear();
+      }
+      teamSelect.addEventListener("change", () => {
+        clearSelection();
+        renderProjects();
+        render();
+      });
+      projectSelect.addEventListener("change", () => {
+        clearSelection();
+        render();
+      });
+      schemeSelect.addEventListener("change", () => render());
+      renderProjects();
+      render();
+    </script>
+  </body>
+</html>

@@ -37,7 +37,8 @@
     ExpertCatalogItem,
     ExpertGroupCatalogItem,
     DiagnosisAttachment,
-    Project
+    Project,
+    Team
   } from '../../lib/api';
   import { api, type DiagnosisStatus } from '../../lib/api';
   import { providerModelSelection } from '../../lib/workspace';
@@ -119,6 +120,8 @@
   export let contextResources: Resource[] = [];
   export let projectId = '';
   export let applicationProjects: Project[] = [];
+  export let applicationTeams: Team[] = [];
+  export let platformName = '平台';
   export let activeScopeType = '';
   export let platformScopeId = '';
   export let resourceInActiveWorkspace: (resource: Resource) => boolean;
@@ -1745,6 +1748,9 @@
       {diagnosisSnapshot}
       {diagnosisTargets}
       {diagnosisApplications}
+      {applicationProjects}
+      {applicationTeams}
+      {platformName}
       {diagnosisApplicationIds}
       {diagnosisTargetIds}
       bind:diagnosisContextTab

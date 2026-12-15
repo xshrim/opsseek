@@ -1078,9 +1078,17 @@
     grid-template-columns: minmax(0, 1fr) minmax(170px, 250px) minmax(0, 1fr);
     align-items: center;
     gap: 12px;
+    height: 60px;
+    min-height: 60px;
+    padding: 10px 15px;
+    border-bottom: 1px solid var(--theme-divider);
   }
   .inspection-alert-heading {
     align-items: center;
+    height: 60px;
+    min-height: 60px;
+    padding: 10px 15px;
+    border-bottom: 1px solid var(--theme-divider);
   }
   .inspection-heading-copy {
     min-width: 0;
@@ -1094,7 +1102,7 @@
   .inspection-heading-copy h2 small {
     margin-left: 5px;
     color: var(--theme-fg-muted);
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 600;
     letter-spacing: 0.04em;
     vertical-align: middle;
@@ -1269,6 +1277,8 @@
     .inspection-task-heading {
       grid-template-columns: minmax(0, 1fr) auto;
       row-gap: 10px;
+      height: auto;
+      min-height: 60px;
     }
     .inspection-task-search {
       grid-column: 1 / -1;

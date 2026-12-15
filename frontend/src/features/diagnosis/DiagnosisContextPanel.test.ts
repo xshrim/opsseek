@@ -1,7 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import DiagnosisContextPanel from './DiagnosisContextPanel.svelte';
-import type { Application, DiagnosisSnapshot, Resource } from '../../lib/api';
+import type {
+  Application,
+  DiagnosisSnapshot,
+  Project,
+  Resource
+} from '../../lib/api';
 
 let component: ReturnType<typeof mount>;
 afterEach(async () => {
@@ -25,10 +30,14 @@ function resource(id: string, kind: string, name: string): Resource {
   };
 }
 
-function application(id: string, name: string): Application {
+function application(
+  id: string,
+  name: string,
+  projectID = 'project'
+): Application {
   return {
     id,
-    project_id: 'project',
+    project_id: projectID,
     name,
     description: '',
     icon: '',
@@ -46,12 +55,49 @@ function application(id: string, name: string): Application {
   };
 }
 
+function project(id: string, name: string, teamID: string): Project {
+  return {
+    id,
+    platform_id: 'platform',
+    team_id: teamID,
+    scope: {
+      id: `scope-${id}`,
+      type: 'project',
+      parent_id: `scope-${teamID}`,
+      status: 'active'
+    },
+    name,
+    description: '',
+    icon: '',
+    labels: {},
+    importance_level: 'ITP3',
+    technical_owner_ids: [],
+    operations_owner_ids: [],
+    summary: {
+      applications: 0,
+      applications_healthy: 0,
+      instances: 0,
+      instances_healthy: 0,
+      resources: 0,
+      alerts: 0,
+      dependencies: 0
+    },
+    status: 'active',
+    created_at: '2026-12-01T00:00:00Z',
+    updated_at: '2026-12-01T00:00:00Z'
+  };
+}
+
 function mountPanel(props: {
   targets: Resource[];
   applications: Application[];
   targetIds: string[];
   applicationIds: string[];
   snapshot?: DiagnosisSnapshot | null;
+  projects?: Project[];
+  teams?: Array<{ id: string; name: string }>;
+  toggleApplication?: (application: Application) => void;
+  toggleResource?: (resourceID: string) => void;
 }) {
   component = mount(DiagnosisContextPanel, {
     target: document.body,
@@ -59,11 +105,14 @@ function mountPanel(props: {
       diagnosisSnapshot: props.snapshot ?? null,
       diagnosisTargets: props.targets,
       diagnosisApplications: props.applications,
+      applicationProjects: props.projects ?? [],
+      applicationTeams: props.teams ?? [],
+      platformName: 'OpsSeek',
       diagnosisApplicationIds: props.applicationIds,
       diagnosisTargetIds: props.targetIds,
       diagnosisContextTab: 'context',
-      toggleDiagnosisContext: () => {},
-      toggleDiagnosisApplication: () => {},
+      toggleDiagnosisContext: props.toggleResource ?? (() => {}),
+      toggleDiagnosisApplication: props.toggleApplication ?? (() => {}),
       contextUsage: { used: 0, total: 0 },
       resourceIcon: () => 'lucide:Circle',
       resourceSchemaName: (kind: string) => kind,
@@ -98,8 +147,8 @@ it('renders the context list inside a scroll container so long lists stay reacha
   );
   expect(scroll).not.toBeNull();
   // 应用与资源列表都应位于滚动容器内
-  const applicationList = document.querySelector('[aria-label="可选应用"]');
-  const resourceList = document.querySelector('[aria-label="运行时 可选资源"]');
+  const applicationList = document.querySelector('[aria-label*="可选应用"]');
+  const resourceList = document.querySelector('[aria-label*="可选资源"]');
   expect(applicationList).not.toBeNull();
   expect(resourceList).not.toBeNull();
   expect(scroll!.contains(applicationList!)).toBe(true);
@@ -120,7 +169,7 @@ it('groups resources by domain with selection counts and collapsible groups', ()
   });
 
   const groups = [
-    ...document.querySelectorAll<HTMLElement>('.diagnosis-resource-group')
+    ...document.querySelectorAll<HTMLElement>('[data-context-domain]')
   ];
   const names = groups.map(
     (group) =>
@@ -128,8 +177,14 @@ it('groups resources by domain with selection counts and collapsible groups', ()
   );
   // 按域分组：运行时（Host+Kubernetes）、数据库（PostgreSQL+MySQL）
   expect(names).toEqual(['运行时', '数据库']);
-  // 组默认展开
-  expect(groups.every((group) => group.hasAttribute('open'))).toBe(true);
+  // 默认只展开第一个资源分组及其第一个类型
+  expect(groups[0].hasAttribute('open')).toBe(true);
+  expect(groups[1].hasAttribute('open')).toBe(false);
+  const runtimeTypes = [
+    ...groups[0].querySelectorAll<HTMLElement>('[data-context-type]')
+  ];
+  expect(runtimeTypes[0].hasAttribute('open')).toBe(true);
+  expect(runtimeTypes[1].hasAttribute('open')).toBe(false);
 
   // 已选资源计入组头
   const databaseGroup = groups.find(
@@ -137,18 +192,18 @@ it('groups resources by domain with selection counts and collapsible groups', ()
       group.querySelector('.diagnosis-resource-group-name strong')
         ?.textContent === '数据库'
   );
-  expect(databaseGroup!.querySelector('summary')?.textContent).toContain(
-    '已选 1 / 2'
-  );
+  expect(
+    databaseGroup!.querySelector(':scope > summary')?.textContent
+  ).toContain('已选 1 / 2');
 
-  // 单组可折叠：点击组头后 open 状态翻转
+  // 未默认展开的组可以单独展开
   databaseGroup!
     .querySelector('summary')!
     .dispatchEvent(
       new MouseEvent('click', { bubbles: true, cancelable: true })
     );
   flushSync();
-  expect(databaseGroup!.hasAttribute('open')).toBe(false);
+  expect(databaseGroup!.hasAttribute('open')).toBe(true);
 
   // 折叠不影响其他组
   const runtimeGroup = groups.find(
@@ -168,11 +223,141 @@ it('shows empty hints when there are no applications or resources', () => {
     applicationIds: []
   });
 
-  expect(document.body.textContent).toContain('当前项目没有可用于诊断的应用。');
+  expect(document.body.textContent).toContain('当前范围没有可用于诊断的应用。');
   expect(document.body.textContent).toContain(
     '当前作用域没有可用于诊断的活动资源。'
   );
   expect(document.querySelector('.diagnosis-resource-group')).toBeNull();
+});
+
+it('shows all visible applications and resources in both linked layouts', () => {
+  const applications = [
+    application('a1', '应用一', 'p1'),
+    application('a2', '应用二', 'p2')
+  ];
+  const targets = [
+    resource('r1', 'Host', '主机一'),
+    resource('r2', 'PostgreSQL', '主库')
+  ];
+  mountPanel({
+    targets,
+    applications,
+    targetIds: [],
+    applicationIds: [],
+    projects: [project('p1', '项目一', 't1'), project('p2', '项目二', 't2')],
+    teams: [
+      { id: 't1', name: '团队一' },
+      { id: 't2', name: '团队二' }
+    ]
+  });
+
+  expect(document.body.textContent).toContain('应用一');
+  expect(document.body.textContent).toContain('应用二');
+  expect(document.body.textContent).toContain('主机一');
+  expect(document.body.textContent).toContain('主库');
+  const teams = [
+    ...document.querySelectorAll<HTMLElement>('[data-context-team]')
+  ];
+  expect(teams[0].hasAttribute('open')).toBe(true);
+  expect(teams[1].hasAttribute('open')).toBe(false);
+  const projects = [
+    ...document.querySelectorAll<HTMLElement>('[data-context-project]')
+  ];
+  expect(projects[0].hasAttribute('open')).toBe(true);
+  expect(projects[1].hasAttribute('open')).toBe(false);
+
+  document
+    .querySelector<HTMLButtonElement>(
+      '.diagnosis-context-layout-tabs button:nth-child(2)'
+    )!
+    .click();
+  flushSync();
+
+  const rows = [
+    ...document.querySelectorAll<HTMLTableRowElement>(
+      '.diagnosis-context-table tbody tr'
+    )
+  ];
+  expect(rows).toHaveLength(4);
+  expect(rows.map((row) => row.cells[1].textContent).sort()).toEqual(
+    ['主库', '主机一', '应用一', '应用二'].sort()
+  );
+  expect(
+    document.querySelector('.diagnosis-context-table-search')
+  ).not.toBeNull();
+});
+
+it('filters and sorts compact rows and can prioritize selected objects', () => {
+  const toggleApplication = vi.fn();
+  mountPanel({
+    targets: [resource('r1', 'Host', '主机一')],
+    applications: [application('a1', '应用乙'), application('a2', '应用甲')],
+    targetIds: [],
+    applicationIds: ['a1'],
+    toggleApplication
+  });
+  document
+    .querySelector<HTMLButtonElement>(
+      '.diagnosis-context-layout-tabs button:nth-child(2)'
+    )!
+    .click();
+  flushSync();
+
+  const objectHeader = document.querySelector<HTMLButtonElement>(
+    '.diagnosis-context-table th:nth-child(2) button'
+  )!;
+  objectHeader.click();
+  flushSync();
+  const rows = () => [
+    ...document.querySelectorAll<HTMLTableRowElement>(
+      '.diagnosis-context-table tbody tr'
+    )
+  ];
+  expect(rows()[0].cells[1].textContent).toBe('主机一');
+
+  const typeHeader = document.querySelector<HTMLButtonElement>(
+    '.diagnosis-context-table th:nth-child(3) button'
+  )!;
+  typeHeader.click();
+  flushSync();
+  expect(
+    document
+      .querySelector('.diagnosis-context-table th:nth-child(3)')
+      ?.getAttribute('aria-sort')
+  ).toBe('ascending');
+  const ownershipHeader = document.querySelector<HTMLButtonElement>(
+    '.diagnosis-context-table th:nth-child(4) button'
+  )!;
+  ownershipHeader.click();
+  flushSync();
+  expect(
+    document
+      .querySelector('.diagnosis-context-table th:nth-child(4)')
+      ?.getAttribute('aria-sort')
+  ).toBe('ascending');
+
+  document
+    .querySelector<HTMLButtonElement>(
+      '.diagnosis-context-table-selection-column button'
+    )!
+    .click();
+  flushSync();
+  expect(rows()[0].cells[1].textContent).toBe('应用乙');
+
+  const search = document.querySelector<HTMLInputElement>(
+    '[aria-label="搜索诊断上下文对象"]'
+  )!;
+  search.value = '应用甲';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0].cells[1].textContent).toBe('应用甲');
+
+  rows()[0].querySelector('input')!.click();
+  flushSync();
+  expect(toggleApplication).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'a2' })
+  );
 });
 
 it('shows actual resource read results without requiring every target to be read', () => {

@@ -5883,14 +5883,12 @@
     <section class="panel resource-catalog-panel">
       <div class="resource-catalog-toolbar">
         <div class="resource-catalog-title">
-          <h2>
+          <h2>资源列表 <small>RESOURES</small></h2>
+          <small>
             {resourceCategory === '全部'
-              ? '全部'
-              : resourceSubtype === '全部'
-                ? resourceCategory
-                : `${resourceCategory} · ${resourceSubtype}`}
-          </h2>
-          <small>{resourceCatalogItems.length} 个可见资源</small>
+              ? `${resourceCatalogItems.length} 个资源`
+              : `${resourceCatalogItems.length} 个 ${resourceCategory} 资源`}
+          </small>
         </div>
         <div class="resource-catalog-filters">
           <SearchInput

@@ -2096,7 +2096,7 @@
   .heading-code {
     margin-left: 5px;
     color: var(--theme-fg-muted);
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 600;
     letter-spacing: 0.04em;
     vertical-align: middle;

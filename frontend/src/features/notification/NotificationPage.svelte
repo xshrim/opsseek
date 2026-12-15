@@ -381,7 +381,7 @@
 </script>
 
 <section class="content-grid notification-page">
-  <section class="panel wide-panel">
+  <section class="panel">
     <div class="panel-heading notification-heading">
       <div class="notification-heading-copy">
         <h2>通知渠道 <small>CHANNELS</small></h2>
@@ -762,7 +762,7 @@
       </form></ModalDialog
     >{/if}
 
-  <section class="panel wide-panel">
+  <section class="panel">
     <div class="panel-heading notification-heading">
       <div class="notification-heading-copy">
         <h2>通知规则 <small>RULES</small></h2>
@@ -907,8 +907,16 @@
 </section>
 
 <style>
+  .notification-page {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .notification-heading {
     align-items: center;
+    height: 60px;
+    min-height: 60px;
+    padding: 10px 15px;
+    border-bottom: 1px solid var(--theme-divider);
   }
   .notification-heading-copy {
     min-width: 0;
@@ -922,7 +930,7 @@
   .notification-heading-copy h2 small {
     margin-left: 5px;
     color: var(--theme-fg-muted);
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 600;
     letter-spacing: 0.04em;
     vertical-align: middle;
@@ -1096,6 +1104,10 @@
     }
   }
   @media (max-width: 720px) {
+    .notification-page {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
     .channel-row,
     .rule-row {
       grid-template-columns: auto minmax(0, 1fr);
@@ -1119,6 +1131,8 @@
       align-items: stretch;
       flex-direction: column;
       gap: 12px;
+      height: auto;
+      min-height: 60px;
     }
     .notification-heading-actions {
       justify-content: flex-end;

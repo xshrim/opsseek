@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Blob as NodeBlob } from 'node:buffer';
 import {
   api,
   ApiError,
@@ -20,10 +21,12 @@ describe('request', () => {
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response('{}', { status: 401 }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
-      .mockResolvedValueOnce(new Response(new Uint8Array([0, 255, 13, 10])));
+      .mockResolvedValueOnce(
+        Object.assign(new Response(null), {
+          blob: async () => new NodeBlob([new Uint8Array([0, 255, 13, 10])])
+        })
+      );
     const blob = await api.skillFile('version', 'assets/binary');
-    // jsdom's FileReader rejects cross-realm Blobs returned by undici's
-    // Response, so read the bytes through the Blob API directly.
     const data = await blob.arrayBuffer();
     expect(new Uint8Array(data)).toEqual(new Uint8Array([0, 255, 13, 10]));
     expect(new Headers(fetchMock.mock.calls[2][1]?.headers).get('Accept')).toBe(

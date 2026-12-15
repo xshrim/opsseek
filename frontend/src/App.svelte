@@ -1522,6 +1522,8 @@
                 : selectedProject
                   ? [selectedProject]
                   : []}
+            applicationTeams={teams}
+            platformName={platform?.name ?? '平台'}
             activeScopeType={activeScope?.type ?? ''}
             platformScopeId={platform?.scope.id ?? ''}
             applicationId={selectedApplicationId}
