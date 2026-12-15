@@ -11,6 +11,10 @@
   import ScopeLevelBadge from '../../components/ScopeLevelBadge.svelte';
   import Tabs from '../../components/Tabs.svelte';
   import SelectableList from '../../components/SelectableList.svelte';
+  import {
+    resourceDomainFor,
+    resourceCatalogDomainOrder
+  } from '../resource/resourceCatalog';
 
   type DiagnosisEvidenceTimelineItem = {
     id: string;
@@ -85,6 +89,46 @@
   function scopeLevelLabel(type: string) {
     return type === 'platform' ? '平台' : type === 'team' ? '团队' : '项目';
   }
+
+  type ResourceGroup = {
+    domain: string;
+    resources: Resource[];
+    selectedCount: number;
+  };
+
+  $: resourceGroups = groupResourcesByDomain(
+    diagnosisTargets,
+    diagnosisTargetIds
+  );
+
+  function groupResourcesByDomain(resources: Resource[], targetIds: string[]) {
+    const selected = new Set(targetIds);
+    const byDomain = new Map<string, Resource[]>();
+    for (const resource of resources) {
+      const domain = resourceDomainFor(resource);
+      const group = byDomain.get(domain);
+      if (group) group.push(resource);
+      else byDomain.set(domain, [resource]);
+    }
+    const domains = [...byDomain.keys()].sort((a, b) => {
+      const indexA = resourceCatalogDomainOrder.indexOf(a);
+      const indexB = resourceCatalogDomainOrder.indexOf(b);
+      return (
+        (indexA === -1 ? resourceCatalogDomainOrder.length : indexA) -
+        (indexB === -1 ? resourceCatalogDomainOrder.length : indexB)
+      );
+    });
+    return domains.map((domain) => {
+      const groupResources = byDomain.get(domain) ?? [];
+      return {
+        domain,
+        resources: groupResources,
+        selectedCount: groupResources.filter((resource) =>
+          selected.has(resource.id)
+        ).length
+      };
+    });
+  }
 </script>
 
 <aside class="diagnosis-context-panel-f">
@@ -108,125 +152,149 @@
       (diagnosisContextTab = value as 'context' | 'evidence')}
   />
   {#if diagnosisContextTab === 'context'}
-    {#if diagnosisSnapshot?.session.require_coverage}
-      <section class="diagnosis-context-section">
-        <div class="diagnosis-context-section-title">
-          <strong>目标覆盖</strong>
-          <small
-            >{coverageTargets.filter((target) => target.status === 'succeeded')
-              .length} / {coverageTargets.length} 已完成</small
+    <div class="diagnosis-context-scroll">
+      {#if diagnosisSnapshot?.session.require_coverage}
+        <section class="diagnosis-context-section">
+          <div class="diagnosis-context-section-title">
+            <strong>目标覆盖</strong>
+            <small
+              >{coverageTargets.filter(
+                (target) => target.status === 'succeeded'
+              ).length} / {coverageTargets.length} 已完成</small
+            >
+          </div>
+          <ul>
+            {#each coverageTargets.filter((target) => target.status !== 'succeeded') as target (target.resource_id)}
+              <li>
+                {diagnosisResourceName(target.resource_id)} · {target.status ===
+                'pending'
+                  ? '待检查'
+                  : target.status === 'forbidden'
+                    ? '无权限'
+                    : target.status === 'cancelled'
+                      ? '已取消'
+                      : '未完成'}
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+      <div class="diagnosis-context-budget" aria-label="上下文窗口使用量">
+        <div class="diagnosis-context-budget-head">
+          <strong>上下文窗口</strong><span
+            >{contextUsage.used.toLocaleString()} / {contextUsage.total.toLocaleString()}
+            Token</span
           >
         </div>
-        <ul>
-          {#each coverageTargets.filter((target) => target.status !== 'succeeded') as target (target.resource_id)}
-            <li>
-              {diagnosisResourceName(target.resource_id)} · {target.status ===
-              'pending'
-                ? '待检查'
-                : target.status === 'forbidden'
-                  ? '无权限'
-                  : target.status === 'cancelled'
-                    ? '已取消'
-                    : '未完成'}
-            </li>
-          {/each}
-        </ul>
-      </section>
-    {/if}
-    <div class="diagnosis-context-budget" aria-label="上下文窗口使用量">
-      <div class="diagnosis-context-budget-head">
-        <strong>上下文窗口</strong><span
-          >{contextUsage.used.toLocaleString()} / {contextUsage.total.toLocaleString()}
-          Token</span
-        >
+        <div class="diagnosis-context-budget-track">
+          <span
+            style={`width: ${contextUsage.total ? Math.min(100, (contextUsage.used / contextUsage.total) * 100) : 0}%`}
+          ></span>
+        </div>
       </div>
-      <div class="diagnosis-context-budget-track">
-        <span
-          style={`width: ${contextUsage.total ? Math.min(100, (contextUsage.used / contextUsage.total) * 100) : 0}%`}
-        ></span>
-      </div>
-    </div>
-    <section class="diagnosis-context-section">
-      <div class="diagnosis-context-section-title">
-        <strong>应用</strong><small>{diagnosisApplicationIds.length} 已选</small
-        >
-      </div>
-      <SelectableList
-        className="diagnosis-resource-list-f"
-        ariaLabel="可选应用"
-      >
-        {#each diagnosisApplications as application}
-          <label
-            class:selected={diagnosisApplicationIds.includes(application.id)}
+      <section class="diagnosis-context-section">
+        <div class="diagnosis-context-section-title">
+          <strong>应用</strong><small
+            >{diagnosisApplicationIds.length} 已选</small
           >
-            <span class="diagnosis-resource-icon"
-              ><EntityBrandIcon
-                kind="Application"
-                fallback={application.icon || 'lucide:AppWindow'}
-                size={16}
-              /></span
-            ><span
-              ><span class="diagnosis-resource-title"
-                ><strong>{application.name}</strong><ScopeLevelBadge
-                  type={applicationScopeType(application) as
-                    'platform' | 'team' | 'project'}
-                  label={scopeLevelLabel(applicationScopeType(application))}
-                /></span
-              ><small
-                >{applicationProjectName(application)} · {visibleResourceCount(
-                  application
-                )} 个可用关联资源</small
-              ></span
+        </div>
+        <SelectableList
+          className="diagnosis-resource-list-f"
+          ariaLabel="可选应用"
+        >
+          {#each diagnosisApplications as application}
+            <label
+              class:selected={diagnosisApplicationIds.includes(application.id)}
             >
-            <input
-              type="checkbox"
-              checked={diagnosisApplicationIds.includes(application.id)}
-              on:change={() => toggleDiagnosisApplication(application)}
-            />
-          </label>
-        {:else}<p class="diagnosis-empty">
-            当前项目没有可用于诊断的应用。
-          </p>{/each}
-      </SelectableList>
-    </section>
-    <section class="diagnosis-context-section">
-      <div class="diagnosis-context-section-title">
-        <strong>资源</strong><small>{diagnosisTargetIds.length} 已选</small>
-      </div>
-      <SelectableList
-        className="diagnosis-resource-list-f"
-        ariaLabel="可选资源"
-      >
-        {#each diagnosisTargets as resource}
-          <label class:selected={diagnosisTargetIds.includes(resource.id)}
-            ><span class="diagnosis-resource-icon"
-              ><ResourceBrandIcon
-                {resource}
-                fallback={resourceIcon(resource.kind)}
-              /></span
-            ><span
-              ><span class="diagnosis-resource-title"
-                ><strong>{resource.name}</strong><ScopeLevelBadge
-                  type={scopeType(resource.scope_id) as
-                    'platform' | 'team' | 'project'}
-                  label={scopeLevelLabel(scopeType(resource.scope_id))}
+              <span class="diagnosis-resource-icon"
+                ><EntityBrandIcon
+                  kind="Application"
+                  fallback={application.icon || 'lucide:AppWindow'}
+                  size={16}
                 /></span
-              ><small
-                >{resourceSchemaName(resource.kind)} · {scopeName(
-                  resource.scope_id
-                )}</small
-              ></span
-            ><input
-              type="checkbox"
-              checked={diagnosisTargetIds.includes(resource.id)}
-              on:change={() => toggleDiagnosisContext(resource.id)}
-            /></label
-          >
+              ><span
+                ><span class="diagnosis-resource-title"
+                  ><strong>{application.name}</strong><ScopeLevelBadge
+                    type={applicationScopeType(application) as
+                      'platform' | 'team' | 'project'}
+                    label={scopeLevelLabel(applicationScopeType(application))}
+                  /></span
+                ><small
+                  >{applicationProjectName(application)} · {visibleResourceCount(
+                    application
+                  )} 个可用关联资源</small
+                ></span
+              >
+              <input
+                type="checkbox"
+                checked={diagnosisApplicationIds.includes(application.id)}
+                on:change={() => toggleDiagnosisApplication(application)}
+              />
+            </label>
+          {:else}<p class="diagnosis-empty">
+              当前项目没有可用于诊断的应用。
+            </p>{/each}
+        </SelectableList>
+      </section>
+      <section class="diagnosis-context-section">
+        <div class="diagnosis-context-section-title">
+          <strong>资源</strong><small>{diagnosisTargetIds.length} 已选</small>
+        </div>
+        {#if diagnosisTargets.length}
+          {#each resourceGroups as group (group.domain)}
+            <details class="diagnosis-resource-group" open>
+              <summary>
+                <span class="diagnosis-resource-group-name"
+                  ><strong>{group.domain}</strong></span
+                >
+                <small
+                  >{group.selectedCount
+                    ? `已选 ${group.selectedCount} / `
+                    : ''}{group.resources.length} 个</small
+                >
+                <span class="diagnosis-evidence-chevron" aria-hidden="true"
+                  >›</span
+                >
+              </summary>
+              <SelectableList
+                className="diagnosis-resource-list-f"
+                ariaLabel={`${group.domain} 可选资源`}
+              >
+                {#each group.resources as resource (resource.id)}
+                  <label
+                    class:selected={diagnosisTargetIds.includes(resource.id)}
+                    ><span class="diagnosis-resource-icon"
+                      ><ResourceBrandIcon
+                        {resource}
+                        fallback={resourceIcon(resource.kind)}
+                      /></span
+                    ><span
+                      ><span class="diagnosis-resource-title"
+                        ><strong>{resource.name}</strong><ScopeLevelBadge
+                          type={scopeType(resource.scope_id) as
+                            'platform' | 'team' | 'project'}
+                          label={scopeLevelLabel(scopeType(resource.scope_id))}
+                        /></span
+                      ><small
+                        >{resourceSchemaName(resource.kind)} · {scopeName(
+                          resource.scope_id
+                        )}</small
+                      ></span
+                    ><input
+                      type="checkbox"
+                      checked={diagnosisTargetIds.includes(resource.id)}
+                      on:change={() => toggleDiagnosisContext(resource.id)}
+                    /></label
+                  >
+                {/each}
+              </SelectableList>
+            </details>
+          {/each}
         {:else}
           <p class="diagnosis-empty">当前作用域没有可用于诊断的活动资源。</p>
-        {/each}
-      </SelectableList>
-    </section>
+        {/if}
+      </section>
+    </div>
   {:else}
     <div class="diagnosis-evidence-pane">
       <section class="diagnosis-causal-chain-panel" aria-label="精选因果证据链">

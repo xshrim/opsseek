@@ -22,12 +22,9 @@ describe('request', () => {
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(new Response(new Uint8Array([0, 255, 13, 10])));
     const blob = await api.skillFile('version', 'assets/binary');
-    const data = await new Promise<ArrayBuffer>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as ArrayBuffer);
-      reader.onerror = () => reject(reader.error);
-      reader.readAsArrayBuffer(blob);
-    });
+    // jsdom's FileReader rejects cross-realm Blobs returned by undici's
+    // Response, so read the bytes through the Blob API directly.
+    const data = await blob.arrayBuffer();
     expect(new Uint8Array(data)).toEqual(new Uint8Array([0, 255, 13, 10]));
     expect(new Headers(fetchMock.mock.calls[2][1]?.headers).get('Accept')).toBe(
       'application/octet-stream'
