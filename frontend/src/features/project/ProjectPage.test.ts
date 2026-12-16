@@ -42,14 +42,14 @@ it.each([
     vi.spyOn(api, 'inspectionTasks').mockResolvedValue({
       items: [],
       total: 0,
-      page: 1,
-      page_size: 0
+      has_more: false,
+      next: null
     });
     vi.spyOn(api, 'inspectionRuns').mockResolvedValue({
       items: [],
       total: 0,
-      limit: 0,
-      has_more: false
+      has_more: false,
+      next: null
     });
     const project = {
       id: 'trade',

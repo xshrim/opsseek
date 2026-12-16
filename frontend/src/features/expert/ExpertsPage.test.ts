@@ -38,24 +38,24 @@ it('shows all experts and groups when no kind filters are selected', async () =>
   vi.spyOn(api, 'expertGroups').mockResolvedValue({
     items: [group],
     total: 1,
-    page: 1,
-    page_size: 1
+    has_more: false,
+    next: null
   });
-  vi.spyOn(api, 'expertsPage').mockResolvedValue({
+  vi.spyOn(api, 'experts').mockResolvedValue({
     items: [expert],
     total: 1,
-    page: 1,
-    page_size: 10
+    has_more: false,
+    next: null
   });
-  vi.spyOn(api, 'expertGroupsPage').mockResolvedValue({
+  vi.spyOn(api, 'expertGroups').mockResolvedValue({
     items: [
       {
         ...group
       }
     ],
     total: 1,
-    page: 1,
-    page_size: 10
+    has_more: false,
+    next: null
   });
   component = mount(ExpertsPage, {
     target: document.body,
@@ -99,25 +99,23 @@ it('appends the next server page to the expert card grid', async () => {
   vi.spyOn(api, 'expertGroups').mockResolvedValue({
     items: [],
     total: 0,
-    page: 1,
-    page_size: 0
+    has_more: false,
+    next: null
   });
-  vi.spyOn(api, 'expertsPage').mockImplementation(
-    async (_scope, _query, page) => ({
-      items:
-        page === 1
-          ? [expert('expert-1', '第一位专家')]
-          : [expert('expert-2', '第二位专家')],
-      total: 11,
-      page,
-      page_size: 10
-    })
-  );
-  vi.spyOn(api, 'expertGroupsPage').mockResolvedValue({
+  vi.spyOn(api, 'experts').mockImplementation(async (_scope, _query, page) => ({
+    items:
+      page === 1
+        ? [expert('expert-1', '第一位专家')]
+        : [expert('expert-2', '第二位专家')],
+    total: 11,
+    has_more: page === 1,
+    next: page === 1 ? 'next' : null
+  }));
+  vi.spyOn(api, 'expertGroups').mockResolvedValue({
     items: [],
     total: 0,
-    page: 1,
-    page_size: 10
+    has_more: false,
+    next: null
   });
   component = mount(ExpertsPage, {
     target: document.body,
@@ -140,5 +138,5 @@ it('appends the next server page to the expert card grid', async () => {
   );
 
   expect(document.body.textContent).toContain('第一位专家');
-  expect(api.expertsPage).toHaveBeenCalledTimes(2);
+  expect(api.experts).toHaveBeenCalledTimes(2);
 });

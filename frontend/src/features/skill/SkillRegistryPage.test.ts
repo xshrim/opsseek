@@ -6,8 +6,8 @@ import { api, type SkillCatalogItem } from '../../lib/api';
 
 let component: ReturnType<typeof mount>;
 function mockSkillPages(skills: SkillCatalogItem[]) {
-  vi.spyOn(api, 'skillsPage').mockImplementation(
-    async (_scope, _query, tags, page, pageSize) => {
+  vi.spyOn(api, 'skills').mockImplementation(
+    async (_scope, _query, tags = [], page = 1, pageSize = 20) => {
       const matching =
         tags.length && tags.length !== 5
           ? skills.filter((skill) =>
@@ -17,8 +17,8 @@ function mockSkillPages(skills: SkillCatalogItem[]) {
       return {
         items: matching.slice((page - 1) * pageSize, page * pageSize),
         total: matching.length,
-        page,
-        page_size: pageSize
+        has_more: page * pageSize < matching.length,
+        next: page * pageSize < matching.length ? String(page + 1) : null
       };
     }
   );
@@ -228,8 +228,8 @@ it('keeps imported package tags when selecting an existing skill target', async 
   });
   vi.spyOn(api, 'skills').mockResolvedValue({
     total: 1,
-    page: 1,
-    page_size: 1,
+    has_more: false,
+    next: null,
     items: [
       {
         id: 'existing',

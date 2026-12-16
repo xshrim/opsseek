@@ -382,9 +382,9 @@
     try {
       const result = await api.auditLogs(100, 0);
       auditEvents = result.items;
-      auditTotal = result.total;
+      auditTotal = result.total ?? result.items.length;
       auditOffset = result.items.length;
-      auditHasMore = Boolean(result.has_more ?? auditOffset < result.total);
+      auditHasMore = result.has_more;
       auditLoaded = true;
     } catch (error) {
       auditLoadError = describeError(error, '审计记录加载失败');
@@ -401,8 +401,8 @@
       const result = await api.auditLogs(100, auditOffset);
       auditEvents = [...auditEvents, ...result.items];
       auditOffset += result.items.length;
-      auditTotal = result.total;
-      auditHasMore = Boolean(result.has_more ?? auditOffset < result.total);
+      auditTotal = result.total ?? auditOffset;
+      auditHasMore = result.has_more;
     } catch (error) {
       auditLoadMoreError = describeError(error, '更多审计记录加载失败');
     } finally {

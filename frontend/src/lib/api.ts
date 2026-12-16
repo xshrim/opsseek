@@ -214,19 +214,19 @@ export interface ProjectTopology {
   }>;
 }
 
-export interface Page<T> {
+export interface ListResult<T> {
   items: T[];
-  page: number;
-  page_size: number;
-  total: number;
+  total: number | null;
+  has_more: boolean;
+  next: string | null;
 }
 
 async function fetchAllPages<T>(
-  readPage: (page: number, pageSize: number) => Promise<Page<T>>,
+  readPage: (page: number, pageSize: number) => Promise<ListResult<T>>,
   pageSize = 100
 ): Promise<T[]> {
   const first = await readPage(1, pageSize);
-  const pages = Math.ceil(first.total / pageSize);
+  const pages = Math.ceil((first.total ?? first.items.length) / pageSize);
   if (pages <= 1) return first.items;
   const remaining: T[] = [];
   for (let page = 2; page <= pages; page += 1) {
@@ -653,29 +653,6 @@ export interface InspectionRun {
   error_message?: string;
 }
 
-export interface InspectionRunPage {
-  items: InspectionRun[];
-  limit: number;
-  has_more: boolean;
-  next_cursor?: InspectionRunCursor;
-  total: number | null;
-}
-
-export interface NotificationRecordPage {
-  items: NotificationRecord[];
-  limit: number;
-  has_more: boolean;
-  next_cursor?: InspectionCursor;
-  total: number | null;
-}
-export interface InspectionCursor {
-  created_at: string;
-  id: string;
-}
-export interface InspectionRunCursor {
-  window_start: string;
-  id: string;
-}
 export interface InspectionEvent {
   id: string;
   run_id: string;
@@ -685,17 +662,6 @@ export interface InspectionEvent {
   level: 'critical' | 'warning' | 'notice' | 'info';
   title: string;
   created_at: string;
-}
-export interface InspectionEventPage {
-  items: InspectionEvent[];
-  limit: number;
-  has_more: boolean;
-  next_cursor?: InspectionEventCursor;
-  total: number | null;
-}
-export interface InspectionEventCursor {
-  created_at: string;
-  id: string;
 }
 
 export interface InspectionRuleCondition {
@@ -1409,7 +1375,9 @@ export const api = {
   platform: () => request<Platform>('api/v1/platform'),
   teams: () =>
     fetchAllPages((page, pageSize) =>
-      request<Page<Team>>(`api/v1/teams/?page=${page}&page_size=${pageSize}`)
+      request<ListResult<Team>>(
+        `api/v1/teams/?page=${page}&page_size=${pageSize}`
+      )
     ),
   team: (id: string) => request<Team>(`api/v1/teams/${id}/`),
   createTeam: (body: {
@@ -1431,7 +1399,7 @@ export const api = {
     }),
   projects: (teamId: string) =>
     fetchAllPages((page, pageSize) =>
-      request<Page<Project>>(
+      request<ListResult<Project>>(
         `api/v1/teams/${teamId}/projects?page=${page}&page_size=${pageSize}`
       )
     ),
@@ -1595,7 +1563,9 @@ export const api = {
     for (const [key, value] of Object.entries(search)) {
       if (value.trim()) params.set(`search_${key}`, value.trim());
     }
-    return request<Page<Resource>>(`api/v1/resources?${params.toString()}`);
+    return request<ListResult<Resource>>(
+      `api/v1/resources?${params.toString()}`
+    );
   },
   kubernetesContexts: (resourceId: string) =>
     request<{ items: Array<{ name: string; current: boolean }> }>(
@@ -1664,7 +1634,9 @@ export const api = {
       truncated?: boolean;
     }>('api/v1/application-candidates', json(body)),
   contextResources: () =>
-    request<Page<Resource>>('api/v1/resources/context?page=1&page_size=100'),
+    request<ListResult<Resource>>(
+      'api/v1/resources/context?page=1&page_size=100'
+    ),
   resource: (id: string) => request<Resource>(`api/v1/resources/${id}/`),
   resourceApplications: (id: string) =>
     request<ApplicationReference[]>(`api/v1/resources/${id}/applications`),
@@ -1965,45 +1937,32 @@ export const api = {
       `api/v1/scopes/${encodeURIComponent(scopeId)}/engine-bindings/${encodeURIComponent(tag)}/${encodeURIComponent(engineId)}`,
       { method: 'DELETE' }
     ),
-  skills: (scopeId: string) =>
-    request<Page<SkillCatalogItem>>(
-      `api/v1/skills?scope_id=${encodeURIComponent(scopeId)}`
-    ),
-  skillsPage: (
+  skills: (
     scopeId: string,
-    query: string,
-    tags: string[],
-    page: number,
-    pageSize: number
+    query = '',
+    tags: string[] = [],
+    page?: number,
+    pageSize?: number
   ) => {
-    const params = new URLSearchParams({
-      scope_id: scopeId,
-      page: String(page),
-      page_size: String(pageSize)
-    });
+    const params = new URLSearchParams({ scope_id: scopeId });
+    if (page !== undefined && pageSize !== undefined) {
+      params.set('page', String(page));
+      params.set('page_size', String(pageSize));
+    }
     if (query.trim()) params.set('q', query.trim());
     for (const tag of tags) params.append('tag', tag);
-    return request<Page<SkillCatalogItem>>(
+    return request<ListResult<SkillCatalogItem>>(
       `api/v1/skills?${params.toString()}`
     );
   },
-  experts: (scopeId: string) =>
-    request<Page<ExpertCatalogItem>>(
-      `api/v1/experts?scope_id=${encodeURIComponent(scopeId)}`
-    ),
-  expertsPage: (
-    scopeId: string,
-    query: string,
-    page: number,
-    pageSize: number
-  ) => {
-    const params = new URLSearchParams({
-      scope_id: scopeId,
-      page: String(page),
-      page_size: String(pageSize)
-    });
+  experts: (scopeId: string, query = '', page?: number, pageSize?: number) => {
+    const params = new URLSearchParams({ scope_id: scopeId });
+    if (page !== undefined && pageSize !== undefined) {
+      params.set('page', String(page));
+      params.set('page_size', String(pageSize));
+    }
     if (query.trim()) params.set('q', query.trim());
-    return request<Page<ExpertCatalogItem>>(
+    return request<ListResult<ExpertCatalogItem>>(
       `api/v1/experts?${params.toString()}`
     );
   },
@@ -2044,23 +2003,19 @@ export const api = {
       `api/v1/experts/${expertId}/versions/${versionId}/disable`,
       { method: 'POST' }
     ),
-  expertGroups: (scopeId: string) =>
-    request<Page<ExpertGroupCatalogItem>>(
-      `api/v1/expert-groups?scope_id=${encodeURIComponent(scopeId)}`
-    ),
-  expertGroupsPage: (
+  expertGroups: (
     scopeId: string,
-    query: string,
-    page: number,
-    pageSize: number
+    query = '',
+    page?: number,
+    pageSize?: number
   ) => {
-    const params = new URLSearchParams({
-      scope_id: scopeId,
-      page: String(page),
-      page_size: String(pageSize)
-    });
+    const params = new URLSearchParams({ scope_id: scopeId });
+    if (page !== undefined && pageSize !== undefined) {
+      params.set('page', String(page));
+      params.set('page_size', String(pageSize));
+    }
     if (query.trim()) params.set('q', query.trim());
-    return request<Page<ExpertGroupCatalogItem>>(
+    return request<ListResult<ExpertGroupCatalogItem>>(
       `api/v1/expert-groups?${params.toString()}`
     );
   },
@@ -2185,23 +2140,19 @@ export const api = {
     appURL(
       `api/v1/diagnosis-sessions/${sessionId}/events?after=${encodeURIComponent(String(after))}`
     ),
-  inspectionTasks: (scopeId: string) =>
-    request<Page<InspectionTask>>(
-      `api/v1/inspection-tasks?scope_id=${encodeURIComponent(scopeId)}`
-    ),
-  inspectionTasksPage: (
+  inspectionTasks: (
     scopeId: string,
-    query: string,
-    page: number,
-    pageSize: number
+    query = '',
+    page?: number,
+    pageSize?: number
   ) => {
-    const params = new URLSearchParams({
-      scope_id: scopeId,
-      page: String(page),
-      page_size: String(pageSize)
-    });
+    const params = new URLSearchParams({ scope_id: scopeId });
+    if (page !== undefined && pageSize !== undefined) {
+      params.set('page', String(page));
+      params.set('page_size', String(pageSize));
+    }
     if (query.trim()) params.set('q', query.trim());
-    return request<Page<InspectionTask>>(
+    return request<ListResult<InspectionTask>>(
       `api/v1/inspection-tasks?${params.toString()}`
     );
   },
@@ -2214,13 +2165,9 @@ export const api = {
     request<Application[]>(
       `api/v1/inspection-applications?scope_id=${encodeURIComponent(scopeId)}`
     ),
-  inspectionRuns: (scopeId: string) =>
-    request<InspectionRunPage>(
-      `api/v1/inspection-runs?scope_id=${encodeURIComponent(scopeId)}`
-    ),
-  inspectionRunsPage: (
+  inspectionRuns: (
     scopeId: string,
-    cursor?: InspectionRunCursor,
+    cursor?: string,
     limit = 50,
     taskId = ''
   ) => {
@@ -2229,11 +2176,10 @@ export const api = {
       limit: String(limit)
     });
     if (taskId) params.set('task_id', taskId);
-    if (cursor) {
-      params.set('before_window_start', cursor.window_start);
-      params.set('before_id', cursor.id);
-    }
-    return request<InspectionRunPage>(`api/v1/inspection-runs?${params}`);
+    if (cursor) params.set('cursor', cursor);
+    return request<ListResult<InspectionRun>>(
+      `api/v1/inspection-runs?${params}`
+    );
   },
   executionEvidencePage: (executionId: string, offset: number) =>
     request<ExecutionEvidence[]>(
@@ -2247,10 +2193,10 @@ export const api = {
     request<InspectionSummary>(
       `api/v1/inspection-summary?scope_id=${encodeURIComponent(scopeId)}`
     ),
-  inspectionEventsPage: (
+  inspectionEvents: (
     scopeId: string,
     level: string,
-    cursor?: InspectionEventCursor,
+    cursor?: string,
     limit = 50
   ) => {
     const params = new URLSearchParams({
@@ -2258,16 +2204,11 @@ export const api = {
       limit: String(limit)
     });
     if (level && level !== 'all') params.set('level', level);
-    if (cursor) {
-      params.set('before_created_at', cursor.created_at);
-      params.set('before_id', cursor.id);
-    }
-    return request<InspectionEventPage>(`api/v1/inspection-events?${params}`);
+    if (cursor) params.set('cursor', cursor);
+    return request<ListResult<InspectionEvent>>(
+      `api/v1/inspection-events?${params}`
+    );
   },
-  inspectionEvents: (scopeId: string, level = '') =>
-    request<InspectionEventPage>(
-      `api/v1/inspection-events?scope_id=${encodeURIComponent(scopeId)}${level ? `&level=${encodeURIComponent(level)}` : ''}`
-    ),
   startInspectionRun: (taskId: string, scopeId: string) =>
     request<{ run_id: string }>(
       `api/v1/inspection-tasks/${taskId}/runs?scope_id=${encodeURIComponent(scopeId)}`,
@@ -2278,23 +2219,19 @@ export const api = {
       `api/v1/inspection-tasks/${taskId}/status`,
       patch({ scope_id: scopeId, status })
     ),
-  notificationChannels: (scopeId: string) =>
-    request<Page<NotificationChannel>>(
-      `api/v1/notification-channels?scope_id=${encodeURIComponent(scopeId)}`
-    ),
-  notificationChannelsPage: (
+  notificationChannels: (
     scopeId: string,
-    query: string,
-    page: number,
-    pageSize: number
+    query = '',
+    page?: number,
+    pageSize?: number
   ) => {
-    const params = new URLSearchParams({
-      scope_id: scopeId,
-      page: String(page),
-      page_size: String(pageSize)
-    });
+    const params = new URLSearchParams({ scope_id: scopeId });
+    if (page !== undefined && pageSize !== undefined) {
+      params.set('page', String(page));
+      params.set('page_size', String(pageSize));
+    }
     if (query.trim()) params.set('q', query.trim());
-    return request<Page<NotificationChannel>>(
+    return request<ListResult<NotificationChannel>>(
       `api/v1/notification-channels?${params.toString()}`
     );
   },
@@ -2322,45 +2259,34 @@ export const api = {
       `api/v1/notification-channels/${encodeURIComponent(id)}/test?scope_id=${encodeURIComponent(scopeId)}`,
       { method: 'POST' }
     ),
-  inspectionNotificationRules: (scopeId: string) =>
-    request<Page<InspectionNotificationRule>>(
-      `api/v1/inspection-notification-rules?scope_id=${encodeURIComponent(scopeId)}`
-    ),
-  inspectionNotificationRulesPage: (
+  inspectionNotificationRules: (
     scopeId: string,
-    query: string,
-    page: number,
-    pageSize: number
+    query = '',
+    page?: number,
+    pageSize?: number
   ) => {
-    const params = new URLSearchParams({
-      scope_id: scopeId,
-      page: String(page),
-      page_size: String(pageSize)
-    });
+    const params = new URLSearchParams({ scope_id: scopeId });
+    if (page !== undefined && pageSize !== undefined) {
+      params.set('page', String(page));
+      params.set('page_size', String(pageSize));
+    }
     if (query.trim()) params.set('q', query.trim());
-    return request<Page<InspectionNotificationRule>>(
+    return request<ListResult<InspectionNotificationRule>>(
       `api/v1/inspection-notification-rules?${params.toString()}`
     );
   },
-  inspectionNotificationRecords: (ruleId: string, scopeId: string) =>
-    request<NotificationRecordPage>(
-      `api/v1/inspection-notification-rules/${encodeURIComponent(ruleId)}/notifications?scope_id=${encodeURIComponent(scopeId)}`
-    ),
-  inspectionNotificationRecordsPage: (
+  inspectionNotificationRecords: (
     ruleId: string,
     scopeId: string,
-    cursor?: InspectionCursor,
+    cursor?: string,
     limit = 50
   ) => {
     const params = new URLSearchParams({
       scope_id: scopeId,
       limit: String(limit)
     });
-    if (cursor) {
-      params.set('before_created_at', cursor.created_at);
-      params.set('before_id', cursor.id);
-    }
-    return request<NotificationRecordPage>(
+    if (cursor) params.set('cursor', cursor);
+    return request<ListResult<NotificationRecord>>(
       `api/v1/inspection-notification-rules/${encodeURIComponent(ruleId)}/notifications?${params}`
     );
   },
@@ -2647,14 +2573,16 @@ export const api = {
     request<ResourceRoleDefinition[]>('api/v1/resource-roles/'),
   resourceBindings: () =>
     request<ResourceRoleBinding[]>('api/v1/resource-role-bindings/'),
-  auditLogs: (limit = 100, offset = 0) =>
-    request<{
-      items: AuditEvent[];
-      total: number;
-      offset?: number;
-      page_size?: number;
-      has_more?: boolean;
-    }>(`api/v1/audit-logs?limit=${limit}&offset=${offset}`),
+  auditLogs: (limit?: number, offset?: number) => {
+    const params = new URLSearchParams();
+    if (limit !== undefined && offset !== undefined) {
+      params.set('offset', String(offset));
+      params.set('limit', String(limit));
+    }
+    return request<ListResult<AuditEvent>>(
+      `api/v1/audit-logs${params.size ? `?${params}` : ''}`
+    );
+  },
   createResourceBinding: (body: Record<string, unknown>) =>
     request<ResourceRoleBinding>('api/v1/resource-role-bindings/', json(body)),
   deleteResourceBinding: (id: string) =>

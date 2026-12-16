@@ -150,30 +150,6 @@ type RunCursor struct {
 	ID          string    `json:"id"`
 }
 
-type EventPage struct {
-	Items      []Event `json:"items"`
-	Limit      int     `json:"limit"`
-	HasMore    bool    `json:"has_more"`
-	NextCursor *Cursor `json:"next_cursor,omitempty"`
-	Total      *int64  `json:"total"`
-}
-
-type RunPage struct {
-	Items      []Run      `json:"items"`
-	Limit      int        `json:"limit"`
-	HasMore    bool       `json:"has_more"`
-	NextCursor *RunCursor `json:"next_cursor,omitempty"`
-	Total      *int64     `json:"total"`
-}
-
-type NotificationRecordPage struct {
-	Items      []NotificationRecord `json:"items"`
-	Limit      int                  `json:"limit"`
-	HasMore    bool                 `json:"has_more"`
-	NextCursor *Cursor              `json:"next_cursor,omitempty"`
-	Total      *int64               `json:"total"`
-}
-
 type Summary struct {
 	TaskCount          int `json:"task_count"`
 	ActiveTaskCount    int `json:"active_task_count"`

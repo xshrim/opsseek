@@ -132,9 +132,9 @@ async function pageData(
             updated_at: user.updated_at
           }
         ],
-        page: 1,
-        page_size: 100,
-        total: 1
+        total: 1,
+        has_more: false,
+        next: null
       });
     if (path.endsWith('/workspace'))
       return json({
@@ -183,15 +183,15 @@ async function pageData(
             updated_at: user.updated_at
           }
         ],
-        page: 1,
-        page_size: 100,
-        total: 1
+        total: 1,
+        has_more: false,
+        next: null
       });
     if (path.endsWith('/resources/schemas')) return json([]);
     if (path.includes('/connection-tests/latest'))
       return json({ code: 'not_found' }, 404);
     if (path.endsWith('/resources'))
-      return json({ items: [], page: 1, page_size: 100, total: 0 });
+      return json({ items: [], total: 0, has_more: false, next: null });
     if (path.endsWith('/providers'))
       return json({
         items: [
@@ -222,9 +222,9 @@ async function pageData(
             status: 'active'
           }
         ],
-        page: 1,
-        page_size: 1,
-        total: 1
+        total: 1,
+        has_more: false,
+        next: null
       });
     if (path.endsWith('/experts'))
       return json({
@@ -239,12 +239,12 @@ async function pageData(
             status: 'active'
           }
         ],
-        page: 1,
-        page_size: 1,
-        total: 1
+        total: 1,
+        has_more: false,
+        next: null
       });
     if (path.endsWith('/expert-groups'))
-      return json({ items: [], page: 1, page_size: 0, total: 0 });
+      return json({ items: [], total: 0, has_more: false, next: null });
     if (path.includes('/experts/') && path.endsWith('/versions'))
       return json([
         {
@@ -462,22 +462,22 @@ async function pageData(
         201
       );
     if (path.includes('/inspection-tasks'))
-      return json({ items: [], page: 1, page_size: 0, total: 0 });
+      return json({ items: [], total: 0, has_more: false, next: null });
     if (path.includes('/inspection-runs'))
-      return json({ items: [], limit: 0, has_more: false, total: 0 });
+      return json({ items: [], total: null, has_more: false, next: null });
     if (path.includes('/inspection-events'))
-      return json({ items: [], limit: 0, has_more: false, total: 0 });
+      return json({ items: [], total: null, has_more: false, next: null });
     if (path.includes('/inspection-applications')) return json([]);
     if (path.includes('/inspection-summary')) return json({});
     if (path.includes('/notification-channels'))
-      return json({ items: [], page: 1, page_size: 0, total: 0 });
+      return json({ items: [], total: 0, has_more: false, next: null });
     if (
       path.includes('/inspection-notification-rules/') &&
       path.includes('/notifications')
     )
-      return json({ items: [], limit: 0, has_more: false, total: 0 });
+      return json({ items: [], total: null, has_more: false, next: null });
     if (path.includes('/inspection-notification-rules'))
-      return json({ items: [], page: 1, page_size: 0, total: 0 });
+      return json({ items: [], total: 0, has_more: false, next: null });
     return json({}, 200);
   });
 }
@@ -1019,7 +1019,7 @@ test.describe('I009 inspection console', () => {
           json: route.request().url().includes('summary')
             ? {}
             : route.request().url().includes('events')
-              ? { items: [], limit: 0, has_more: false, total: 0 }
+              ? { items: [], total: null, has_more: false, next: null }
               : []
         })
     );
@@ -1030,9 +1030,9 @@ test.describe('I009 inspection console', () => {
         return route.fulfill({
           json: {
             items: task ? [task] : [],
-            page: 1,
-            page_size: task ? 1 : 0,
-            total: task ? 1 : 0
+            total: task ? 1 : 0,
+            has_more: false,
+            next: null
           }
         });
       task = { ...request.postDataJSON(), id: 'task-draft' };
@@ -1062,7 +1062,7 @@ test.describe('I009 inspection console', () => {
           json: route.request().url().includes('summary')
             ? {}
             : route.request().url().includes('events')
-              ? { items: [], limit: 0, has_more: false, total: 0 }
+              ? { items: [], total: null, has_more: false, next: null }
               : []
         })
     );
@@ -1083,9 +1083,9 @@ test.describe('I009 inspection console', () => {
               labels: {}
             }
           ],
-          page: 1,
-          page_size: 20,
-          total: 1
+          total: 1,
+          has_more: false,
+          next: null
         }
       })
     );
@@ -1135,9 +1135,9 @@ test.describe('I009 inspection console', () => {
               ]
             }
           ],
-          limit: 50,
+          total: null,
           has_more: false,
-          total: 1
+          next: null
         }
       })
     );

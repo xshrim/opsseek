@@ -80,8 +80,8 @@ test('successive team creation preserves the workspace scope and existing teams 
       return json({
         items: teams,
         total: teams.length,
-        page: 1,
-        page_size: 100
+        has_more: false,
+        next: null
       });
     }
     if (path.endsWith('/users/')) return json([user]);
@@ -96,7 +96,7 @@ test('successive team creation preserves the workspace scope and existing teams 
       path.endsWith('/resources/schemas')
     )
       return json([]);
-    return json({ items: [], total: 0, page: 1, page_size: 100 });
+    return json({ items: [], total: 0, has_more: false, next: null });
   });
   await page.goto('./');
   await expect(

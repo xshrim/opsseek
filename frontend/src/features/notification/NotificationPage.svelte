@@ -26,7 +26,6 @@
     api,
     type InspectionNotificationRule,
     type InspectionRuleCondition,
-    type InspectionCursor,
     type NotificationChannel,
     type NotificationRecord,
     type NotificationProvider
@@ -78,7 +77,7 @@
   let recordsLoading = false;
   let recordsLoadingMore = false;
   let recordsHasMore = false;
-  let recordsCursor: InspectionCursor | undefined;
+  let recordsCursor: string | undefined;
   let recordsRuleID = '';
   let recordsError = '';
   let recordsRequestGeneration = 0;
@@ -392,7 +391,7 @@
       recordsLoading = true;
     }
     try {
-      const page = await api.inspectionNotificationRecordsPage(
+      const page = await api.inspectionNotificationRecords(
         ruleID,
         requestedScopeID,
         cursor,
@@ -408,7 +407,7 @@
         ? [...notificationRecords, ...page.items]
         : page.items;
       recordsHasMore = page.has_more;
-      recordsCursor = page.next_cursor;
+      recordsCursor = page.next ?? undefined;
     } catch (error) {
       if (
         generation !== recordsRequestGeneration ||
@@ -478,7 +477,7 @@
     channelPageError = '';
     channels = [];
     try {
-      const result = await api.notificationChannelsPage(
+      const result = await api.notificationChannels(
         requestedScopeID,
         channelQuery,
         channelPage,
@@ -491,7 +490,7 @@
       )
         return;
       channels = result.items;
-      channelTotal = result.total;
+      channelTotal = result.total ?? result.items.length;
     } catch (error) {
       if (generation === channelPageGeneration) {
         channelPageError = describeError(error, '通知渠道列表加载失败');
@@ -508,7 +507,7 @@
     rulePageError = '';
     rules = [];
     try {
-      const result = await api.inspectionNotificationRulesPage(
+      const result = await api.inspectionNotificationRules(
         requestedScopeID,
         ruleQuery,
         rulePage,
@@ -521,7 +520,7 @@
       )
         return;
       rules = result.items;
-      ruleTotal = result.total;
+      ruleTotal = result.total ?? result.items.length;
     } catch (error) {
       if (generation === rulePageGeneration) {
         rulePageError = describeError(error, '通知规则列表加载失败');

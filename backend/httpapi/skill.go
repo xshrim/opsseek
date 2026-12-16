@@ -246,36 +246,30 @@ func registerAIRoutes(router chi.Router, llms llmService, skills skillService, e
 		router.With(guard(authorization.SkillManage)).Delete("/skills/{skillID}", h.deleteSkill)
 		router.With(guard(authorization.SkillManage)).Patch("/skills/{skillID}", h.updateSkill)
 		router.With(guard(authorization.SkillRead)).Get("/skills", func(w http.ResponseWriter, r *http.Request) {
-			page, pageSize, paged, err := optionalCatalogPage(w, r)
-			if err != nil {
+			listRequest, ok := parsePageRequest(w, r)
+			if !ok {
 				return
 			}
-			if !paged {
-				page, pageSize = 0, 0
-			}
-			items, err := skills.ListSkillsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), r.URL.Query()["tag"], page, pageSize)
+			items, err := skills.ListSkillsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), r.URL.Query()["tag"], listRequest.Page, listRequest.PageSize)
 			if err != nil {
 				writeAIError(w, r, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, items)
+			writeJSON(w, http.StatusOK, pageResponse(items.Items, items.Total, listRequest))
 		})
 	}
 	if experts != nil {
 		router.With(guard(authorization.ExpertRead)).Get("/experts", func(w http.ResponseWriter, r *http.Request) {
-			page, pageSize, paged, err := optionalCatalogPage(w, r)
-			if err != nil {
+			listRequest, ok := parsePageRequest(w, r)
+			if !ok {
 				return
 			}
-			if !paged {
-				page, pageSize = 0, 0
-			}
-			items, err := experts.ListExpertsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), page, pageSize)
+			items, err := experts.ListExpertsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), listRequest.Page, listRequest.PageSize)
 			if err != nil {
 				writeAIError(w, r, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, items)
+			writeJSON(w, http.StatusOK, pageResponse(items.Items, items.Total, listRequest))
 		})
 		router.With(guard(authorization.ExpertManage)).Post("/experts", h.createExpert)
 		router.With(guard(authorization.ExpertManage)).Patch("/experts/{expertID}", h.updateExpert)
@@ -344,43 +338,16 @@ func (h aiHandler) updateExpert(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h aiHandler) listExpertGroups(w http.ResponseWriter, r *http.Request) {
-	page, pageSize, paged, err := optionalCatalogPage(w, r)
-	if err != nil {
+	listRequest, ok := parsePageRequest(w, r)
+	if !ok {
 		return
 	}
-	if !paged {
-		page, pageSize = 0, 0
-	}
-	items, err := h.experts.ListExpertGroupsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), page, pageSize)
+	items, err := h.experts.ListExpertGroupsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), listRequest.Page, listRequest.PageSize)
 	if err != nil {
 		writeAIError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
-}
-
-func optionalCatalogPage(w http.ResponseWriter, r *http.Request) (int, int, bool, error) {
-	query := r.URL.Query()
-	_, hasPage := query["page"]
-	_, hasPageSize := query["page_size"]
-	if !hasPage && !hasPageSize {
-		return 0, 0, false, nil
-	}
-	if !hasPage || !hasPageSize {
-		writeError(w, r, http.StatusBadRequest, "invalid_request", "page and page_size must be provided together")
-		return 0, 0, true, errors.New("incomplete pagination")
-	}
-	page, err := parseOptionalPositiveInt(query.Get("page"))
-	if err != nil || page == 0 {
-		writeError(w, r, http.StatusBadRequest, "invalid_request", "page must be a positive integer")
-		return 0, 0, true, errors.New("invalid page")
-	}
-	pageSize, err := parseOptionalPositiveInt(query.Get("page_size"))
-	if err != nil || pageSize == 0 || pageSize > 200 {
-		writeError(w, r, http.StatusBadRequest, "invalid_request", "page_size must be between 1 and 200")
-		return 0, 0, true, errors.New("invalid page_size")
-	}
-	return page, pageSize, true, nil
+	writeJSON(w, http.StatusOK, pageResponse(items.Items, items.Total, listRequest))
 }
 
 func (h aiHandler) createExpertGroup(w http.ResponseWriter, r *http.Request) {

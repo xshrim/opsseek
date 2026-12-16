@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
 
 	"github.com/go-chi/chi/v5"
 	"opsseek/backend/application"
@@ -183,16 +182,16 @@ func (h organizationHandler) createTeam(writer http.ResponseWriter, request *htt
 }
 
 func (h organizationHandler) listTeams(writer http.ResponseWriter, request *http.Request) {
-	pagination, ok := parsePagination(writer, request)
+	listRequest, ok := parsePageRequest(writer, request)
 	if !ok {
 		return
 	}
-	page, err := h.service.ListTeams(request.Context(), pagination)
+	page, err := h.service.ListTeams(request.Context(), organization.Pagination{Page: listRequest.Page, PageSize: listRequest.PageSize})
 	if err != nil {
 		writeOrganizationError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, page)
+	writeJSON(writer, http.StatusOK, pageResponse(page.Items, page.Total, listRequest))
 }
 
 func (h organizationHandler) getTeam(writer http.ResponseWriter, request *http.Request) {
@@ -250,16 +249,16 @@ func (h organizationHandler) createProject(writer http.ResponseWriter, request *
 }
 
 func (h organizationHandler) listProjects(writer http.ResponseWriter, request *http.Request) {
-	pagination, ok := parsePagination(writer, request)
+	listRequest, ok := parsePageRequest(writer, request)
 	if !ok {
 		return
 	}
-	page, err := h.service.ListProjects(request.Context(), chi.URLParam(request, "teamID"), pagination)
+	page, err := h.service.ListProjects(request.Context(), chi.URLParam(request, "teamID"), organization.Pagination{Page: listRequest.Page, PageSize: listRequest.PageSize})
 	if err != nil {
 		writeOrganizationError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, page)
+	writeJSON(writer, http.StatusOK, pageResponse(page.Items, page.Total, listRequest))
 }
 
 func (h organizationHandler) getProject(writer http.ResponseWriter, request *http.Request) {
@@ -315,38 +314,6 @@ func decodeRequestLimit(writer http.ResponseWriter, request *http.Request, desti
 		return false
 	}
 	return true
-}
-
-func parsePagination(writer http.ResponseWriter, request *http.Request) (organization.Pagination, bool) {
-	query := request.URL.Query()
-	_, hasPage := query["page"]
-	_, hasPageSize := query["page_size"]
-	if hasPage != hasPageSize {
-		writeError(writer, request, http.StatusBadRequest, "invalid_request", "page and page_size must be provided together")
-		return organization.Pagination{}, false
-	}
-	page, err := parseOptionalPositiveInt(request.URL.Query().Get("page"))
-	if err != nil {
-		writeError(writer, request, http.StatusBadRequest, "invalid_request", "page must be a positive integer")
-		return organization.Pagination{}, false
-	}
-	pageSize, err := parseOptionalPositiveInt(request.URL.Query().Get("page_size"))
-	if err != nil {
-		writeError(writer, request, http.StatusBadRequest, "invalid_request", "page_size must be a positive integer")
-		return organization.Pagination{}, false
-	}
-	return organization.Pagination{Page: page, PageSize: pageSize}, true
-}
-
-func parseOptionalPositiveInt(value string) (int, error) {
-	if value == "" {
-		return 0, nil
-	}
-	number, err := strconv.Atoi(value)
-	if err != nil || number < 1 {
-		return 0, errors.New("not a positive integer")
-	}
-	return number, nil
 }
 
 func writeOrganizationError(writer http.ResponseWriter, request *http.Request, err error) {

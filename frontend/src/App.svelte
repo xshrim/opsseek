@@ -541,12 +541,12 @@
       providers = providerResult.items;
       const [skillResult, expertCountResult] = await Promise.all([
         api.skills(selectedScopeId),
-        api.expertsPage(selectedScopeId, '', 1, 1)
+        api.experts(selectedScopeId, '', 1, 1)
       ]);
       skills = skillResult.items;
       experts = [];
       expertGroups = [];
-      expertCount = expertCountResult.total;
+      expertCount = expertCountResult.total ?? expertCountResult.items.length;
       catalogScopeID = selectedScopeId;
     } catch (error) {
       errorMessage = describeError(error, '工作区数据加载失败');
@@ -572,14 +572,14 @@
         await Promise.all([
           api.providers(scopeID),
           api.skills(scopeID),
-          api.expertsPage(scopeID, '', 1, 1)
+          api.experts(scopeID, '', 1, 1)
         ]);
       if (selectedScopeId !== scopeID) return;
       providers = providerResult.items;
       skills = skillResult.items;
       if (refreshingLoadedScope && expertOptionsScopeID === scopeID)
         invalidateExpertOptions();
-      expertCount = expertCountResult.total;
+      expertCount = expertCountResult.total ?? expertCountResult.items.length;
       catalogScopeID = scopeID;
     } catch (error) {
       errorMessage = describeError(error, '大模型与技能目录加载失败');

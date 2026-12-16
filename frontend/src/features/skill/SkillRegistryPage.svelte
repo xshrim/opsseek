@@ -156,7 +156,7 @@
     skillPageError = '';
     skillPageItems = [];
     try {
-      const result = await api.skillsPage(
+      const result = await api.skills(
         scopeId,
         skillRequestQuery,
         selectedUsageTags,
@@ -165,7 +165,7 @@
       );
       if (generation !== skillRequestGeneration) return;
       skillPageItems = result.items;
-      skillPageTotal = result.total;
+      skillPageTotal = result.total ?? result.items.length;
     } catch (error) {
       if (generation === skillRequestGeneration) {
         skillPageError = errorMessage(error, '技能列表加载失败');

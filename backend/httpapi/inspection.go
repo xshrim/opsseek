@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 	"opsseek/backend/audit"
 	"opsseek/backend/authorization"
 	"opsseek/backend/inspection"
+	"opsseek/backend/pagination"
 )
 
 type inspectionService interface {
@@ -220,19 +220,16 @@ func (h inspectionHandler) listApplications(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, items)
 }
 func (h inspectionHandler) listTasks(w http.ResponseWriter, r *http.Request) {
-	page, pageSize, paged, err := optionalInspectionPage(w, r)
-	if err != nil {
+	listRequest, ok := parsePageRequest(w, r)
+	if !ok {
 		return
 	}
-	if !paged {
-		page, pageSize = 0, 0
-	}
-	items, err := h.service.ListTasksPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), page, pageSize)
+	items, err := h.service.ListTasksPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), listRequest.Page, listRequest.PageSize)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeJSON(w, http.StatusOK, pageResponse(items.Items, items.Total, listRequest))
 }
 func (h inspectionHandler) manualRun(w http.ResponseWriter, r *http.Request) {
 	scopeID := r.URL.Query().Get("scope_id")
@@ -258,11 +255,15 @@ func (h inspectionHandler) setTaskStatus(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNoContent)
 }
 func (h inspectionHandler) listRuns(w http.ResponseWriter, r *http.Request) {
+	listRequest, ok := parseListRequest(w, r)
+	if !ok || listRequest.Mode != pagination.All && listRequest.Mode != pagination.Cursor {
+		if ok {
+			writeError(w, r, http.StatusBadRequest, "invalid_request", "this list supports limit and cursor parameters")
+		}
+		return
+	}
 	scopeID := r.URL.Query().Get("scope_id")
-	_, hasLimit := r.URL.Query()["limit"]
-	_, hasWindowStart := r.URL.Query()["before_window_start"]
-	_, hasID := r.URL.Query()["before_id"]
-	if !hasLimit && !hasWindowStart && !hasID {
+	if listRequest.Mode == pagination.All {
 		items, err := h.service.ListRuns(r.Context(), scopeID, 0)
 		if taskID := r.URL.Query().Get("task_id"); taskID != "" {
 			items, err = h.service.ListTaskRuns(r.Context(), scopeID, taskID)
@@ -272,119 +273,85 @@ func (h inspectionHandler) listRuns(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		total := int64(len(items))
-		writeJSON(w, http.StatusOK, inspection.RunPage{Items: items, Limit: len(items), Total: &total})
+		writeJSON(w, http.StatusOK, pagination.NewResult(items, &total, false, nil))
 		return
 	}
-	limit, err := parseEventPageInt(r, "limit", 50, 200)
-	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "invalid_request", "limit must be between 1 and 200")
-		return
-	}
-	cursor, err := parseInspectionRunCursor(r)
-	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "invalid_request", "run cursor is invalid")
-		return
+	var cursorPtr *inspection.RunCursor
+	if listRequest.Cursor != "" {
+		cursor, err := pagination.DecodeCursor[inspection.RunCursor](listRequest.Cursor)
+		if err != nil {
+			writeError(w, r, http.StatusBadRequest, "invalid_request", "cursor is invalid")
+			return
+		}
+		cursorPtr = &cursor
 	}
 	var items []inspection.Run
 	var more bool
+	var err error
 	if taskID := r.URL.Query().Get("task_id"); taskID != "" {
-		items, more, err = h.service.ListTaskRunsPage(r.Context(), scopeID, taskID, limit, cursor)
+		items, more, err = h.service.ListTaskRunsPage(r.Context(), scopeID, taskID, listRequest.Limit, cursorPtr)
 	} else {
-		items, more, err = h.service.ListRunsPage(r.Context(), scopeID, limit, cursor)
+		items, more, err = h.service.ListRunsPage(r.Context(), scopeID, listRequest.Limit, cursorPtr)
 	}
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
 	}
-	page := inspection.RunPage{Items: items, Limit: limit, HasMore: more}
+	var next *string
 	if more && len(items) > 0 {
 		last := items[len(items)-1]
-		page.NextCursor = &inspection.RunCursor{WindowStart: last.WindowStart, ID: last.ID}
+		value, err := pagination.EncodeCursor(inspection.RunCursor{WindowStart: last.WindowStart, ID: last.ID})
+		if err != nil {
+			writeInternalError(w, r, "encode inspection cursor", err)
+			return
+		}
+		next = &value
 	}
-	writeJSON(w, http.StatusOK, page)
+	writeJSON(w, http.StatusOK, cursorResponse(items, more, next))
 }
 func (h inspectionHandler) listEvents(w http.ResponseWriter, r *http.Request) {
-	_, hasLimit := r.URL.Query()["limit"]
-	_, hasCreated := r.URL.Query()["before_created_at"]
-	_, hasID := r.URL.Query()["before_id"]
-	if !hasLimit && !hasCreated && !hasID {
+	listRequest, ok := parseListRequest(w, r)
+	if !ok || listRequest.Mode != pagination.All && listRequest.Mode != pagination.Cursor {
+		if ok {
+			writeError(w, r, http.StatusBadRequest, "invalid_request", "this list supports limit and cursor parameters")
+		}
+		return
+	}
+	if listRequest.Mode == pagination.All {
 		items, err := h.service.ListEvents(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("level"))
 		if err != nil {
 			writeInspectionError(w, r, err)
 			return
 		}
 		total := int64(len(items))
-		writeJSON(w, http.StatusOK, inspection.EventPage{Items: items, Limit: len(items), Total: &total})
+		writeJSON(w, http.StatusOK, pagination.NewResult(items, &total, false, nil))
 		return
 	}
-	limit, err := parseEventPageInt(r, "limit", 50, 200)
-	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "invalid_request", "limit must be between 1 and 200")
-		return
+	var cursorPtr *inspection.Cursor
+	if listRequest.Cursor != "" {
+		cursor, err := pagination.DecodeCursor[inspection.Cursor](listRequest.Cursor)
+		if err != nil {
+			writeError(w, r, http.StatusBadRequest, "invalid_request", "cursor is invalid")
+			return
+		}
+		cursorPtr = &cursor
 	}
-	cursor, err := parseInspectionEventCursor(r)
-	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "invalid_request", "event cursor is invalid")
-		return
-	}
-	items, more, err := h.service.ListEventsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("level"), limit, cursor)
+	items, more, err := h.service.ListEventsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("level"), listRequest.Limit, cursorPtr)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
 	}
-	page := inspection.EventPage{Items: items, Limit: limit, HasMore: more}
+	var next *string
 	if more && len(items) > 0 {
 		last := items[len(items)-1]
-		page.NextCursor = &inspection.Cursor{CreatedAt: last.CreatedAt, ID: last.ID}
+		value, err := pagination.EncodeCursor(inspection.Cursor{CreatedAt: last.CreatedAt, ID: last.ID})
+		if err != nil {
+			writeInternalError(w, r, "encode inspection event cursor", err)
+			return
+		}
+		next = &value
 	}
-	writeJSON(w, http.StatusOK, page)
-}
-
-func parseInspectionEventCursor(r *http.Request) (*inspection.Cursor, error) {
-	createdAt := r.URL.Query().Get("before_created_at")
-	id := strings.TrimSpace(r.URL.Query().Get("before_id"))
-	if createdAt == "" && id == "" {
-		return nil, nil
-	}
-	if createdAt == "" || id == "" {
-		return nil, errors.New("incomplete cursor")
-	}
-	parsed, err := time.Parse(time.RFC3339Nano, createdAt)
-	if err != nil {
-		return nil, err
-	}
-	return &inspection.Cursor{CreatedAt: parsed, ID: id}, nil
-}
-
-func parseInspectionRunCursor(r *http.Request) (*inspection.RunCursor, error) {
-	windowStart := r.URL.Query().Get("before_window_start")
-	id := strings.TrimSpace(r.URL.Query().Get("before_id"))
-	if windowStart == "" && id == "" {
-		return nil, nil
-	}
-	if windowStart == "" || id == "" {
-		return nil, errors.New("incomplete cursor")
-	}
-	parsed, err := time.Parse(time.RFC3339Nano, windowStart)
-	if err != nil {
-		return nil, err
-	}
-	return &inspection.RunCursor{WindowStart: parsed, ID: id}, nil
-}
-
-func parseEventPageInt(r *http.Request, key string, fallback, maximum int) (int, error) {
-	value := r.URL.Query().Get(key)
-	if value == "" {
-		return fallback, nil
-	}
-	parsed, err := strconv.Atoi(value)
-	if err != nil || parsed < 0 || parsed > maximum {
-		return 0, errors.New("invalid pagination value")
-	}
-	if key == "limit" && parsed == 0 {
-		return 0, errors.New("invalid pagination value")
-	}
-	return parsed, nil
+	writeJSON(w, http.StatusOK, cursorResponse(items, more, next))
 }
 func (h inspectionHandler) summary(w http.ResponseWriter, r *http.Request) {
 	item, err := h.service.Summary(r.Context(), r.URL.Query().Get("scope_id"))
@@ -395,19 +362,16 @@ func (h inspectionHandler) summary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, item)
 }
 func (h inspectionHandler) listChannels(w http.ResponseWriter, r *http.Request) {
-	page, pageSize, paged, err := optionalInspectionPage(w, r)
-	if err != nil {
+	listRequest, ok := parsePageRequest(w, r)
+	if !ok {
 		return
 	}
-	if !paged {
-		page, pageSize = 0, 0
-	}
-	items, err := h.service.ListChannelsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), page, pageSize)
+	items, err := h.service.ListChannelsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), listRequest.Page, listRequest.PageSize)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeJSON(w, http.StatusOK, pageResponse(items.Items, items.Total, listRequest))
 }
 
 func (h inspectionHandler) listNotificationProviders(w http.ResponseWriter, r *http.Request) {
@@ -475,84 +439,67 @@ func (h inspectionHandler) testConfiguredChannel(w http.ResponseWriter, r *http.
 }
 
 func (h inspectionHandler) listNotificationRules(w http.ResponseWriter, r *http.Request) {
-	page, pageSize, paged, err := optionalInspectionPage(w, r)
-	if err != nil {
+	listRequest, ok := parsePageRequest(w, r)
+	if !ok {
 		return
 	}
 	service := h.service.(notificationAdminService)
-	if !paged {
-		page, pageSize = 0, 0
-	}
-	items, err := service.ListNotificationRulesPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), page, pageSize)
+	items, err := service.ListNotificationRulesPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), listRequest.Page, listRequest.PageSize)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
-}
-
-func optionalInspectionPage(w http.ResponseWriter, r *http.Request) (int, int, bool, error) {
-	query := r.URL.Query()
-	_, hasPage := query["page"]
-	_, hasPageSize := query["page_size"]
-	if !hasPage && !hasPageSize {
-		return 0, 0, false, nil
-	}
-	if !hasPage || !hasPageSize {
-		writeError(w, r, http.StatusBadRequest, "invalid_request", "page and page_size must be provided together")
-		return 0, 0, true, errors.New("incomplete pagination")
-	}
-	page, err := parseOptionalPositiveInt(query.Get("page"))
-	if err != nil || page == 0 {
-		writeError(w, r, http.StatusBadRequest, "invalid_request", "page must be a positive integer")
-		return 0, 0, true, errors.New("invalid page")
-	}
-	pageSize, err := parseOptionalPositiveInt(query.Get("page_size"))
-	if err != nil || pageSize == 0 || pageSize > 200 {
-		writeError(w, r, http.StatusBadRequest, "invalid_request", "page_size must be between 1 and 200")
-		return 0, 0, true, errors.New("invalid page_size")
-	}
-	return page, pageSize, true, nil
+	writeJSON(w, http.StatusOK, pageResponse(items.Items, items.Total, listRequest))
 }
 
 func (h inspectionHandler) listNotificationRecords(w http.ResponseWriter, r *http.Request) {
 	scopeID, ruleID := r.URL.Query().Get("scope_id"), chi.URLParam(r, "ruleID")
-	_, hasLimit := r.URL.Query()["limit"]
-	_, hasCreated := r.URL.Query()["before_created_at"]
-	_, hasID := r.URL.Query()["before_id"]
-	if !hasLimit && !hasCreated && !hasID {
-		items, err := h.service.(notificationAdminService).ListNotificationRecords(r.Context(), scopeID, ruleID)
+	listRequest, ok := parseListRequest(w, r)
+	if !ok || listRequest.Mode != pagination.All && listRequest.Mode != pagination.Cursor {
+		if ok {
+			writeError(w, r, http.StatusBadRequest, "invalid_request", "this list supports limit and cursor parameters")
+		}
+		return
+	}
+	service := h.service.(notificationAdminService)
+	if listRequest.Mode == pagination.All {
+		items, err := service.ListNotificationRecords(r.Context(), scopeID, ruleID)
 		if err != nil {
 			writeInspectionError(w, r, err)
 			return
 		}
 		total := int64(len(items))
-		writeJSON(w, http.StatusOK, inspection.NotificationRecordPage{Items: items, Limit: len(items), Total: &total})
+		writeJSON(w, http.StatusOK, pagination.NewResult(items, &total, false, nil))
 		return
 	}
-	limit, err := parseEventPageInt(r, "limit", 50, 200)
-	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "invalid_request", "limit must be between 1 and 200")
-		return
-	}
-	cursor, err := parseInspectionEventCursor(r)
-	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "invalid_request", "notification cursor is invalid")
-		return
+	var cursorPtr *inspection.Cursor
+	if listRequest.Cursor != "" {
+		cursor, err := pagination.DecodeCursor[inspection.Cursor](listRequest.Cursor)
+		if err != nil {
+			writeError(w, r, http.StatusBadRequest, "invalid_request", "cursor is invalid")
+			return
+		}
+		cursorPtr = &cursor
 	}
 	var items []inspection.NotificationRecord
 	var more bool
-	items, more, err = h.service.(notificationAdminService).ListNotificationRecordsPage(r.Context(), scopeID, ruleID, limit, cursor)
+	var err error
+	items, more, err = service.ListNotificationRecordsPage(r.Context(), scopeID, ruleID, listRequest.Limit, cursorPtr)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
 	}
-	page := inspection.NotificationRecordPage{Items: items, Limit: limit, HasMore: more}
+	var next *string
 	if more && len(items) > 0 {
 		last := items[len(items)-1]
-		page.NextCursor = &inspection.Cursor{CreatedAt: last.CreatedAt, ID: last.ID}
+		value, err := pagination.EncodeCursor(inspection.Cursor{CreatedAt: last.CreatedAt, ID: last.ID})
+		if err != nil {
+			writeInternalError(w, r, "encode notification cursor", err)
+			return
+		}
+		next = &value
 	}
-	writeJSON(w, http.StatusOK, page)
+	writeJSON(w, http.StatusOK, cursorResponse(items, more, next))
 }
 
 func (h inspectionHandler) createNotificationRule(w http.ResponseWriter, r *http.Request) {

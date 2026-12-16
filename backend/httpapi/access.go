@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"opsseek/backend/audit"
 	"opsseek/backend/authorization"
 	"opsseek/backend/identity"
+	"opsseek/backend/pagination"
 )
 
 type userManagementService interface {
@@ -540,16 +540,21 @@ func (h accessHandler) listAuditLogs(writer http.ResponseWriter, request *http.R
 		writeError(writer, request, http.StatusForbidden, "forbidden", "You do not have permission for this operation")
 		return
 	}
-	limit, _ := strconv.Atoi(request.URL.Query().Get("limit"))
-	offset, _ := strconv.Atoi(request.URL.Query().Get("offset"))
+	listRequest, ok := parseListRequest(writer, request)
+	if !ok || listRequest.Mode != pagination.Offset && listRequest.Mode != pagination.All {
+		if ok {
+			writeError(writer, request, http.StatusBadRequest, "invalid_request", "audit logs support offset and limit parameters")
+		}
+		return
+	}
 	var page audit.Page
 	var err error
-	page, err = h.auditLog.ListPage(request.Context(), filter.ScopeIDs, limit, offset)
+	page, err = h.auditLog.ListPage(request.Context(), filter.ScopeIDs, listRequest.Limit, listRequest.Offset)
 	if err != nil {
 		writeAccessError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, page)
+	writeJSON(writer, http.StatusOK, pageResponse(page.Items, page.Total, listRequest))
 }
 
 func (h accessHandler) requireManagedUser(writer http.ResponseWriter, request *http.Request, userID string) bool {

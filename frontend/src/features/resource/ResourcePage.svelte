@@ -5844,7 +5844,7 @@
       );
       if (generation !== resourceRequestGeneration) return;
       serverResourceItems = result.items;
-      resourceCatalogTotal = result.total;
+      resourceCatalogTotal = result.total ?? result.items.length;
     } catch (error) {
       if (generation === resourceRequestGeneration) {
         resourcePageError = describeError(error, '资源列表加载失败');

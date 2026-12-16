@@ -50,7 +50,7 @@ describe('request', () => {
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(
         new Response(
-          JSON.stringify({ items: [], page: 1, page_size: 20, total: 0 })
+          JSON.stringify({ items: [], total: 0, has_more: false, next: null })
         )
       );
 
@@ -79,7 +79,12 @@ describe('request', () => {
             ? Array.from({ length: 100 }, (_, i) => ({ id: `team-${i}` }))
             : [{ id: 'team-100' }];
         return new Response(
-          JSON.stringify({ items, page, page_size: pageSize, total: 101 })
+          JSON.stringify({
+            items,
+            total: 101,
+            has_more: page * pageSize < 101,
+            next: page * pageSize < 101 ? String(page + 1) : null
+          })
         );
       });
 
@@ -97,74 +102,71 @@ describe('request', () => {
   });
 
   it('sends inspection event level and cursor to the server page query', async () => {
-    const fetchMock = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(
-        new Response(JSON.stringify({ items: [], limit: 50, has_more: false }))
-      );
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          items: [],
+          total: null,
+          has_more: false,
+          next: null
+        })
+      )
+    );
 
-    await api.inspectionEventsPage('scope-1', 'warning', {
-      created_at: '2026-12-16T10:00:00Z',
-      id: 'event-1'
-    });
+    await api.inspectionEvents('scope-1', 'warning', 'opaque-token');
 
     const url = new URL(String(fetchMock.mock.calls[0][0]));
     expect(url.searchParams.get('scope_id')).toBe('scope-1');
     expect(url.searchParams.get('level')).toBe('warning');
-    expect(url.searchParams.get('before_created_at')).toBe(
-      '2026-12-16T10:00:00Z'
-    );
-    expect(url.searchParams.get('before_id')).toBe('event-1');
+    expect(url.searchParams.get('cursor')).toBe('opaque-token');
     expect(url.searchParams.get('limit')).toBe('50');
     document.querySelector('base')?.remove();
   });
 
   it('sends inspection run window cursor to the server page query', async () => {
-    const fetchMock = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(
-        new Response(JSON.stringify({ items: [], limit: 25, has_more: false }))
-      );
-
-    await api.inspectionRunsPage(
-      'scope-1',
-      { window_start: '2026-12-16T10:00:00Z', id: 'run-1' },
-      25,
-      'task-1'
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          items: [],
+          total: null,
+          has_more: false,
+          next: null
+        })
+      )
     );
+
+    await api.inspectionRuns('scope-1', 'opaque-run-cursor', 25, 'task-1');
 
     const url = new URL(String(fetchMock.mock.calls[0][0]));
     expect(url.searchParams.get('scope_id')).toBe('scope-1');
     expect(url.searchParams.get('task_id')).toBe('task-1');
-    expect(url.searchParams.get('before_window_start')).toBe(
-      '2026-12-16T10:00:00Z'
-    );
-    expect(url.searchParams.get('before_created_at')).toBeNull();
-    expect(url.searchParams.get('before_id')).toBe('run-1');
+    expect(url.searchParams.get('cursor')).toBe('opaque-run-cursor');
     expect(url.searchParams.get('limit')).toBe('25');
     document.querySelector('base')?.remove();
   });
 
   it('sends notification record cursor and filters to the server page query', async () => {
-    const fetchMock = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(
-        new Response(JSON.stringify({ items: [], limit: 20, has_more: false }))
-      );
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          items: [],
+          total: null,
+          has_more: false,
+          next: null
+        })
+      )
+    );
 
-    await api.inspectionNotificationRecordsPage(
+    await api.inspectionNotificationRecords(
       'rule-1',
       'scope-1',
-      { created_at: '2026-12-16T10:00:00Z', id: 'notification-1' },
+      'opaque-notification-cursor',
       20
     );
 
     const url = new URL(String(fetchMock.mock.calls[0][0]));
     expect(url.searchParams.get('scope_id')).toBe('scope-1');
-    expect(url.searchParams.get('before_created_at')).toBe(
-      '2026-12-16T10:00:00Z'
-    );
-    expect(url.searchParams.get('before_id')).toBe('notification-1');
+    expect(url.searchParams.get('cursor')).toBe('opaque-notification-cursor');
     expect(url.searchParams.get('limit')).toBe('20');
     expect(url.pathname).toContain('/rule-1/notifications');
     document.querySelector('base')?.remove();

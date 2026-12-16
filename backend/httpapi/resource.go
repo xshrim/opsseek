@@ -139,10 +139,11 @@ func registerResourceRoutes(router chi.Router, services resourceService, auditor
 }
 
 func (h resourceHandler) listResources(writer http.ResponseWriter, request *http.Request) {
-	pagination, ok := parseOptionalResourcePagination(writer, request)
+	listRequest, ok := parsePageRequest(writer, request)
 	if !ok {
 		return
 	}
+	pagination := resource.Pagination{Page: listRequest.Page, PageSize: listRequest.PageSize}
 	labels := make(map[string]string)
 	for key, values := range request.URL.Query() {
 		if len(key) > len("label_") && len(values) > 0 && len(key) > 6 && key[:6] == "label_" {
@@ -163,21 +164,7 @@ func (h resourceHandler) listResources(writer http.ResponseWriter, request *http
 		writeResourceError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, items)
-}
-
-func parseOptionalResourcePagination(writer http.ResponseWriter, request *http.Request) (resource.Pagination, bool) {
-	query := request.URL.Query()
-	_, hasPage := query["page"]
-	_, hasPageSize := query["page_size"]
-	if !hasPage && !hasPageSize {
-		return resource.Pagination{}, true
-	}
-	if !hasPage || !hasPageSize {
-		writeError(writer, request, http.StatusBadRequest, "invalid_request", "page and page_size must be provided together")
-		return resource.Pagination{}, false
-	}
-	return parseResourcePagination(writer, request)
+	writeJSON(writer, http.StatusOK, pageResponse(items.Items, items.Total, listRequest))
 }
 
 func (h resourceHandler) createResource(writer http.ResponseWriter, request *http.Request) {
@@ -372,24 +359,6 @@ func (h resourceHandler) record(request *http.Request, action, targetType, targe
 	}
 	user := currentUser(request)
 	_ = h.auditor.Record(request.Context(), audit.Event{ActorUserID: user.ID, Action: action, TargetType: targetType, TargetID: targetID, ScopeID: scopeID, Result: "success", RequestID: middleware.GetReqID(request.Context()), ClientIP: requestClientIP(request)})
-}
-
-func parseResourcePagination(writer http.ResponseWriter, request *http.Request) (resource.Pagination, bool) {
-	page, err := parseOptionalPositiveInt(request.URL.Query().Get("page"))
-	if err != nil {
-		writeError(writer, request, http.StatusBadRequest, "invalid_request", "page must be a positive integer")
-		return resource.Pagination{}, false
-	}
-	pageSize, err := parseOptionalPositiveInt(request.URL.Query().Get("page_size"))
-	if err != nil || pageSize == 0 || pageSize > 200 {
-		writeError(writer, request, http.StatusBadRequest, "invalid_request", "page_size must be between 1 and 200")
-		return resource.Pagination{}, false
-	}
-	if page == 0 {
-		writeError(writer, request, http.StatusBadRequest, "invalid_request", "page must be a positive integer")
-		return resource.Pagination{}, false
-	}
-	return resource.Pagination{Page: page, PageSize: pageSize}, true
 }
 
 func parseQueryInt(request *http.Request, key string) (int, error) {

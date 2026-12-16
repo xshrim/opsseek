@@ -132,7 +132,7 @@
     try {
       const [expertResult, groupResult] = await Promise.all([
         allExpertKinds || showExperts
-          ? api.expertsPage(scopeId, query, expertPage, expertPageSize)
+          ? api.experts(scopeId, query, expertPage, expertPageSize)
           : Promise.resolve({
               items: [],
               total: 0,
@@ -140,7 +140,7 @@
               page_size: expertPageSize
             }),
         allExpertKinds || showGroups
-          ? api.expertGroupsPage(scopeId, query, expertPage, expertPageSize)
+          ? api.expertGroups(scopeId, query, expertPage, expertPageSize)
           : Promise.resolve({
               items: [],
               total: 0,
@@ -151,8 +151,8 @@
       if (generation !== expertListGeneration) return;
       pageProfiles = mergeByID(pageProfiles, expertResult.items);
       pageGroups = mergeByID(pageGroups, groupResult.items);
-      expertResultTotal = expertResult.total;
-      groupResultTotal = groupResult.total;
+      expertResultTotal = expertResult.total ?? expertResult.items.length;
+      groupResultTotal = groupResult.total ?? groupResult.items.length;
       expertHasMore =
         ((showExperts || allExpertKinds) &&
           expertPage * expertPageSize < expertResultTotal) ||

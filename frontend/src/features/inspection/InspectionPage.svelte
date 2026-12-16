@@ -17,10 +17,8 @@
     type ExpertCatalogItem,
     type ExpertGroupCatalogItem,
     type InspectionEvent,
-    type InspectionEventCursor,
-    type InspectionEventPage,
-    type InspectionRunCursor,
     type InspectionRun,
+    type ListResult,
     type InspectionSummary,
     type InspectionTask,
     type Project,
@@ -50,7 +48,7 @@
   let taskPageError = '';
   let runs: InspectionRun[] = [];
   let taskRunHasMore: Record<string, boolean> = {};
-  let taskRunCursor: Record<string, InspectionRunCursor | undefined> = {};
+  let taskRunCursor: Record<string, string | undefined> = {};
   let taskRunLoading: Record<string, boolean> = {};
   let taskRunErrors: Record<string, string> = {};
   let loadedTaskRunIDs = new Set<string>();
@@ -124,7 +122,7 @@
     return citations;
   }
   let events: InspectionEvent[] = [];
-  let eventCursor: InspectionEventCursor | undefined;
+  let eventCursor: string | undefined;
   let eventHasMore = false;
   let eventLoading = false;
   let eventError = '';
@@ -251,7 +249,7 @@
     taskPageError = '';
     tasks = [];
     try {
-      const result = await api.inspectionTasksPage(
+      const result = await api.inspectionTasks(
         scopeId,
         taskRequestQuery,
         taskPage,
@@ -260,7 +258,7 @@
       if (generation !== taskPageGeneration || scopeId !== loadedScopeId)
         return;
       tasks = result.items;
-      taskPageTotal = result.total;
+      taskPageTotal = result.total ?? result.items.length;
     } catch (error) {
       if (generation === taskPageGeneration) {
         taskPageError = describeError(error, '巡检任务列表加载失败');
@@ -476,7 +474,7 @@
     loading = true;
     try {
       const [nextRuns, nextApplications, nextSummary] = await Promise.all([
-        api.inspectionRunsPage(targetScopeId, undefined, 50),
+        api.inspectionRuns(targetScopeId, undefined, 50),
         api.inspectionApplications(targetScopeId),
         api.inspectionSummary(targetScopeId)
       ]);
@@ -514,7 +512,7 @@
       eventHasMore = false;
     }
     try {
-      const page: InspectionEventPage = await api.inspectionEventsPage(
+      const page: ListResult<InspectionEvent> = await api.inspectionEvents(
         requestedScope,
         requestedLevel,
         cursor,
@@ -531,7 +529,7 @@
         : new Map<string, InspectionEvent>();
       for (const event of page.items) merged.set(event.id, event);
       events = [...merged.values()];
-      eventCursor = page.next_cursor;
+      eventCursor = page.next ?? undefined;
       eventHasMore = page.has_more;
     } catch (error) {
       if (generation === eventPageGeneration) {
@@ -550,7 +548,7 @@
     taskRunErrors = { ...taskRunErrors, [task.id]: '' };
     try {
       const cursor = append ? taskRunCursor[task.id] : undefined;
-      const page = await api.inspectionRunsPage(
+      const page = await api.inspectionRuns(
         requestedScope,
         cursor,
         50,
@@ -568,7 +566,7 @@
       taskRunHasMore = { ...taskRunHasMore, [task.id]: page.has_more };
       taskRunCursor = {
         ...taskRunCursor,
-        [task.id]: page.next_cursor
+        [task.id]: page.next ?? undefined
       };
       loadedTaskRunIDs = new Set([...loadedTaskRunIDs, task.id]);
       for (const run of page.items) {

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"opsseek/backend/authorization"
 	"opsseek/backend/inspection"
+	"opsseek/backend/pagination"
 )
 
 type stubInspectionHTTPService struct {
@@ -98,7 +100,11 @@ func TestInspectionTaskPassesScopeTargets(t *testing.T) {
 func TestInspectionEventsUseBoundedFilteredPage(t *testing.T) {
 	service := &stubInspectionHTTPService{}
 	handler := inspectionHandler{service: service}
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/inspection-events?scope_id=scope-1&level=warning&limit=25&before_created_at=2026-12-16T10%3A00%3A00Z&before_id=event-1", nil)
+	cursorToken, err := pagination.EncodeCursor(inspection.Cursor{CreatedAt: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC), ID: "event-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/inspection-events?scope_id=scope-1&level=warning&limit=25&cursor="+cursorToken, nil)
 	response := httptest.NewRecorder()
 
 	handler.listEvents(response, request)
@@ -106,7 +112,7 @@ func TestInspectionEventsUseBoundedFilteredPage(t *testing.T) {
 	if response.Code != http.StatusOK || service.eventLevel != "warning" || service.eventLimit != 25 || service.eventCursor == nil || service.eventCursor.ID != "event-1" {
 		t.Fatalf("status=%d level=%q limit=%d cursor=%+v body=%s", response.Code, service.eventLevel, service.eventLimit, service.eventCursor, response.Body.String())
 	}
-	if !strings.Contains(response.Body.String(), `"has_more":false`) {
+	if !strings.Contains(response.Body.String(), `"has_more":false`) || !strings.Contains(response.Body.String(), `"total":null`) || !strings.Contains(response.Body.String(), `"next":null`) {
 		t.Fatalf("event page payload = %s", response.Body.String())
 	}
 }
@@ -139,8 +145,7 @@ func TestInspectionEventsRejectInvalidPagination(t *testing.T) {
 	for _, target := range []string{
 		"/api/v1/inspection-events?limit=0",
 		"/api/v1/inspection-events?limit=201",
-		"/api/v1/inspection-events?before_id=event-1",
-		"/api/v1/inspection-events?before_created_at=invalid&before_id=event-1",
+		"/api/v1/inspection-events?limit=10&cursor=invalid",
 	} {
 		service := &stubInspectionHTTPService{}
 		handler := inspectionHandler{service: service}
@@ -155,7 +160,11 @@ func TestInspectionEventsRejectInvalidPagination(t *testing.T) {
 func TestInspectionRunsUseWindowStartCursor(t *testing.T) {
 	service := &stubInspectionHTTPService{}
 	handler := inspectionHandler{service: service}
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/inspection-runs?scope_id=scope-1&limit=25&before_window_start=2026-12-16T10%3A00%3A00Z&before_id=run-1", nil)
+	runCursor, err := pagination.EncodeCursor(inspection.RunCursor{WindowStart: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC), ID: "run-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/inspection-runs?scope_id=scope-1&limit=25&cursor="+runCursor, nil)
 	response := httptest.NewRecorder()
 
 	handler.listRuns(response, request)
@@ -163,7 +172,15 @@ func TestInspectionRunsUseWindowStartCursor(t *testing.T) {
 	if response.Code != http.StatusOK || service.runCursor == nil || service.runCursor.ID != "run-1" || !service.runCursor.WindowStart.Equal(time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)) {
 		t.Fatalf("status=%d cursor=%+v body=%s", response.Code, service.runCursor, response.Body.String())
 	}
-	if strings.Contains(response.Body.String(), `"created_at"`) || !strings.Contains(response.Body.String(), `"window_start"`) {
-		t.Fatalf("run cursor fields do not match ordering: %s", response.Body.String())
+	var result pagination.Result[inspection.Run]
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Next == nil {
+		t.Fatalf("run page omitted the next token: %s", response.Body.String())
+	}
+	decoded, err := pagination.DecodeCursor[inspection.RunCursor](*result.Next)
+	if err != nil || decoded.ID != "run-last" {
+		t.Fatalf("next cursor=%+v err=%v", decoded, err)
 	}
 }
