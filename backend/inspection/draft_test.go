@@ -53,11 +53,17 @@ func (s *draftStore) CreateManualRun(_ context.Context, task Task, _ time.Time, 
 	return "run", nil
 }
 func (s *draftStore) ListRuns(context.Context, string, int) ([]Run, error) { return nil, nil }
+func (*draftStore) ListTaskRuns(context.Context, string, string) ([]Run, error) {
+	return []Run{}, nil
+}
 func (s *draftStore) ListRunsPage(context.Context, string, int, *RunCursor) ([]Run, bool, error) {
 	return nil, false, nil
 }
 func (s *draftStore) ListTaskRunsPage(context.Context, string, string, int, *RunCursor) ([]Run, bool, error) {
 	return nil, false, nil
+}
+func (*draftStore) ListEvents(context.Context, string, string) ([]Event, error) {
+	return []Event{}, nil
 }
 func (s *draftStore) ListEventsPage(context.Context, string, string, int, *Cursor) ([]Event, bool, error) {
 	return nil, false, nil

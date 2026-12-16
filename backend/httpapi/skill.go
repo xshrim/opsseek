@@ -54,7 +54,6 @@ type skillService interface {
 	Copy(context.Context, string, string, string, string) (skill.Version, error)
 	Delete(context.Context, string) error
 	Update(context.Context, string, skill.SkillPatch) (skill.Skill, error)
-	ListSkills(context.Context, string) ([]skill.Skill, error)
 	ListSkillsPage(context.Context, string, string, []string, int, int) (skill.SkillPage, error)
 	CreateVersion(context.Context, string, skill.CreateVersionInput) (skill.Version, error)
 	UpdateVersion(context.Context, string, skill.CreateVersionInput) (skill.Version, error)
@@ -66,7 +65,6 @@ type skillService interface {
 }
 
 type expertService interface {
-	ListExperts(context.Context, string) ([]expert.Expert, error)
 	ListExpertsPage(context.Context, string, string, int, int) (expert.ExpertPage, error)
 	CreateExpert(context.Context, expert.ExpertInput) (expert.Expert, error)
 	UpdateExpert(context.Context, string, expert.ExpertPatch) (expert.Expert, error)
@@ -74,7 +72,6 @@ type expertService interface {
 	ListVersions(context.Context, string) ([]expert.ExpertVersion, error)
 	PublishVersion(context.Context, string, string) (expert.ExpertVersion, error)
 	DisableVersion(context.Context, string, string) (expert.ExpertVersion, error)
-	ListExpertGroups(context.Context, string) ([]expert.ExpertGroup, error)
 	ListExpertGroupsPage(context.Context, string, string, int, int) (expert.ExpertGroupPage, error)
 	CreateExpertGroup(context.Context, expert.ExpertGroupInput) (expert.ExpertGroup, error)
 	UpdateExpertGroup(context.Context, string, expert.ExpertGroupPatch) (expert.ExpertGroup, error)
@@ -253,20 +250,10 @@ func registerAIRoutes(router chi.Router, llms llmService, skills skillService, e
 			if err != nil {
 				return
 			}
-			var items any
-			if paged || strings.TrimSpace(r.URL.Query().Get("q")) != "" || len(r.URL.Query()["tag"]) > 0 {
-				result, listErr := skills.ListSkillsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), r.URL.Query()["tag"], page, pageSize)
-				err = listErr
-				if paged {
-					items = result
-				} else {
-					items = map[string]any{"items": result.Items}
-				}
-			} else {
-				result, listErr := skills.ListSkills(r.Context(), r.URL.Query().Get("scope_id"))
-				err = listErr
-				items = map[string]any{"items": result}
+			if !paged {
+				page, pageSize = 0, 0
 			}
+			items, err := skills.ListSkillsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), r.URL.Query()["tag"], page, pageSize)
 			if err != nil {
 				writeAIError(w, r, err)
 				return
@@ -280,20 +267,10 @@ func registerAIRoutes(router chi.Router, llms llmService, skills skillService, e
 			if err != nil {
 				return
 			}
-			var items any
-			if paged || strings.TrimSpace(r.URL.Query().Get("q")) != "" {
-				result, listErr := experts.ListExpertsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), page, pageSize)
-				err = listErr
-				if paged {
-					items = result
-				} else {
-					items = map[string]any{"items": result.Items}
-				}
-			} else {
-				result, listErr := experts.ListExperts(r.Context(), r.URL.Query().Get("scope_id"))
-				err = listErr
-				items = map[string]any{"items": result}
+			if !paged {
+				page, pageSize = 0, 0
 			}
+			items, err := experts.ListExpertsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), page, pageSize)
 			if err != nil {
 				writeAIError(w, r, err)
 				return
@@ -371,20 +348,10 @@ func (h aiHandler) listExpertGroups(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	var items any
-	if paged || strings.TrimSpace(r.URL.Query().Get("q")) != "" {
-		result, listErr := h.experts.ListExpertGroupsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), page, pageSize)
-		err = listErr
-		if paged {
-			items = result
-		} else {
-			items = map[string]any{"items": result.Items}
-		}
-	} else {
-		result, listErr := h.experts.ListExpertGroups(r.Context(), r.URL.Query().Get("scope_id"))
-		err = listErr
-		items = map[string]any{"items": result}
+	if !paged {
+		page, pageSize = 0, 0
 	}
+	items, err := h.experts.ListExpertGroupsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), page, pageSize)
 	if err != nil {
 		writeAIError(w, r, err)
 		return

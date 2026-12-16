@@ -90,6 +90,9 @@ func (s *store) ListConfiguredChannelsPage(ctx context.Context, scopeID, query s
 	if err := rows.Err(); err != nil {
 		return Page[encryptedChannel]{}, err
 	}
+	if page == 0 {
+		page, pageSize = 1, len(items)
+	}
 	return Page[encryptedChannel]{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
 }
 func (s *store) GetConfiguredChannel(ctx context.Context, id, scopeID string) (encryptedChannel, error) {

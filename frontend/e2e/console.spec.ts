@@ -221,7 +221,10 @@ async function pageData(
             maintainer: 'OpsSeek',
             status: 'active'
           }
-        ]
+        ],
+        page: 1,
+        page_size: 1,
+        total: 1
       });
     if (path.endsWith('/experts'))
       return json({
@@ -235,8 +238,13 @@ async function pageData(
             config: {},
             status: 'active'
           }
-        ]
+        ],
+        page: 1,
+        page_size: 1,
+        total: 1
       });
+    if (path.endsWith('/expert-groups'))
+      return json({ items: [], page: 1, page_size: 0, total: 0 });
     if (path.includes('/experts/') && path.endsWith('/versions'))
       return json([
         {
@@ -453,12 +461,23 @@ async function pageData(
         },
         201
       );
+    if (path.includes('/inspection-tasks'))
+      return json({ items: [], page: 1, page_size: 0, total: 0 });
+    if (path.includes('/inspection-runs'))
+      return json({ items: [], limit: 0, has_more: false, total: 0 });
+    if (path.includes('/inspection-events'))
+      return json({ items: [], limit: 0, has_more: false, total: 0 });
+    if (path.includes('/inspection-applications')) return json([]);
+    if (path.includes('/inspection-summary')) return json({});
+    if (path.includes('/notification-channels'))
+      return json({ items: [], page: 1, page_size: 0, total: 0 });
     if (
-      path.includes('/inspection-tasks') ||
-      path.includes('/inspection-runs') ||
-      path.includes('/notification-channels')
+      path.includes('/inspection-notification-rules/') &&
+      path.includes('/notifications')
     )
-      return json([]);
+      return json({ items: [], limit: 0, has_more: false, total: 0 });
+    if (path.includes('/inspection-notification-rules'))
+      return json({ items: [], page: 1, page_size: 0, total: 0 });
     return json({}, 200);
   });
 }
@@ -997,14 +1016,25 @@ test.describe('I009 inspection console', () => {
       /\/api\/v1\/inspection-(applications|summary|events)\?/,
       (route) =>
         route.fulfill({
-          json: route.request().url().includes('summary') ? {} : []
+          json: route.request().url().includes('summary')
+            ? {}
+            : route.request().url().includes('events')
+              ? { items: [], limit: 0, has_more: false, total: 0 }
+              : []
         })
     );
     let task: Record<string, unknown> | undefined;
     await page.route(/\/api\/v1\/inspection-tasks(?:[/?]|$)/, async (route) => {
       const request = route.request();
       if (request.method() === 'GET')
-        return route.fulfill({ json: task ? [task] : [] });
+        return route.fulfill({
+          json: {
+            items: task ? [task] : [],
+            page: 1,
+            page_size: task ? 1 : 0,
+            total: task ? 1 : 0
+          }
+        });
       task = { ...request.postDataJSON(), id: 'task-draft' };
       return route.fulfill({ json: task, status: 201 });
     });
@@ -1029,25 +1059,34 @@ test.describe('I009 inspection console', () => {
       /\/api\/v1\/inspection-(applications|summary|events)\?/,
       (route) =>
         route.fulfill({
-          json: route.request().url().includes('summary') ? {} : []
+          json: route.request().url().includes('summary')
+            ? {}
+            : route.request().url().includes('events')
+              ? { items: [], limit: 0, has_more: false, total: 0 }
+              : []
         })
     );
     await page.route('**/api/v1/inspection-tasks?**', (route) =>
       route.fulfill({
-        json: [
-          {
-            id: 'task-1',
-            scope_id: ids.team,
-            name: 'Hourly health',
-            cron: '0 * * * *',
-            status: 'active',
-            target_scope_ids: [],
-            target_resource_ids: [],
-            target_application_ids: [],
-            target_labels: {},
-            labels: {}
-          }
-        ]
+        json: {
+          items: [
+            {
+              id: 'task-1',
+              scope_id: ids.team,
+              name: 'Hourly health',
+              cron: '0 * * * *',
+              status: 'active',
+              target_scope_ids: [],
+              target_resource_ids: [],
+              target_application_ids: [],
+              target_labels: {},
+              labels: {}
+            }
+          ],
+          page: 1,
+          page_size: 20,
+          total: 1
+        }
       })
     );
     await page.route(
@@ -1070,27 +1109,36 @@ test.describe('I009 inspection console', () => {
     );
     await page.route('**/api/v1/inspection-runs?**', (route) =>
       route.fulfill({
-        json: [
-          {
-            id: 'run-1',
-            task_id: 'task-1',
-            scope_id: ids.team,
-            trigger: 'manual',
-            status: 'failed',
-            result_level: 'warning',
-            execution_ids: ['execution-1'],
-            window_start: user.created_at,
-            window_end: user.updated_at,
-            target_states: [
-              { resource_id: 'resource-1', status: 'succeeded', tool_calls: 1 },
-              {
-                resource_id: 'resource-2',
-                status: 'not_checked',
-                tool_calls: 0
-              }
-            ]
-          }
-        ]
+        json: {
+          items: [
+            {
+              id: 'run-1',
+              task_id: 'task-1',
+              scope_id: ids.team,
+              trigger: 'manual',
+              status: 'failed',
+              result_level: 'warning',
+              execution_ids: ['execution-1'],
+              window_start: user.created_at,
+              window_end: user.updated_at,
+              target_states: [
+                {
+                  resource_id: 'resource-1',
+                  status: 'succeeded',
+                  tool_calls: 1
+                },
+                {
+                  resource_id: 'resource-2',
+                  status: 'not_checked',
+                  tool_calls: 0
+                }
+              ]
+            }
+          ],
+          limit: 50,
+          has_more: false,
+          total: 1
+        }
       })
     );
     await page.goto('/');

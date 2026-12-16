@@ -35,7 +35,12 @@ it('shows all experts and groups when no kind filters are selected', async () =>
     config: { version: '1.0.0' },
     status: 'active'
   };
-  vi.spyOn(api, 'expertGroups').mockResolvedValue({ items: [group] });
+  vi.spyOn(api, 'expertGroups').mockResolvedValue({
+    items: [group],
+    total: 1,
+    page: 1,
+    page_size: 1
+  });
   vi.spyOn(api, 'expertsPage').mockResolvedValue({
     items: [expert],
     total: 1,
@@ -91,7 +96,12 @@ it('appends the next server page to the expert card grid', async () => {
     config: { version: '1.0.0' },
     status: 'active'
   });
-  vi.spyOn(api, 'expertGroups').mockResolvedValue({ items: [] });
+  vi.spyOn(api, 'expertGroups').mockResolvedValue({
+    items: [],
+    total: 0,
+    page: 1,
+    page_size: 0
+  });
   vi.spyOn(api, 'expertsPage').mockImplementation(
     async (_scope, _query, page) => ({
       items:

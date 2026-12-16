@@ -143,6 +143,9 @@ func (s *expertCatalog) ListExpertsPage(ctx context.Context, scopeID, query stri
 	if err := rows.Err(); err != nil {
 		return ExpertPage{}, err
 	}
+	if page == 0 {
+		page, pageSize = 1, len(items)
+	}
 	return ExpertPage{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
 }
 

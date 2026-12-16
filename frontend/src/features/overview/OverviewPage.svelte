@@ -150,7 +150,7 @@
     ]);
     if (version !== requestVersion) return;
     diagnosisSessions = sessions.status === 'fulfilled' ? sessions.value : [];
-    inspectionRuns = runs.status === 'fulfilled' ? runs.value : [];
+    inspectionRuns = runs.status === 'fulfilled' ? runs.value.items : [];
     diagnosisReadFailed = sessions.status === 'rejected';
     inspectionReadFailed = runs.status === 'rejected';
     activityLoading = false;

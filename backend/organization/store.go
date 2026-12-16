@@ -172,8 +172,11 @@ func (s *store) ListTeams(ctx context.Context, pagination Pagination) (Page[Team
 	}
 
 	listQuery, listArgs := scopedQuery(teamSelect, "t", ctx)
-	listQuery += " ORDER BY t.created_at DESC, t.id LIMIT $" + strconv.Itoa(len(listArgs)+1) + " OFFSET $" + strconv.Itoa(len(listArgs)+2)
-	listArgs = append(listArgs, pagination.PageSize, pagination.Offset())
+	listQuery += " ORDER BY t.created_at DESC, t.id"
+	if pagination.PageSize > 0 {
+		listQuery += " LIMIT $" + strconv.Itoa(len(listArgs)+1) + " OFFSET $" + strconv.Itoa(len(listArgs)+2)
+		listArgs = append(listArgs, pagination.PageSize, pagination.Offset())
+	}
 	rows, err := s.pool.Query(ctx, listQuery, listArgs...)
 	if err != nil {
 		return Page[Team]{}, fmt.Errorf("list teams: %w", err)
@@ -191,7 +194,11 @@ func (s *store) ListTeams(ctx context.Context, pagination Pagination) (Page[Team
 	if err := rows.Err(); err != nil {
 		return Page[Team]{}, fmt.Errorf("iterate teams: %w", err)
 	}
-	return Page[Team]{Items: items, Page: pagination.Page, PageSize: pagination.PageSize, Total: total}, nil
+	page, pageSize := pagination.Page, pagination.PageSize
+	if page == 0 {
+		page, pageSize = 1, len(items)
+	}
+	return Page[Team]{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
 }
 
 func (s *store) GetTeam(ctx context.Context, teamID string) (Team, error) {
@@ -376,8 +383,11 @@ func (s *store) ListProjects(ctx context.Context, teamID string, pagination Pagi
 	}
 
 	listQuery, listArgs := scopedQuery(projectSelect+" AND p.team_id = $1::text", "p", ctx, teamID)
-	listQuery += " ORDER BY p.created_at DESC, p.id LIMIT $" + strconv.Itoa(len(listArgs)+1) + " OFFSET $" + strconv.Itoa(len(listArgs)+2)
-	listArgs = append(listArgs, pagination.PageSize, pagination.Offset())
+	listQuery += " ORDER BY p.created_at DESC, p.id"
+	if pagination.PageSize > 0 {
+		listQuery += " LIMIT $" + strconv.Itoa(len(listArgs)+1) + " OFFSET $" + strconv.Itoa(len(listArgs)+2)
+		listArgs = append(listArgs, pagination.PageSize, pagination.Offset())
+	}
 	rows, err := s.pool.Query(ctx, listQuery, listArgs...)
 	if err != nil {
 		return Page[Project]{}, fmt.Errorf("list projects: %w", err)
@@ -395,7 +405,11 @@ func (s *store) ListProjects(ctx context.Context, teamID string, pagination Pagi
 	if err := rows.Err(); err != nil {
 		return Page[Project]{}, fmt.Errorf("iterate projects: %w", err)
 	}
-	return Page[Project]{Items: items, Page: pagination.Page, PageSize: pagination.PageSize, Total: total}, nil
+	page, pageSize := pagination.Page, pagination.PageSize
+	if page == 0 {
+		page, pageSize = 1, len(items)
+	}
+	return Page[Project]{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
 }
 
 func (s *store) GetProject(ctx context.Context, projectID string) (Project, error) {

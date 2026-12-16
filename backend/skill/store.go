@@ -131,6 +131,9 @@ func (s *store) ListSkillsPage(ctx context.Context, scopeID, query string, tags 
 	if err := rows.Err(); err != nil {
 		return SkillPage{}, err
 	}
+	if page == 0 {
+		page, pageSize = 1, len(items)
+	}
 	return SkillPage{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
 }
 

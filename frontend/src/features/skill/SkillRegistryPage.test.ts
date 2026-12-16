@@ -227,6 +227,9 @@ it('keeps imported package tags when selecting an existing skill target', async 
     ]
   });
   vi.spyOn(api, 'skills').mockResolvedValue({
+    total: 1,
+    page: 1,
+    page_size: 1,
     items: [
       {
         id: 'existing',

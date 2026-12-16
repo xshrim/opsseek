@@ -318,6 +318,13 @@ func decodeRequestLimit(writer http.ResponseWriter, request *http.Request, desti
 }
 
 func parsePagination(writer http.ResponseWriter, request *http.Request) (organization.Pagination, bool) {
+	query := request.URL.Query()
+	_, hasPage := query["page"]
+	_, hasPageSize := query["page_size"]
+	if hasPage != hasPageSize {
+		writeError(writer, request, http.StatusBadRequest, "invalid_request", "page and page_size must be provided together")
+		return organization.Pagination{}, false
+	}
 	page, err := parseOptionalPositiveInt(request.URL.Query().Get("page"))
 	if err != nil {
 		writeError(writer, request, http.StatusBadRequest, "invalid_request", "page must be a positive integer")

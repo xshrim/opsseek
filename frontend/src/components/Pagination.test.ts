@@ -9,14 +9,20 @@ afterEach(async () => {
   document.body.innerHTML = '';
 });
 
-it('hides controls when a list fits on one page', () => {
+it('shows the full pagination control and disables navigation when a list fits on one page', () => {
   component = mount(Pagination, {
     target: document.body,
     props: { page: 1, total: 10, pageSize: 20 }
   });
   flushSync();
 
-  expect(document.querySelector('nav[aria-label="分页"]')).toBeNull();
+  expect(document.querySelector('nav[aria-label="分页"]')).not.toBeNull();
+  expect(document.body.textContent).toContain('第 1 / 1 页 · 共 10 项');
+  expect(
+    [...document.querySelectorAll<HTMLButtonElement>('nav button')].every(
+      (button) => button.disabled
+    )
+  ).toBe(true);
 });
 
 it('calls page change and disables navigation at the boundaries', async () => {

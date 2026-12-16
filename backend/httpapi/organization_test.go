@@ -138,6 +138,17 @@ func TestListTeamsRejectsInvalidPagination(t *testing.T) {
 	}
 }
 
+func TestListTeamsRequiresPaginationParametersTogether(t *testing.T) {
+	for _, query := range []string{"?page=1", "?page_size=20"} {
+		router := newOrganizationTestRouter(&stubOrganizationService{})
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, handlerTestBasePath+"/api/v1/teams/"+query, nil))
+		if response.Code != http.StatusBadRequest {
+			t.Errorf("GET /api/v1/teams%s status = %d, body = %s", query, response.Code, response.Body.String())
+		}
+	}
+}
+
 func TestCreateTeamMapsConflict(t *testing.T) {
 	service := &stubOrganizationService{createTeamErr: organization.ErrConflict}
 	router := newOrganizationTestRouter(service)

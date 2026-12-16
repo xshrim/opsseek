@@ -155,6 +155,7 @@ type EventPage struct {
 	Limit      int     `json:"limit"`
 	HasMore    bool    `json:"has_more"`
 	NextCursor *Cursor `json:"next_cursor,omitempty"`
+	Total      *int64  `json:"total"`
 }
 
 type RunPage struct {
@@ -162,6 +163,7 @@ type RunPage struct {
 	Limit      int        `json:"limit"`
 	HasMore    bool       `json:"has_more"`
 	NextCursor *RunCursor `json:"next_cursor,omitempty"`
+	Total      *int64     `json:"total"`
 }
 
 type NotificationRecordPage struct {
@@ -169,6 +171,7 @@ type NotificationRecordPage struct {
 	Limit      int                  `json:"limit"`
 	HasMore    bool                 `json:"has_more"`
 	NextCursor *Cursor              `json:"next_cursor,omitempty"`
+	Total      *int64               `json:"total"`
 }
 
 type Summary struct {

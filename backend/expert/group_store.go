@@ -70,6 +70,9 @@ func (s *expertCatalog) ListExpertGroupsPage(ctx context.Context, scopeID, query
 	if err := rows.Err(); err != nil {
 		return ExpertGroupPage{}, err
 	}
+	if page == 0 {
+		page, pageSize = 1, len(items)
+	}
 	return ExpertGroupPage{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
 }
 

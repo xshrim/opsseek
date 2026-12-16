@@ -18,15 +18,15 @@ import (
 
 type inspectionService interface {
 	CreateTask(context.Context, inspection.Task, string) (inspection.Task, error)
-	ListTasks(context.Context, string) ([]inspection.Task, error)
 	ListTasksPage(context.Context, string, string, int, int) (inspection.Page[inspection.Task], error)
 	StartManualRun(context.Context, string, string, time.Time) (string, error)
 	ListRuns(context.Context, string, int) ([]inspection.Run, error)
+	ListTaskRuns(context.Context, string, string) ([]inspection.Run, error)
 	ListRunsPage(context.Context, string, int, *inspection.RunCursor) ([]inspection.Run, bool, error)
 	ListTaskRunsPage(context.Context, string, string, int, *inspection.RunCursor) ([]inspection.Run, bool, error)
+	ListEvents(context.Context, string, string) ([]inspection.Event, error)
 	ListEventsPage(context.Context, string, string, int, *inspection.Cursor) ([]inspection.Event, bool, error)
 	Summary(context.Context, string) (inspection.Summary, error)
-	ListChannels(context.Context, string) ([]inspection.NotificationChannel, error)
 	ListChannelsPage(context.Context, string, string, int, int) (inspection.Page[inspection.NotificationChannel], error)
 	SetTaskStatus(context.Context, string, string, string) error
 }
@@ -43,7 +43,6 @@ type notificationAdminService interface {
 	TestConfiguredChannel(context.Context, string, string) error
 	CreateNotificationRule(context.Context, inspection.NotificationRule) (inspection.NotificationRule, error)
 	UpdateNotificationRule(context.Context, inspection.NotificationRule) (inspection.NotificationRule, error)
-	ListNotificationRules(context.Context, string) ([]inspection.NotificationRule, error)
 	ListNotificationRulesPage(context.Context, string, string, int, int) (inspection.Page[inspection.NotificationRule], error)
 	ListNotificationRecords(context.Context, string, string) ([]inspection.NotificationRecord, error)
 	ListNotificationRecordsPage(context.Context, string, string, int, *inspection.Cursor) ([]inspection.NotificationRecord, bool, error)
@@ -225,20 +224,10 @@ func (h inspectionHandler) listTasks(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	var items any
-	if paged || strings.TrimSpace(r.URL.Query().Get("q")) != "" {
-		result, listErr := h.service.ListTasksPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), page, pageSize)
-		err = listErr
-		if paged {
-			items = result
-		} else {
-			items = result.Items
-		}
-	} else {
-		result, listErr := h.service.ListTasks(r.Context(), r.URL.Query().Get("scope_id"))
-		err = listErr
-		items = result
+	if !paged {
+		page, pageSize = 0, 0
 	}
+	items, err := h.service.ListTasksPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), page, pageSize)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
@@ -275,11 +264,15 @@ func (h inspectionHandler) listRuns(w http.ResponseWriter, r *http.Request) {
 	_, hasID := r.URL.Query()["before_id"]
 	if !hasLimit && !hasWindowStart && !hasID {
 		items, err := h.service.ListRuns(r.Context(), scopeID, 0)
+		if taskID := r.URL.Query().Get("task_id"); taskID != "" {
+			items, err = h.service.ListTaskRuns(r.Context(), scopeID, taskID)
+		}
 		if err != nil {
 			writeInspectionError(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, items)
+		total := int64(len(items))
+		writeJSON(w, http.StatusOK, inspection.RunPage{Items: items, Limit: len(items), Total: &total})
 		return
 	}
 	limit, err := parseEventPageInt(r, "limit", 50, 200)
@@ -311,6 +304,19 @@ func (h inspectionHandler) listRuns(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, page)
 }
 func (h inspectionHandler) listEvents(w http.ResponseWriter, r *http.Request) {
+	_, hasLimit := r.URL.Query()["limit"]
+	_, hasCreated := r.URL.Query()["before_created_at"]
+	_, hasID := r.URL.Query()["before_id"]
+	if !hasLimit && !hasCreated && !hasID {
+		items, err := h.service.ListEvents(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("level"))
+		if err != nil {
+			writeInspectionError(w, r, err)
+			return
+		}
+		total := int64(len(items))
+		writeJSON(w, http.StatusOK, inspection.EventPage{Items: items, Limit: len(items), Total: &total})
+		return
+	}
 	limit, err := parseEventPageInt(r, "limit", 50, 200)
 	if err != nil {
 		writeError(w, r, http.StatusBadRequest, "invalid_request", "limit must be between 1 and 200")
@@ -393,20 +399,10 @@ func (h inspectionHandler) listChannels(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		return
 	}
-	var items any
-	if paged || strings.TrimSpace(r.URL.Query().Get("q")) != "" {
-		result, listErr := h.service.ListChannelsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), page, pageSize)
-		err = listErr
-		if paged {
-			items = result
-		} else {
-			items = result.Items
-		}
-	} else {
-		result, listErr := h.service.ListChannels(r.Context(), r.URL.Query().Get("scope_id"))
-		err = listErr
-		items = result
+	if !paged {
+		page, pageSize = 0, 0
 	}
+	items, err := h.service.ListChannelsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), page, pageSize)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
@@ -484,20 +480,10 @@ func (h inspectionHandler) listNotificationRules(w http.ResponseWriter, r *http.
 		return
 	}
 	service := h.service.(notificationAdminService)
-	var items any
-	if paged || strings.TrimSpace(r.URL.Query().Get("q")) != "" {
-		result, listErr := service.ListNotificationRulesPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), page, pageSize)
-		err = listErr
-		if paged {
-			items = result
-		} else {
-			items = result.Items
-		}
-	} else {
-		result, listErr := service.ListNotificationRules(r.Context(), r.URL.Query().Get("scope_id"))
-		err = listErr
-		items = result
+	if !paged {
+		page, pageSize = 0, 0
 	}
+	items, err := service.ListNotificationRulesPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), page, pageSize)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
@@ -540,7 +526,8 @@ func (h inspectionHandler) listNotificationRecords(w http.ResponseWriter, r *htt
 			writeInspectionError(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, items)
+		total := int64(len(items))
+		writeJSON(w, http.StatusOK, inspection.NotificationRecordPage{Items: items, Limit: len(items), Total: &total})
 		return
 	}
 	limit, err := parseEventPageInt(r, "limit", 50, 200)

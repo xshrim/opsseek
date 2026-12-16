@@ -167,7 +167,11 @@ func (s *store) List(ctx context.Context, pagination Pagination, kind string, la
 	if err := rows.Err(); err != nil {
 		return Page[Resource]{}, fmt.Errorf("iterate resources: %w", err)
 	}
-	return Page[Resource]{Items: items, Page: pagination.Page, PageSize: pagination.PageSize, Total: total}, nil
+	page, pageSize := pagination.Page, pagination.PageSize
+	if page == 0 {
+		page, pageSize = 1, len(items)
+	}
+	return Page[Resource]{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
 }
 
 const resourceSubtypeExpression = `COALESCE(NULLIF(resource.subtype, ''), NULLIF(resource.config->>'subtype', ''), CASE

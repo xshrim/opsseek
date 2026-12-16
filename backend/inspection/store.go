@@ -33,8 +33,10 @@ type Store interface {
 	StartRun(context.Context, Job) error
 	CompleteRun(context.Context, Job, ExecutionResult, error) error
 	ListRuns(context.Context, string, int) ([]Run, error)
+	ListTaskRuns(context.Context, string, string) ([]Run, error)
 	ListRunsPage(context.Context, string, int, *RunCursor) ([]Run, bool, error)
 	ListTaskRunsPage(context.Context, string, string, int, *RunCursor) ([]Run, bool, error)
+	ListEvents(context.Context, string, string) ([]Event, error)
 	ListEventsPage(context.Context, string, string, int, *Cursor) ([]Event, bool, error)
 	Summary(context.Context, string) (Summary, error)
 	SetTaskStatus(context.Context, string, string, string, *Task) error
@@ -217,6 +219,9 @@ func (s *store) ListTasksPage(ctx context.Context, scopeID, query string, page, 
 	rows.Close()
 	if err := loadTaskTargets(ctx, s.pool, items); err != nil {
 		return Page[Task]{}, err
+	}
+	if page == 0 {
+		page, pageSize = 1, len(items)
 	}
 	return Page[Task]{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
 }
@@ -755,6 +760,11 @@ func (s *store) ListRuns(ctx context.Context, scopeID string, limit int) ([]Run,
 	return items, err
 }
 
+func (s *store) ListTaskRuns(ctx context.Context, scopeID, taskID string) ([]Run, error) {
+	items, _, err := s.listRunsPage(ctx, scopeID, taskID, 0, nil, false)
+	return items, err
+}
+
 func (s *store) ListRunsPage(ctx context.Context, scopeID string, limit int, cursor *RunCursor) ([]Run, bool, error) {
 	return s.listRunsPage(ctx, scopeID, "", limit, cursor, true)
 }
@@ -834,8 +844,19 @@ func (s *store) listRunTargets(ctx context.Context, runIDs []string) (map[string
 }
 
 func (s *store) ListEventsPage(ctx context.Context, scopeID, level string, limit int, cursor *Cursor) ([]Event, bool, error) {
+	return s.listEvents(ctx, scopeID, level, limit, cursor, true)
+}
+
+func (s *store) ListEvents(ctx context.Context, scopeID, level string) ([]Event, error) {
+	items, _, err := s.listEvents(ctx, scopeID, level, 0, nil, false)
+	return items, err
+}
+
+func (s *store) listEvents(ctx context.Context, scopeID, level string, limit int, cursor *Cursor, paged bool) ([]Event, bool, error) {
 	if limit < 1 || limit > 200 {
-		limit = 50
+		if paged {
+			limit = 50
+		}
 	}
 	var beforeCreatedAt any
 	var beforeID any
@@ -843,7 +864,7 @@ func (s *store) ListEventsPage(ctx context.Context, scopeID, level string, limit
 		beforeCreatedAt = cursor.CreatedAt
 		beforeID = cursor.ID
 	}
-	rows, err := s.pool.Query(ctx, `WITH RECURSIVE visible_scopes(id) AS (
+	query := `WITH RECURSIVE visible_scopes(id) AS (
 		SELECT id FROM scopes WHERE id=$1::text AND status='active' AND deleted_at IS NULL
 		UNION
 		SELECT child.id FROM scopes child JOIN visible_scopes parent ON child.parent_scope_id=parent.id WHERE child.status='active' AND child.deleted_at IS NULL
@@ -851,12 +872,22 @@ func (s *store) ListEventsPage(ctx context.Context, scopeID, level string, limit
 	FROM inspection_events event JOIN inspection_runs run ON run.id=event.run_id
 	WHERE event.scope_id IN (SELECT id FROM visible_scopes) AND ($2='' OR event.level=$2)
 	AND ($3::timestamptz IS NULL OR (event.created_at,event.id)<($3::timestamptz,$4::text))
-	ORDER BY event.created_at DESC,event.id DESC LIMIT $5`, scopeID, level, beforeCreatedAt, beforeID, limit+1)
+	ORDER BY event.created_at DESC,event.id DESC`
+	args := []any{scopeID, level, beforeCreatedAt, beforeID}
+	if paged {
+		query += ` LIMIT $5`
+		args = append(args, limit+1)
+	}
+	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, false, mapError(err)
 	}
 	defer rows.Close()
-	items := make([]Event, 0, limit+1)
+	capacity := 0
+	if paged {
+		capacity = limit + 1
+	}
+	items := make([]Event, 0, capacity)
 	for rows.Next() {
 		var item Event
 		if err := rows.Scan(&item.ID, &item.RunID, &item.TaskID, &item.TaskName, &item.ScopeID, &item.Level, &item.Title, &item.CreatedAt); err != nil {
@@ -867,7 +898,7 @@ func (s *store) ListEventsPage(ctx context.Context, scopeID, level string, limit
 	if err := rows.Err(); err != nil {
 		return nil, false, err
 	}
-	hasMore := len(items) > limit
+	hasMore := paged && len(items) > limit
 	if hasMore {
 		items = items[:limit]
 	}

@@ -26,17 +26,17 @@ func (s *stubInspectionHTTPService) CreateTask(_ context.Context, task inspectio
 	s.created = task
 	return task, nil
 }
-func (*stubInspectionHTTPService) ListTasks(context.Context, string) ([]inspection.Task, error) {
-	return nil, nil
-}
 func (*stubInspectionHTTPService) ListTasksPage(context.Context, string, string, int, int) (inspection.Page[inspection.Task], error) {
-	return inspection.Page[inspection.Task]{}, nil
+	return inspection.Page[inspection.Task]{Items: []inspection.Task{}, Page: 1}, nil
 }
 func (*stubInspectionHTTPService) StartManualRun(context.Context, string, string, time.Time) (string, error) {
 	return "", nil
 }
 func (*stubInspectionHTTPService) ListRuns(context.Context, string, int) ([]inspection.Run, error) {
-	return nil, nil
+	return []inspection.Run{}, nil
+}
+func (*stubInspectionHTTPService) ListTaskRuns(context.Context, string, string) ([]inspection.Run, error) {
+	return []inspection.Run{}, nil
 }
 func (s *stubInspectionHTTPService) ListRunsPage(_ context.Context, _ string, _ int, cursor *inspection.RunCursor) ([]inspection.Run, bool, error) {
 	s.runCursor = cursor
@@ -45,6 +45,9 @@ func (s *stubInspectionHTTPService) ListRunsPage(_ context.Context, _ string, _ 
 func (*stubInspectionHTTPService) ListTaskRunsPage(context.Context, string, string, int, *inspection.RunCursor) ([]inspection.Run, bool, error) {
 	return nil, false, nil
 }
+func (*stubInspectionHTTPService) ListEvents(context.Context, string, string) ([]inspection.Event, error) {
+	return []inspection.Event{}, nil
+}
 func (s *stubInspectionHTTPService) ListEventsPage(_ context.Context, _ string, level string, limit int, cursor *inspection.Cursor) ([]inspection.Event, bool, error) {
 	s.eventLevel, s.eventLimit, s.eventCursor = level, limit, cursor
 	return []inspection.Event{}, false, nil
@@ -52,11 +55,8 @@ func (s *stubInspectionHTTPService) ListEventsPage(_ context.Context, _ string, 
 func (*stubInspectionHTTPService) Summary(context.Context, string) (inspection.Summary, error) {
 	return inspection.Summary{}, nil
 }
-func (*stubInspectionHTTPService) ListChannels(context.Context, string) ([]inspection.NotificationChannel, error) {
-	return nil, nil
-}
 func (*stubInspectionHTTPService) ListChannelsPage(context.Context, string, string, int, int) (inspection.Page[inspection.NotificationChannel], error) {
-	return inspection.Page[inspection.NotificationChannel]{}, nil
+	return inspection.Page[inspection.NotificationChannel]{Items: []inspection.NotificationChannel{}, Page: 1}, nil
 }
 func (*stubInspectionHTTPService) SetTaskStatus(context.Context, string, string, string) error {
 	return nil
@@ -108,6 +108,30 @@ func TestInspectionEventsUseBoundedFilteredPage(t *testing.T) {
 	}
 	if !strings.Contains(response.Body.String(), `"has_more":false`) {
 		t.Fatalf("event page payload = %s", response.Body.String())
+	}
+}
+
+func TestInspectionListsUsePageEnvelopesWithoutPaginationParameters(t *testing.T) {
+	service := &stubInspectionHTTPService{}
+	handler := inspectionHandler{service: service}
+	for _, test := range []struct {
+		name string
+		run  func(http.ResponseWriter, *http.Request)
+		path string
+	}{
+		{name: "tasks", run: handler.listTasks, path: "/api/v1/inspection-tasks?scope_id=scope-1"},
+		{name: "runs", run: handler.listRuns, path: "/api/v1/inspection-runs?scope_id=scope-1"},
+		{name: "events", run: handler.listEvents, path: "/api/v1/inspection-events?scope_id=scope-1"},
+		{name: "channels", run: handler.listChannels, path: "/api/v1/notification-channels?scope_id=scope-1"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			test.run(response, httptest.NewRequest(http.MethodGet, test.path, nil))
+			body := response.Body.String()
+			if response.Code != http.StatusOK || !strings.Contains(body, `"items":[]`) || !strings.Contains(body, `"total":0`) {
+				t.Fatalf("status=%d body=%s", response.Code, body)
+			}
+		})
 	}
 }
 

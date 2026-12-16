@@ -129,7 +129,7 @@ func (s *ExpertService) ListExpertsPage(ctx context.Context, scopeID, query stri
 	if authorization.CapabilityContextPresent(ctx) {
 		filter, restricted := authorization.CapabilityFilterFromContext(ctx, authorization.ExpertUse)
 		if !restricted || !filter.Allows(scopeID) {
-			return ExpertPage{Items: []Expert{}, Page: page, PageSize: pageSize}, nil
+			return ExpertPage{Items: []Expert{}, Page: max(page, 1), PageSize: pageSize, Total: 0}, nil
 		}
 	}
 	return catalog.ListExpertsPage(ctx, strings.TrimSpace(scopeID), query, page, pageSize)

@@ -156,7 +156,7 @@
         generation === availableChannelGeneration &&
         targetScopeId === scopeId
       )
-        availableChannels = result;
+        availableChannels = result.items;
     } catch (error) {
       if (
         generation === availableChannelGeneration &&

@@ -342,8 +342,10 @@ type operationalStore interface {
 	ResolveTargets(context.Context, Task) ([]string, error)
 	CreateManualRun(context.Context, Task, time.Time, []string) (string, error)
 	ListRuns(context.Context, string, int) ([]Run, error)
+	ListTaskRuns(context.Context, string, string) ([]Run, error)
 	ListRunsPage(context.Context, string, int, *RunCursor) ([]Run, bool, error)
 	ListTaskRunsPage(context.Context, string, string, int, *RunCursor) ([]Run, bool, error)
+	ListEvents(context.Context, string, string) ([]Event, error)
 	ListEventsPage(context.Context, string, string, int, *Cursor) ([]Event, bool, error)
 	Summary(context.Context, string) (Summary, error)
 	SetTaskStatus(context.Context, string, string, string, *Task) error
@@ -383,6 +385,20 @@ func (s *Service) ListRuns(ctx context.Context, scopeID string, limit int) ([]Ru
 		return nil, invalid("inspection run store is unavailable")
 	}
 	return store.ListRuns(ctx, scopeID, limit)
+}
+
+func (s *Service) ListTaskRuns(ctx context.Context, scopeID, taskID string) ([]Run, error) {
+	if !allowsScope(ctx, scopeID) {
+		return nil, authorization.ErrForbidden
+	}
+	if _, err := s.store.GetTask(ctx, scopeID, strings.TrimSpace(taskID)); err != nil {
+		return nil, err
+	}
+	store, ok := s.store.(operationalStore)
+	if !ok {
+		return nil, invalid("inspection run store is unavailable")
+	}
+	return store.ListTaskRuns(ctx, scopeID, taskID)
 }
 
 func (s *Service) ListRunsPage(ctx context.Context, scopeID string, limit int, cursor *RunCursor) ([]Run, bool, error) {
@@ -431,6 +447,20 @@ func (s *Service) ListEventsPage(ctx context.Context, scopeID, level string, lim
 		return nil, false, invalid("inspection event store is unavailable")
 	}
 	return store.ListEventsPage(ctx, scopeID, level, limit, cursor)
+}
+
+func (s *Service) ListEvents(ctx context.Context, scopeID, level string) ([]Event, error) {
+	if !allowsScope(ctx, scopeID) {
+		return nil, authorization.ErrForbidden
+	}
+	if level != "" && level != "critical" && level != "warning" && level != "notice" && level != "info" {
+		return nil, invalid("inspection event level is invalid")
+	}
+	store, ok := s.store.(operationalStore)
+	if !ok {
+		return nil, invalid("inspection event store is unavailable")
+	}
+	return store.ListEvents(ctx, scopeID, level)
 }
 
 func (s *Service) Summary(ctx context.Context, scopeID string) (Summary, error) {

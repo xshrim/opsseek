@@ -39,8 +39,18 @@ it.each([
       nodes: [],
       edges: []
     });
-    vi.spyOn(api, 'inspectionTasks').mockResolvedValue([]);
-    vi.spyOn(api, 'inspectionRuns').mockResolvedValue([]);
+    vi.spyOn(api, 'inspectionTasks').mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      page_size: 0
+    });
+    vi.spyOn(api, 'inspectionRuns').mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 0,
+      has_more: false
+    });
     const project = {
       id: 'trade',
       team_id: 'team',

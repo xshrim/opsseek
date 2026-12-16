@@ -114,6 +114,9 @@ func (s *store) ListNotificationRulesPage(ctx context.Context, scopeID, query st
 	if err != nil {
 		return Page[NotificationRule]{}, err
 	}
+	if page == 0 {
+		page, pageSize = 1, len(items)
+	}
 	return Page[NotificationRule]{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
 }
 

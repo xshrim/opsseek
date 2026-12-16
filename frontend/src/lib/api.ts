@@ -658,6 +658,7 @@ export interface InspectionRunPage {
   limit: number;
   has_more: boolean;
   next_cursor?: InspectionRunCursor;
+  total: number | null;
 }
 
 export interface NotificationRecordPage {
@@ -665,6 +666,7 @@ export interface NotificationRecordPage {
   limit: number;
   has_more: boolean;
   next_cursor?: InspectionCursor;
+  total: number | null;
 }
 export interface InspectionCursor {
   created_at: string;
@@ -689,6 +691,7 @@ export interface InspectionEventPage {
   limit: number;
   has_more: boolean;
   next_cursor?: InspectionEventCursor;
+  total: number | null;
 }
 export interface InspectionEventCursor {
   created_at: string;
@@ -1963,7 +1966,7 @@ export const api = {
       { method: 'DELETE' }
     ),
   skills: (scopeId: string) =>
-    request<{ items: SkillCatalogItem[] }>(
+    request<Page<SkillCatalogItem>>(
       `api/v1/skills?scope_id=${encodeURIComponent(scopeId)}`
     ),
   skillsPage: (
@@ -1985,7 +1988,7 @@ export const api = {
     );
   },
   experts: (scopeId: string) =>
-    request<{ items: ExpertCatalogItem[] }>(
+    request<Page<ExpertCatalogItem>>(
       `api/v1/experts?scope_id=${encodeURIComponent(scopeId)}`
     ),
   expertsPage: (
@@ -2042,7 +2045,7 @@ export const api = {
       { method: 'POST' }
     ),
   expertGroups: (scopeId: string) =>
-    request<{ items: ExpertGroupCatalogItem[] }>(
+    request<Page<ExpertGroupCatalogItem>>(
       `api/v1/expert-groups?scope_id=${encodeURIComponent(scopeId)}`
     ),
   expertGroupsPage: (
@@ -2183,7 +2186,7 @@ export const api = {
       `api/v1/diagnosis-sessions/${sessionId}/events?after=${encodeURIComponent(String(after))}`
     ),
   inspectionTasks: (scopeId: string) =>
-    request<InspectionTask[]>(
+    request<Page<InspectionTask>>(
       `api/v1/inspection-tasks?scope_id=${encodeURIComponent(scopeId)}`
     ),
   inspectionTasksPage: (
@@ -2212,7 +2215,7 @@ export const api = {
       `api/v1/inspection-applications?scope_id=${encodeURIComponent(scopeId)}`
     ),
   inspectionRuns: (scopeId: string) =>
-    request<InspectionRun[]>(
+    request<InspectionRunPage>(
       `api/v1/inspection-runs?scope_id=${encodeURIComponent(scopeId)}`
     ),
   inspectionRunsPage: (
@@ -2261,6 +2264,10 @@ export const api = {
     }
     return request<InspectionEventPage>(`api/v1/inspection-events?${params}`);
   },
+  inspectionEvents: (scopeId: string, level = '') =>
+    request<InspectionEventPage>(
+      `api/v1/inspection-events?scope_id=${encodeURIComponent(scopeId)}${level ? `&level=${encodeURIComponent(level)}` : ''}`
+    ),
   startInspectionRun: (taskId: string, scopeId: string) =>
     request<{ run_id: string }>(
       `api/v1/inspection-tasks/${taskId}/runs?scope_id=${encodeURIComponent(scopeId)}`,
@@ -2272,7 +2279,7 @@ export const api = {
       patch({ scope_id: scopeId, status })
     ),
   notificationChannels: (scopeId: string) =>
-    request<NotificationChannel[]>(
+    request<Page<NotificationChannel>>(
       `api/v1/notification-channels?scope_id=${encodeURIComponent(scopeId)}`
     ),
   notificationChannelsPage: (
@@ -2316,7 +2323,7 @@ export const api = {
       { method: 'POST' }
     ),
   inspectionNotificationRules: (scopeId: string) =>
-    request<InspectionNotificationRule[]>(
+    request<Page<InspectionNotificationRule>>(
       `api/v1/inspection-notification-rules?scope_id=${encodeURIComponent(scopeId)}`
     ),
   inspectionNotificationRulesPage: (
@@ -2336,7 +2343,7 @@ export const api = {
     );
   },
   inspectionNotificationRecords: (ruleId: string, scopeId: string) =>
-    request<NotificationRecord[]>(
+    request<NotificationRecordPage>(
       `api/v1/inspection-notification-rules/${encodeURIComponent(ruleId)}/notifications?scope_id=${encodeURIComponent(scopeId)}`
     ),
   inspectionNotificationRecordsPage: (

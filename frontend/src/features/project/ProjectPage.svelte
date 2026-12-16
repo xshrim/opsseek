@@ -746,11 +746,11 @@
       if (selectedProjectId !== id) return;
       inspectionTasks =
         inspectionResults[0].status === 'fulfilled'
-          ? inspectionResults[0].value
+          ? inspectionResults[0].value.items
           : [];
       inspectionRuns =
         inspectionResults[1].status === 'fulfilled'
-          ? inspectionResults[1].value
+          ? inspectionResults[1].value.items
           : [];
       inspectionReadFailed = inspectionResults.some(
         (result) => result.status === 'rejected'
