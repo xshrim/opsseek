@@ -8,6 +8,7 @@
   import FormField from '../../components/FormField.svelte';
   import TextInput from '../../components/TextInput.svelte';
   import SearchInput from '../../components/SearchInput.svelte';
+  import Pagination from '../../components/Pagination.svelte';
   import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
   import {
     api,
@@ -40,7 +41,13 @@
   export let onError: (message: string) => void;
 
   let tasks: InspectionTask[] = [];
+  let taskPageTotal = 0;
+  let taskPageGeneration = 0;
   let runs: InspectionRun[] = [];
+  let taskRunHasMore: Record<string, boolean> = {};
+  let taskRunLoading: Record<string, boolean> = {};
+  let taskRunErrors: Record<string, string> = {};
+  let loadedTaskRunIDs = new Set<string>();
   let evidenceDetails: Record<string, string> = {};
   let evidenceBusy = new Set<string>();
   let runEvidence: Record<string, ExecutionEvidence[]> = {};
@@ -201,32 +208,46 @@
     )
     .trim()
     .toLocaleLowerCase();
-  $: filteredTasks = tasks.filter((task) => {
-    const values: Record<string, string> = {
-      name: `${task.name} ${task.description ?? ''}`,
-      schedule: task.cron,
-      target: [
-        ...task.target_scope_ids,
-        ...task.target_resource_ids,
-        ...task.target_application_ids
-      ].join(' '),
-      status: `${task.status} ${statusLabel(task.status)}`
-    };
-    const matchesFreeQuery =
-      !freeTaskQuery ||
-      Object.values(values)
-        .join(' ')
-        .toLocaleLowerCase()
-        .includes(freeTaskQuery);
-    return (
-      matchesFreeQuery &&
-      Object.entries(taskSearchFields).every(
-        ([key, value]) =>
-          !value ||
-          values[key]?.toLocaleLowerCase().includes(value.toLocaleLowerCase())
-      )
-    );
-  });
+  $: filteredTasks = tasks;
+  let taskPage = 1;
+  const taskPageSize = 20;
+  let previousTaskFilterSignature = '';
+  $: taskFilterSignature = `${taskQuery}|${JSON.stringify(taskSearchFields)}`;
+  $: if (taskFilterSignature !== previousTaskFilterSignature) {
+    previousTaskFilterSignature = taskFilterSignature;
+    taskPage = 1;
+  }
+  $: taskPageCount = Math.max(1, Math.ceil(taskPageTotal / taskPageSize));
+  $: if (taskPage > taskPageCount) taskPage = taskPageCount;
+  $: pagedTasks = tasks;
+  $: taskRequestQuery = [freeTaskQuery, ...Object.values(taskSearchFields)]
+    .filter(Boolean)
+    .join(' ');
+  $: taskRequestSignature = `${scopeId}|${taskPage}|${taskRequestQuery}`;
+  let previousTaskRequestSignature = '';
+  $: if (scopeId && taskRequestSignature !== previousTaskRequestSignature) {
+    previousTaskRequestSignature = taskRequestSignature;
+    void loadTaskPage();
+  }
+
+  async function loadTaskPage() {
+    const generation = ++taskPageGeneration;
+    try {
+      const result = await api.inspectionTasksPage(
+        scopeId,
+        taskRequestQuery,
+        taskPage,
+        taskPageSize
+      );
+      if (generation !== taskPageGeneration || scopeId !== loadedScopeId)
+        return;
+      tasks = result.items;
+      taskPageTotal = result.total;
+    } catch (error) {
+      if (generation === taskPageGeneration)
+        onError(describeError(error, '巡检任务列表加载失败'));
+    }
+  }
 
   $: expertOptions = experts
     .filter((item) => item.status === 'active')
@@ -350,6 +371,10 @@
     resetEditor();
     tasks = [];
     runs = [];
+    taskRunHasMore = {};
+    taskRunLoading = {};
+    taskRunErrors = {};
+    loadedTaskRunIDs = new Set();
     evidenceDetails = {};
     runEvidence = {};
     evidenceErrors = {};
@@ -410,6 +435,10 @@
 
   function handleTaskRowToggle(task: InspectionTask, expanded: boolean) {
     if (!expanded) return;
+    if (!loadedTaskRunIDs.has(task.id)) {
+      void loadTaskRuns(task);
+      return;
+    }
     for (const run of taskRuns(task.id)) {
       if (run.report_markdown && run.execution_ids?.length) {
         void loadRunEvidence(run);
@@ -421,17 +450,22 @@
     if (loading) return;
     loading = true;
     try {
-      const [nextTasks, nextRuns, nextApplications, nextSummary, nextAlerts] =
+      const [nextRuns, nextApplications, nextSummary, nextAlerts] =
         await Promise.all([
-          api.inspectionTasks(targetScopeId),
-          api.inspectionRuns(targetScopeId),
+          api.inspectionRunsPage(targetScopeId, 0, 50),
           api.inspectionApplications(targetScopeId),
           api.inspectionSummary(targetScopeId),
           api.inspectionAlerts(targetScopeId)
         ]);
       if (targetScopeId !== scopeId) return;
-      tasks = nextTasks;
-      runs = nextRuns;
+      const runsByID = new Map(runs.map((run) => [run.id, run]));
+      for (const run of nextRuns.items) {
+        runsByID.set(run.id, { ...runsByID.get(run.id), ...run });
+      }
+      runs = [...runsByID.values()].sort(
+        (left, right) =>
+          Date.parse(right.window_start) - Date.parse(left.window_start)
+      );
       applications = nextApplications;
       summary = nextSummary;
       alerts = nextAlerts;
@@ -442,6 +476,57 @@
       loading = false;
       if (targetScopeId !== scopeId) void load(scopeId);
     }
+  }
+
+  async function loadTaskRuns(task: InspectionTask, append = false) {
+    if (taskRunLoading[task.id]) return;
+    const requestedScope = scopeId;
+    taskRunLoading = { ...taskRunLoading, [task.id]: true };
+    taskRunErrors = { ...taskRunErrors, [task.id]: '' };
+    try {
+      const offset = append ? taskRuns(task.id).length : 0;
+      const page = await api.inspectionRunsPage(
+        requestedScope,
+        offset,
+        50,
+        task.id
+      );
+      if (scopeId !== requestedScope) return;
+      const current = runs.filter((run) => run.task_id !== task.id);
+      const taskItems = append
+        ? [...taskRuns(task.id), ...page.items]
+        : page.items;
+      runs = [...current, ...taskItems].sort(
+        (left, right) =>
+          Date.parse(right.window_start) - Date.parse(left.window_start)
+      );
+      taskRunHasMore = { ...taskRunHasMore, [task.id]: page.has_more };
+      loadedTaskRunIDs = new Set([...loadedTaskRunIDs, task.id]);
+      for (const run of page.items) {
+        if (run.report_markdown && run.execution_ids?.length)
+          void loadRunEvidence(run);
+      }
+    } catch (error) {
+      taskRunErrors = {
+        ...taskRunErrors,
+        [task.id]: describeError(
+          error,
+          append ? '加载更多执行历史失败' : '读取任务执行历史失败'
+        )
+      };
+      onError(
+        describeError(
+          error,
+          append ? '加载更多执行历史失败' : '读取任务执行历史失败'
+        )
+      );
+    } finally {
+      taskRunLoading = { ...taskRunLoading, [task.id]: false };
+    }
+  }
+
+  async function loadMoreRuns(task: InspectionTask) {
+    await loadTaskRuns(task, true);
   }
 
   function editTask(task: InspectionTask) {
@@ -566,11 +651,10 @@
         await api.debugInspectionTask(body);
         onNotice('已忽略定时计划并立即启动调试，不保存任务、不发送通知。');
       } else {
-        const created = editingId
-          ? await api.updateInspectionTask(editingId, body)
-          : await api.createInspectionTask(body);
+        if (editingId) await api.updateInspectionTask(editingId, body);
+        else await api.createInspectionTask(body);
         if (submittedScope !== scopeId) return;
-        tasks = [created, ...tasks.filter((task) => task.id !== created.id)];
+        await loadTaskPage();
         resetEditor();
         onNotice(
           status === 'disabled' ? '巡检任务已暂存并停用。' : '巡检任务已保存。'
@@ -832,7 +916,7 @@
       <div class="panel-heading inspection-task-heading">
         <div class="inspection-heading-copy">
           <h2>巡检任务 <small>TASKS</small></h2>
-          <p>{tasks.length} 条巡检任务</p>
+          <p>{taskPageTotal} 条巡检任务</p>
         </div>
         <SearchInput
           className="inspection-task-search"
@@ -850,7 +934,10 @@
             class="secondary"
             type="button"
             disabled={loading}
-            on:click={() => void load(scopeId)}
+            on:click={() => {
+              void load(scopeId);
+              void loadTaskPage();
+            }}
             data-tooltip="刷新巡检任务"
             aria-label="刷新巡检任务"
             ><RefreshCw size={15} class={loading ? 'spin' : ''} />刷新</button
@@ -861,7 +948,7 @@
       </div>
       <ExpandableTable
         columns={taskColumns}
-        rows={filteredTasks}
+        rows={pagedTasks}
         rowKey={(task) => task.id}
         expandable
         onRowToggle={handleTaskRowToggle}
@@ -914,7 +1001,20 @@
         </svelte:fragment>
         <svelte:fragment slot="details" let:row={task}>
           <div class="task-history-list">
-            <h3>执行历史（{taskRuns(task.id).length}）</h3>
+            <h3>
+              {loadedTaskRunIDs.has(task.id)
+                ? `执行历史（已加载 ${taskRuns(task.id).length} 条）`
+                : '执行历史'}
+            </h3>
+            {#if taskRunErrors[task.id]}<p class="danger-text">
+                {taskRunErrors[task.id]}
+                {#if !loadedTaskRunIDs.has(task.id)}<button
+                    class="quiet-button"
+                    type="button"
+                    disabled={taskRunLoading[task.id]}
+                    on:click={() => void loadTaskRuns(task)}>重试</button
+                  >{/if}
+              </p>{/if}
             {#each taskRuns(task.id) as run}<article class="history-run">
                 <div>
                   <strong
@@ -1024,11 +1124,28 @@
                     </p>{/if}
                 </div>
               </article>{:else}<p class="task-history-empty">
-                尚无执行记录。
+                {loadedTaskRunIDs.has(task.id)
+                  ? '尚无执行记录。'
+                  : '正在读取执行历史…'}
               </p>{/each}
+            {#if taskRunHasMore[task.id]}<button
+                class="secondary history-load-more"
+                type="button"
+                disabled={taskRunLoading[task.id]}
+                on:click={() => void loadMoreRuns(task)}
+                >{taskRunLoading[task.id]
+                  ? '正在加载…'
+                  : '加载更多执行历史'}</button
+              >{/if}
           </div>
         </svelte:fragment>
       </ExpandableTable>
+      <Pagination
+        page={taskPage}
+        total={taskPageTotal}
+        pageSize={taskPageSize}
+        onPageChange={(page) => (taskPage = page)}
+      />
     </section>
     <section class="panel">
       <div class="panel-heading inspection-alert-heading">
@@ -1216,6 +1333,13 @@
     margin: 0.3rem 0 0;
     color: var(--theme-fg-muted);
     font-size: 0.82rem;
+  }
+  .history-load-more {
+    margin: 8px 1.25rem 0;
+  }
+  .alert-list {
+    max-height: min(560px, calc(100vh - 250px));
+    overflow-y: auto;
   }
   .task-history-empty {
     padding: 0.8rem 1.25rem;

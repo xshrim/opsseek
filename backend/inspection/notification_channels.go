@@ -3,6 +3,8 @@ package inspection
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"opsseek/backend/authorization"
@@ -47,6 +49,48 @@ func (s *store) ListConfiguredChannels(ctx context.Context, scopeID string) ([]e
 		items = append(items, item)
 	}
 	return items, rows.Err()
+}
+
+func (s *store) ListConfiguredChannelsPage(ctx context.Context, scopeID, query string, page, pageSize int) (Page[encryptedChannel], error) {
+	paged := page != 0 || pageSize != 0
+	if paged && (page < 1 || pageSize < 1 || pageSize > 200) {
+		return Page[encryptedChannel]{}, invalid("page must be positive and page_size must be between 1 and 200")
+	}
+	where := `channel.deleted_at IS NULL AND (channel.scope_id=$1::text OR (channel.share_with_children AND resource_scope_contains(channel.scope_id,$1::text)))`
+	args := []any{scopeID}
+	for _, term := range strings.Fields(query) {
+		args = append(args, "%"+term+"%")
+		position := fmt.Sprint(len(args))
+		where += ` AND (channel.name ILIKE $` + position + ` OR channel.kind ILIKE $` + position + ` OR channel.status ILIKE $` + position + `)`
+	}
+	var total int64
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM notification_channels channel WHERE `+where, args...).Scan(&total); err != nil {
+		return Page[encryptedChannel]{}, mapError(err)
+	}
+	queryText := `SELECT channel.id::text,channel.scope_id::text,channel.name,channel.kind,channel.status,channel.rate_limit_per_minute,channel.share_with_children,channel.config_version,version.provider_config_ciphertext,version.key_version,COALESCE(channel.created_by,''),COALESCE(channel.updated_by,'') FROM notification_channels channel JOIN notification_channel_versions version ON version.channel_id=channel.id AND version.scope_id=channel.scope_id AND version.version=channel.config_version WHERE ` + where + ` ORDER BY lower(channel.name),channel.id`
+	queryArgs := append([]any{}, args...)
+	if paged {
+		queryText += ` LIMIT $` + fmt.Sprint(len(args)+1) + ` OFFSET $` + fmt.Sprint(len(args)+2)
+		queryArgs = append(queryArgs, pageSize, (page-1)*pageSize)
+	}
+	rows, err := s.pool.Query(ctx, queryText, queryArgs...)
+	if err != nil {
+		return Page[encryptedChannel]{}, mapError(err)
+	}
+	defer rows.Close()
+	items := make([]encryptedChannel, 0)
+	for rows.Next() {
+		var item encryptedChannel
+		if err := rows.Scan(&item.Channel.ID, &item.Channel.ScopeID, &item.Channel.Name, &item.Channel.Kind, &item.Channel.Status, &item.Channel.RateLimitPerMinute, &item.Channel.ShareWithChildren, &item.Channel.ConfigVersion, &item.Ciphertext, &item.KeyVersion, &item.Channel.CreatedBy, &item.Channel.UpdatedBy); err != nil {
+			return Page[encryptedChannel]{}, err
+		}
+		item.Channel.Inherited = item.Channel.ScopeID != scopeID
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return Page[encryptedChannel]{}, err
+	}
+	return Page[encryptedChannel]{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
 }
 func (s *store) GetConfiguredChannel(ctx context.Context, id, scopeID string) (encryptedChannel, error) {
 	var item encryptedChannel

@@ -25,6 +25,13 @@ type Skill struct {
 	UpdatedBy         string    `json:"updated_by,omitempty"`
 }
 
+type SkillPage struct {
+	Items    []Skill `json:"items"`
+	Page     int     `json:"page"`
+	PageSize int     `json:"page_size"`
+	Total    int64   `json:"total"`
+}
+
 // SkillPatch changes management metadata only. Portable skill content remains
 // inside the versioned SKILL.md package.
 type SkillPatch struct {

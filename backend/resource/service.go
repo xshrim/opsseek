@@ -135,9 +135,12 @@ func (s *Service) prepareCreateInput(ctx context.Context, input CreateInput, req
 }
 
 func (s *Service) List(ctx context.Context, pagination Pagination, kind string, labels map[string]string) (Page[Resource], error) {
-	pagination, err := normalizePagination(pagination)
-	if err != nil {
-		return Page[Resource]{}, err
+	if pagination.Page != 0 || pagination.PageSize != 0 {
+		var err error
+		pagination, err = normalizePagination(pagination)
+		if err != nil {
+			return Page[Resource]{}, err
+		}
 	}
 	return s.store.List(ctx, pagination, strings.TrimSpace(kind), labels)
 }

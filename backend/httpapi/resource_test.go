@@ -15,12 +15,20 @@ import (
 	"opsseek/backend/resource"
 )
 
-type stubResourceService struct{ deletedIDs []string }
+type stubResourceService struct {
+	deletedIDs     []string
+	lastPagination resource.Pagination
+	lastKind       string
+	lastLabels     map[string]string
+}
 
 func (stubResourceService) Create(context.Context, resource.CreateInput) (resource.Resource, error) {
 	return resource.Resource{ID: handlerTestUUID, ScopeID: handlerTestUUID, Kind: "Redis", Name: "shared"}, nil
 }
-func (stubResourceService) List(context.Context, resource.Pagination, string, map[string]string) (resource.Page[resource.Resource], error) {
+func (s *stubResourceService) List(_ context.Context, pagination resource.Pagination, kind string, labels map[string]string) (resource.Page[resource.Resource], error) {
+	s.lastPagination = pagination
+	s.lastKind = kind
+	s.lastLabels = labels
 	return resource.Page[resource.Resource]{Items: []resource.Resource{}}, nil
 }
 func (stubResourceService) Get(context.Context, string) (resource.Resource, error) {
@@ -85,5 +93,45 @@ func TestDeleteResourcesPassesAllIDs(t *testing.T) {
 	}
 	if len(service.deletedIDs) != 2 || service.deletedIDs[0] != handlerTestUUID {
 		t.Fatalf("DeleteMany() ids = %#v", service.deletedIDs)
+	}
+}
+
+func TestListResourcesSupportsOptionalPaginationAndFieldSearch(t *testing.T) {
+	service := &stubResourceService{}
+	handler := resourceHandler{resources: service}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/resources?page=2&page_size=25&q=cache&kind=Redis&subtype=Direct&scope_id=scope-1&search_label=team%3Dplatform&search_name=cache&label_env=prod", nil)
+	response := httptest.NewRecorder()
+	handler.listResources(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("list status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if service.lastPagination.Page != 2 || service.lastPagination.PageSize != 25 {
+		t.Fatalf("pagination = %+v", service.lastPagination)
+	}
+	if service.lastPagination.Query != "cache" || service.lastPagination.Subtype != "Direct" || service.lastKind != "Redis" {
+		t.Fatalf("list query = %+v kind=%q", service.lastPagination, service.lastKind)
+	}
+	if service.lastPagination.Search["label"] != "team=platform" || service.lastPagination.Search["name"] != "cache" {
+		t.Fatalf("field search = %#v", service.lastPagination.Search)
+	}
+	if service.lastPagination.ScopeIDs[0] != "scope-1" || service.lastLabels["env"] != "prod" {
+		t.Fatalf("scope/label filters = %#v %#v", service.lastPagination.ScopeIDs, service.lastLabels)
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/api/v1/resources?q=cache", nil)
+	response = httptest.NewRecorder()
+	handler.listResources(response, request)
+	if response.Code != http.StatusOK || service.lastPagination.Page != 0 || service.lastPagination.PageSize != 0 {
+		t.Fatalf("unpaged list status=%d pagination=%+v", response.Code, service.lastPagination)
+	}
+}
+
+func TestListResourcesRequiresPaginationParametersTogether(t *testing.T) {
+	handler := resourceHandler{resources: &stubResourceService{}}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/resources?page=2", nil)
+	response := httptest.NewRecorder()
+	handler.listResources(response, request)
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("list status = %d, want %d: %s", response.Code, http.StatusBadRequest, response.Body.String())
 	}
 }

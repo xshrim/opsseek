@@ -641,8 +641,11 @@
     gap: 4px;
     min-width: 0;
     min-height: 34px;
+    max-height: 88px;
     padding: 4px 7px;
     box-sizing: border-box;
+    overflow-y: auto;
+    scrollbar-width: thin;
     cursor: pointer;
   }
   .dropdown-select-tags.compact-tags {

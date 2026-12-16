@@ -31,6 +31,7 @@
   import FormField from '../../components/FormField.svelte';
   import TextInput from '../../components/TextInput.svelte';
   import ModalDialog from '../../components/ModalDialog.svelte';
+  import Pagination from '../../components/Pagination.svelte';
   import SkillImportDialog from './SkillImportDialog.svelte';
   type WorkspaceDraft = {
     files: { path: string; content: string }[];
@@ -46,6 +47,12 @@
   export let onNotice: (message: string) => void;
   export let onError: (message: string) => void;
   let query = '';
+  let skillPage = 1;
+  const skillPageSize = 20;
+  let skillPageItems: SkillCatalogItem[] = [];
+  let skillPageTotal = 0;
+  let skillRequestGeneration = 0;
+  let previousSkillFilterSignature = '';
   let selectedUsageTags: string[] = [];
   const usageTags = ['诊断', '巡检', '监控', '维护', '优化'];
   $: usageTagCounts = Object.fromEntries(
@@ -122,30 +129,43 @@
     )
     .trim()
     .toLocaleLowerCase();
-  $: filteredSkills = skills.filter((s) => {
-    const matchesFree =
-      !freeQuery ||
-      `${s.name} ${s.id} ${s.description} ${s.objects} ${s.tags.join(' ')}`
-        .toLocaleLowerCase()
-        .includes(freeQuery);
-    const values: Record<string, string> = {
-      name: `${s.name} ${s.id}`,
-      object: s.objects ?? '',
-      tag: s.tags.join(' '),
-      description: s.description
-    };
-    return (
-      matchesFree &&
-      (!selectedUsageTags.length ||
-        selectedUsageTags.length === usageTags.length ||
-        selectedUsageTags.some((tag) => s.tags.includes(tag))) &&
-      Object.entries(searchFields).every(
-        ([key, value]) =>
-          !value ||
-          values[key]?.toLocaleLowerCase().includes(value.toLocaleLowerCase())
-      )
-    );
-  });
+  $: filteredSkills = skillPageItems;
+  $: skillFilterSignature = `${query}|${selectedUsageTags.join('|')}|${JSON.stringify(searchFields)}`;
+  $: if (skillFilterSignature !== previousSkillFilterSignature) {
+    previousSkillFilterSignature = skillFilterSignature;
+    skillPage = 1;
+  }
+  $: skillPageCount = Math.max(1, Math.ceil(skillPageTotal / skillPageSize));
+  $: if (skillPage > skillPageCount) skillPage = skillPageCount;
+  $: pagedSkills = skillPageItems;
+  $: skillRequestQuery = [freeQuery, ...Object.values(searchFields)]
+    .filter(Boolean)
+    .join(' ');
+  $: skillRequestSignature = `${scopeId}|${skillPage}|${skillRequestQuery}|${selectedUsageTags.join('|')}`;
+  let previousSkillRequestSignature = '';
+  $: if (scopeId && skillRequestSignature !== previousSkillRequestSignature) {
+    previousSkillRequestSignature = skillRequestSignature;
+    void loadSkillPage();
+  }
+
+  async function loadSkillPage() {
+    const generation = ++skillRequestGeneration;
+    try {
+      const result = await api.skillsPage(
+        scopeId,
+        skillRequestQuery,
+        selectedUsageTags,
+        skillPage,
+        skillPageSize
+      );
+      if (generation !== skillRequestGeneration) return;
+      skillPageItems = result.items;
+      skillPageTotal = result.total;
+    } catch (error) {
+      if (generation === skillRequestGeneration)
+        onError(errorMessage(error, '技能列表加载失败'));
+    }
+  }
   $: selectedSkill = skills.find((s) => s.id === selectedSkillId) ?? null;
   $: if (selectedSkill && selectedSkill.id !== configSkillId) {
     configSkillId = selectedSkill.id;
@@ -705,7 +725,7 @@
     </div>
     <ExpandableTable
       {columns}
-      rows={filteredSkills}
+      rows={pagedSkills}
       expandable
       singleExpand
       selectedIds={selectedSkillId ? [selectedSkillId] : []}
@@ -1078,6 +1098,12 @@
           </section>{/if}
       </svelte:fragment>
     </ExpandableTable>
+    <Pagination
+      page={skillPage}
+      total={skillPageTotal}
+      pageSize={skillPageSize}
+      onPageChange={(page) => (skillPage = page)}
+    />
   </section>
 </section>
 {#if propertiesOpen && selectedSkill && selectedVersion}<ModalDialog

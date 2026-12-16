@@ -263,6 +263,17 @@
   $: visibleResources = selectedScopeId
     ? resources.filter((resource) => resourceInActiveWorkspace(resource))
     : resources;
+  $: resourceWorkspaceScopeIDs =
+    activeScope?.type === 'platform'
+      ? scopeChoices.map((scope) => scope.id)
+      : activeScope?.type === 'team'
+        ? [
+            ...(selectedTeam ? [selectedTeam.scope.id] : []),
+            ...selectedTeamProjects.map((project) => project.scope.id)
+          ]
+        : activeScope?.type === 'project' && selectedProject
+          ? [selectedProject.scope.id]
+          : scopeChoices.map((scope) => scope.id);
   $: overviewMemberScopeIDs =
     activeScope?.type === 'platform'
       ? scopeChoices.map((scope) => scope.id)
@@ -445,7 +456,7 @@
   async function loadWorkspace() {
     errorMessage = '';
     try {
-      const [loadedPlatform, teamPage, loadedSchemas, resourcePage] =
+      const [loadedPlatform, teamPage, loadedSchemas, loadedResources] =
         await Promise.all([
           api.platform(),
           api.teams(),
@@ -455,7 +466,7 @@
       platform = loadedPlatform;
       teams = teamPage.items;
       schemas = loadedSchemas;
-      resources = resourcePage.items;
+      resources = loadedResources.items;
       const contextResourceResult = await Promise.allSettled([
         api.contextResources(),
         api.resourceRoles(),
@@ -1433,6 +1444,7 @@
       {:else if view === 'resource'}
         {#if ResourcePage}<ResourcePage
             {visibleResources}
+            resourceScopeIDs={resourceWorkspaceScopeIDs}
             bind:selectedResourceId
             {resourceNavigationTarget}
             bind:resourceConnectionChecks

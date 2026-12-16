@@ -32,6 +32,47 @@ func (s *expertCatalog) ListExpertGroups(ctx context.Context, scopeID string) ([
 	return items, rows.Err()
 }
 
+func (s *expertCatalog) ListExpertGroupsPage(ctx context.Context, scopeID, query string, page, pageSize int) (ExpertGroupPage, error) {
+	paged := page != 0 || pageSize != 0
+	if paged && (page < 1 || pageSize < 1 || pageSize > 200) {
+		return ExpertGroupPage{}, invalid("page must be positive and page_size must be between 1 and 200")
+	}
+	where := ` WHERE g.deleted_at IS NULL AND resource_scope_contains(g.scope_id,$1::text)`
+	args := []any{scopeID}
+	for _, term := range strings.Fields(query) {
+		args = append(args, "%"+term+"%")
+		position := fmt.Sprint(len(args))
+		where += ` AND (g.id ILIKE $` + position + ` OR g.name ILIKE $` + position + ` OR g.description ILIKE $` + position + ` OR g.tags::text ILIKE $` + position + ` OR g.config::text ILIKE $` + position + ` OR EXISTS (SELECT 1 FROM expert_group_versions v WHERE v.group_id=g.id AND v.deleted_at IS NULL AND v.config::text ILIKE $` + position + `))`
+	}
+	var total int64
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM expert_groups g`+where, args...).Scan(&total); err != nil {
+		return ExpertGroupPage{}, fmt.Errorf("count expert groups: %w", err)
+	}
+	queryText := `SELECT g.id::text,g.scope_id::text,g.source,g.name,COALESCE(v.config->>'description',g.description),g.tags,COALESCE(v.config,g.config),g.status,COALESCE(g.created_by,''),COALESCE(g.updated_by,'') FROM expert_groups g LEFT JOIN LATERAL (SELECT config FROM expert_group_versions WHERE group_id=g.id AND status='published' AND deleted_at IS NULL ORDER BY version DESC LIMIT 1) v ON true` + where + ` ORDER BY g.name,g.id`
+	queryArgs := append([]any{}, args...)
+	if paged {
+		queryText += ` LIMIT $` + fmt.Sprint(len(args)+1) + ` OFFSET $` + fmt.Sprint(len(args)+2)
+		queryArgs = append(queryArgs, pageSize, (page-1)*pageSize)
+	}
+	rows, err := s.pool.Query(ctx, queryText, queryArgs...)
+	if err != nil {
+		return ExpertGroupPage{}, fmt.Errorf("list expert groups page: %w", err)
+	}
+	defer rows.Close()
+	items := make([]ExpertGroup, 0)
+	for rows.Next() {
+		item, err := scanExpertGroup(rows)
+		if err != nil {
+			return ExpertGroupPage{}, err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return ExpertGroupPage{}, err
+	}
+	return ExpertGroupPage{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
+}
+
 func (s *expertCatalog) GetExpertGroup(ctx context.Context, id string) (ExpertGroup, error) {
 	return scanExpertGroup(s.pool.QueryRow(ctx, `SELECT id::text,scope_id::text,source,name,description,tags,config,status,COALESCE(created_by,''),COALESCE(updated_by,'') FROM expert_groups WHERE id=$1::text AND deleted_at IS NULL`, id))
 }

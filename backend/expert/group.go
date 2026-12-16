@@ -163,6 +163,17 @@ type ExpertGroupCatalog interface {
 	ValidateExpertGroupMembers(context.Context, string, []ExpertGroupMember) error
 }
 
+type ExpertGroupPage struct {
+	Items    []ExpertGroup `json:"items"`
+	Page     int           `json:"page"`
+	PageSize int           `json:"page_size"`
+	Total    int64         `json:"total"`
+}
+
+type PagedExpertGroupCatalog interface {
+	ListExpertGroupsPage(context.Context, string, string, int, int) (ExpertGroupPage, error)
+}
+
 func NewExpertGroupCatalog(pool *pgxpool.Pool) ExpertGroupCatalog { return &expertCatalog{pool: pool} }
 
 type expertGroupConfig struct {
@@ -188,6 +199,24 @@ func (s *ExpertService) ListExpertGroups(ctx context.Context, scopeID string) ([
 		}
 	}
 	return items, nil
+}
+
+func (s *ExpertService) ListExpertGroupsPage(ctx context.Context, scopeID, query string, page, pageSize int) (ExpertGroupPage, error) {
+	groups, ok := s.Catalog.(ExpertGroupCatalog)
+	if !ok || !allowsScope(ctx, strings.TrimSpace(scopeID)) {
+		return ExpertGroupPage{}, authorization.ErrForbidden
+	}
+	catalog, ok := groups.(PagedExpertGroupCatalog)
+	if !ok {
+		return ExpertGroupPage{}, invalid("paged Expert group catalog is unavailable")
+	}
+	if authorization.CapabilityContextPresent(ctx) {
+		filter, restricted := authorization.CapabilityFilterFromContext(ctx, authorization.ExpertGroupUse)
+		if !restricted || !filter.Allows(scopeID) {
+			return ExpertGroupPage{Items: []ExpertGroup{}, Page: page, PageSize: pageSize}, nil
+		}
+	}
+	return catalog.ListExpertGroupsPage(ctx, strings.TrimSpace(scopeID), query, page, pageSize)
 }
 
 func (s *ExpertService) CreateExpertGroup(ctx context.Context, input ExpertGroupInput) (ExpertGroup, error) {

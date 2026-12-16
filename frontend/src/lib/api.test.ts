@@ -45,6 +45,24 @@ describe('request', () => {
     document.querySelector('base')?.remove();
   });
 
+  it('sends resource search fields independently from the free-text query', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ items: [], page: 1, page_size: 20, total: 0 }))
+    );
+
+    await api.resources('Redis', 1, 20, 'cache', 'Direct', ['scope-1'], {
+      label: 'team=platform',
+      level: 'project'
+    });
+
+    const requestURL = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(requestURL.searchParams.get('q')).toBe('cache');
+    expect(requestURL.searchParams.get('search_label')).toBe('team=platform');
+    expect(requestURL.searchParams.get('search_level')).toBe('project');
+    expect(requestURL.searchParams.get('scope_id')).toBe('scope-1');
+    document.querySelector('base')?.remove();
+  });
+
   it('retries an expired session after refreshing the cookie', async () => {
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')

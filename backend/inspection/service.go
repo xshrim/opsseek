@@ -101,6 +101,7 @@ type encryptedChannel struct {
 type notificationChannelStore interface {
 	CreateConfiguredChannel(context.Context, NotificationChannel, []byte, string, string) (NotificationChannel, error)
 	ListConfiguredChannels(context.Context, string) ([]encryptedChannel, error)
+	ListConfiguredChannelsPage(context.Context, string, string, int, int) (Page[encryptedChannel], error)
 	GetConfiguredChannel(context.Context, string, string) (encryptedChannel, error)
 	UpdateConfiguredChannel(context.Context, NotificationChannel, []byte, string, string) (NotificationChannel, error)
 	DeleteConfiguredChannel(context.Context, string, string) error
@@ -112,7 +113,9 @@ type notificationRuleStore interface {
 	CreateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
 	UpdateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
 	ListNotificationRules(context.Context, string) ([]NotificationRule, error)
+	ListNotificationRulesPage(context.Context, string, string, int, int) (Page[NotificationRule], error)
 	ListNotificationRecords(context.Context, string, string) ([]NotificationRecord, error)
+	ListNotificationRecordsPage(context.Context, string, string, int, int) ([]NotificationRecord, bool, error)
 	DeleteNotificationRule(context.Context, string, string) error
 }
 
@@ -121,6 +124,7 @@ type taskStore interface {
 	CreateTask(context.Context, Task, string) (Task, error)
 	GetTask(context.Context, string, string) (Task, error)
 	ListTasks(context.Context, string) ([]Task, error)
+	ListTasksPage(context.Context, string, string, int, int) (Page[Task], error)
 }
 
 func NewService(store taskStore, resources ResourceReader, experts ...ExpertReader) *Service {
@@ -325,11 +329,21 @@ func (s *Service) ListTasks(ctx context.Context, scopeID string) ([]Task, error)
 	return s.store.ListTasks(ctx, scopeID)
 }
 
+func (s *Service) ListTasksPage(ctx context.Context, scopeID, query string, page, pageSize int) (Page[Task], error) {
+	scopeID = strings.TrimSpace(scopeID)
+	if scopeID == "" || !allowsScope(ctx, scopeID) {
+		return Page[Task]{}, authorization.ErrForbidden
+	}
+	return s.store.ListTasksPage(ctx, scopeID, query, page, pageSize)
+}
+
 type operationalStore interface {
 	taskStore
 	ResolveTargets(context.Context, Task) ([]string, error)
 	CreateManualRun(context.Context, Task, time.Time, []string) (string, error)
 	ListRuns(context.Context, string, int) ([]Run, error)
+	ListRunsPage(context.Context, string, int, int) ([]Run, bool, error)
+	ListTaskRunsPage(context.Context, string, string, int, int) ([]Run, bool, error)
 	ListAlerts(context.Context, string, int) ([]Alert, error)
 	Summary(context.Context, string) (Summary, error)
 	SetTaskStatus(context.Context, string, string, string, *Task) error
@@ -369,6 +383,31 @@ func (s *Service) ListRuns(ctx context.Context, scopeID string, limit int) ([]Ru
 		return nil, invalid("inspection run store is unavailable")
 	}
 	return store.ListRuns(ctx, scopeID, limit)
+}
+
+func (s *Service) ListRunsPage(ctx context.Context, scopeID string, limit, offset int) ([]Run, bool, error) {
+	if !allowsScope(ctx, scopeID) {
+		return nil, false, authorization.ErrForbidden
+	}
+	store, ok := s.store.(operationalStore)
+	if !ok {
+		return nil, false, invalid("inspection run store is unavailable")
+	}
+	return store.ListRunsPage(ctx, scopeID, limit, offset)
+}
+
+func (s *Service) ListTaskRunsPage(ctx context.Context, scopeID, taskID string, limit, offset int) ([]Run, bool, error) {
+	if !allowsScope(ctx, scopeID) {
+		return nil, false, authorization.ErrForbidden
+	}
+	store, ok := s.store.(operationalStore)
+	if !ok {
+		return nil, false, invalid("inspection run store is unavailable")
+	}
+	if _, err := s.store.GetTask(ctx, scopeID, strings.TrimSpace(taskID)); err != nil {
+		return nil, false, err
+	}
+	return store.ListTaskRunsPage(ctx, scopeID, taskID, limit, offset)
 }
 
 func (s *Service) ListAlerts(ctx context.Context, scopeID string, limit int) ([]Alert, error) {
@@ -419,6 +458,30 @@ func (s *Service) ListChannels(ctx context.Context, scopeID string) ([]Notificat
 	return nil, invalid("notification configuration encryption is unavailable")
 }
 
+func (s *Service) ListChannelsPage(ctx context.Context, scopeID, query string, page, pageSize int) (Page[NotificationChannel], error) {
+	if err := validateNotificationScope(ctx, scopeID); err != nil {
+		return Page[NotificationChannel]{}, err
+	}
+	store, err := s.channelStore()
+	if err != nil {
+		return Page[NotificationChannel]{}, err
+	}
+	result, err := store.ListConfiguredChannelsPage(ctx, scopeID, query, page, pageSize)
+	if err != nil {
+		return Page[NotificationChannel]{}, err
+	}
+	items := make([]NotificationChannel, 0, len(result.Items))
+	for _, item := range result.Items {
+		config, decryptErr := s.decryptConfig(item)
+		if decryptErr != nil {
+			return Page[NotificationChannel]{}, fmt.Errorf("decrypt notification channel configuration")
+		}
+		item.Channel.Config = s.providers.PublicConfig(item.Channel.Kind, config)
+		items = append(items, item.Channel)
+	}
+	return Page[NotificationChannel]{Items: items, Page: result.Page, PageSize: result.PageSize, Total: result.Total}, nil
+}
+
 func (s *Service) ListNotificationProviders(ctx context.Context, scopeID string) ([]NotificationProvider, error) {
 	if err := validateNotificationScope(ctx, scopeID); err != nil {
 		return nil, err
@@ -461,6 +524,17 @@ func (s *Service) ListNotificationRules(ctx context.Context, scopeID string) ([]
 	return store.ListNotificationRules(ctx, scopeID)
 }
 
+func (s *Service) ListNotificationRulesPage(ctx context.Context, scopeID, query string, page, pageSize int) (Page[NotificationRule], error) {
+	if err := validateNotificationScope(ctx, scopeID); err != nil {
+		return Page[NotificationRule]{}, err
+	}
+	store, ok := s.store.(notificationRuleStore)
+	if !ok {
+		return Page[NotificationRule]{}, invalid("notification rule store is unavailable")
+	}
+	return store.ListNotificationRulesPage(ctx, scopeID, query, page, pageSize)
+}
+
 func (s *Service) ListNotificationRecords(ctx context.Context, scopeID, ruleID string) ([]NotificationRecord, error) {
 	if err := validateNotificationScope(ctx, scopeID); err != nil {
 		return nil, err
@@ -470,6 +544,17 @@ func (s *Service) ListNotificationRecords(ctx context.Context, scopeID, ruleID s
 		return nil, invalid("notification rule store is unavailable")
 	}
 	return store.ListNotificationRecords(ctx, scopeID, ruleID)
+}
+
+func (s *Service) ListNotificationRecordsPage(ctx context.Context, scopeID, ruleID string, limit, offset int) ([]NotificationRecord, bool, error) {
+	if err := validateNotificationScope(ctx, scopeID); err != nil {
+		return nil, false, err
+	}
+	store, ok := s.store.(notificationRuleStore)
+	if !ok {
+		return nil, false, invalid("notification rule store is unavailable")
+	}
+	return store.ListNotificationRecordsPage(ctx, scopeID, ruleID, limit, offset)
 }
 
 func (s *Service) DeleteNotificationRule(ctx context.Context, scopeID, id string) error {

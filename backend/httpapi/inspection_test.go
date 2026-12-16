@@ -25,11 +25,20 @@ func (s *stubInspectionHTTPService) CreateTask(_ context.Context, task inspectio
 func (*stubInspectionHTTPService) ListTasks(context.Context, string) ([]inspection.Task, error) {
 	return nil, nil
 }
+func (*stubInspectionHTTPService) ListTasksPage(context.Context, string, string, int, int) (inspection.Page[inspection.Task], error) {
+	return inspection.Page[inspection.Task]{}, nil
+}
 func (*stubInspectionHTTPService) StartManualRun(context.Context, string, string, time.Time) (string, error) {
 	return "", nil
 }
 func (*stubInspectionHTTPService) ListRuns(context.Context, string, int) ([]inspection.Run, error) {
 	return nil, nil
+}
+func (*stubInspectionHTTPService) ListRunsPage(context.Context, string, int, int) ([]inspection.Run, bool, error) {
+	return nil, false, nil
+}
+func (*stubInspectionHTTPService) ListTaskRunsPage(context.Context, string, string, int, int) ([]inspection.Run, bool, error) {
+	return nil, false, nil
 }
 func (*stubInspectionHTTPService) ListAlerts(context.Context, string, int) ([]inspection.Alert, error) {
 	return nil, nil
@@ -39,6 +48,9 @@ func (*stubInspectionHTTPService) Summary(context.Context, string) (inspection.S
 }
 func (*stubInspectionHTTPService) ListChannels(context.Context, string) ([]inspection.NotificationChannel, error) {
 	return nil, nil
+}
+func (*stubInspectionHTTPService) ListChannelsPage(context.Context, string, string, int, int) (inspection.Page[inspection.NotificationChannel], error) {
+	return inspection.Page[inspection.NotificationChannel]{}, nil
 }
 func (*stubInspectionHTTPService) SetTaskStatus(context.Context, string, string, string) error {
 	return nil

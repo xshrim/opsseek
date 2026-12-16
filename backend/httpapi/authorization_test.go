@@ -22,7 +22,7 @@ type stubAuthorizationService struct {
 
 type stubAuditQueryService struct{}
 
-func (stubAuditQueryService) List(context.Context, []string, int) (audit.Page, error) {
+func (stubAuditQueryService) ListPage(context.Context, []string, int, int) (audit.Page, error) {
 	return audit.Page{Items: []audit.Event{}, Total: 0}, nil
 }
 

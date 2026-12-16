@@ -65,7 +65,10 @@
   }
 
   function setAllSelected(checked: boolean) {
-    const ids = checked ? selectableRows.map(rowKey) : [];
+    const visibleIDs = new Set(selectableRows.map(rowKey));
+    const ids = checked
+      ? [...new Set([...selectedIds, ...visibleIDs])]
+      : selectedIds.filter((id) => !visibleIDs.has(id));
     selectedIds = ids;
     onSelectionChange(ids);
   }
@@ -108,7 +111,7 @@
               <input
                 bind:this={selectAllInput}
                 type="checkbox"
-                aria-label="选择全部可管理行"
+                aria-label="选择当前页可管理行"
                 checked={allSelected}
                 disabled={selectableRows.length === 0}
                 on:change={(event) =>

@@ -48,7 +48,7 @@ type accessManagementService interface {
 }
 
 type auditQueryService interface {
-	List(context.Context, []string, int) (audit.Page, error)
+	audit.PagedQueryer
 }
 
 type accessHandler struct {
@@ -541,7 +541,10 @@ func (h accessHandler) listAuditLogs(writer http.ResponseWriter, request *http.R
 		return
 	}
 	limit, _ := strconv.Atoi(request.URL.Query().Get("limit"))
-	page, err := h.auditLog.List(request.Context(), filter.ScopeIDs, limit)
+	offset, _ := strconv.Atoi(request.URL.Query().Get("offset"))
+	var page audit.Page
+	var err error
+	page, err = h.auditLog.ListPage(request.Context(), filter.ScopeIDs, limit, offset)
 	if err != nil {
 		writeAccessError(writer, request, err)
 		return

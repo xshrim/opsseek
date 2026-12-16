@@ -5,6 +5,24 @@ import SkillImportDialog from './SkillImportDialog.svelte';
 import { api, type SkillCatalogItem } from '../../lib/api';
 
 let component: ReturnType<typeof mount>;
+function mockSkillPages(skills: SkillCatalogItem[]) {
+  vi.spyOn(api, 'skillsPage').mockImplementation(
+    async (_scope, _query, tags, page, pageSize) => {
+      const matching =
+        tags.length && tags.length !== 5
+          ? skills.filter((skill) =>
+              tags.some((tag) => skill.tags.includes(tag))
+            )
+          : skills;
+      return {
+        items: matching.slice((page - 1) * pageSize, page * pageSize),
+        total: matching.length,
+        page,
+        page_size: pageSize
+      };
+    }
+  );
+}
 afterEach(async () => {
   if (component) await unmount(component);
   document.body.innerHTML = '';
@@ -74,7 +92,7 @@ it.each([undefined, '', 'Existing skill description.'])(
   }
 );
 
-it('filters skills by any selected quick tag and restores all when cleared', () => {
+it('filters skills by any selected quick tag and restores all when cleared', async () => {
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -83,44 +101,46 @@ it('filters skills by any selected quick tag and restores all when cleared', () 
       disconnect() {}
     }
   );
+  const testSkills: SkillCatalogItem[] = [
+    {
+      id: 'diagnostic-skill',
+      scope_id: 'scope',
+      name: '诊断技能',
+      description: '诊断',
+      source: 'user',
+      status: 'active',
+      default_version_id: '',
+      maintainer: '',
+      tags: ['诊断']
+    },
+    {
+      id: 'maintenance-skill',
+      scope_id: 'scope',
+      name: '维护技能',
+      description: '维护',
+      source: 'user',
+      status: 'active',
+      default_version_id: '',
+      maintainer: '',
+      tags: ['维护']
+    },
+    {
+      id: 'report-skill',
+      scope_id: 'scope',
+      name: '报告技能',
+      description: '报告',
+      source: 'user',
+      status: 'active',
+      default_version_id: '',
+      maintainer: '',
+      tags: ['报告']
+    }
+  ];
+  mockSkillPages(testSkills);
   component = mount(SkillRegistryPage, {
     target: document.body,
     props: {
-      skills: [
-        {
-          id: 'diagnostic-skill',
-          scope_id: 'scope',
-          name: '诊断技能',
-          description: '诊断',
-          source: 'user',
-          status: 'active',
-          default_version_id: '',
-          maintainer: '',
-          tags: ['诊断']
-        },
-        {
-          id: 'maintenance-skill',
-          scope_id: 'scope',
-          name: '维护技能',
-          description: '维护',
-          source: 'user',
-          status: 'active',
-          default_version_id: '',
-          maintainer: '',
-          tags: ['维护']
-        },
-        {
-          id: 'report-skill',
-          scope_id: 'scope',
-          name: '报告技能',
-          description: '报告',
-          source: 'user',
-          status: 'active',
-          default_version_id: '',
-          maintainer: '',
-          tags: ['报告']
-        }
-      ] as SkillCatalogItem[],
+      skills: testSkills,
       scopeId: 'scope',
       scopeName: () => '平台',
       manageScopes: [],
@@ -143,7 +163,7 @@ it('filters skills by any selected quick tag and restores all when cleared', () 
       )
     ].map((row) => row.textContent ?? '');
 
-  expect(visibleRows()).toHaveLength(3);
+  await vi.waitFor(() => expect(visibleRows()).toHaveLength(3));
   expect(filter('诊断').textContent).toContain('1');
   expect(filter('巡检').textContent).toContain('0');
   filter('诊断').click();
@@ -152,13 +172,14 @@ it('filters skills by any selected quick tag and restores all when cleared', () 
   filter('监控').click();
   filter('优化').click();
   flushSync();
+  await vi.waitFor(() => expect(visibleRows()).toHaveLength(3));
   expect(visibleRows()).toHaveLength(3);
 
   filter('巡检').click();
   filter('监控').click();
   filter('优化').click();
   flushSync();
-  expect(visibleRows()).toHaveLength(2);
+  await vi.waitFor(() => expect(visibleRows()).toHaveLength(2));
   expect(visibleRows().join(' ')).toContain('诊断技能');
   expect(visibleRows().join(' ')).toContain('维护技能');
   expect(visibleRows().join(' ')).not.toContain('报告技能');
@@ -166,7 +187,7 @@ it('filters skills by any selected quick tag and restores all when cleared', () 
   filter('诊断').click();
   filter('维护').click();
   flushSync();
-  expect(visibleRows()).toHaveLength(3);
+  await vi.waitFor(() => expect(visibleRows()).toHaveLength(3));
 });
 
 it('keeps imported package tags when selecting an existing skill target', async () => {
@@ -285,23 +306,23 @@ it.each([
       .mockResolvedValue([
         { kind: 'inspection_task', id: 'task', name: '每日巡检' }
       ]);
+    const databaseSkill: SkillCatalogItem = {
+      scope_id: 'scope',
+      id: 'database',
+      name: '数据库技能',
+      description: '检查',
+      source: 'user',
+      status: 'active',
+      default_version_id: '',
+      maintainer: '',
+      tags: [],
+      reference_count: count
+    };
+    mockSkillPages([databaseSkill]);
     component = mount(SkillRegistryPage, {
       target: document.body,
       props: {
-        skills: [
-          {
-            scope_id: 'scope',
-            id: 'database',
-            name: '数据库技能',
-            description: '检查',
-            source: 'user',
-            status: 'active',
-            default_version_id: '',
-            maintainer: '',
-            tags: [],
-            reference_count: count
-          } as SkillCatalogItem
-        ],
+        skills: [databaseSkill],
         scopeId: 'scope',
         scopeName: () => '平台',
         manageScopes: canManage
@@ -311,7 +332,9 @@ it.each([
         onError: () => {}
       }
     });
-    flushSync();
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain('数据库技能')
+    );
     expect(document.body.textContent).toContain('引用');
     const referenceColumn = Array.from(
       document.querySelectorAll('thead th')
@@ -377,6 +400,18 @@ it('loads object-grouped tool documentation while editing a skill', async () => 
     status: 'draft',
     created_at: '2026-11-25T00:00:00Z'
   };
+  const databaseSkill: SkillCatalogItem = {
+    scope_id: 'scope',
+    id: 'database',
+    name: '数据库技能',
+    description: '检查',
+    source: 'user',
+    status: 'active',
+    default_version_id: 'version',
+    maintainer: '',
+    tags: []
+  };
+  mockSkillPages([databaseSkill]);
   vi.spyOn(api, 'skillVersions').mockResolvedValue([version]);
   vi.spyOn(api, 'skillVersion').mockResolvedValue(version);
   vi.spyOn(api, 'capabilityReferences').mockResolvedValue([]);
@@ -434,19 +469,7 @@ it('loads object-grouped tool documentation while editing a skill', async () => 
   component = mount(SkillRegistryPage, {
     target: document.body,
     props: {
-      skills: [
-        {
-          scope_id: 'scope',
-          id: 'database',
-          name: '数据库技能',
-          description: '检查',
-          source: 'user',
-          status: 'active',
-          default_version_id: 'version',
-          maintainer: '',
-          tags: []
-        } as SkillCatalogItem
-      ],
+      skills: [databaseSkill],
       resources: [
         {
           id: 'mcp-1',
@@ -468,7 +491,9 @@ it('loads object-grouped tool documentation while editing a skill', async () => 
       onError: () => {}
     }
   });
-  flushSync();
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain('数据库技能')
+  );
   document
     .querySelector<HTMLButtonElement>('[aria-label="查看 数据库技能"]')!
     .click();

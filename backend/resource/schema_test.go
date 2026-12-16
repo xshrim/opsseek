@@ -98,6 +98,47 @@ func TestResourceSubtypeDirectAgentKinds(t *testing.T) {
 	}
 }
 
+func TestAppendResourceSearchUsesFieldSpecificParameterizedFilters(t *testing.T) {
+	query, args := appendResourceSearch(" FROM resources resource WHERE TRUE", nil, map[string]string{
+		"name":     "cache",
+		"label":    "team=platform",
+		"level":    "project",
+		"unknown":  "ignored",
+		"endpoint": "redis.internal:6379",
+	})
+	if len(args) != 5 {
+		t.Fatalf("search args count = %d, want five: %#v", len(args), args)
+	}
+	if args[0] != "%redis.internal:6379%" || args[1] != "team" || args[2] != "%platform%" || args[3] != "%project%" || args[4] != "%cache%" {
+		t.Fatalf("search args = %#v", args)
+	}
+	for _, fragment := range []string{
+		"resource.config::text ILIKE $1",
+		"label.key ILIKE $2 AND label.value ILIKE $3",
+		"scope.scope_type ILIKE $4",
+		"resource.name ILIKE $5 OR resource.id ILIKE $5",
+	} {
+		if !strings.Contains(query, fragment) {
+			t.Fatalf("search query missing %q: %s", fragment, query)
+		}
+	}
+}
+
+func TestResourceSubtypeExpressionIncludesLegacyDefaultSubtypes(t *testing.T) {
+	for _, fragment := range []string{
+		"WHEN 'Artifact' THEN 'Generic'",
+		"WHEN 'Repository' THEN 'Git'",
+		"WHEN 'MCP' THEN 'StreamHTTP'",
+		"'RocketMQ'",
+		"THEN 'Direct'",
+		"resource.config->>'subtype'",
+	} {
+		if !strings.Contains(resourceSubtypeExpression, fragment) {
+			t.Errorf("subtype expression missing %q", fragment)
+		}
+	}
+}
+
 func TestValidateAccessConfigForNATS(t *testing.T) {
 	if err := validateAccessConfig("NATS", AccessModeDirect, map[string]any{}); err == nil {
 		t.Fatal("validateAccessConfig(NATS Direct without url) error = nil")

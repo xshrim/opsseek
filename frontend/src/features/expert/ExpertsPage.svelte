@@ -19,6 +19,7 @@
   import TextInput from '../../components/TextInput.svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import SearchInput from '../../components/SearchInput.svelte';
+  import Pagination from '../../components/Pagination.svelte';
   import {
     api,
     type ExpertCatalogItem,
@@ -55,6 +56,11 @@
   let selectedVersionId = '';
   let versions: ExpertVersion[] = [];
   let groups: ExpertGroupCatalogItem[] = [];
+  let pageProfiles: ExpertCatalogItem[] = [];
+  let pageGroups: ExpertGroupCatalogItem[] = [];
+  let expertResultTotal = 0;
+  let groupResultTotal = 0;
+  let expertListGeneration = 0;
   let selectedGroupId = '';
   let groupVersions: ExpertGroupVersion[] = [];
   let selectedGroupVersionId = '';
@@ -82,22 +88,77 @@
 
   $: allExpertKinds =
     (!showExperts && !showGroups) || (showExperts && showGroups);
-  $: filteredProfiles =
-    allExpertKinds || showExperts
-      ? profiles.filter((item) =>
-          `${item.name} ${item.id} ${item.description} ${item.tags.join(' ')}`
-            .toLowerCase()
-            .includes(query.trim().toLowerCase())
-        )
-      : [];
-  $: filteredGroups =
-    allExpertKinds || showGroups
-      ? groups.filter((item) =>
-          `${item.name} ${item.id} ${item.description} ${item.tags.join(' ')}`
-            .toLowerCase()
-            .includes(query.trim().toLowerCase())
-        )
-      : [];
+  $: filteredProfiles = allExpertKinds || showExperts ? pageProfiles : [];
+  $: filteredGroups = allExpertKinds || showGroups ? pageGroups : [];
+  let expertPage = 1;
+  const expertPageSize = 10;
+  let previousExpertFilterSignature = '';
+  $: expertFilterSignature = `${query}|${showExperts}|${showGroups}`;
+  $: if (expertFilterSignature !== previousExpertFilterSignature) {
+    previousExpertFilterSignature = expertFilterSignature;
+    expertPage = 1;
+  }
+  $: expertCards = [
+    ...filteredProfiles.map((item) => ({ kind: 'expert' as const, item })),
+    ...filteredGroups.map((item) => ({ kind: 'group' as const, item }))
+  ];
+  $: expertPageCount = Math.max(
+    1,
+    ...[
+      showExperts || allExpertKinds
+        ? Math.ceil(expertResultTotal / expertPageSize)
+        : 1,
+      showGroups || allExpertKinds
+        ? Math.ceil(groupResultTotal / expertPageSize)
+        : 1
+    ]
+  );
+  $: if (expertPage > expertPageCount) expertPage = expertPageCount;
+  $: pagedExpertCards = expertCards;
+  $: pagedProfiles = pagedExpertCards
+    .filter((entry) => entry.kind === 'expert')
+    .map((entry) => entry.item);
+  $: pagedGroups = pagedExpertCards
+    .filter((entry) => entry.kind === 'group')
+    .map((entry) => entry.item);
+  $: expertRequestSignature = `${scopeId}|${query}|${showExperts}|${showGroups}|${expertPage}|${profiles.map((item) => `${item.id}:${item.status}:${item.name}`).join(',')}|${groups.map((item) => `${item.id}:${item.status}:${item.name}`).join(',')}`;
+  let previousExpertRequestSignature = '';
+  $: if (scopeId && expertRequestSignature !== previousExpertRequestSignature) {
+    previousExpertRequestSignature = expertRequestSignature;
+    void loadExpertPage();
+  }
+
+  async function loadExpertPage() {
+    const generation = ++expertListGeneration;
+    try {
+      const [expertResult, groupResult] = await Promise.all([
+        allExpertKinds || showExperts
+          ? api.expertsPage(scopeId, query, expertPage, expertPageSize)
+          : Promise.resolve({
+              items: [],
+              total: 0,
+              page: expertPage,
+              page_size: expertPageSize
+            }),
+        allExpertKinds || showGroups
+          ? api.expertGroupsPage(scopeId, query, expertPage, expertPageSize)
+          : Promise.resolve({
+              items: [],
+              total: 0,
+              page: expertPage,
+              page_size: expertPageSize
+            })
+      ]);
+      if (generation !== expertListGeneration) return;
+      pageProfiles = expertResult.items;
+      pageGroups = groupResult.items;
+      expertResultTotal = expertResult.total;
+      groupResultTotal = groupResult.total;
+    } catch (error) {
+      if (generation === expertListGeneration)
+        onError(describeError(error, '专家目录加载失败'));
+    }
+  }
   $: selectedProfile = profiles.find((item) => item.id === selectedId) ?? null;
   $: selectedVersion =
     versions.find((item) => item.id === selectedVersionId) ?? null;
@@ -565,7 +626,7 @@
     </div>
   </header>
   <div class="expert-card-grid">
-    {#each filteredProfiles as profile}
+    {#each pagedProfiles as profile}
       <div
         class="expert-card"
         class:selected={profile.id === selectedId}
@@ -620,7 +681,7 @@
         </div>
       </div>
     {/each}
-    {#each filteredGroups as group}
+    {#each pagedGroups as group}
       <div
         class="expert-card"
         class:selected={group.id === selectedGroupId}
@@ -682,6 +743,13 @@
         没有匹配的专家或专家组。
       </div>{/if}
   </div>
+  <Pagination
+    page={expertPage}
+    total={expertResultTotal + groupResultTotal}
+    pageSize={expertPageSize * 2}
+    pageCountOverride={expertPageCount}
+    onPageChange={(page) => (expertPage = page)}
+  />
   {#if selectedProfile}<aside class="expert-detail-panel">
       <div class="expert-detail-header">
         <div>

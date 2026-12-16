@@ -19,8 +19,11 @@ type Event struct {
 }
 
 type Page struct {
-	Items []Event `json:"items"`
-	Total int64   `json:"total"`
+	Items    []Event `json:"items"`
+	Total    int64   `json:"total"`
+	Offset   int     `json:"offset,omitempty"`
+	PageSize int     `json:"page_size,omitempty"`
+	HasMore  bool    `json:"has_more,omitempty"`
 }
 
 type Logger interface {
@@ -29,4 +32,8 @@ type Logger interface {
 
 type Queryer interface {
 	List(context.Context, []string, int) (Page, error)
+}
+
+type PagedQueryer interface {
+	ListPage(context.Context, []string, int, int) (Page, error)
 }

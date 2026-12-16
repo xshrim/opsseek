@@ -36,6 +36,18 @@ func (s *Service) ListSkills(ctx context.Context, scopeID string) ([]Skill, erro
 	}
 	return s.catalog.ListSkills(ctx, scopeID)
 }
+
+func (s *Service) ListSkillsPage(ctx context.Context, scopeID, query string, tags []string, page, pageSize int) (SkillPage, error) {
+	scopeID = strings.TrimSpace(scopeID)
+	if s.catalog == nil || scopeID == "" || !allowsScope(ctx, scopeID) {
+		return SkillPage{}, authorization.ErrForbidden
+	}
+	catalog, ok := s.catalog.(PagedSkillReader)
+	if !ok {
+		return SkillPage{}, invalid("paged skill catalog is unavailable")
+	}
+	return catalog.ListSkillsPage(ctx, scopeID, query, tags, page, pageSize)
+}
 func (s *Service) Preview(ctx context.Context, input ImportInput) ([]Package, error) {
 	if input.ScopeID == "" || !allowsScope(ctx, input.ScopeID) {
 		return nil, authorization.ErrForbidden

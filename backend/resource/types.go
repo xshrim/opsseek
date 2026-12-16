@@ -98,6 +98,10 @@ type Page[T any] struct {
 type Pagination struct {
 	Page     int
 	PageSize int
+	Query    string
+	Subtype  string
+	ScopeIDs []string
+	Search   map[string]string
 }
 
 func (p Pagination) Offset() int { return (p.Page - 1) * p.PageSize }

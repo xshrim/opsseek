@@ -37,6 +37,14 @@ func (s *Service) List(ctx context.Context, scopeIDs []string, limit int) (Page,
 	return queryer.List(ctx, scopeIDs, limit)
 }
 
+func (s *Service) ListPage(ctx context.Context, scopeIDs []string, limit, offset int) (Page, error) {
+	queryer, ok := s.store.(PagedQueryer)
+	if !ok {
+		return Page{}, errors.New("paged audit query is unavailable")
+	}
+	return queryer.ListPage(ctx, scopeIDs, limit, offset)
+}
+
 func sanitizeDetails(details map[string]any) map[string]any {
 	result := make(map[string]any, len(details))
 	for key, value := range details {

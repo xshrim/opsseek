@@ -10,6 +10,7 @@
   import ResourceCatalogRail from './ResourceCatalogRail.svelte';
   import ResourceCatalogList from './ResourceCatalogList.svelte';
   import ResourceCatalogDetails from './ResourceCatalogDetails.svelte';
+  import Pagination from '../../components/Pagination.svelte';
   import ResourceWorkflowPanel from './ResourceWorkflowPanel.svelte';
   import ResourceBasicConfigStep from './ResourceBasicConfigStep.svelte';
   import McpConnectionFields from './McpConnectionFields.svelte';
@@ -222,6 +223,7 @@
   };
 
   export let visibleResources: Resource[] = [];
+  export let resourceScopeIDs: string[] = [];
   export let workflowOnly = false;
   export let workflowRequest: ApplicationResourceCreationRequest | null = null;
   export let workflowPositionTarget = '';
@@ -5751,6 +5753,12 @@
   let resourceSearch = '';
   let selectedCatalogTags: string[] = [];
   let resourceFilterQuery = '';
+  let resourcePage = 1;
+  const resourcePageSize = 20;
+  let previousResourceFilterSignature = '';
+  let serverResourceItems: Resource[] = [];
+  let resourceCatalogTotal = 0;
+  let resourceRequestGeneration = 0;
   let handledResourceNavigationToken = 0;
   let resourceFieldValues: Record<string, string> = {};
   const resourceSearchFields = [
@@ -5791,61 +5799,52 @@
     )
     .trim()
     .toLocaleLowerCase();
-  $: resourceCatalogItems = visibleResources.filter((resource) => {
-    if (
-      resourceCategory !== '全部' &&
-      resourceCategoryFor(resource) !== resourceCategory
-    )
-      return false;
-    if (
-      resourceSubtype !== '全部' &&
-      resourceSubtypeFor(resource) !== resourceSubtype
-    )
-      return false;
-    if (
-      resourceFieldValues.level &&
-      !scopeType(resource.scope_id)
-        .toLocaleLowerCase()
-        .includes(resourceFieldValues.level.toLocaleLowerCase())
-    )
-      return false;
-    const fieldText = {
-      name: resource.name,
-      kind: `${resource.kind} ${resourceCategoryFor(resource)}`,
-      subtype: `${resource.subtype ?? ''} ${resourceSubtypeFor(resource)}`,
-      endpoint: resourceEndpointFor(resource),
-      label: Object.entries(resource.labels ?? {})
-        .map(([key, value]) => `${key}=${value}`)
-        .join(' ')
-    };
-    if (
-      Object.entries(resourceFieldValues).some(
-        ([key, filterValue]) =>
-          key in fieldText &&
-          !fieldText[key as keyof typeof fieldText]
-            .toLocaleLowerCase()
-            .includes(filterValue.toLocaleLowerCase())
-      )
-    )
-      return false;
-    if (
-      resourceFreeQuery &&
-      ![
-        resource.name,
-        resource.kind,
-        resource.subtype,
-        resourceCategoryFor(resource),
-        resourceSubtypeFor(resource),
-        resourceEndpointFor(resource),
-        ...Object.entries(resource.labels ?? {}).flat()
-      ]
-        .join(' ')
-        .toLocaleLowerCase()
-        .includes(resourceFreeQuery)
-    )
-      return false;
-    return true;
-  });
+  $: resourceCatalogItems = serverResourceItems;
+  $: resourceFilterSignature = `${resourceCategory}|${resourceSubtype}|${resourceFilterQuery}|${JSON.stringify(resourceFieldValues)}`;
+  $: if (resourceFilterSignature !== previousResourceFilterSignature) {
+    previousResourceFilterSignature = resourceFilterSignature;
+    resourcePage = 1;
+  }
+  $: resourcePageCount = Math.max(
+    1,
+    Math.ceil(resourceCatalogTotal / resourcePageSize)
+  );
+  $: if (resourcePage > resourcePageCount) resourcePage = resourcePageCount;
+  $: resourceRequestSignature = `${selectedScopeId}|${resourceCategory}|${resourceSubtype}|${resourcePage}|${resourceFilterQuery}|${JSON.stringify(resourceFieldValues)}|${visibleResources.map((resource) => `${resource.id}:${resource.updated_at}`).join(',')}`;
+  $: resourceListScopeIDs =
+    resourceScopeIDs.length > 0
+      ? resourceScopeIDs
+      : ['__no_visible_resource_scope__'];
+  let previousResourceRequestSignature = '';
+  $: if (
+    !workflowOnly &&
+    resourceRequestSignature !== previousResourceRequestSignature
+  ) {
+    previousResourceRequestSignature = resourceRequestSignature;
+    void loadResourceCatalogPage();
+  }
+
+  async function loadResourceCatalogPage() {
+    const generation = ++resourceRequestGeneration;
+    const query = resourceFreeQuery;
+    try {
+      const result = await api.resources(
+        resourceCategory === '全部' ? '' : resourceCategory,
+        resourcePage,
+        resourcePageSize,
+        query,
+        resourceSubtype === '全部' ? '' : resourceSubtype,
+        resourceListScopeIDs,
+        resourceFieldValues
+      );
+      if (generation !== resourceRequestGeneration) return;
+      serverResourceItems = result.items;
+      resourceCatalogTotal = result.total;
+    } catch (error) {
+      if (generation === resourceRequestGeneration)
+        onError(describeError(error, '资源列表加载失败'));
+    }
+  }
   function selectResourceCategory(category: string, subtype = '全部') {
     resourceCategory = category;
     resourceSubtype = subtype;
@@ -5886,8 +5885,8 @@
           <h2>资源列表 <small>RESOURES</small></h2>
           <small>
             {resourceCategory === '全部'
-              ? `${resourceCatalogItems.length} 个资源`
-              : `${resourceCatalogItems.length} 个 ${resourceCategory} 资源`}
+              ? `${resourceCatalogTotal} 个资源`
+              : `${resourceCatalogTotal} 个 ${resourceCategory} 资源`}
           </small>
         </div>
         <div class="resource-catalog-filters">
@@ -5973,6 +5972,12 @@
           />
         </svelte:fragment>
       </ResourceCatalogList>
+      <Pagination
+        page={resourcePage}
+        total={resourceCatalogTotal}
+        pageSize={resourcePageSize}
+        onPageChange={(page) => (resourcePage = page)}
+      />
     </section>
     {#if resourceAddMenuOpen}
       <ModalDialog

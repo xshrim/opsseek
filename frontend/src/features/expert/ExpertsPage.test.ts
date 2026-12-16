@@ -1,7 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import ExpertsPage from './ExpertsPage.svelte';
-import { api } from '../../lib/api';
+import {
+  api,
+  type ExpertCatalogItem,
+  type ExpertGroupCatalogItem
+} from '../../lib/api';
 
 let component: ReturnType<typeof mount>;
 afterEach(async () => {
@@ -11,35 +15,47 @@ afterEach(async () => {
 });
 
 it('shows all experts and groups when no kind filters are selected', async () => {
-  vi.spyOn(api, 'expertGroups').mockResolvedValue({
+  const expert: ExpertCatalogItem = {
+    id: 'expert-id',
+    scope_id: 'scope',
+    source: 'user',
+    name: '测试专家',
+    description: '',
+    tags: [],
+    config: { version: '1.0.0' },
+    status: 'active'
+  };
+  const group: ExpertGroupCatalogItem = {
+    id: 'group-id',
+    scope_id: 'scope',
+    source: 'user',
+    name: '测试专家组',
+    description: '',
+    tags: [],
+    config: { version: '1.0.0' },
+    status: 'active'
+  };
+  vi.spyOn(api, 'expertGroups').mockResolvedValue({ items: [group] });
+  vi.spyOn(api, 'expertsPage').mockResolvedValue({
+    items: [expert],
+    total: 1,
+    page: 1,
+    page_size: 10
+  });
+  vi.spyOn(api, 'expertGroupsPage').mockResolvedValue({
     items: [
       {
-        id: 'group-id',
-        scope_id: 'scope',
-        source: 'user',
-        name: '测试专家组',
-        description: '',
-        tags: [],
-        config: { version: '1.0.0' },
-        status: 'active'
+        ...group
       }
-    ]
+    ],
+    total: 1,
+    page: 1,
+    page_size: 10
   });
   component = mount(ExpertsPage, {
     target: document.body,
     props: {
-      profiles: [
-        {
-          id: 'expert-id',
-          scope_id: 'scope',
-          source: 'user',
-          name: '测试专家',
-          description: '',
-          tags: [],
-          config: { version: '1.0.0' },
-          status: 'active'
-        }
-      ],
+      profiles: [expert],
       scopeId: 'scope',
       scopeName: () => '平台',
       onNotice: () => {},

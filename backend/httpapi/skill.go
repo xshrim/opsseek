@@ -55,6 +55,7 @@ type skillService interface {
 	Delete(context.Context, string) error
 	Update(context.Context, string, skill.SkillPatch) (skill.Skill, error)
 	ListSkills(context.Context, string) ([]skill.Skill, error)
+	ListSkillsPage(context.Context, string, string, []string, int, int) (skill.SkillPage, error)
 	CreateVersion(context.Context, string, skill.CreateVersionInput) (skill.Version, error)
 	UpdateVersion(context.Context, string, skill.CreateVersionInput) (skill.Version, error)
 	ListVersions(context.Context, string) ([]skill.Version, error)
@@ -66,6 +67,7 @@ type skillService interface {
 
 type expertService interface {
 	ListExperts(context.Context, string) ([]expert.Expert, error)
+	ListExpertsPage(context.Context, string, string, int, int) (expert.ExpertPage, error)
 	CreateExpert(context.Context, expert.ExpertInput) (expert.Expert, error)
 	UpdateExpert(context.Context, string, expert.ExpertPatch) (expert.Expert, error)
 	CreateVersion(context.Context, string, string, map[string]any) (expert.ExpertVersion, error)
@@ -73,6 +75,7 @@ type expertService interface {
 	PublishVersion(context.Context, string, string) (expert.ExpertVersion, error)
 	DisableVersion(context.Context, string, string) (expert.ExpertVersion, error)
 	ListExpertGroups(context.Context, string) ([]expert.ExpertGroup, error)
+	ListExpertGroupsPage(context.Context, string, string, int, int) (expert.ExpertGroupPage, error)
 	CreateExpertGroup(context.Context, expert.ExpertGroupInput) (expert.ExpertGroup, error)
 	UpdateExpertGroup(context.Context, string, expert.ExpertGroupPatch) (expert.ExpertGroup, error)
 	CreateExpertGroupVersion(context.Context, string, string, map[string]any, []expert.ExpertGroupMember) (expert.ExpertGroupVersion, error)
@@ -246,22 +249,56 @@ func registerAIRoutes(router chi.Router, llms llmService, skills skillService, e
 		router.With(guard(authorization.SkillManage)).Delete("/skills/{skillID}", h.deleteSkill)
 		router.With(guard(authorization.SkillManage)).Patch("/skills/{skillID}", h.updateSkill)
 		router.With(guard(authorization.SkillRead)).Get("/skills", func(w http.ResponseWriter, r *http.Request) {
-			items, err := skills.ListSkills(r.Context(), r.URL.Query().Get("scope_id"))
+			page, pageSize, paged, err := optionalCatalogPage(w, r)
+			if err != nil {
+				return
+			}
+			var items any
+			if paged || strings.TrimSpace(r.URL.Query().Get("q")) != "" || len(r.URL.Query()["tag"]) > 0 {
+				result, listErr := skills.ListSkillsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), r.URL.Query()["tag"], page, pageSize)
+				err = listErr
+				if paged {
+					items = result
+				} else {
+					items = map[string]any{"items": result.Items}
+				}
+			} else {
+				result, listErr := skills.ListSkills(r.Context(), r.URL.Query().Get("scope_id"))
+				err = listErr
+				items = map[string]any{"items": result}
+			}
 			if err != nil {
 				writeAIError(w, r, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			writeJSON(w, http.StatusOK, items)
 		})
 	}
 	if experts != nil {
 		router.With(guard(authorization.ExpertRead)).Get("/experts", func(w http.ResponseWriter, r *http.Request) {
-			items, err := experts.ListExperts(r.Context(), r.URL.Query().Get("scope_id"))
+			page, pageSize, paged, err := optionalCatalogPage(w, r)
+			if err != nil {
+				return
+			}
+			var items any
+			if paged || strings.TrimSpace(r.URL.Query().Get("q")) != "" {
+				result, listErr := experts.ListExpertsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), page, pageSize)
+				err = listErr
+				if paged {
+					items = result
+				} else {
+					items = map[string]any{"items": result.Items}
+				}
+			} else {
+				result, listErr := experts.ListExperts(r.Context(), r.URL.Query().Get("scope_id"))
+				err = listErr
+				items = map[string]any{"items": result}
+			}
 			if err != nil {
 				writeAIError(w, r, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			writeJSON(w, http.StatusOK, items)
 		})
 		router.With(guard(authorization.ExpertManage)).Post("/experts", h.createExpert)
 		router.With(guard(authorization.ExpertManage)).Patch("/experts/{expertID}", h.updateExpert)
@@ -330,12 +367,53 @@ func (h aiHandler) updateExpert(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h aiHandler) listExpertGroups(w http.ResponseWriter, r *http.Request) {
-	items, err := h.experts.ListExpertGroups(r.Context(), r.URL.Query().Get("scope_id"))
+	page, pageSize, paged, err := optionalCatalogPage(w, r)
+	if err != nil {
+		return
+	}
+	var items any
+	if paged || strings.TrimSpace(r.URL.Query().Get("q")) != "" {
+		result, listErr := h.experts.ListExpertGroupsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), page, pageSize)
+		err = listErr
+		if paged {
+			items = result
+		} else {
+			items = map[string]any{"items": result.Items}
+		}
+	} else {
+		result, listErr := h.experts.ListExpertGroups(r.Context(), r.URL.Query().Get("scope_id"))
+		err = listErr
+		items = map[string]any{"items": result}
+	}
 	if err != nil {
 		writeAIError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	writeJSON(w, http.StatusOK, items)
+}
+
+func optionalCatalogPage(w http.ResponseWriter, r *http.Request) (int, int, bool, error) {
+	query := r.URL.Query()
+	_, hasPage := query["page"]
+	_, hasPageSize := query["page_size"]
+	if !hasPage && !hasPageSize {
+		return 0, 0, false, nil
+	}
+	if !hasPage || !hasPageSize {
+		writeError(w, r, http.StatusBadRequest, "invalid_request", "page and page_size must be provided together")
+		return 0, 0, true, errors.New("incomplete pagination")
+	}
+	page, err := parseOptionalPositiveInt(query.Get("page"))
+	if err != nil || page == 0 {
+		writeError(w, r, http.StatusBadRequest, "invalid_request", "page must be a positive integer")
+		return 0, 0, true, errors.New("invalid page")
+	}
+	pageSize, err := parseOptionalPositiveInt(query.Get("page_size"))
+	if err != nil || pageSize == 0 || pageSize > 200 {
+		writeError(w, r, http.StatusBadRequest, "invalid_request", "page_size must be between 1 and 200")
+		return 0, 0, true, errors.New("invalid page_size")
+	}
+	return page, pageSize, true, nil
 }
 
 func (h aiHandler) createExpertGroup(w http.ResponseWriter, r *http.Request) {

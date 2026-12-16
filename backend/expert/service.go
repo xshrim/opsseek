@@ -41,6 +41,17 @@ type ExpertCatalog interface {
 	ListExperts(context.Context, string) ([]Expert, error)
 }
 
+type ExpertPage struct {
+	Items    []Expert `json:"items"`
+	Page     int      `json:"page"`
+	PageSize int      `json:"page_size"`
+	Total    int64    `json:"total"`
+}
+
+type PagedExpertCatalog interface {
+	ListExpertsPage(context.Context, string, string, int, int) (ExpertPage, error)
+}
+
 type ExpertInput struct {
 	ScopeID     string
 	ID          string
@@ -105,6 +116,23 @@ func (s *ExpertService) ListExperts(ctx context.Context, scopeID string) ([]Expe
 		}
 	}
 	return items, nil
+}
+
+func (s *ExpertService) ListExpertsPage(ctx context.Context, scopeID, query string, page, pageSize int) (ExpertPage, error) {
+	if s.Catalog == nil || !allowsScope(ctx, strings.TrimSpace(scopeID)) {
+		return ExpertPage{}, authorization.ErrForbidden
+	}
+	catalog, ok := s.Catalog.(PagedExpertCatalog)
+	if !ok {
+		return ExpertPage{}, invalid("paged Expert catalog is unavailable")
+	}
+	if authorization.CapabilityContextPresent(ctx) {
+		filter, restricted := authorization.CapabilityFilterFromContext(ctx, authorization.ExpertUse)
+		if !restricted || !filter.Allows(scopeID) {
+			return ExpertPage{Items: []Expert{}, Page: page, PageSize: pageSize}, nil
+		}
+	}
+	return catalog.ListExpertsPage(ctx, strings.TrimSpace(scopeID), query, page, pageSize)
 }
 
 func (s *ExpertService) CreateExpert(ctx context.Context, input ExpertInput) (Expert, error) {

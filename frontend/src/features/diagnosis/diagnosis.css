@@ -2379,11 +2379,11 @@
   font-size: 8px;
   white-space: nowrap;
 }
-.diagnosis-context-table-search :global(.search-input) {
+.diagnosis-context-table-search .search-input {
   border-color: var(--diagnosis-line-strong);
   background: var(--diagnosis-surface);
 }
-.diagnosis-context-table-search :global(.search-input input) {
+.diagnosis-context-table-search .search-input input {
   font-size: 10px;
 }
 .diagnosis-context-table-scroll {

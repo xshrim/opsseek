@@ -151,6 +151,10 @@
   let auditLoading = false;
   let auditLoadError = '';
   let auditLoaded = false;
+  let auditOffset = 0;
+  let auditHasMore = false;
+  let auditLoadingMore = false;
+  let auditLoadMoreError = '';
   let teamNameError = '';
   let editTeamNameError = '';
   let newUserIDError = '';
@@ -374,15 +378,35 @@
   async function loadAuditLogs() {
     auditLoading = true;
     auditLoadError = '';
+    auditLoadMoreError = '';
     try {
-      const result = await api.auditLogs();
+      const result = await api.auditLogs(100, 0);
       auditEvents = result.items;
       auditTotal = result.total;
+      auditOffset = result.items.length;
+      auditHasMore = Boolean(result.has_more ?? auditOffset < result.total);
       auditLoaded = true;
     } catch (error) {
       auditLoadError = describeError(error, '审计记录加载失败');
     } finally {
       auditLoading = false;
+    }
+  }
+
+  async function loadMoreAuditLogs() {
+    if (auditLoadingMore || !auditHasMore) return;
+    auditLoadingMore = true;
+    auditLoadMoreError = '';
+    try {
+      const result = await api.auditLogs(100, auditOffset);
+      auditEvents = [...auditEvents, ...result.items];
+      auditOffset += result.items.length;
+      auditTotal = result.total;
+      auditHasMore = Boolean(result.has_more ?? auditOffset < result.total);
+    } catch (error) {
+      auditLoadMoreError = describeError(error, '更多审计记录加载失败');
+    } finally {
+      auditLoadingMore = false;
     }
   }
 
@@ -1356,6 +1380,20 @@
                 </details>
               </article>
             {:else}<div class="access-state">暂无可查看的审计记录。</div>{/each}
+            {#if auditLoadMoreError}<div class="access-state access-error">
+                {auditLoadMoreError}
+              </div>{/if}
+            {#if auditHasMore}<button
+                class="secondary access-audit-load-more"
+                type="button"
+                disabled={auditLoadingMore}
+                on:click={() => void loadMoreAuditLogs()}
+                >{auditLoadingMore
+                  ? '正在加载…'
+                  : auditLoadMoreError
+                    ? '重试加载审计记录'
+                    : '加载更多审计记录'}</button
+              >{/if}
           </div>{/if}
       </div>
     {/if}

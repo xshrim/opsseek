@@ -110,8 +110,17 @@ func (s *store) List(ctx context.Context, pagination Pagination, kind string, la
 	args := make([]any, 0, 3)
 	base, args = appendResourceVisibility(base, args, ctx, "resource")
 	if kind != "" {
-		args = append(args, kind)
-		base += " AND resource.kind = $" + strconv.Itoa(len(args))
+		if kind == "ElasticSearch" {
+			args = append(args, []string{"ElasticSearch", "Elasticsearch"})
+			base += " AND resource.kind = ANY($" + strconv.Itoa(len(args)) + "::text[])"
+		} else {
+			args = append(args, kind)
+			base += " AND resource.kind = $" + strconv.Itoa(len(args))
+		}
+	}
+	if subtype := strings.TrimSpace(pagination.Subtype); subtype != "" {
+		args = append(args, subtype)
+		base += " AND " + resourceSubtypeExpression + " = $" + strconv.Itoa(len(args))
 	}
 	if len(labels) > 0 {
 		encoded, err := json.Marshal(labels)
@@ -121,15 +130,28 @@ func (s *store) List(ctx context.Context, pagination Pagination, kind string, la
 		args = append(args, encoded)
 		base += " AND resource.labels @> $" + strconv.Itoa(len(args)) + "::jsonb"
 	}
+	if len(pagination.ScopeIDs) > 0 {
+		args = append(args, pagination.ScopeIDs)
+		base += " AND resource.scope_id = ANY($" + strconv.Itoa(len(args)) + "::text[])"
+	}
+	base, args = appendResourceSearch(base, args, pagination.Search)
+	for _, term := range strings.Fields(pagination.Query) {
+		args = append(args, "%"+term+"%")
+		base += " AND (resource.id ILIKE $" + strconv.Itoa(len(args)) + " OR resource.name ILIKE $" + strconv.Itoa(len(args)) + " OR resource.kind ILIKE $" + strconv.Itoa(len(args)) + " OR COALESCE(resource.subtype,'') ILIKE $" + strconv.Itoa(len(args)) + " OR resource.labels::text ILIKE $" + strconv.Itoa(len(args)) + " OR resource.config::text ILIKE $" + strconv.Itoa(len(args)) + " OR EXISTS (SELECT 1 FROM scopes scope WHERE scope.id=resource.scope_id AND (scope.id ILIKE $" + strconv.Itoa(len(args)) + " OR scope.scope_type ILIKE $" + strconv.Itoa(len(args)) + ")))"
+	}
 	var total int64
 	if err := s.pool.QueryRow(ctx, "SELECT count(*)"+base, args...).Scan(&total); err != nil {
 		return Page[Resource]{}, fmt.Errorf("count resources: %w", err)
 	}
+	query := "SELECT resource.id::text, resource.scope_id::text, resource.kind, resource.name, resource.status, resource.subtype, resource.agent_ref::text, resource.schema_version, resource.external_uid, resource.source_resource_id, resource.labels, resource.config, resource.credential_ciphertext IS NOT NULL, (SELECT COUNT(DISTINCT reference.application_id) FROM (SELECT instance.application_id FROM application_instances instance WHERE instance.target_resource_id = resource.id UNION SELECT dependency.application_id FROM application_dependencies dependency WHERE dependency.target_resource_id = resource.id) reference JOIN applications application ON application.id = reference.application_id WHERE application.deleted_at IS NULL), resource.created_at, resource.updated_at,resource.created_by::text, resource.updated_by::text, resource.updated_by_name" + base + " ORDER BY resource.created_at DESC, resource.id"
 	queryArgs := append([]any{}, args...)
-	limitPosition := len(queryArgs) + 1
-	offsetPosition := len(queryArgs) + 2
-	queryArgs = append(queryArgs, pagination.PageSize, pagination.Offset())
-	rows, err := s.pool.Query(ctx, "SELECT resource.id::text, resource.scope_id::text, resource.kind, resource.name, resource.status, resource.subtype, resource.agent_ref::text, resource.schema_version, resource.external_uid, resource.source_resource_id, resource.labels, resource.config, resource.credential_ciphertext IS NOT NULL, (SELECT COUNT(DISTINCT reference.application_id) FROM (SELECT instance.application_id FROM application_instances instance WHERE instance.target_resource_id = resource.id UNION SELECT dependency.application_id FROM application_dependencies dependency WHERE dependency.target_resource_id = resource.id) reference JOIN applications application ON application.id = reference.application_id WHERE application.deleted_at IS NULL), resource.created_at, resource.updated_at,resource.created_by::text, resource.updated_by::text, resource.updated_by_name"+base+" ORDER BY resource.created_at DESC, resource.id LIMIT $"+strconv.Itoa(limitPosition)+" OFFSET $"+strconv.Itoa(offsetPosition), queryArgs...)
+	if pagination.Page > 0 && pagination.PageSize > 0 {
+		limitPosition := len(queryArgs) + 1
+		offsetPosition := len(queryArgs) + 2
+		queryArgs = append(queryArgs, pagination.PageSize, pagination.Offset())
+		query += " LIMIT $" + strconv.Itoa(limitPosition) + " OFFSET $" + strconv.Itoa(offsetPosition)
+	}
+	rows, err := s.pool.Query(ctx, query, queryArgs...)
 	if err != nil {
 		return Page[Resource]{}, fmt.Errorf("list resources: %w", err)
 	}
@@ -146,6 +168,53 @@ func (s *store) List(ctx context.Context, pagination Pagination, kind string, la
 		return Page[Resource]{}, fmt.Errorf("iterate resources: %w", err)
 	}
 	return Page[Resource]{Items: items, Page: pagination.Page, PageSize: pagination.PageSize, Total: total}, nil
+}
+
+const resourceSubtypeExpression = `COALESCE(NULLIF(resource.subtype, ''), NULLIF(resource.config->>'subtype', ''), CASE
+    WHEN resource.kind IN ('Host', 'KnowledgeBase', 'Docker', 'Kubernetes', 'Nacos', 'Nginx', 'TongHttpServer', 'MongoDB', 'Redis', 'TongRDS', 'Kafka', 'RocketMQ', 'RabbitMQ', 'NATS', 'ElasticSearch', 'Elasticsearch', 'OceanBase', 'Oracle', 'MySQL', 'PostgreSQL', 'MinIO', 'Prometheus', 'Loki', 'Tempo', 'Jaeger', 'Skywalking', 'Alertmanager') THEN 'Direct'
+    ELSE COALESCE(NULLIF(resource.config->>'provider', ''), CASE resource.kind
+    WHEN 'Artifact' THEN 'Generic'
+    WHEN 'Repository' THEN 'Git'
+    WHEN 'MCP' THEN 'StreamHTTP'
+    ELSE resource.kind END) END)`
+
+func appendResourceSearch(query string, args []any, fields map[string]string) (string, []any) {
+	keys := []string{"endpoint", "kind", "label", "level", "name", "subtype"}
+	for _, key := range keys {
+		value := strings.TrimSpace(fields[key])
+		if value == "" {
+			continue
+		}
+		pattern := "%" + value + "%"
+		switch key {
+		case "name":
+			args = append(args, pattern)
+			position := strconv.Itoa(len(args))
+			query += " AND (resource.name ILIKE $" + position + " OR resource.id ILIKE $" + position + ")"
+		case "kind":
+			args = append(args, pattern)
+			query += " AND resource.kind ILIKE $" + strconv.Itoa(len(args))
+		case "subtype":
+			args = append(args, pattern)
+			query += " AND " + resourceSubtypeExpression + " ILIKE $" + strconv.Itoa(len(args))
+		case "endpoint":
+			args = append(args, pattern)
+			query += " AND resource.config::text ILIKE $" + strconv.Itoa(len(args))
+		case "level":
+			args = append(args, pattern)
+			position := strconv.Itoa(len(args))
+			query += " AND EXISTS (SELECT 1 FROM scopes scope WHERE scope.id=resource.scope_id AND scope.scope_type ILIKE $" + position + ")"
+		case "label":
+			if labelKey, labelValue, found := strings.Cut(value, "="); found {
+				args = append(args, strings.TrimSpace(labelKey), "%"+strings.TrimSpace(labelValue)+"%")
+				query += " AND EXISTS (SELECT 1 FROM jsonb_each_text(resource.labels) AS label WHERE label.key ILIKE $" + strconv.Itoa(len(args)-1) + " AND label.value ILIKE $" + strconv.Itoa(len(args)) + ")"
+			} else {
+				args = append(args, pattern)
+				query += " AND resource.labels::text ILIKE $" + strconv.Itoa(len(args))
+			}
+		}
+	}
+	return query, args
 }
 
 func (s *store) Get(ctx context.Context, id string) (Resource, error) {

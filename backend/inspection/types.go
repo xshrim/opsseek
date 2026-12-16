@@ -8,6 +8,13 @@ import (
 	"opsseek/backend/notification"
 )
 
+type Page[T any] struct {
+	Items    []T   `json:"items"`
+	Page     int   `json:"page"`
+	PageSize int   `json:"page_size"`
+	Total    int64 `json:"total"`
+}
+
 const (
 	TaskDraft    = "draft"
 	TaskActive   = "active"

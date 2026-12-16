@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -138,7 +139,7 @@ func registerResourceRoutes(router chi.Router, services resourceService, auditor
 }
 
 func (h resourceHandler) listResources(writer http.ResponseWriter, request *http.Request) {
-	pagination, ok := parseResourcePagination(writer, request)
+	pagination, ok := parseOptionalResourcePagination(writer, request)
 	if !ok {
 		return
 	}
@@ -148,12 +149,35 @@ func (h resourceHandler) listResources(writer http.ResponseWriter, request *http
 			labels[key[6:]] = values[0]
 		}
 	}
+	pagination.Query = request.URL.Query().Get("q")
+	pagination.Subtype = request.URL.Query().Get("subtype")
+	pagination.ScopeIDs = request.URL.Query()["scope_id"]
+	pagination.Search = make(map[string]string)
+	for key, values := range request.URL.Query() {
+		if len(values) > 0 && strings.HasPrefix(key, "search_") {
+			pagination.Search[strings.TrimPrefix(key, "search_")] = values[0]
+		}
+	}
 	items, err := h.resources.List(request.Context(), pagination, request.URL.Query().Get("kind"), labels)
 	if err != nil {
 		writeResourceError(writer, request, err)
 		return
 	}
 	writeJSON(writer, http.StatusOK, items)
+}
+
+func parseOptionalResourcePagination(writer http.ResponseWriter, request *http.Request) (resource.Pagination, bool) {
+	query := request.URL.Query()
+	_, hasPage := query["page"]
+	_, hasPageSize := query["page_size"]
+	if !hasPage && !hasPageSize {
+		return resource.Pagination{}, true
+	}
+	if !hasPage || !hasPageSize {
+		writeError(writer, request, http.StatusBadRequest, "invalid_request", "page and page_size must be provided together")
+		return resource.Pagination{}, false
+	}
+	return parseResourcePagination(writer, request)
 }
 
 func (h resourceHandler) createResource(writer http.ResponseWriter, request *http.Request) {
@@ -357,8 +381,12 @@ func parseResourcePagination(writer http.ResponseWriter, request *http.Request) 
 		return resource.Pagination{}, false
 	}
 	pageSize, err := parseOptionalPositiveInt(request.URL.Query().Get("page_size"))
-	if err != nil {
-		writeError(writer, request, http.StatusBadRequest, "invalid_request", "page_size must be a positive integer")
+	if err != nil || pageSize == 0 || pageSize > 200 {
+		writeError(writer, request, http.StatusBadRequest, "invalid_request", "page_size must be between 1 and 200")
+		return resource.Pagination{}, false
+	}
+	if page == 0 {
+		writeError(writer, request, http.StatusBadRequest, "invalid_request", "page must be a positive integer")
 		return resource.Pagination{}, false
 	}
 	return resource.Pagination{Page: page, PageSize: pageSize}, true

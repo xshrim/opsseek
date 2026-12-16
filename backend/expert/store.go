@@ -98,6 +98,54 @@ func (s *expertCatalog) ListExperts(ctx context.Context, scopeID string) ([]Expe
 	return items, rows.Err()
 }
 
+func (s *expertCatalog) ListExpertsPage(ctx context.Context, scopeID, query string, page, pageSize int) (ExpertPage, error) {
+	paged := page != 0 || pageSize != 0
+	if paged && (page < 1 || pageSize < 1 || pageSize > 200) {
+		return ExpertPage{}, invalid("page must be positive and page_size must be between 1 and 200")
+	}
+	where := ` WHERE p.deleted_at IS NULL AND resource_scope_contains(p.scope_id,$1::text)`
+	args := []any{scopeID}
+	for _, term := range strings.Fields(query) {
+		args = append(args, "%"+term+"%")
+		position := fmt.Sprint(len(args))
+		where += ` AND (p.id ILIKE $` + position + ` OR p.name ILIKE $` + position + ` OR p.description ILIKE $` + position + ` OR p.tags::text ILIKE $` + position + ` OR p.config::text ILIKE $` + position + ` OR EXISTS (SELECT 1 FROM expert_versions v WHERE v.expert_id=p.id AND v.deleted_at IS NULL AND v.config::text ILIKE $` + position + `))`
+	}
+	var total int64
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM experts p`+where, args...).Scan(&total); err != nil {
+		return ExpertPage{}, fmt.Errorf("count experts: %w", err)
+	}
+	queryText := `SELECT p.id::text,p.scope_id::text,p.source,p.name,COALESCE(published.config->>'description',p.description),p.tags,COALESCE(published.config,p.config),p.status,COALESCE(p.created_by,''),COALESCE(p.updated_by,'') FROM experts p LEFT JOIN LATERAL (SELECT config FROM expert_versions WHERE expert_id=p.id AND status='published' AND deleted_at IS NULL ORDER BY version DESC LIMIT 1) published ON true` + where + ` ORDER BY p.name,p.id`
+	queryArgs := append([]any{}, args...)
+	if paged {
+		queryText += ` LIMIT $` + fmt.Sprint(len(args)+1) + ` OFFSET $` + fmt.Sprint(len(args)+2)
+		queryArgs = append(queryArgs, pageSize, (page-1)*pageSize)
+	}
+	rows, err := s.pool.Query(ctx, queryText, queryArgs...)
+	if err != nil {
+		return ExpertPage{}, fmt.Errorf("list experts page: %w", err)
+	}
+	defer rows.Close()
+	items := make([]Expert, 0)
+	for rows.Next() {
+		var item Expert
+		var encoded, tags []byte
+		if err := rows.Scan(&item.ID, &item.ScopeID, &item.Source, &item.Name, &item.Description, &tags, &encoded, &item.Status, &item.CreatedBy, &item.UpdatedBy); err != nil {
+			return ExpertPage{}, err
+		}
+		if err := json.Unmarshal(encoded, &item.Config); err != nil {
+			return ExpertPage{}, fmt.Errorf("decode expert config: %w", err)
+		}
+		if err := json.Unmarshal(tags, &item.Tags); err != nil {
+			return ExpertPage{}, fmt.Errorf("decode expert tags: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return ExpertPage{}, err
+	}
+	return ExpertPage{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
+}
+
 func (s *expertCatalog) CreateExpert(ctx context.Context, input ExpertInput) (Expert, error) {
 	tags, err := json.Marshal(input.Tags)
 	if err != nil {

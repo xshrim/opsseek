@@ -269,6 +269,9 @@
 .access-audit-list {
   overflow-x: auto;
 }
+.access-audit-load-more {
+  margin: 10px;
+}
 .access-audit-row {
   display: grid;
   grid-template-columns:

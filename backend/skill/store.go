@@ -33,6 +33,10 @@ type SkillReader interface {
 	ListSkills(context.Context, string) ([]Skill, error)
 }
 
+type PagedSkillReader interface {
+	ListSkillsPage(context.Context, string, string, []string, int, int) (SkillPage, error)
+}
+
 type builtinSkillFinder interface {
 	FindBuiltin(context.Context, string, string) (Skill, error)
 }
@@ -83,6 +87,51 @@ func (s *store) ListSkills(ctx context.Context, scopeID string) ([]Skill, error)
 		items = append(items, item)
 	}
 	return items, rows.Err()
+}
+
+func (s *store) ListSkillsPage(ctx context.Context, scopeID, query string, tags []string, page, pageSize int) (SkillPage, error) {
+	paged := page != 0 || pageSize != 0
+	if paged && (page < 1 || pageSize < 1 || pageSize > 200) {
+		return SkillPage{}, invalid("page must be positive and page_size must be between 1 and 200")
+	}
+	where := ` WHERE s.deleted_at IS NULL AND resource_scope_contains(s.scope_id,$1::text)`
+	args := []any{scopeID}
+	for _, term := range strings.Fields(query) {
+		args = append(args, "%"+term+"%")
+		position := fmt.Sprint(len(args))
+		where += ` AND (s.id ILIKE $` + position + ` OR s.name ILIKE $` + position + ` OR s.description ILIKE $` + position + ` OR s.tags::text ILIKE $` + position + ` OR EXISTS (SELECT 1 FROM skill_versions v WHERE v.skill_id=s.id AND v.deleted_at IS NULL AND v.document::text ILIKE $` + position + `))`
+	}
+	if len(tags) > 0 {
+		args = append(args, tags)
+		where += ` AND s.tags ?| $` + fmt.Sprint(len(args)) + `::text[]`
+	}
+	var total int64
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM skills s`+where, args...).Scan(&total); err != nil {
+		return SkillPage{}, fmt.Errorf("count skills: %w", err)
+	}
+	queryText := skillSelect + where + ` ORDER BY s.name,s.id`
+	queryArgs := append([]any{}, args...)
+	if paged {
+		queryText += ` LIMIT $` + fmt.Sprint(len(args)+1) + ` OFFSET $` + fmt.Sprint(len(args)+2)
+		queryArgs = append(queryArgs, pageSize, (page-1)*pageSize)
+	}
+	rows, err := s.pool.Query(ctx, queryText, queryArgs...)
+	if err != nil {
+		return SkillPage{}, fmt.Errorf("list skills page: %w", err)
+	}
+	defer rows.Close()
+	items := make([]Skill, 0)
+	for rows.Next() {
+		item, scanErr := scanSkill(rows)
+		if scanErr != nil {
+			return SkillPage{}, scanErr
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return SkillPage{}, err
+	}
+	return SkillPage{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
 }
 
 // FindBuiltin resolves a platform package visible from an execution scope.
