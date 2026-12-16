@@ -71,7 +71,7 @@ const projectSelect = `
                    WHERE a.project_id = p.id
                      AND a.deleted_at IS NULL
                      AND d.target_resource_id = r.id))) AS resource_count,
-       0::int AS alert_count,
+       0::int AS event_count,
        (SELECT count(*)::int
           FROM application_dependencies d
           JOIN applications a ON a.id = d.application_id
@@ -767,7 +767,7 @@ func scanProject(row scanner) (Project, error) {
 		&project.Summary.Instances,
 		&project.Summary.InstancesHealthy,
 		&project.Summary.Resources,
-		&project.Summary.Alerts,
+		&project.Summary.Events,
 		&project.Summary.Dependencies,
 	); err != nil {
 		return Project{}, err

@@ -89,7 +89,7 @@ export interface Project {
     instances: number;
     instances_healthy: number;
     resources: number;
-    alerts: number;
+    events: number;
     dependencies: number;
   };
   status: string;
@@ -169,7 +169,7 @@ export interface ProjectWorkspace {
     instances: number;
     resources: number;
     dependencies: number;
-    alerts: number;
+    events: number;
   };
   resources: Array<{
     id: string;
@@ -178,10 +178,10 @@ export interface ProjectWorkspace {
     scope_type: 'platform' | 'team' | 'project' | string;
     application_reference_count: number;
   }>;
-  alerts: Array<{
+  events: Array<{
     id: string;
     target_resource_id: string;
-    severity: string;
+    level: string;
     title: string;
     status: string;
   }>;
@@ -219,6 +219,20 @@ export interface Page<T> {
   page: number;
   page_size: number;
   total: number;
+}
+
+async function fetchAllPages<T>(
+  readPage: (page: number, pageSize: number) => Promise<Page<T>>,
+  pageSize = 100
+): Promise<T[]> {
+  const first = await readPage(1, pageSize);
+  const pages = Math.ceil(first.total / pageSize);
+  if (pages <= 1) return first.items;
+  const remaining: T[] = [];
+  for (let page = 2; page <= pages; page += 1) {
+    remaining.push(...(await readPage(page, pageSize)).items);
+  }
+  return [...first.items, ...remaining];
 }
 
 export interface Resource {
@@ -295,7 +309,7 @@ export type ConnectorCapability =
   | 'query_metrics'
   | 'query_logs'
   | 'query_traces'
-  | 'get_alerts';
+  | 'get_events';
 
 export interface ConnectionCheck {
   id: string;
@@ -629,7 +643,7 @@ export interface InspectionRun {
   execution_ids?: string[];
   evidence_ids?: string[];
   target_states?: CheckTarget[];
-  result_level: 'normal' | 'reminder' | 'warning' | 'critical';
+  result_level: 'normal' | 'notice' | 'warning' | 'critical';
   notification_requested: boolean;
   notification_reason?: string;
   tool_call_count?: number;
@@ -641,26 +655,44 @@ export interface InspectionRun {
 
 export interface InspectionRunPage {
   items: InspectionRun[];
-  offset: number;
   limit: number;
   has_more: boolean;
+  next_cursor?: InspectionRunCursor;
 }
 
 export interface NotificationRecordPage {
   items: NotificationRecord[];
-  offset: number;
   limit: number;
   has_more: boolean;
+  next_cursor?: InspectionCursor;
 }
-export interface InspectionAlert {
+export interface InspectionCursor {
+  created_at: string;
+  id: string;
+}
+export interface InspectionRunCursor {
+  window_start: string;
+  id: string;
+}
+export interface InspectionEvent {
   id: string;
   run_id: string;
   task_id: string;
   task_name: string;
   scope_id: string;
-  severity: 'critical' | 'warning' | 'info';
+  level: 'critical' | 'warning' | 'notice' | 'info';
   title: string;
   created_at: string;
+}
+export interface InspectionEventPage {
+  items: InspectionEvent[];
+  limit: number;
+  has_more: boolean;
+  next_cursor?: InspectionEventCursor;
+}
+export interface InspectionEventCursor {
+  created_at: string;
+  id: string;
 }
 
 export interface InspectionRuleCondition {
@@ -716,7 +748,7 @@ export interface InspectionSummary {
   today_run_count: number;
   today_succeeded_runs: number;
   today_failed_runs: number;
-  today_alert_count: number;
+  today_event_count: number;
 }
 export interface NotificationChannel {
   id: string;
@@ -1372,7 +1404,10 @@ export const api = {
     request<User>('api/v1/auth/login', json({ identifier, password }), false),
   logout: () => request<void>('api/v1/auth/logout', { method: 'POST' }, false),
   platform: () => request<Platform>('api/v1/platform'),
-  teams: () => request<Page<Team>>('api/v1/teams/?page=1&page_size=100'),
+  teams: () =>
+    fetchAllPages((page, pageSize) =>
+      request<Page<Team>>(`api/v1/teams/?page=${page}&page_size=${pageSize}`)
+    ),
   team: (id: string) => request<Team>(`api/v1/teams/${id}/`),
   createTeam: (body: {
     name: string;
@@ -1392,8 +1427,10 @@ export const api = {
       })
     }),
   projects: (teamId: string) =>
-    request<Page<Project>>(
-      `api/v1/teams/${teamId}/projects?page=1&page_size=100`
+    fetchAllPages((page, pageSize) =>
+      request<Page<Project>>(
+        `api/v1/teams/${teamId}/projects?page=${page}&page_size=${pageSize}`
+      )
     ),
   project: (id: string) => request<Project>(`api/v1/projects/${id}/`),
   createProject: (
@@ -2178,10 +2215,23 @@ export const api = {
     request<InspectionRun[]>(
       `api/v1/inspection-runs?scope_id=${encodeURIComponent(scopeId)}`
     ),
-  inspectionRunsPage: (scopeId: string, offset = 0, limit = 50, taskId = '') =>
-    request<InspectionRunPage>(
-      `api/v1/inspection-runs?scope_id=${encodeURIComponent(scopeId)}&offset=${offset}&limit=${limit}${taskId ? `&task_id=${encodeURIComponent(taskId)}` : ''}`
-    ),
+  inspectionRunsPage: (
+    scopeId: string,
+    cursor?: InspectionRunCursor,
+    limit = 50,
+    taskId = ''
+  ) => {
+    const params = new URLSearchParams({
+      scope_id: scopeId,
+      limit: String(limit)
+    });
+    if (taskId) params.set('task_id', taskId);
+    if (cursor) {
+      params.set('before_window_start', cursor.window_start);
+      params.set('before_id', cursor.id);
+    }
+    return request<InspectionRunPage>(`api/v1/inspection-runs?${params}`);
+  },
   executionEvidencePage: (executionId: string, offset: number) =>
     request<ExecutionEvidence[]>(
       `api/v1/ai-executions/${encodeURIComponent(executionId)}/evidence?offset=${offset}`
@@ -2194,10 +2244,23 @@ export const api = {
     request<InspectionSummary>(
       `api/v1/inspection-summary?scope_id=${encodeURIComponent(scopeId)}`
     ),
-  inspectionAlerts: (scopeId: string) =>
-    request<InspectionAlert[]>(
-      `api/v1/inspection-alerts?scope_id=${encodeURIComponent(scopeId)}`
-    ),
+  inspectionEventsPage: (
+    scopeId: string,
+    level: string,
+    cursor?: InspectionEventCursor,
+    limit = 50
+  ) => {
+    const params = new URLSearchParams({
+      scope_id: scopeId,
+      limit: String(limit)
+    });
+    if (level && level !== 'all') params.set('level', level);
+    if (cursor) {
+      params.set('before_created_at', cursor.created_at);
+      params.set('before_id', cursor.id);
+    }
+    return request<InspectionEventPage>(`api/v1/inspection-events?${params}`);
+  },
   startInspectionRun: (taskId: string, scopeId: string) =>
     request<{ run_id: string }>(
       `api/v1/inspection-tasks/${taskId}/runs?scope_id=${encodeURIComponent(scopeId)}`,
@@ -2279,12 +2342,21 @@ export const api = {
   inspectionNotificationRecordsPage: (
     ruleId: string,
     scopeId: string,
-    offset = 0,
+    cursor?: InspectionCursor,
     limit = 50
-  ) =>
-    request<NotificationRecordPage>(
-      `api/v1/inspection-notification-rules/${encodeURIComponent(ruleId)}/notifications?scope_id=${encodeURIComponent(scopeId)}&offset=${offset}&limit=${limit}`
-    ),
+  ) => {
+    const params = new URLSearchParams({
+      scope_id: scopeId,
+      limit: String(limit)
+    });
+    if (cursor) {
+      params.set('before_created_at', cursor.created_at);
+      params.set('before_id', cursor.id);
+    }
+    return request<NotificationRecordPage>(
+      `api/v1/inspection-notification-rules/${encodeURIComponent(ruleId)}/notifications?${params}`
+    );
+  },
   createInspectionNotificationRule: (body: Record<string, unknown>) =>
     request<InspectionNotificationRule>(
       'api/v1/inspection-notification-rules',

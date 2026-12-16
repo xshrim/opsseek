@@ -77,8 +77,8 @@ func (r inspectionRunner) Run(ctx context.Context, run inspection.Run, task insp
 	if task.Description != "" {
 		instruction += "\n\n任务描述（定义业务目标、调查重点、判断口径和通知条件。报告遵守证据契约）：\n" + task.Description
 	}
-	instruction += "\n\n在报告最后添加一个结果标记：`<!-- inspection-result: normal|reminder|warning|critical; notify|skip; 原因 -->`。normal 表示未发现需关注问题，reminder 表示低风险关注或后续检查建议，warning 表示已证实且需要处理的问题，critical 仅用于服务不可用、数据丢失或安全等紧急风险。结果级别与是否通知独立；仅在有证据且需要投递时使用 notify。该标记不应替代报告正文。"
-	instruction += "\n\n仅对有证据支撑、需要人工关注的问题，在报告最后每行添加一个告警标记：`<!-- inspection-alert: critical; 简短标题 -->`、`warning` 或 `reminder`。不要为推测、未覆盖项或正常状态添加告警。"
+	instruction += "\n\n在报告最后添加一个结果标记：`<!-- inspection-result: normal|notice|warning|critical; notify|skip; 原因 -->`。normal 表示未发现需关注问题，notice 表示低风险关注或后续检查建议，warning 表示已证实且需要处理的问题，critical 仅用于服务不可用、数据丢失或安全等紧急风险。结果级别与是否通知独立；仅在有证据且需要投递时使用 notify。该标记不应替代报告正文。"
+	instruction += "\n\n仅对有证据支撑、需要人工关注的问题，在报告最后每行添加一个事件标记：`<!-- inspection-event: critical; 简短标题 -->`、`warning`、`notice` 或 `info`。不要为推测、未覆盖项或正常状态添加事件。"
 	objectKinds := []string{}
 	if len(task.TargetApplicationIDs) > 0 {
 		objectKinds = append(objectKinds, "application")
@@ -243,20 +243,20 @@ func (r inspectionRunner) executeInspectionBatch(ctx context.Context, run inspec
 		}
 	}
 	level, notify, reason, report := inspectionResult(task, run, result.Output)
-	alerts, report := inspectionAlerts(report)
+	events, report := inspectionEvents(report)
 	if len(result.CitedEvidenceIDs) == 0 {
-		alerts, notify = nil, false
+		events, notify = nil, false
 	}
 	evidenceIDs := make([]string, 0, len(result.Evidence))
 	for _, evidence := range result.Evidence {
 		evidenceIDs = append(evidenceIDs, evidence.ID)
 	}
-	out := inspection.ExecutionResult{ReportMarkdown: report, ResultLevel: level, NotificationRequested: notify, NotificationReason: reason, ToolCallCount: result.ToolCallCount, TotalTokens: result.TotalTokens, Partial: err != nil || result.Status != engine.StatusSucceeded, Alerts: alerts, TargetStates: targetStates, EvidenceIDs: evidenceIDs}
+	out := inspection.ExecutionResult{ReportMarkdown: report, ResultLevel: level, NotificationRequested: notify, NotificationReason: reason, ToolCallCount: result.ToolCallCount, TotalTokens: result.TotalTokens, Partial: err != nil || result.Status != engine.StatusSucceeded, Events: events, TargetStates: targetStates, EvidenceIDs: evidenceIDs}
 	if result.ExecutionID != "" {
 		out.ExecutionIDs = []string{result.ExecutionID}
 	}
 	if result.ErrorCode == "evidence_citation_invalid" || result.ErrorCode == "evidence_storage" {
-		out.Alerts = nil
+		out.Events = nil
 		out.NotificationRequested = false
 		for index := range out.TargetStates {
 			out.TargetStates[index].Status, out.TargetStates[index].ErrorCode = "failed", result.ErrorCode
@@ -303,7 +303,7 @@ func mergeInspectionBatches(batches []inspection.ExecutionResult) inspection.Exe
 		result.TotalTokens += batch.TotalTokens
 		result.Partial = result.Partial || batch.Partial
 		result.TargetStates = append(result.TargetStates, batch.TargetStates...)
-		result.Alerts = append(result.Alerts, batch.Alerts...)
+		result.Events = append(result.Events, batch.Events...)
 		result.ExecutionIDs = append(result.ExecutionIDs, batch.ExecutionIDs...)
 		result.EvidenceIDs = append(result.EvidenceIDs, batch.EvidenceIDs...)
 	}
@@ -342,7 +342,7 @@ func inspectionResult(_ inspection.Task, run inspection.Run, report string) (str
 			parts := strings.SplitN(strings.TrimSpace(rest[:end]), ";", 3)
 			if len(parts) >= 2 {
 				level, requested := strings.ToLower(strings.TrimSpace(parts[0])), strings.ToLower(strings.TrimSpace(parts[1]))
-				if (level == inspection.ResultNormal || level == inspection.ResultReminder || level == inspection.ResultWarning || level == inspection.ResultCritical) && (requested == "notify" || requested == "skip") {
+				if (level == inspection.ResultNormal || level == inspection.ResultNotice || level == inspection.ResultWarning || level == inspection.ResultCritical) && (requested == "notify" || requested == "skip") {
 					reason := ""
 					if len(parts) == 3 {
 						reason = strings.TrimSpace(parts[2])
@@ -355,9 +355,9 @@ func inspectionResult(_ inspection.Task, run inspection.Run, report string) (str
 	return inspection.ResultNormal, false, "未声明需通知的巡检结果", report
 }
 
-func inspectionAlerts(report string) ([]inspection.AlertInput, string) {
-	const prefix = "<!-- inspection-alert:"
-	alerts := []inspection.AlertInput{}
+func inspectionEvents(report string) ([]inspection.EventInput, string) {
+	const prefix = "<!-- inspection-event:"
+	events := []inspection.EventInput{}
 	for {
 		start := strings.Index(report, prefix)
 		if start < 0 {
@@ -371,15 +371,12 @@ func inspectionAlerts(report string) ([]inspection.AlertInput, string) {
 		marker := strings.TrimSpace(report[start+len(prefix) : end])
 		parts := strings.SplitN(marker, ";", 2)
 		if len(parts) == 2 {
-			severity, title := strings.ToLower(strings.TrimSpace(parts[0])), strings.TrimSpace(parts[1])
-			if severity == "info" {
-				severity = inspection.ResultReminder
-			}
-			if (severity == inspection.ResultCritical || severity == inspection.ResultWarning || severity == inspection.ResultReminder) && title != "" && len([]rune(title)) <= 500 {
-				alerts = append(alerts, inspection.AlertInput{Severity: severity, Title: title})
+			level, title := strings.ToLower(strings.TrimSpace(parts[0])), strings.TrimSpace(parts[1])
+			if (level == "info" || level == inspection.ResultCritical || level == inspection.ResultWarning || level == inspection.ResultNotice) && title != "" && len([]rune(title)) <= 500 {
+				events = append(events, inspection.EventInput{Level: level, Title: title})
 			}
 		}
 		report = report[:start] + report[end+3:]
 	}
-	return alerts, strings.TrimSpace(report)
+	return events, strings.TrimSpace(report)
 }

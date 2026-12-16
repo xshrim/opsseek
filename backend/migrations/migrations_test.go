@@ -10,8 +10,8 @@ func TestLoadOrderedMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load() error = %v", err)
 	}
-	if len(items) != 9 {
-		t.Fatalf("load() returned %d migrations, want baseline and eight forward migrations", len(items))
+	if len(items) != 12 {
+		t.Fatalf("load() returned %d migrations, want baseline and eleven forward migrations", len(items))
 	}
 	if items[0].version != 1 || items[0].name != "initial" {
 		t.Fatalf("loaded migrations = %#v, want initial baseline", items)
@@ -39,6 +39,46 @@ func TestLoadOrderedMigrations(t *testing.T) {
 	}
 	if items[8].version != 9 || items[8].name != "remove_diagnosis_full_coverage" {
 		t.Fatalf("ninth migration = %#v, want diagnosis full coverage removal", items[8])
+	}
+	if items[9].version != 10 || items[9].name != "inspection_events" {
+		t.Fatalf("tenth migration = %#v, want inspection event terminology", items[9])
+	}
+	if items[10].version != 11 || items[10].name != "inspection_event_cursor" {
+		t.Fatalf("eleventh migration = %#v, want inspection event cursor indexes", items[10])
+	}
+	if items[11].version != 12 || items[11].name != "inspection_history_cursor" {
+		t.Fatalf("twelfth migration = %#v, want inspection history cursor indexes", items[11])
+	}
+	for _, expected := range []string{
+		"inspection_runs_scope_cursor_idx",
+		"inspection_runs_task_scope_cursor_idx",
+		"inspection_run_notifications_rule_cursor_idx",
+	} {
+		if !strings.Contains(items[11].sql, expected) {
+			t.Errorf("inspection history cursor migration missing %q", expected)
+		}
+	}
+	for _, expected := range []string{
+		"DROP INDEX inspection_events_scope_created_idx",
+		"CREATE INDEX inspection_events_scope_created_idx",
+		"CREATE INDEX inspection_events_scope_level_cursor_idx",
+		"(scope_id, created_at DESC, id DESC)",
+		"(scope_id, level, created_at DESC, id DESC)",
+	} {
+		if !strings.Contains(items[10].sql, expected) {
+			t.Errorf("inspection event cursor migration missing %q", expected)
+		}
+	}
+	for _, expected := range []string{
+		"ALTER TABLE inspection_alerts RENAME TO inspection_events",
+		"RENAME COLUMN severity TO level",
+		"UPDATE inspection_events SET level = 'notice' WHERE level = 'reminder'",
+		"result_level = 'notice' WHERE result_level = 'reminder'",
+		"'notice'::text",
+	} {
+		if !strings.Contains(items[9].sql, expected) {
+			t.Errorf("inspection events migration missing %q", expected)
+		}
 	}
 	for _, expected := range []string{"knowledge_source_hash", "knowledge_embedding_provider_id", "knowledge_embedding_model", "knowledge_document_count", "resources_knowledge_source_metadata"} {
 		if !strings.Contains(items[4].sql, expected) {

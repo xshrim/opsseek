@@ -339,10 +339,10 @@
   background: var(--theme-resource-tag-trace-bg);
   border-color: var(--theme-resource-tag-trace-border);
 }
-.resource-catalog-tag-alarm {
-  color: var(--theme-resource-tag-alarm-fg);
-  background: var(--theme-resource-tag-alarm-bg);
-  border-color: var(--theme-resource-tag-alarm-border);
+.resource-catalog-tag-event {
+  color: var(--theme-resource-tag-event-fg);
+  background: var(--theme-resource-tag-event-bg);
+  border-color: var(--theme-resource-tag-event-border);
 }
 .resource-catalog-tags {
   display: inline-flex;
@@ -3019,4 +3019,12 @@
 }
 .repository-upload-section header .required-mark {
   color: var(--theme-required);
+}
+.resource-page-state {
+  margin: 8px 14px;
+  color: var(--theme-fg-muted);
+  font-size: 12px;
+}
+.resource-page-state[role='alert'] {
+  color: var(--theme-danger);
 }

@@ -56,10 +56,10 @@ it.each([
         instances: 2,
         resources: 0,
         dependencies: 0,
-        alerts: 0
+        events: 0
       },
       resources: [],
-      alerts: [],
+      events: [],
       applications: [
         {
           id: 'orders',

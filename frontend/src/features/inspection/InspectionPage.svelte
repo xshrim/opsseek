@@ -16,7 +16,10 @@
     type ExecutionEvidence,
     type ExpertCatalogItem,
     type ExpertGroupCatalogItem,
-    type InspectionAlert,
+    type InspectionEvent,
+    type InspectionEventCursor,
+    type InspectionEventPage,
+    type InspectionRunCursor,
     type InspectionRun,
     type InspectionSummary,
     type InspectionTask,
@@ -43,8 +46,11 @@
   let tasks: InspectionTask[] = [];
   let taskPageTotal = 0;
   let taskPageGeneration = 0;
+  let taskPageLoading = false;
+  let taskPageError = '';
   let runs: InspectionRun[] = [];
   let taskRunHasMore: Record<string, boolean> = {};
+  let taskRunCursor: Record<string, InspectionRunCursor | undefined> = {};
   let taskRunLoading: Record<string, boolean> = {};
   let taskRunErrors: Record<string, string> = {};
   let loadedTaskRunIDs = new Set<string>();
@@ -117,7 +123,13 @@
     }
     return citations;
   }
-  let alerts: InspectionAlert[] = [];
+  let events: InspectionEvent[] = [];
+  let eventCursor: InspectionEventCursor | undefined;
+  let eventHasMore = false;
+  let eventLoading = false;
+  let eventError = '';
+  let eventPageGeneration = 0;
+  const eventPageSize = 50;
   let summary: InspectionSummary = {
     task_count: 0,
     active_task_count: 0,
@@ -125,9 +137,9 @@
     today_run_count: 0,
     today_succeeded_runs: 0,
     today_failed_runs: 0,
-    today_alert_count: 0
+    today_event_count: 0
   };
-  let alertSeverity = 'all';
+  let eventLevel = 'all';
   let taskQuery = '';
   let taskSearchFields: Record<string, string> = {};
   let applications: Application[] = [];
@@ -163,10 +175,13 @@
     clearInterval(poll);
     poll = undefined;
   }
-  $: filteredAlerts =
-    alertSeverity === 'all'
-      ? alerts
-      : alerts.filter((alert) => alert.severity === alertSeverity);
+  $: filteredEvents = events;
+  $: eventRequestSignature = `${scopeId}|${eventLevel}`;
+  let previousEventRequestSignature = '';
+  $: if (scopeId && eventRequestSignature !== previousEventRequestSignature) {
+    previousEventRequestSignature = eventRequestSignature;
+    void loadEventPage();
+  }
   const descriptionTemplate = `## 业务目标
 了解所选对象当前的运行状态，生成一份有证据支撑的状态报告。
 
@@ -180,7 +195,7 @@
 使用中文 Markdown，依次用“事实”“推断”“待核实项”“建议”四个二级标题。事实和推断逐条引用证据，说明采集窗口。仅需状态汇报时，按观察结果汇报。
 
 ## 结果标记
-在报告最后单独添加 \`<!-- inspection-result: normal|reminder|warning|critical; notify|skip; 原因 -->\`。正常表示未发现需关注问题，提醒表示低风险关注或后续检查建议，警告表示需要处理的问题，严重仅用于服务不可用、数据丢失或安全等高影响风险。结果级别与是否请求通知独立，通知由平台规则统一路由。`;
+在报告最后单独添加 \`<!-- inspection-result: normal|notice|warning|critical; notify|skip; 原因 -->\`。normal 表示未发现需关注问题，notice 表示低风险关注或后续检查建议，warning 表示需要处理的问题，critical 仅用于服务不可用、数据丢失或安全等高影响风险。结果级别与是否请求通知独立，通知由平台规则统一路由。`;
   let loadedScopeId = '';
   let loading = false;
   const taskColumns: ReadonlyTableColumn[] = [
@@ -212,7 +227,7 @@
   let taskPage = 1;
   const taskPageSize = 20;
   let previousTaskFilterSignature = '';
-  $: taskFilterSignature = `${taskQuery}|${JSON.stringify(taskSearchFields)}`;
+  $: taskFilterSignature = `${scopeId}|${taskQuery}|${JSON.stringify(taskSearchFields)}`;
   $: if (taskFilterSignature !== previousTaskFilterSignature) {
     previousTaskFilterSignature = taskFilterSignature;
     taskPage = 1;
@@ -232,6 +247,9 @@
 
   async function loadTaskPage() {
     const generation = ++taskPageGeneration;
+    taskPageLoading = true;
+    taskPageError = '';
+    tasks = [];
     try {
       const result = await api.inspectionTasksPage(
         scopeId,
@@ -244,8 +262,12 @@
       tasks = result.items;
       taskPageTotal = result.total;
     } catch (error) {
-      if (generation === taskPageGeneration)
+      if (generation === taskPageGeneration) {
+        taskPageError = describeError(error, '巡检任务列表加载失败');
         onError(describeError(error, '巡检任务列表加载失败'));
+      }
+    } finally {
+      if (generation === taskPageGeneration) taskPageLoading = false;
     }
   }
 
@@ -372,13 +394,16 @@
     tasks = [];
     runs = [];
     taskRunHasMore = {};
+    taskRunCursor = {};
     taskRunLoading = {};
     taskRunErrors = {};
     loadedTaskRunIDs = new Set();
     evidenceDetails = {};
     runEvidence = {};
     evidenceErrors = {};
-    alerts = [];
+    events = [];
+    eventCursor = undefined;
+    eventHasMore = false;
     taskQuery = '';
     taskSearchFields = {};
     void load(scopeId);
@@ -410,16 +435,16 @@
       )[status] ?? status
     );
   }
-  function severityLabel(severity: string) {
+  function levelLabel(level: string) {
     return (
       (
         {
           critical: '严重',
           warning: '警告',
-          reminder: '提醒',
-          info: '提醒'
+          notice: '提示',
+          info: '信息'
         } as Record<string, string>
-      )[severity] ?? severity
+      )[level] ?? level
     );
   }
   function successRate() {
@@ -450,13 +475,11 @@
     if (loading) return;
     loading = true;
     try {
-      const [nextRuns, nextApplications, nextSummary, nextAlerts] =
-        await Promise.all([
-          api.inspectionRunsPage(targetScopeId, 0, 50),
-          api.inspectionApplications(targetScopeId),
-          api.inspectionSummary(targetScopeId),
-          api.inspectionAlerts(targetScopeId)
-        ]);
+      const [nextRuns, nextApplications, nextSummary] = await Promise.all([
+        api.inspectionRunsPage(targetScopeId, undefined, 50),
+        api.inspectionApplications(targetScopeId),
+        api.inspectionSummary(targetScopeId)
+      ]);
       if (targetScopeId !== scopeId) return;
       const runsByID = new Map(runs.map((run) => [run.id, run]));
       for (const run of nextRuns.items) {
@@ -468,7 +491,6 @@
       );
       applications = nextApplications;
       summary = nextSummary;
-      alerts = nextAlerts;
     } catch (error) {
       if (targetScopeId === scopeId)
         onError(describeError(error, '巡检数据加载失败'));
@@ -478,16 +500,59 @@
     }
   }
 
+  async function loadEventPage(append = false) {
+    if (append && eventLoading) return;
+    const generation = ++eventPageGeneration;
+    const requestedScope = scopeId;
+    const requestedLevel = eventLevel;
+    const cursor = append ? eventCursor : undefined;
+    eventLoading = true;
+    eventError = '';
+    if (!append) {
+      events = [];
+      eventCursor = undefined;
+      eventHasMore = false;
+    }
+    try {
+      const page: InspectionEventPage = await api.inspectionEventsPage(
+        requestedScope,
+        requestedLevel,
+        cursor,
+        eventPageSize
+      );
+      if (
+        generation !== eventPageGeneration ||
+        scopeId !== requestedScope ||
+        eventLevel !== requestedLevel
+      )
+        return;
+      const merged = append
+        ? new Map(events.map((event) => [event.id, event]))
+        : new Map<string, InspectionEvent>();
+      for (const event of page.items) merged.set(event.id, event);
+      events = [...merged.values()];
+      eventCursor = page.next_cursor;
+      eventHasMore = page.has_more;
+    } catch (error) {
+      if (generation === eventPageGeneration) {
+        eventError = describeError(error, '巡检事件加载失败');
+        onError(eventError);
+      }
+    } finally {
+      if (generation === eventPageGeneration) eventLoading = false;
+    }
+  }
+
   async function loadTaskRuns(task: InspectionTask, append = false) {
     if (taskRunLoading[task.id]) return;
     const requestedScope = scopeId;
     taskRunLoading = { ...taskRunLoading, [task.id]: true };
     taskRunErrors = { ...taskRunErrors, [task.id]: '' };
     try {
-      const offset = append ? taskRuns(task.id).length : 0;
+      const cursor = append ? taskRunCursor[task.id] : undefined;
       const page = await api.inspectionRunsPage(
         requestedScope,
-        offset,
+        cursor,
         50,
         task.id
       );
@@ -501,6 +566,10 @@
           Date.parse(right.window_start) - Date.parse(left.window_start)
       );
       taskRunHasMore = { ...taskRunHasMore, [task.id]: page.has_more };
+      taskRunCursor = {
+        ...taskRunCursor,
+        [task.id]: page.next_cursor
+      };
       loadedTaskRunIDs = new Set([...loadedTaskRunIDs, task.id]);
       for (const run of page.items) {
         if (run.report_markdown && run.execution_ids?.length)
@@ -743,11 +812,11 @@
     <small>今日失败运行</small>
   </article>
   <article class="inspection-metric">
-    <span>巡检告警</span>
-    <strong class:danger={summary.today_alert_count > 0}
-      >{summary.today_alert_count}</strong
+    <span>巡检事件</span>
+    <strong class:danger={summary.today_event_count > 0}
+      >{summary.today_event_count}</strong
     >
-    <small>今日新增告警</small>
+    <small>今日新增事件</small>
   </article>
   <article class="inspection-metric">
     <span>今日成功率</span>
@@ -952,9 +1021,12 @@
         rowKey={(task) => task.id}
         expandable
         onRowToggle={handleTaskRowToggle}
-        emptyText={taskQuery.trim()
-          ? '没有匹配的巡检任务。'
-          : '当前作用域还没有巡检任务。'}
+        emptyText={taskPageLoading
+          ? '正在加载巡检任务…'
+          : taskPageError ||
+            (taskQuery.trim()
+              ? '没有匹配的巡检任务。'
+              : '当前作用域还没有巡检任务。')}
       >
         <svelte:fragment slot="cell" let:row={task} let:column>
           {#if column.key === 'name'}<span class="task-name-cell"
@@ -1024,7 +1096,7 @@
                   >
                   <p>
                     {new Date(run.window_start).toLocaleString()} · 工具调用 {run.tool_call_count ??
-                      0} 次 · {severityLabel(
+                      0} 次 · {levelLabel(
                       run.result_level
                     )}{run.notification_requested ? ' · 已请求通知' : ''}
                   </p>
@@ -1148,43 +1220,71 @@
       />
     </section>
     <section class="panel">
-      <div class="panel-heading inspection-alert-heading">
+      <div class="panel-heading inspection-event-heading">
         <div class="inspection-heading-copy">
-          <h2>巡检告警 <small>ALERTS</small></h2>
-          <p>{filteredAlerts.length} 条巡检告警</p>
+          <h2>巡检事件 <small>EVENTS</small></h2>
+          <p>已加载 {filteredEvents.length} 条巡检事件</p>
         </div>
-        <div class="inspection-alert-filter">
+        <div class="inspection-event-filter">
           <DropdownSelect
-            bind:value={alertSeverity}
+            bind:value={eventLevel}
             options={[
               { value: 'all', label: '全部级别' },
               { value: 'critical', label: '严重' },
               { value: 'warning', label: '警告' },
-              { value: 'info', label: '提示' }
+              { value: 'notice', label: '提示' },
+              { value: 'info', label: '信息' }
             ]}
-            ariaLabel="告警级别"
+            ariaLabel="事件级别"
           />
         </div>
       </div>
-      <div class="table-list alert-list">
-        {#each filteredAlerts as alert}<article class="list-row alert-row">
-            <div>
-              <strong>{alert.title}</strong>
-              <p>
-                {alert.task_name} · {new Date(
-                  alert.created_at
-                ).toLocaleString()}
-              </p>
-            </div>
-            <span class="alert-severity {alert.severity}"
-              >{severityLabel(alert.severity)}</span
-            >
-          </article>{:else}<EmptyState className="empty-state"
-            >当前范围暂无{alertSeverity === 'all'
+      <div class="table-list event-list">
+        {#if filteredEvents.length}
+          {#each filteredEvents as event}<article class="list-row event-row">
+              <div>
+                <strong>{event.title}</strong>
+                <p>
+                  {event.task_name} · {new Date(
+                    event.created_at
+                  ).toLocaleString()}
+                </p>
+              </div>
+              <span class="event-level {event.level}"
+                >{levelLabel(event.level)}</span
+              >
+            </article>{/each}
+        {:else if eventLoading}
+          <p class="event-list-state" role="status">正在加载巡检事件…</p>
+        {:else if eventError}
+          <p class="event-list-state event-list-error" role="alert">
+            {eventError}
+          </p>
+        {:else}
+          <EmptyState className="empty-state">
+            当前范围暂无{eventLevel === 'all'
               ? ''
-              : severityLabel(alertSeverity)}告警。</EmptyState
-          >{/each}
+              : levelLabel(eventLevel)}事件。
+          </EmptyState>
+        {/if}
       </div>
+      {#if eventHasMore || eventLoading || eventError}<div
+          class="event-list-footer"
+        >
+          {#if eventError && events.length}<span role="alert">{eventError}</span
+            >{/if}
+          <button
+            class="secondary"
+            type="button"
+            disabled={eventLoading}
+            on:click={() => void loadEventPage(true)}
+            >{eventLoading
+              ? '正在加载…'
+              : eventError
+                ? '重试加载'
+                : '加载更多事件'}</button
+          >
+        </div>{/if}
     </section>
   </section>
 </section>
@@ -1200,7 +1300,7 @@
     padding: 10px 15px;
     border-bottom: 1px solid var(--theme-divider);
   }
-  .inspection-alert-heading {
+  .inspection-event-heading {
     align-items: center;
     height: 60px;
     min-height: 60px;
@@ -1247,7 +1347,7 @@
     flex: 0 0 auto;
     white-space: nowrap;
   }
-  .inspection-alert-filter {
+  .inspection-event-filter {
     width: 126px;
     flex: 0 0 126px;
   }
@@ -1277,7 +1377,7 @@
     font-variant-numeric: tabular-nums;
   }
   .inspection-metric strong.danger,
-  .alert-severity.critical {
+  .event-level.critical {
     color: var(--theme-danger);
   }
   .inspection-list-grid {
@@ -1324,11 +1424,11 @@
   }
   .history-run strong,
   .history-run p,
-  .alert-row p {
+  .event-row p {
     margin: 0;
   }
   .history-run p,
-  .alert-row p,
+  .event-row p,
   .task-history-empty {
     margin: 0.3rem 0 0;
     color: var(--theme-fg-muted);
@@ -1337,21 +1437,38 @@
   .history-load-more {
     margin: 8px 1.25rem 0;
   }
-  .alert-list {
+  .event-list {
     max-height: min(560px, calc(100vh - 250px));
     overflow-y: auto;
+  }
+  .event-list-state {
+    padding: 12px 1.25rem;
+    margin: 0;
+    color: var(--theme-fg-muted);
+  }
+  .event-list-error,
+  .event-list-footer [role='alert'] {
+    color: var(--theme-danger);
+  }
+  .event-list-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 1.25rem;
+    border-top: 1px solid var(--theme-divider);
   }
   .task-history-empty {
     padding: 0.8rem 1.25rem;
     margin: 0;
   }
-  .alert-severity {
+  .event-level {
     flex: 0 0 auto;
     color: var(--theme-warning);
     font-size: 0.78rem;
     font-weight: 700;
   }
-  .alert-severity.info {
+  .event-level.info {
     color: var(--theme-fg-muted);
   }
   .advanced-fields {

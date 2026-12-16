@@ -3,17 +3,17 @@
   import { projectNodeStatus, projectNodeStatusLabel } from './projectTypes';
 
   export let status = '';
-  export let alertCount = 0;
+  export let eventCount = 0;
   export let iconOnly = false;
 
-  $: tone = projectNodeStatus(status, alertCount);
+  $: tone = projectNodeStatus(status, eventCount);
   $: Icon =
     tone === 'danger'
       ? CircleX
       : tone === 'warning'
         ? AlertTriangle
         : CircleDot;
-  $: label = projectNodeStatusLabel(status, alertCount);
+  $: label = projectNodeStatusLabel(status, eventCount);
 </script>
 
 <span class="project-node-status {tone}">

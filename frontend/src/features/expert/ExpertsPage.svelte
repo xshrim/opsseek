@@ -19,7 +19,6 @@
   import TextInput from '../../components/TextInput.svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import SearchInput from '../../components/SearchInput.svelte';
-  import Pagination from '../../components/Pagination.svelte';
   import {
     api,
     type ExpertCatalogItem,
@@ -38,7 +37,6 @@
     resourceCatalogTagOptions
   } from '../resource/resourceCatalog';
 
-  export let profiles: ExpertCatalogItem[] = [];
   export let resources: Resource[] = [];
   export let skills: SkillCatalogItem[] = [];
   export let scopeId = '';
@@ -55,12 +53,17 @@
   let selectedId = '';
   let selectedVersionId = '';
   let versions: ExpertVersion[] = [];
-  let groups: ExpertGroupCatalogItem[] = [];
+  let expertSelectionProfiles: ExpertCatalogItem[] = [];
+  let expertSelectionScope = '';
+  let expertSelectionGeneration = 0;
   let pageProfiles: ExpertCatalogItem[] = [];
   let pageGroups: ExpertGroupCatalogItem[] = [];
   let expertResultTotal = 0;
   let groupResultTotal = 0;
   let expertListGeneration = 0;
+  let expertPageLoading = false;
+  let expertPageError = '';
+  let expertHasMore = false;
   let selectedGroupId = '';
   let groupVersions: ExpertGroupVersion[] = [];
   let selectedGroupVersionId = '';
@@ -84,44 +87,38 @@
   let selectedAuxiliaryResourceIDs: string[] = [];
   let selectedMemberIds: string[] = [];
   let memberResponsibilities: Record<string, string> = {};
-  let loadedGroupScope = '';
+  let previousDirectoryScope = '';
 
   $: allExpertKinds =
     (!showExperts && !showGroups) || (showExperts && showGroups);
   $: filteredProfiles = allExpertKinds || showExperts ? pageProfiles : [];
   $: filteredGroups = allExpertKinds || showGroups ? pageGroups : [];
+  $: if (scopeId && scopeId !== previousDirectoryScope) {
+    previousDirectoryScope = scopeId;
+    selectedId = '';
+    selectedGroupId = '';
+    selectedVersionId = '';
+    selectedGroupVersionId = '';
+    versions = [];
+    groupVersions = [];
+    expertSelectionProfiles = [];
+    expertSelectionScope = '';
+    expertSelectionGeneration += 1;
+  }
   let expertPage = 1;
   const expertPageSize = 10;
   let previousExpertFilterSignature = '';
-  $: expertFilterSignature = `${query}|${showExperts}|${showGroups}`;
+  $: expertFilterSignature = `${scopeId}|${query}|${showExperts}|${showGroups}`;
   $: if (expertFilterSignature !== previousExpertFilterSignature) {
     previousExpertFilterSignature = expertFilterSignature;
     expertPage = 1;
+    pageProfiles = [];
+    pageGroups = [];
+    expertResultTotal = 0;
+    groupResultTotal = 0;
+    expertHasMore = false;
   }
-  $: expertCards = [
-    ...filteredProfiles.map((item) => ({ kind: 'expert' as const, item })),
-    ...filteredGroups.map((item) => ({ kind: 'group' as const, item }))
-  ];
-  $: expertPageCount = Math.max(
-    1,
-    ...[
-      showExperts || allExpertKinds
-        ? Math.ceil(expertResultTotal / expertPageSize)
-        : 1,
-      showGroups || allExpertKinds
-        ? Math.ceil(groupResultTotal / expertPageSize)
-        : 1
-    ]
-  );
-  $: if (expertPage > expertPageCount) expertPage = expertPageCount;
-  $: pagedExpertCards = expertCards;
-  $: pagedProfiles = pagedExpertCards
-    .filter((entry) => entry.kind === 'expert')
-    .map((entry) => entry.item);
-  $: pagedGroups = pagedExpertCards
-    .filter((entry) => entry.kind === 'group')
-    .map((entry) => entry.item);
-  $: expertRequestSignature = `${scopeId}|${query}|${showExperts}|${showGroups}|${expertPage}|${profiles.map((item) => `${item.id}:${item.status}:${item.name}`).join(',')}|${groups.map((item) => `${item.id}:${item.status}:${item.name}`).join(',')}`;
+  $: expertRequestSignature = `${scopeId}|${query}|${showExperts}|${showGroups}|${expertPage}`;
   let previousExpertRequestSignature = '';
   $: if (scopeId && expertRequestSignature !== previousExpertRequestSignature) {
     previousExpertRequestSignature = expertRequestSignature;
@@ -130,6 +127,8 @@
 
   async function loadExpertPage() {
     const generation = ++expertListGeneration;
+    expertPageLoading = true;
+    expertPageError = '';
     try {
       const [expertResult, groupResult] = await Promise.all([
         allExpertKinds || showExperts
@@ -150,21 +149,50 @@
             })
       ]);
       if (generation !== expertListGeneration) return;
-      pageProfiles = expertResult.items;
-      pageGroups = groupResult.items;
+      pageProfiles = mergeByID(pageProfiles, expertResult.items);
+      pageGroups = mergeByID(pageGroups, groupResult.items);
       expertResultTotal = expertResult.total;
       groupResultTotal = groupResult.total;
+      expertHasMore =
+        ((showExperts || allExpertKinds) &&
+          expertPage * expertPageSize < expertResultTotal) ||
+        ((showGroups || allExpertKinds) &&
+          expertPage * expertPageSize < groupResultTotal);
     } catch (error) {
-      if (generation === expertListGeneration)
+      if (generation === expertListGeneration) {
+        expertPageError = describeError(error, '专家目录加载失败');
         onError(describeError(error, '专家目录加载失败'));
+      }
+    } finally {
+      if (generation === expertListGeneration) expertPageLoading = false;
     }
   }
-  $: selectedProfile = profiles.find((item) => item.id === selectedId) ?? null;
+
+  function mergeByID<T extends { id: string }>(current: T[], next: T[]): T[] {
+    const items = new Map(current.map((item) => [item.id, item]));
+    for (const item of next) items.set(item.id, item);
+    return [...items.values()];
+  }
+
+  async function reloadExpertCards() {
+    expertPage = 1;
+    pageProfiles = [];
+    pageGroups = [];
+    expertResultTotal = 0;
+    groupResultTotal = 0;
+    expertHasMore = false;
+    const signature = `${scopeId}|${query}|${showExperts}|${showGroups}|1`;
+    previousExpertRequestSignature = signature;
+    await loadExpertPage();
+  }
+  $: selectedProfile =
+    pageProfiles.find((item) => item.id === selectedId) ?? null;
   $: selectedVersion =
     versions.find((item) => item.id === selectedVersionId) ?? null;
   $: latestExpertVersion =
     versions.find((item) => item.status === 'published') ?? null;
-  $: selectedGroup = groups.find((item) => item.id === selectedGroupId) ?? null;
+  $: selectedGroup =
+    pageGroups.find((item) => item.id === selectedGroupId) ?? null;
   $: selectedGroupVersion =
     groupVersions.find((item) => item.id === selectedGroupVersionId) ?? null;
   $: latestGroupVersion =
@@ -191,7 +219,7 @@
     icon: 'sparkles',
     disabled: !item.default_version_id
   }));
-  $: expertOptions = profiles
+  $: expertOptions = expertSelectionProfiles
     .filter((item) => item.status === 'active')
     .map((item) => ({
       value: item.id,
@@ -210,16 +238,23 @@
     !!selectedGroup &&
     expertGroupManageScopes.some((item) => item.id === selectedGroup.scope_id);
 
-  $: if (scopeId && scopeId !== loadedGroupScope) {
-    loadedGroupScope = scopeId;
-    void loadGroups();
-  }
-  async function loadGroups() {
-    if (!scopeId) return;
+  async function loadExpertSelectionProfiles() {
+    if (!scopeId || expertSelectionScope === scopeId) return true;
+    const requestedScope = scopeId;
+    const generation = ++expertSelectionGeneration;
     try {
-      groups = (await api.expertGroups(scopeId)).items;
+      const result = await api.experts(requestedScope);
+      if (
+        generation !== expertSelectionGeneration ||
+        requestedScope !== scopeId
+      )
+        return false;
+      expertSelectionProfiles = result.items;
+      expertSelectionScope = requestedScope;
+      return true;
     } catch (error) {
       onError(describeError(error, '专家组加载失败'));
+      return false;
     }
   }
   function describeError(error: unknown, fallback: string) {
@@ -245,7 +280,8 @@
     selectedMemberIds = [];
     memberResponsibilities = {};
   }
-  function startCreate(kind: 'expert' | 'group') {
+  async function startCreate(kind: 'expert' | 'group') {
+    if (kind === 'group' && !(await loadExpertSelectionProfiles())) return;
     resetEditor();
     editor = kind;
     editorMode = 'create';
@@ -255,7 +291,8 @@
     editor = kind;
     editorMode = 'create';
   }
-  function startVersion(kind: 'expert' | 'group') {
+  async function startVersion(kind: 'expert' | 'group') {
+    if (kind === 'group' && !(await loadExpertSelectionProfiles())) return;
     resetEditor();
     editor = kind;
     editorMode = 'version';
@@ -487,7 +524,6 @@
         );
         await api.publishExpertGroupVersion(group.id, version.id);
         editor = null;
-        await loadGroups();
         await selectGroup(group);
         selectedGroupVersionId = version.id;
         onNotice(`专家组“${group.name}”已发布`);
@@ -504,6 +540,7 @@
         selectedGroupVersionId = version.id;
         onNotice('专家组新版本已发布');
       }
+      await reloadExpertCards();
     } catch (error) {
       onError(
         describeError(
@@ -527,13 +564,10 @@
           ? await api.updateExpert(item.id, { status })
           : await api.updateExpertGroup(item.id, { status });
       if (kind === 'expert')
-        profiles = profiles.map((candidate) =>
+        expertSelectionProfiles = expertSelectionProfiles.map((candidate) =>
           candidate.id === updated.id ? updated : candidate
         );
-      else
-        groups = groups.map((candidate) =>
-          candidate.id === updated.id ? updated : candidate
-        );
+      await reloadExpertCards();
       onNotice(status === 'active' ? '已启用。' : '已停用。');
     } catch (error) {
       onError(formatErrorMessage(error, '更新状态失败'));
@@ -570,8 +604,8 @@
           selectedGroupId = '';
           groupVersions = [];
         }
-        await loadGroups();
       }
+      await reloadExpertCards();
       deletion = null;
       onNotice('已删除。');
     } catch (error) {
@@ -582,7 +616,16 @@
   }
   async function refresh() {
     await onReload();
-    await loadGroups();
+    await reloadExpertCards();
+  }
+  function loadMoreExperts() {
+    if (expertPageLoading) return;
+    if (expertPageError) {
+      void loadExpertPage();
+      return;
+    }
+    if (!expertHasMore) return;
+    expertPage += 1;
   }
 </script>
 
@@ -594,13 +637,13 @@
         type="button"
         aria-pressed={showExperts}
         on:click={() => (showExperts = !showExperts)}
-        >专家 <span>{profiles.length}</span></button
+        >专家 <span>{expertResultTotal}</span></button
       ><button
         class:active={showGroups}
         type="button"
         aria-pressed={showGroups}
         on:click={() => (showGroups = !showGroups)}
-        >专家组 <span>{groups.length}</span></button
+        >专家组 <span>{groupResultTotal}</span></button
       >
     </div>
     <div class="expert-toolbar">
@@ -611,7 +654,10 @@
         placeholder="搜索名称 / ID / 说明"
         ariaLabel="搜索专家和专家组"
       /><span class="expert-toolbar-count"
-        >{filteredProfiles.length + filteredGroups.length} 项</span
+        >{filteredProfiles.length + filteredGroups.length} / {(showExperts ||
+        allExpertKinds
+          ? expertResultTotal
+          : 0) + (showGroups || allExpertKinds ? groupResultTotal : 0)} 项</span
       >
     </div>
     <div class="expert-header-actions">
@@ -620,13 +666,14 @@
       >{#if canManageExperts || canManageGroups}<button
           class="primary"
           type="button"
-          on:click={() => startCreate(canManageExperts ? 'expert' : 'group')}
+          on:click={() =>
+            void startCreate(canManageExperts ? 'expert' : 'group')}
           ><Plus size={16} />新增专家</button
         >{/if}
     </div>
   </header>
   <div class="expert-card-grid">
-    {#each pagedProfiles as profile}
+    {#each filteredProfiles as profile}
       <div
         class="expert-card"
         class:selected={profile.id === selectedId}
@@ -681,7 +728,7 @@
         </div>
       </div>
     {/each}
-    {#each pagedGroups as group}
+    {#each filteredGroups as group}
       <div
         class="expert-card"
         class:selected={group.id === selectedGroupId}
@@ -737,19 +784,29 @@
         </div>
       </div>
     {/each}
-    {#if !filteredProfiles.length && !filteredGroups.length}<div
+    {#if expertPageLoading}<div class="expert-empty" role="status">
+        正在加载专家目录…
+      </div>{:else if expertPageError}<div class="expert-empty" role="alert">
+        {expertPageError}
+      </div>{:else if !filteredProfiles.length && !filteredGroups.length}<div
         class="expert-empty"
       >
         没有匹配的专家或专家组。
       </div>{/if}
   </div>
-  <Pagination
-    page={expertPage}
-    total={expertResultTotal + groupResultTotal}
-    pageSize={expertPageSize * 2}
-    pageCountOverride={expertPageCount}
-    onPageChange={(page) => (expertPage = page)}
-  />
+  {#if expertHasMore || expertPageError}<div class="expert-load-more">
+      <button
+        class="secondary"
+        type="button"
+        disabled={expertPageLoading}
+        on:click={loadMoreExperts}
+        >{expertPageLoading
+          ? '正在加载…'
+          : expertPageError
+            ? '重试加载'
+            : '加载更多专家'}</button
+      >
+    </div>{/if}
   {#if selectedProfile}<aside class="expert-detail-panel">
       <div class="expert-detail-header">
         <div>
@@ -828,7 +885,7 @@
             type="button"
             disabled={selectedProfile.source === 'built-in' ||
               selectedVersionId !== latestExpertVersion?.id}
-            on:click={() => startVersion('expert')}
+            on:click={() => void startVersion('expert')}
             ><Edit3 size={14} />新版本</button
           ></FormActions
         >{/if}
@@ -865,8 +922,9 @@
             <div class="member-list">
               {#each selectedGroupVersion.members as member}<div>
                   <strong
-                    >{profiles.find((item) => item.id === member.expert_id)
-                      ?.name ?? member.expert_id}</strong
+                    >{expertSelectionProfiles.find(
+                      (item) => item.id === member.expert_id
+                    )?.name ?? member.expert_id}</strong
                   ><span>{member.responsibility}</span>
                 </div>{/each}
             </div>{:else}<p>暂无版本。</p>{/if}
@@ -906,7 +964,7 @@
             type="button"
             disabled={selectedGroup.source === 'built-in' ||
               selectedGroupVersionId !== latestGroupVersion?.id}
-            on:click={() => startVersion('group')}
+            on:click={() => void startVersion('group')}
             ><Edit3 size={14} />新版本</button
           ></FormActions
         >{/if}
@@ -1042,8 +1100,9 @@
               placeholder="选择专家"
             /></FormField
           >{#each selectedMemberIds as memberId}<FormField
-              label={profiles.find((item) => item.id === memberId)?.name ??
-                memberId}
+              label={expertSelectionProfiles.find(
+                (item) => item.id === memberId
+              )?.name ?? memberId}
               ><TextInput
                 value={memberResponsibilities[memberId] ?? ''}
                 on:input={(event) =>

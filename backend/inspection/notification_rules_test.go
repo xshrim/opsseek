@@ -56,10 +56,10 @@ func TestRuleActiveWindowSupportsCrossMidnight(t *testing.T) {
 func TestNotificationTemplateSupportsVariablesConditionsAndLoops(t *testing.T) {
 	rule := NotificationRule{
 		SubjectTemplate: "{{ .Task.Name }} / {{ .Result.LevelLabel }} / {{ .Scope.Type }}",
-		BodyTemplate:    "{{ if eq .Result.Level \"critical\" }}立即处理{{ end }}\n{{ range .Alerts }}[{{ .Severity }}] {{ .Title }}\n{{ end }}{{ .Result.Content }}",
+		BodyTemplate:    "{{ if eq .Result.Level \"critical\" }}立即处理{{ end }}\n{{ range .Events }}[{{ .Level }}] {{ .Title }}\n{{ end }}{{ .Result.Content }}",
 	}
 	run := Run{Status: RunFailed, ResultLevel: ResultCritical, ReportMarkdown: "数据库不可用", NotificationReason: "连接失败", WindowStart: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
-	subject, body := renderNotificationTemplate(rule, Task{Name: "数据库巡检", ScopeID: "project-1"}, run, "project", []string{"resource-1"}, []AlertInput{{Severity: ResultCritical, Title: "数据库不可用"}})
+	subject, body := renderNotificationTemplate(rule, Task{Name: "数据库巡检", ScopeID: "project-1"}, run, "project", []string{"resource-1"}, []EventInput{{Level: ResultCritical, Title: "数据库不可用"}})
 	if subject != "数据库巡检 / 严重 / project" {
 		t.Fatalf("subject = %q", subject)
 	}

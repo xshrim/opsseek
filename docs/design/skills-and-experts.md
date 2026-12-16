@@ -47,7 +47,7 @@ postgresql-inspection-builtin/
 └── SKILL.md
 ```
 
-诊断包面向问题驱动的取证、关联与根因判断；巡检包面向可重复检查、告警分级和覆盖边界。两者均不保留 `references/`、`tools.md`、`tool-playbook.md`、`tool-routing.yaml` 或 `inspection.yaml`；工具用途、参数来源、结果解释和任务专属流程均直接写入各自的 `SKILL.md`。
+诊断包面向问题驱动的取证、关联与根因判断；巡检包面向可重复检查、事件分级和覆盖边界。两者均不保留 `references/`、`tools.md`、`tool-playbook.md`、`tool-routing.yaml` 或 `inspection.yaml`；工具用途、参数来源、结果解释和任务专属流程均直接写入各自的 `SKILL.md`。
 
 每份内置 `SKILL.md` 的说明性文字、标题和结论规范必须使用中文。工具名、参数名、文件名、命令和 Schema 字段等需要与实现精确对应的技术标识可保留在反引号中。社区导入包保留其原语言，不由平台静默改写。
 

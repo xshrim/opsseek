@@ -15,6 +15,10 @@ import (
 type stubInspectionHTTPService struct {
 	createCalls int
 	created     inspection.Task
+	eventLevel  string
+	eventLimit  int
+	eventCursor *inspection.Cursor
+	runCursor   *inspection.RunCursor
 }
 
 func (s *stubInspectionHTTPService) CreateTask(_ context.Context, task inspection.Task, _ string) (inspection.Task, error) {
@@ -34,14 +38,16 @@ func (*stubInspectionHTTPService) StartManualRun(context.Context, string, string
 func (*stubInspectionHTTPService) ListRuns(context.Context, string, int) ([]inspection.Run, error) {
 	return nil, nil
 }
-func (*stubInspectionHTTPService) ListRunsPage(context.Context, string, int, int) ([]inspection.Run, bool, error) {
+func (s *stubInspectionHTTPService) ListRunsPage(_ context.Context, _ string, _ int, cursor *inspection.RunCursor) ([]inspection.Run, bool, error) {
+	s.runCursor = cursor
+	return []inspection.Run{{ID: "run-last", WindowStart: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)}}, true, nil
+}
+func (*stubInspectionHTTPService) ListTaskRunsPage(context.Context, string, string, int, *inspection.RunCursor) ([]inspection.Run, bool, error) {
 	return nil, false, nil
 }
-func (*stubInspectionHTTPService) ListTaskRunsPage(context.Context, string, string, int, int) ([]inspection.Run, bool, error) {
-	return nil, false, nil
-}
-func (*stubInspectionHTTPService) ListAlerts(context.Context, string, int) ([]inspection.Alert, error) {
-	return nil, nil
+func (s *stubInspectionHTTPService) ListEventsPage(_ context.Context, _ string, level string, limit int, cursor *inspection.Cursor) ([]inspection.Event, bool, error) {
+	s.eventLevel, s.eventLimit, s.eventCursor = level, limit, cursor
+	return []inspection.Event{}, false, nil
 }
 func (*stubInspectionHTTPService) Summary(context.Context, string) (inspection.Summary, error) {
 	return inspection.Summary{}, nil
@@ -86,5 +92,54 @@ func TestInspectionTaskPassesScopeTargets(t *testing.T) {
 
 	if response.Code != http.StatusCreated || len(service.created.TargetScopeIDs) != 2 || service.created.TargetScopeIDs[0] != "team-1" {
 		t.Fatalf("response=%d task=%#v body=%s", response.Code, service.created, response.Body.String())
+	}
+}
+
+func TestInspectionEventsUseBoundedFilteredPage(t *testing.T) {
+	service := &stubInspectionHTTPService{}
+	handler := inspectionHandler{service: service}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/inspection-events?scope_id=scope-1&level=warning&limit=25&before_created_at=2026-12-16T10%3A00%3A00Z&before_id=event-1", nil)
+	response := httptest.NewRecorder()
+
+	handler.listEvents(response, request)
+
+	if response.Code != http.StatusOK || service.eventLevel != "warning" || service.eventLimit != 25 || service.eventCursor == nil || service.eventCursor.ID != "event-1" {
+		t.Fatalf("status=%d level=%q limit=%d cursor=%+v body=%s", response.Code, service.eventLevel, service.eventLimit, service.eventCursor, response.Body.String())
+	}
+	if !strings.Contains(response.Body.String(), `"has_more":false`) {
+		t.Fatalf("event page payload = %s", response.Body.String())
+	}
+}
+
+func TestInspectionEventsRejectInvalidPagination(t *testing.T) {
+	for _, target := range []string{
+		"/api/v1/inspection-events?limit=0",
+		"/api/v1/inspection-events?limit=201",
+		"/api/v1/inspection-events?before_id=event-1",
+		"/api/v1/inspection-events?before_created_at=invalid&before_id=event-1",
+	} {
+		service := &stubInspectionHTTPService{}
+		handler := inspectionHandler{service: service}
+		response := httptest.NewRecorder()
+		handler.listEvents(response, httptest.NewRequest(http.MethodGet, target, nil))
+		if response.Code != http.StatusBadRequest {
+			t.Errorf("target=%q status=%d body=%s", target, response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestInspectionRunsUseWindowStartCursor(t *testing.T) {
+	service := &stubInspectionHTTPService{}
+	handler := inspectionHandler{service: service}
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/inspection-runs?scope_id=scope-1&limit=25&before_window_start=2026-12-16T10%3A00%3A00Z&before_id=run-1", nil)
+	response := httptest.NewRecorder()
+
+	handler.listRuns(response, request)
+
+	if response.Code != http.StatusOK || service.runCursor == nil || service.runCursor.ID != "run-1" || !service.runCursor.WindowStart.Equal(time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)) {
+		t.Fatalf("status=%d cursor=%+v body=%s", response.Code, service.runCursor, response.Body.String())
+	}
+	if strings.Contains(response.Body.String(), `"created_at"`) || !strings.Contains(response.Body.String(), `"window_start"`) {
+		t.Fatalf("run cursor fields do not match ordering: %s", response.Body.String())
 	}
 }

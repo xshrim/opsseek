@@ -26,7 +26,7 @@
           system-ui,
           -apple-system,
           BlinkMacSystemFont,
-          "Segoe UI",
+          'Segoe UI',
           sans-serif;
         color: var(--ink);
         background: var(--bg);
@@ -368,7 +368,7 @@
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-      input[type="checkbox"] {
+      input[type='checkbox'] {
         width: 14px;
         height: 14px;
         margin: 0;
@@ -853,156 +853,156 @@
     </main>
     <script>
       const teamProjects = {
-        payments: ["支付网关", "结算服务", "账务中心", "风控引擎"],
-        data: ["指标中心", "数据仓库", "实时计算"],
-        platform: ["集群管理", "发布平台", "服务治理"],
+        payments: ['支付网关', '结算服务', '账务中心', '风控引擎'],
+        data: ['指标中心', '数据仓库', '实时计算'],
+        platform: ['集群管理', '发布平台', '服务治理']
       };
-      const projectSelect = document.querySelector("#project-select");
-      const teamSelect = document.querySelector("#team-select");
+      const projectSelect = document.querySelector('#project-select');
+      const teamSelect = document.querySelector('#team-select');
       const appNames = [
-        "支付网关 API",
-        "清算编排服务",
-        "账单中心",
-        "商户控制台",
-        "风险评分服务",
-        "退款处理服务",
-        "支付通知中心",
-        "对账任务调度器",
-        "交易查询 API",
-        "结算批处理",
-        "账户余额服务",
-        "优惠券服务",
-        "交易事件消费者",
-        "支付配置服务",
-        "银行卡绑定服务",
-        "分账计算服务",
-        "订单状态同步",
-        "资金流水服务",
-        "指标采集器",
-        "实时指标聚合",
-        "数据质量巡检",
-        "离线报表服务",
-        "用户画像任务",
-        "数据交换网关",
-        "Kubernetes 控制面",
-        "镜像同步服务",
-        "发布控制器",
-        "服务目录 API",
-        "证书轮换任务",
-        "节点健康检查",
+        '支付网关 API',
+        '清算编排服务',
+        '账单中心',
+        '商户控制台',
+        '风险评分服务',
+        '退款处理服务',
+        '支付通知中心',
+        '对账任务调度器',
+        '交易查询 API',
+        '结算批处理',
+        '账户余额服务',
+        '优惠券服务',
+        '交易事件消费者',
+        '支付配置服务',
+        '银行卡绑定服务',
+        '分账计算服务',
+        '订单状态同步',
+        '资金流水服务',
+        '指标采集器',
+        '实时指标聚合',
+        '数据质量巡检',
+        '离线报表服务',
+        '用户画像任务',
+        '数据交换网关',
+        'Kubernetes 控制面',
+        '镜像同步服务',
+        '发布控制器',
+        '服务目录 API',
+        '证书轮换任务',
+        '节点健康检查'
       ];
       const appResources = [
-        ["PostgreSQL · payment-primary", "Redis · payment-cache"],
-        ["Kafka · settlement-events", "PostgreSQL · ledger-db"],
-        ["MySQL · billing-db"],
-        ["Kubernetes · merchant-web", "Prometheus · merchant-metrics"],
-        ["PostgreSQL · risk-features", "Redis · risk-cache"],
-        ["RabbitMQ · refund-jobs"],
-        ["NATS · payment-notify"],
-        ["MySQL · reconcile-db", "Host · batch-runner"],
-        ["PostgreSQL · transaction-db"],
-        ["Oracle · settlement-core", "Kafka · settle-results"],
-        ["Redis · account-cache"],
-        ["PostgreSQL · promotion-db"],
-        ["Kafka · transaction-stream", "Kubernetes · event-consumer"],
-        ["Nacos · payment-config"],
-        ["MySQL · card-vault"],
-        ["OceanBase · split-ledger"],
-        ["NATS · order-events"],
-        ["PostgreSQL · cashflow-db"],
-        ["Prometheus · metrics-cluster"],
-        ["Kafka · metric-stream"],
-        ["MinIO · quality-reports"],
-        ["ClickHouse · analytics"],
-        ["Spark · profile-batch"],
-        ["S3 · exchange-bucket"],
-        ["Kubernetes · core-cluster"],
-        ["Docker · image-cache"],
-        ["Kubernetes · release-cluster"],
-        ["Nacos · service-registry"],
-        ["Host · certificate-runner"],
-        ["Prometheus · node-exporter"],
+        ['PostgreSQL · payment-primary', 'Redis · payment-cache'],
+        ['Kafka · settlement-events', 'PostgreSQL · ledger-db'],
+        ['MySQL · billing-db'],
+        ['Kubernetes · merchant-web', 'Prometheus · merchant-metrics'],
+        ['PostgreSQL · risk-features', 'Redis · risk-cache'],
+        ['RabbitMQ · refund-jobs'],
+        ['NATS · payment-notify'],
+        ['MySQL · reconcile-db', 'Host · batch-runner'],
+        ['PostgreSQL · transaction-db'],
+        ['Oracle · settlement-core', 'Kafka · settle-results'],
+        ['Redis · account-cache'],
+        ['PostgreSQL · promotion-db'],
+        ['Kafka · transaction-stream', 'Kubernetes · event-consumer'],
+        ['Nacos · payment-config'],
+        ['MySQL · card-vault'],
+        ['OceanBase · split-ledger'],
+        ['NATS · order-events'],
+        ['PostgreSQL · cashflow-db'],
+        ['Prometheus · metrics-cluster'],
+        ['Kafka · metric-stream'],
+        ['MinIO · quality-reports'],
+        ['ClickHouse · analytics'],
+        ['Spark · profile-batch'],
+        ['S3 · exchange-bucket'],
+        ['Kubernetes · core-cluster'],
+        ['Docker · image-cache'],
+        ['Kubernetes · release-cluster'],
+        ['Nacos · service-registry'],
+        ['Host · certificate-runner'],
+        ['Prometheus · node-exporter']
       ];
       const applications = appNames.map((name, index) => {
-        const team = index < 24 ? "payments" : index < 30 ? "data" : "platform";
+        const team = index < 24 ? 'payments' : index < 30 ? 'data' : 'platform';
         const projects = teamProjects[team];
         return {
           id: `app-${index}`,
           name,
           team,
           project: projects[index % projects.length],
-          scope: index % 7 === 0 ? "平台" : index % 3 === 0 ? "团队" : "项目",
-          resources: appResources[index] ?? [],
+          scope: index % 7 === 0 ? '平台' : index % 3 === 0 ? '团队' : '项目',
+          resources: appResources[index] ?? []
         };
       });
       const resourceTypes = [
-        ["PostgreSQL", "数据库", "DB"],
-        ["MySQL", "数据库", "DB"],
-        ["Oracle", "数据库", "DB"],
-        ["Redis", "数据库", "DB"],
-        ["OceanBase", "数据库", "DB"],
-        ["MongoDB", "数据库", "DB"],
-        ["Kafka", "微服务", "MQ"],
-        ["RabbitMQ", "微服务", "MQ"],
-        ["NATS", "微服务", "MQ"],
-        ["Nacos", "微服务", "SV"],
-        ["Kubernetes", "运行时", "K8"],
-        ["Docker", "运行时", "DK"],
-        ["Host", "运行时", "OS"],
-        ["Prometheus", "可观测", "PM"],
-        ["Loki", "可观测", "LK"],
-        ["Jaeger", "可观测", "TR"],
-        ["MinIO", "存储池", "S3"],
-        ["Artifact", "物料仓", "AR"],
-        ["Repository", "物料仓", "Git"],
-        ["KnowledgeBase", "物料仓", "KB"],
+        ['PostgreSQL', '数据库', 'DB'],
+        ['MySQL', '数据库', 'DB'],
+        ['Oracle', '数据库', 'DB'],
+        ['Redis', '数据库', 'DB'],
+        ['OceanBase', '数据库', 'DB'],
+        ['MongoDB', '数据库', 'DB'],
+        ['Kafka', '微服务', 'MQ'],
+        ['RabbitMQ', '微服务', 'MQ'],
+        ['NATS', '微服务', 'MQ'],
+        ['Nacos', '微服务', 'SV'],
+        ['Kubernetes', '运行时', 'K8'],
+        ['Docker', '运行时', 'DK'],
+        ['Host', '运行时', 'OS'],
+        ['Prometheus', '可观测', 'PM'],
+        ['Loki', '可观测', 'LK'],
+        ['Jaeger', '可观测', 'TR'],
+        ['MinIO', '存储池', 'S3'],
+        ['Artifact', '物料仓', 'AR'],
+        ['Repository', '物料仓', 'Git'],
+        ['KnowledgeBase', '物料仓', 'KB']
       ];
       const resourceNames = [
-        "payment-primary",
-        "billing-main",
-        "settlement-core",
-        "account-cache",
-        "ledger-cluster",
-        "merchant-docs",
-        "transaction-events",
-        "refund-queue",
-        "notification-bus",
-        "service-registry",
-        "core-cluster-a",
-        "image-builder",
-        "batch-runner-01",
-        "metrics-prod",
-        "application-logs",
-        "trace-collector",
-        "archive-store",
-        "release-artifacts",
-        "payment-service-repo",
-        "operations-handbook",
-        "reconcile-db",
-        "risk-features",
-        "order-cache",
-        "card-vault",
-        "split-ledger",
-        "event-consumer",
-        "payment-config",
-        "settlement-events",
-        "cashflow-db",
-        "metric-stream",
-        "quality-reports",
-        "analytics-warehouse",
-        "profile-batch",
-        "exchange-bucket",
-        "release-cluster",
-        "registry-edge",
-        "certificate-runner",
-        "node-exporter",
-        "gateway-dashboard",
-        "service-map",
-        "audit-index",
-        "backup-volume",
+        'payment-primary',
+        'billing-main',
+        'settlement-core',
+        'account-cache',
+        'ledger-cluster',
+        'merchant-docs',
+        'transaction-events',
+        'refund-queue',
+        'notification-bus',
+        'service-registry',
+        'core-cluster-a',
+        'image-builder',
+        'batch-runner-01',
+        'metrics-prod',
+        'application-logs',
+        'trace-collector',
+        'archive-store',
+        'release-artifacts',
+        'payment-service-repo',
+        'operations-handbook',
+        'reconcile-db',
+        'risk-features',
+        'order-cache',
+        'card-vault',
+        'split-ledger',
+        'event-consumer',
+        'payment-config',
+        'settlement-events',
+        'cashflow-db',
+        'metric-stream',
+        'quality-reports',
+        'analytics-warehouse',
+        'profile-batch',
+        'exchange-bucket',
+        'release-cluster',
+        'registry-edge',
+        'certificate-runner',
+        'node-exporter',
+        'gateway-dashboard',
+        'service-map',
+        'audit-index',
+        'backup-volume'
       ];
       const resources = resourceNames.map((name, index) => {
-        const team = index < 27 ? "payments" : index < 34 ? "data" : "platform";
+        const team = index < 27 ? 'payments' : index < 34 ? 'data' : 'platform';
         const projects = teamProjects[team];
         const [kind, domain, icon] =
           resourceTypes[index % resourceTypes.length];
@@ -1014,51 +1014,51 @@
           icon,
           team,
           project: projects[index % projects.length],
-          scope: index % 9 === 0 ? "平台" : index % 4 === 0 ? "团队" : "项目",
+          scope: index % 9 === 0 ? '平台' : index % 4 === 0 ? '团队' : '项目'
         };
       });
       const selectedApplications = new Set();
       const selectedResources = new Set();
       const collapsedTreeNodes = new Set();
-      const summary = document.querySelector("#scope-summary");
-      const schemeSelect = document.querySelector("#scheme-select");
-      const schemeDescription = document.querySelector("#scheme-description");
-      const alternateView = document.querySelector("#alternate-view");
-      let activeFacetType = "应用";
-      let activeFacetValue = "全部";
-      let searchQuery = "";
+      const summary = document.querySelector('#scope-summary');
+      const schemeSelect = document.querySelector('#scheme-select');
+      const schemeDescription = document.querySelector('#scheme-description');
+      const alternateView = document.querySelector('#alternate-view');
+      let activeFacetType = '应用';
+      let activeFacetValue = '全部';
+      let searchQuery = '';
 
       const schemeDescriptions = {
-        grouped: "按应用清单和资源分组展示，信息密度适中，接近当前工作台。",
-        tree: "应用按平台、团队、项目展开；资源按资源、分组、类型展开，每一层均可全选。",
-        flat: "应用和资源分别平铺，适合对象数量较少、希望快速扫视完整清单的场景。",
+        grouped: '按应用清单和资源分组展示，信息密度适中，接近当前工作台。',
+        tree: '应用按平台、团队、项目展开；资源按资源、分组、类型展开，每一层均可全选。',
+        flat: '应用和资源分别平铺，适合对象数量较少、希望快速扫视完整清单的场景。',
         cascade:
-          "按团队与项目逐层折叠浏览应用，资源按分组与类型展开，减少首屏长度。",
-        facet: "先切换应用/资源，再用分类标签缩小列表，适合分类明确的长清单。",
+          '按团队与项目逐层折叠浏览应用，资源按分组与类型展开，减少首屏长度。',
+        facet: '先切换应用/资源，再用分类标签缩小列表，适合分类明确的长清单。',
         cards:
-          "用卡片承载名称和范围信息，视觉区分更强，适合对象属性需要突出时。",
-        "app-centric": "以应用为主线显示关联资源摘要，同时保留独立资源选择区。",
-        "resource-centric":
-          "按资源分组和类型查看，适合从基础设施或依赖类型开始排查。",
-        table: "压缩成名称、类型和范围列，适合高密度浏览与快速对照。",
+          '用卡片承载名称和范围信息，视觉区分更强，适合对象属性需要突出时。',
+        'app-centric': '以应用为主线显示关联资源摘要，同时保留独立资源选择区。',
+        'resource-centric':
+          '按资源分组和类型查看，适合从基础设施或依赖类型开始排查。',
+        table: '压缩成名称、类型和范围列，适合高密度浏览与快速对照。',
         search:
-          "先搜索名称，已选对象固定显示在顶部，适合对象很多、需要反复核对选择的工作台。",
+          '先搜索名称，已选对象固定显示在顶部，适合对象很多、需要反复核对选择的工作台。'
       };
 
       function renderProjects() {
         const team = teamSelect.value;
         projectSelect.replaceChildren();
-        const all = document.createElement("option");
-        all.value = "all";
-        all.textContent = "全部项目";
+        const all = document.createElement('option');
+        all.value = 'all';
+        all.textContent = '全部项目';
         projectSelect.append(all);
-        if (team === "all") {
+        if (team === 'all') {
           projectSelect.disabled = true;
           return;
         }
         projectSelect.disabled = false;
         for (const name of teamProjects[team]) {
-          const option = document.createElement("option");
+          const option = document.createElement('option');
           option.value = name;
           option.textContent = name;
           projectSelect.append(option);
@@ -1068,44 +1068,44 @@
       function inScope(item) {
         const team = teamSelect.value;
         const project = projectSelect.value;
-        if (team !== "all" && item.team !== team) return false;
-        if (project !== "all" && item.project !== project) return false;
+        if (team !== 'all' && item.team !== team) return false;
+        if (project !== 'all' && item.project !== project) return false;
         return true;
       }
 
       function entry(item, selectedSet, resource = false) {
-        const label = document.createElement("label");
-        label.className = `entry${selectedSet.has(item.id) ? " selected" : ""}`;
+        const label = document.createElement('label');
+        label.className = `entry${selectedSet.has(item.id) ? ' selected' : ''}`;
         if (resource)
           label.classList.add(
-            `domain-${item.domain === "数据库" ? "database" : item.domain === "运行时" ? "runtime" : "other"}`,
+            `domain-${item.domain === '数据库' ? 'database' : item.domain === '运行时' ? 'runtime' : 'other'}`
           );
-        const icon = document.createElement("span");
-        icon.className = "entry-icon";
-        icon.textContent = resource ? item.icon : "APP";
-        const copy = document.createElement("span");
-        copy.className = "entry-copy";
-        const title = document.createElement("span");
-        title.className = "entry-title";
-        const strong = document.createElement("strong");
+        const icon = document.createElement('span');
+        icon.className = 'entry-icon';
+        icon.textContent = resource ? item.icon : 'APP';
+        const copy = document.createElement('span');
+        copy.className = 'entry-copy';
+        const title = document.createElement('span');
+        title.className = 'entry-title';
+        const strong = document.createElement('strong');
         strong.textContent = item.name;
-        const badge = document.createElement("span");
-        badge.className = "scope-badge";
+        const badge = document.createElement('span');
+        badge.className = 'scope-badge';
         badge.textContent = item.scope;
         title.append(strong, badge);
-        const detail = document.createElement("small");
+        const detail = document.createElement('small');
         detail.textContent = resource
           ? `${item.kind} · ${item.project}`
           : `${item.project} · ${item.resources.length} 个可用关联资源`;
         copy.append(title, detail);
-        const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
         checkbox.checked = selectedSet.has(item.id);
         checkbox.setAttribute(
-          "aria-label",
-          `选择${resource ? "资源" : "应用"} ${item.name}`,
+          'aria-label',
+          `选择${resource ? '资源' : '应用'} ${item.name}`
         );
-        checkbox.addEventListener("change", () => {
+        checkbox.addEventListener('change', () => {
           if (checkbox.checked) selectedSet.add(item.id);
           else selectedSet.delete(item.id);
           render();
@@ -1120,44 +1120,44 @@
         level,
         items,
         selectedSet,
-        children = [],
+        children = []
       }) {
-        const details = document.createElement("details");
-        details.className = "tree-node";
+        const details = document.createElement('details');
+        details.className = 'tree-node';
         details.dataset.treeId = id;
         details.dataset.treeLevel = String(level);
         details.open = !collapsedTreeNodes.has(id);
-        details.addEventListener("toggle", () => {
+        details.addEventListener('toggle', () => {
           if (details.open) collapsedTreeNodes.delete(id);
           else collapsedTreeNodes.add(id);
         });
 
-        const summaryRow = document.createElement("summary");
+        const summaryRow = document.createElement('summary');
         summaryRow.style.paddingLeft = `${7 + level * 11}px`;
-        const caret = document.createElement("span");
-        caret.className = "tree-caret";
-        caret.textContent = "›";
-        const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
+        const caret = document.createElement('span');
+        caret.className = 'tree-caret';
+        caret.textContent = '›';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
         const selected = items.filter((item) =>
-          selectedSet.has(item.id),
+          selectedSet.has(item.id)
         ).length;
         checkbox.checked = items.length > 0 && selected === items.length;
         checkbox.indeterminate = selected > 0 && selected < items.length;
-        checkbox.setAttribute("aria-label", `全选 ${label}`);
-        checkbox.addEventListener("click", (event) => event.stopPropagation());
-        checkbox.addEventListener("change", () => {
+        checkbox.setAttribute('aria-label', `全选 ${label}`);
+        checkbox.addEventListener('click', (event) => event.stopPropagation());
+        checkbox.addEventListener('change', () => {
           for (const item of items) {
             if (checkbox.checked) selectedSet.add(item.id);
             else selectedSet.delete(item.id);
           }
           render();
         });
-        const title = document.createElement("span");
-        title.className = "tree-node-label";
+        const title = document.createElement('span');
+        title.className = 'tree-node-label';
         title.textContent = label;
-        const count = document.createElement("span");
-        count.className = "tree-node-count";
+        const count = document.createElement('span');
+        count.className = 'tree-node-count';
         count.textContent =
           selected > 0
             ? `已选 ${selected} / ${items.length}`
@@ -1166,8 +1166,8 @@
         details.append(summaryRow);
 
         if (children.length) {
-          const childRoot = document.createElement("div");
-          childRoot.className = "tree-children";
+          const childRoot = document.createElement('div');
+          childRoot.className = 'tree-children';
           childRoot.append(...children);
           details.append(childRoot);
         }
@@ -1176,7 +1176,7 @@
 
       function treeLeaf(item, selectedSet, resource = false) {
         const row = entry(item, selectedSet, resource);
-        row.classList.add("tree-leaf");
+        row.classList.add('tree-leaf');
         return row;
       }
 
@@ -1187,7 +1187,7 @@
           const projects = [...new Set(teamApps.map((app) => app.project))];
           const projectNodes = projects.map((project) => {
             const projectApps = teamApps.filter(
-              (app) => app.project === project,
+              (app) => app.project === project
             );
             return treeBranch({
               id: `app-project:${team}:${project}`,
@@ -1196,8 +1196,8 @@
               items: projectApps,
               selectedSet: selectedApplications,
               children: projectApps.map((app) =>
-                treeLeaf(app, selectedApplications),
-              ),
+                treeLeaf(app, selectedApplications)
+              )
             });
           });
           const teamLabel =
@@ -1209,34 +1209,34 @@
             level: 1,
             items: teamApps,
             selectedSet: selectedApplications,
-            children: projectNodes,
+            children: projectNodes
           });
         });
         const root = treeBranch({
-          id: "app-platform",
-          label: "OpsSeek 平台",
+          id: 'app-platform',
+          label: 'OpsSeek 平台',
           level: 0,
           items: visibleApps,
           selectedSet: selectedApplications,
-          children: teamNodes,
+          children: teamNodes
         });
-        document.querySelector("#application-tree").replaceChildren(root);
+        document.querySelector('#application-tree').replaceChildren(root);
       }
 
       function renderResourceTree(visibleResources) {
         const domains = [
-          ...new Set(visibleResources.map((resource) => resource.domain)),
+          ...new Set(visibleResources.map((resource) => resource.domain))
         ];
         const domainNodes = domains.map((domain) => {
           const domainResources = visibleResources.filter(
-            (resource) => resource.domain === domain,
+            (resource) => resource.domain === domain
           );
           const kinds = [
-            ...new Set(domainResources.map((resource) => resource.kind)),
+            ...new Set(domainResources.map((resource) => resource.kind))
           ];
           const kindNodes = kinds.map((kind) => {
             const kindResources = domainResources.filter(
-              (resource) => resource.kind === kind,
+              (resource) => resource.kind === kind
             );
             return treeBranch({
               id: `resource-kind:${domain}:${kind}`,
@@ -1245,8 +1245,8 @@
               items: kindResources,
               selectedSet: selectedResources,
               children: kindResources.map((resource) =>
-                treeLeaf(resource, selectedResources, true),
-              ),
+                treeLeaf(resource, selectedResources, true)
+              )
             });
           });
           return treeBranch({
@@ -1255,38 +1255,38 @@
             level: 2,
             items: domainResources,
             selectedSet: selectedResources,
-            children: kindNodes,
+            children: kindNodes
           });
         });
         const root = treeBranch({
-          id: "resource-root",
-          label: "全部资源",
+          id: 'resource-root',
+          label: '全部资源',
           level: 1,
           items: visibleResources,
           selectedSet: selectedResources,
-          children: domainNodes,
+          children: domainNodes
         });
-        document.querySelector("#resource-tree").replaceChildren(root);
+        document.querySelector('#resource-tree').replaceChildren(root);
       }
 
       function compactRow(item, selectedSet, resource = false) {
-        const row = document.createElement("label");
-        row.className = `compact-row${selectedSet.has(item.id) ? " selected" : ""}`;
-        const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
+        const row = document.createElement('label');
+        row.className = `compact-row${selectedSet.has(item.id) ? ' selected' : ''}`;
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
         checkbox.checked = selectedSet.has(item.id);
         checkbox.setAttribute(
-          "aria-label",
-          `选择${resource ? "资源" : "应用"} ${item.name}`,
+          'aria-label',
+          `选择${resource ? '资源' : '应用'} ${item.name}`
         );
-        checkbox.addEventListener("change", () => {
+        checkbox.addEventListener('change', () => {
           if (checkbox.checked) selectedSet.add(item.id);
           else selectedSet.delete(item.id);
           render();
         });
-        const name = document.createElement("strong");
+        const name = document.createElement('strong');
         name.textContent = item.name;
-        const meta = document.createElement("small");
+        const meta = document.createElement('small');
         meta.textContent = resource
           ? `${item.kind} · ${item.project}`
           : `${item.project} · ${item.resources.length} 个关联资源`;
@@ -1295,27 +1295,27 @@
       }
 
       function selectionControl(label, items, selectedSet) {
-        const wrapper = document.createElement("label");
-        wrapper.className = "alt-group-head";
-        const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
+        const wrapper = document.createElement('label');
+        wrapper.className = 'alt-group-head';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
         const selected = items.filter((item) =>
-          selectedSet.has(item.id),
+          selectedSet.has(item.id)
         ).length;
         checkbox.checked = items.length > 0 && selected === items.length;
         checkbox.indeterminate = selected > 0 && selected < items.length;
-        checkbox.setAttribute("aria-label", `全选 ${label}`);
-        checkbox.addEventListener("click", (event) => event.stopPropagation());
-        checkbox.addEventListener("change", () => {
+        checkbox.setAttribute('aria-label', `全选 ${label}`);
+        checkbox.addEventListener('click', (event) => event.stopPropagation());
+        checkbox.addEventListener('change', () => {
           for (const item of items) {
             if (checkbox.checked) selectedSet.add(item.id);
             else selectedSet.delete(item.id);
           }
           render();
         });
-        const title = document.createElement("span");
+        const title = document.createElement('span');
         title.textContent = label;
-        const count = document.createElement("small");
+        const count = document.createElement('small');
         count.textContent = selected
           ? `已选 ${selected} / ${items.length}`
           : `${items.length} 个`;
@@ -1324,11 +1324,11 @@
       }
 
       function sectionTitle(label, count) {
-        const title = document.createElement("div");
-        title.className = "section-title";
-        const strong = document.createElement("strong");
+        const title = document.createElement('div');
+        title.className = 'section-title';
+        const strong = document.createElement('strong');
         strong.textContent = label;
-        const small = document.createElement("small");
+        const small = document.createElement('small');
         small.textContent = `${count} 个`;
         title.append(strong, small);
         return title;
@@ -1336,9 +1336,9 @@
 
       function appendRows(root, items, selectedSet, resource = false) {
         if (!items.length) {
-          const empty = document.createElement("div");
-          empty.className = "alt-empty";
-          empty.textContent = "当前范围没有匹配对象";
+          const empty = document.createElement('div');
+          empty.className = 'alt-empty';
+          empty.textContent = '当前范围没有匹配对象';
           root.append(empty);
           return;
         }
@@ -1352,24 +1352,24 @@
         items,
         selectedSet,
         makeChildren,
-        open = false,
+        open = false
       ) {
-        const details = document.createElement("details");
-        details.className = "resource-group";
+        const details = document.createElement('details');
+        details.className = 'resource-group';
         details.open = open;
-        const summaryRow = document.createElement("summary");
-        const groupTitle = document.createElement("span");
-        groupTitle.className = "group-name";
+        const summaryRow = document.createElement('summary');
+        const groupTitle = document.createElement('span');
+        groupTitle.className = 'group-name';
         groupTitle.textContent = label;
-        const count = document.createElement("span");
-        count.className = "group-count";
+        const count = document.createElement('span');
+        count.className = 'group-count';
         count.textContent = `${items.length} 个`;
-        const caret = document.createElement("span");
-        caret.className = "chevron";
-        caret.textContent = "›";
+        const caret = document.createElement('span');
+        caret.className = 'chevron';
+        caret.textContent = '›';
         summaryRow.append(groupTitle, count, caret);
-        const body = document.createElement("div");
-        body.className = "item-list";
+        const body = document.createElement('div');
+        body.className = 'item-list';
         body.append(makeChildren());
         details.append(summaryRow, body);
         root.append(details);
@@ -1377,57 +1377,57 @@
 
       function renderAlternative(scheme, visibleApps, visibleResources) {
         alternateView.replaceChildren();
-        const appSection = document.createElement("section");
-        appSection.className = "context-section";
-        const resourceSection = document.createElement("section");
-        resourceSection.className = "context-section";
+        const appSection = document.createElement('section');
+        appSection.className = 'context-section';
+        const resourceSection = document.createElement('section');
+        resourceSection.className = 'context-section';
 
-        if (scheme === "flat") {
-          appSection.append(sectionTitle("应用清单", visibleApps.length));
+        if (scheme === 'flat') {
+          appSection.append(sectionTitle('应用清单', visibleApps.length));
           appendRows(appSection, visibleApps, selectedApplications);
           resourceSection.append(
-            sectionTitle("资源清单", visibleResources.length),
+            sectionTitle('资源清单', visibleResources.length)
           );
           appendRows(
             resourceSection,
             visibleResources,
             selectedResources,
-            true,
+            true
           );
           alternateView.append(appSection, resourceSection);
-        } else if (scheme === "cascade") {
+        } else if (scheme === 'cascade') {
           appSection.append(
-            sectionTitle("按团队和项目浏览", visibleApps.length),
+            sectionTitle('按团队和项目浏览', visibleApps.length)
           );
           for (const team of [...new Set(visibleApps.map((app) => app.team))]) {
             const teamApps = visibleApps.filter((app) => app.team === team);
             const teamName =
               teamSelect.querySelector(`option[value="${team}"]`)
                 ?.textContent ?? team;
-            const teamDetails = document.createElement("details");
-            teamDetails.className = "resource-group";
+            const teamDetails = document.createElement('details');
+            teamDetails.className = 'resource-group';
             teamDetails.open = true;
-            const teamSummary = document.createElement("summary");
+            const teamSummary = document.createElement('summary');
             teamSummary.append(
-              selectionControl(teamName, teamApps, selectedApplications),
+              selectionControl(teamName, teamApps, selectedApplications)
             );
-            const projectRoot = document.createElement("div");
-            projectRoot.className = "item-list";
+            const projectRoot = document.createElement('div');
+            projectRoot.className = 'item-list';
             for (const project of [
-              ...new Set(teamApps.map((app) => app.project)),
+              ...new Set(teamApps.map((app) => app.project))
             ]) {
               const projectApps = teamApps.filter(
-                (app) => app.project === project,
+                (app) => app.project === project
               );
-              const projectGroup = document.createElement("details");
-              projectGroup.className = "resource-group";
+              const projectGroup = document.createElement('details');
+              projectGroup.className = 'resource-group';
               projectGroup.open = true;
-              const projectSummary = document.createElement("summary");
+              const projectSummary = document.createElement('summary');
               projectSummary.append(
-                selectionControl(project, projectApps, selectedApplications),
+                selectionControl(project, projectApps, selectedApplications)
               );
-              const projectItems = document.createElement("div");
-              projectItems.className = "item-list";
+              const projectItems = document.createElement('div');
+              projectItems.className = 'item-list';
               appendRows(projectItems, projectApps, selectedApplications);
               projectGroup.append(projectSummary, projectItems);
               projectRoot.append(projectGroup);
@@ -1442,7 +1442,7 @@
             byDomain.get(resource.domain).push(resource);
           }
           resourceSection.append(
-            sectionTitle("按分组和类型浏览", visibleResources.length),
+            sectionTitle('按分组和类型浏览', visibleResources.length)
           );
           for (const [domain, items] of byDomain) {
             appendDetails(
@@ -1451,80 +1451,80 @@
               items,
               selectedResources,
               () => {
-                const body = document.createElement("div");
+                const body = document.createElement('div');
                 for (const kind of [
-                  ...new Set(items.map((item) => item.kind)),
+                  ...new Set(items.map((item) => item.kind))
                 ]) {
                   const typed = items.filter((item) => item.kind === kind);
-                  const group = document.createElement("div");
-                  group.className = "alt-group";
+                  const group = document.createElement('div');
+                  group.className = 'alt-group';
                   group.append(
-                    selectionControl(kind, typed, selectedResources),
+                    selectionControl(kind, typed, selectedResources)
                   );
                   appendRows(group, typed, selectedResources, true);
                   body.append(group);
                 }
                 return body;
-              },
+              }
             );
           }
           alternateView.append(appSection, resourceSection);
-        } else if (scheme === "facet") {
+        } else if (scheme === 'facet') {
           const allTeams = [...new Set(visibleApps.map((app) => app.team))];
           const allDomains = [
-            ...new Set(visibleResources.map((item) => item.domain)),
+            ...new Set(visibleResources.map((item) => item.domain))
           ];
           if (
-            activeFacetType === "应用" &&
+            activeFacetType === '应用' &&
             !allTeams.includes(activeFacetValue)
           )
-            activeFacetValue = "全部";
+            activeFacetValue = '全部';
           if (
-            activeFacetType === "资源" &&
+            activeFacetType === '资源' &&
             !allDomains.includes(activeFacetValue)
           )
-            activeFacetValue = "全部";
-          const typeButtons = document.createElement("div");
-          typeButtons.className = "facet-row";
-          for (const type of ["应用", "资源"]) {
-            const button = document.createElement("button");
-            button.classList.toggle("active", type === activeFacetType);
+            activeFacetValue = '全部';
+          const typeButtons = document.createElement('div');
+          typeButtons.className = 'facet-row';
+          for (const type of ['应用', '资源']) {
+            const button = document.createElement('button');
+            button.classList.toggle('active', type === activeFacetType);
             button.textContent = type;
-            button.addEventListener("click", () => {
+            button.addEventListener('click', () => {
               activeFacetType = type;
-              activeFacetValue = "全部";
+              activeFacetValue = '全部';
               render();
             });
             typeButtons.append(button);
           }
           const source =
-            activeFacetType === "应用" ? visibleApps : visibleResources;
-          const facets = activeFacetType === "应用" ? allTeams : allDomains;
-          const facetButtons = document.createElement("div");
-          facetButtons.className = "facet-row";
+            activeFacetType === '应用' ? visibleApps : visibleResources;
+          const facets = activeFacetType === '应用' ? allTeams : allDomains;
+          const facetButtons = document.createElement('div');
+          facetButtons.className = 'facet-row';
           for (const [key, label] of [
-            ["全部", "全部"],
-            ...facets.map((facet) => [facet, facet]),
+            ['全部', '全部'],
+            ...facets.map((facet) => [facet, facet])
           ]) {
-            const button = document.createElement("button");
-            button.classList.toggle("active", key === activeFacetValue);
+            const button = document.createElement('button');
+            button.classList.toggle('active', key === activeFacetValue);
             button.textContent = label;
-            button.addEventListener("click", () => {
+            button.addEventListener('click', () => {
               activeFacetValue = key;
               render();
             });
             facetButtons.append(button);
           }
           const filtered =
-            activeFacetValue === "全部"
+            activeFacetValue === '全部'
               ? source
               : source.filter((item) =>
-                  activeFacetType === "应用"
+                  activeFacetType === '应用'
                     ? item.team === activeFacetValue
-                    : item.domain === activeFacetValue,
+                    : item.domain === activeFacetValue
                 );
           const selectedSet =
-            activeFacetType === "应用"
+            activeFacetType === '应用'
               ? selectedApplications
               : selectedResources;
           alternateView.append(
@@ -1532,34 +1532,34 @@
             facetButtons,
             sectionTitle(
               `${activeFacetType} · ${activeFacetValue}`,
-              filtered.length,
-            ),
+              filtered.length
+            )
           );
           appendRows(
             alternateView,
             filtered,
             selectedSet,
-            activeFacetType === "资源",
+            activeFacetType === '资源'
           );
-        } else if (scheme === "cards") {
-          appSection.append(sectionTitle("应用卡片", visibleApps.length));
-          const appGrid = document.createElement("div");
-          appGrid.className = "mini-grid";
+        } else if (scheme === 'cards') {
+          appSection.append(sectionTitle('应用卡片', visibleApps.length));
+          const appGrid = document.createElement('div');
+          appGrid.className = 'mini-grid';
           for (const item of visibleApps) {
-            const card = document.createElement("label");
-            card.className = `mini-card${selectedApplications.has(item.id) ? " selected" : ""}`;
-            const checkbox = document.createElement("input");
-            checkbox.type = "checkbox";
+            const card = document.createElement('label');
+            card.className = `mini-card${selectedApplications.has(item.id) ? ' selected' : ''}`;
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
             checkbox.checked = selectedApplications.has(item.id);
-            checkbox.addEventListener("change", () => {
+            checkbox.addEventListener('change', () => {
               if (checkbox.checked) selectedApplications.add(item.id);
               else selectedApplications.delete(item.id);
               render();
             });
-            const copy = document.createElement("span");
-            const name = document.createElement("strong");
+            const copy = document.createElement('span');
+            const name = document.createElement('strong');
             name.textContent = item.name;
-            const detail = document.createElement("small");
+            const detail = document.createElement('small');
             detail.textContent = `${item.project} · ${item.resources.length} 个资源`;
             copy.append(name, detail);
             card.append(checkbox, copy);
@@ -1567,25 +1567,25 @@
           }
           appSection.append(appGrid);
           resourceSection.append(
-            sectionTitle("资源卡片", visibleResources.length),
+            sectionTitle('资源卡片', visibleResources.length)
           );
-          const resourceGrid = document.createElement("div");
-          resourceGrid.className = "mini-grid";
+          const resourceGrid = document.createElement('div');
+          resourceGrid.className = 'mini-grid';
           for (const item of visibleResources) {
-            const card = document.createElement("label");
-            card.className = `mini-card${selectedResources.has(item.id) ? " selected" : ""}`;
-            const checkbox = document.createElement("input");
-            checkbox.type = "checkbox";
+            const card = document.createElement('label');
+            card.className = `mini-card${selectedResources.has(item.id) ? ' selected' : ''}`;
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
             checkbox.checked = selectedResources.has(item.id);
-            checkbox.addEventListener("change", () => {
+            checkbox.addEventListener('change', () => {
               if (checkbox.checked) selectedResources.add(item.id);
               else selectedResources.delete(item.id);
               render();
             });
-            const copy = document.createElement("span");
-            const name = document.createElement("strong");
+            const copy = document.createElement('span');
+            const name = document.createElement('strong');
             name.textContent = item.name;
-            const detail = document.createElement("small");
+            const detail = document.createElement('small');
             detail.textContent = `${item.kind} · ${item.project}`;
             copy.append(name, detail);
             card.append(checkbox, copy);
@@ -1593,45 +1593,45 @@
           }
           resourceSection.append(resourceGrid);
           alternateView.append(appSection, resourceSection);
-        } else if (scheme === "app-centric") {
-          appSection.append(sectionTitle("应用及关联资源", visibleApps.length));
+        } else if (scheme === 'app-centric') {
+          appSection.append(sectionTitle('应用及关联资源', visibleApps.length));
           for (const item of visibleApps) {
-            const group = document.createElement("div");
-            group.className = "alt-group";
+            const group = document.createElement('div');
+            group.className = 'alt-group';
             group.append(
-              selectionControl(item.name, [item], selectedApplications),
+              selectionControl(item.name, [item], selectedApplications)
             );
-            const relation = document.createElement("div");
-            relation.className = "selection-chips";
+            const relation = document.createElement('div');
+            relation.className = 'selection-chips';
             for (const name of item.resources) {
-              const chip = document.createElement("span");
-              chip.className = "selection-chip";
+              const chip = document.createElement('span');
+              chip.className = 'selection-chip';
               chip.textContent = name;
               relation.append(chip);
             }
             if (!item.resources.length) {
-              const note = document.createElement("small");
-              note.textContent = "暂无关联资源";
+              const note = document.createElement('small');
+              note.textContent = '暂无关联资源';
               relation.append(note);
             }
             group.append(relation);
             appSection.append(group);
           }
           resourceSection.append(
-            sectionTitle("可单独选择的资源", visibleResources.length),
+            sectionTitle('可单独选择的资源', visibleResources.length)
           );
           appendRows(
             resourceSection,
             visibleResources,
             selectedResources,
-            true,
+            true
           );
           alternateView.append(appSection, resourceSection);
-        } else if (scheme === "resource-centric") {
-          appSection.append(sectionTitle("应用", visibleApps.length));
+        } else if (scheme === 'resource-centric') {
+          appSection.append(sectionTitle('应用', visibleApps.length));
           appendRows(appSection, visibleApps, selectedApplications);
           resourceSection.append(
-            sectionTitle("资源分组与类型", visibleResources.length),
+            sectionTitle('资源分组与类型', visibleResources.length)
           );
           const byDomain = new Map();
           for (const item of visibleResources) {
@@ -1642,15 +1642,15 @@
             byKind.get(item.kind).push(item);
           }
           for (const [domain, byKind] of byDomain) {
-            const group = document.createElement("div");
-            group.className = "alt-group";
+            const group = document.createElement('div');
+            group.className = 'alt-group';
             const all = [...byKind.values()].flat();
             group.append(selectionControl(domain, all, selectedResources));
             for (const [kind, items] of byKind) {
-              const typeGroup = document.createElement("div");
-              typeGroup.className = "alt-group";
+              const typeGroup = document.createElement('div');
+              typeGroup.className = 'alt-group';
               typeGroup.append(
-                selectionControl(kind, items, selectedResources),
+                selectionControl(kind, items, selectedResources)
               );
               appendRows(typeGroup, items, selectedResources, true);
               group.append(typeGroup);
@@ -1658,75 +1658,75 @@
             resourceSection.append(group);
           }
           alternateView.append(appSection, resourceSection);
-        } else if (scheme === "table") {
-          const table = document.createElement("table");
-          table.className = "alt-table";
-          const head = document.createElement("thead");
-          const header = document.createElement("tr");
-          for (const label of ["", "对象名称", "类型", "范围"]) {
-            const cell = document.createElement("th");
+        } else if (scheme === 'table') {
+          const table = document.createElement('table');
+          table.className = 'alt-table';
+          const head = document.createElement('thead');
+          const header = document.createElement('tr');
+          for (const label of ['', '对象名称', '类型', '范围']) {
+            const cell = document.createElement('th');
             cell.textContent = label;
             header.append(cell);
           }
           head.append(header);
-          const body = document.createElement("tbody");
+          const body = document.createElement('tbody');
           const rows = [
             ...visibleApps.map((item) => ({ item, resource: false })),
-            ...visibleResources.map((item) => ({ item, resource: true })),
+            ...visibleResources.map((item) => ({ item, resource: true }))
           ];
           for (const { item, resource } of rows) {
-            const row = document.createElement("tr");
-            const checkCell = document.createElement("td");
-            const checkbox = document.createElement("input");
-            checkbox.type = "checkbox";
+            const row = document.createElement('tr');
+            const checkCell = document.createElement('td');
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
             const selectedSet = resource
               ? selectedResources
               : selectedApplications;
             checkbox.checked = selectedSet.has(item.id);
-            checkbox.addEventListener("change", () => {
+            checkbox.addEventListener('change', () => {
               if (checkbox.checked) selectedSet.add(item.id);
               else selectedSet.delete(item.id);
               render();
             });
             checkCell.append(checkbox);
-            const name = document.createElement("td");
+            const name = document.createElement('td');
             name.textContent = item.name;
-            const type = document.createElement("td");
-            type.textContent = resource ? item.kind : "应用";
-            const scope = document.createElement("td");
+            const type = document.createElement('td');
+            type.textContent = resource ? item.kind : '应用';
+            const scope = document.createElement('td');
             scope.textContent = item.project;
             row.append(checkCell, name, type, scope);
             body.append(row);
           }
           table.append(head, body);
           alternateView.append(sectionTitle(`全部对象`, rows.length), table);
-        } else if (scheme === "search") {
-          const selectedItems = document.createElement("section");
-          selectedItems.className = "context-section";
+        } else if (scheme === 'search') {
+          const selectedItems = document.createElement('section');
+          selectedItems.className = 'context-section';
           const selectedApps = visibleApps.filter((item) =>
-            selectedApplications.has(item.id),
+            selectedApplications.has(item.id)
           );
           const selectedResourcesInScope = visibleResources.filter((item) =>
-            selectedResources.has(item.id),
+            selectedResources.has(item.id)
           );
           selectedItems.append(
             sectionTitle(
-              "已选择 · 固定在顶部",
-              selectedApps.length + selectedResourcesInScope.length,
-            ),
+              '已选择 · 固定在顶部',
+              selectedApps.length + selectedResourcesInScope.length
+            )
           );
-          const selectedChips = document.createElement("div");
-          selectedChips.className = "selection-chips";
+          const selectedChips = document.createElement('div');
+          selectedChips.className = 'selection-chips';
           for (const [items, selectedSet, type] of [
-            [selectedApps, selectedApplications, "应用"],
-            [selectedResourcesInScope, selectedResources, "资源"],
+            [selectedApps, selectedApplications, '应用'],
+            [selectedResourcesInScope, selectedResources, '资源']
           ]) {
             for (const item of items) {
-              const chip = document.createElement("button");
-              chip.className = "selection-chip";
-              chip.type = "button";
+              const chip = document.createElement('button');
+              chip.className = 'selection-chip';
+              chip.type = 'button';
               chip.textContent = `${type} · ${item.name} ×`;
-              chip.addEventListener("click", () => {
+              chip.addEventListener('click', () => {
                 selectedSet.delete(item.id);
                 render();
               });
@@ -1734,42 +1734,42 @@
             }
           }
           if (!selectedChips.childElementCount) {
-            const note = document.createElement("div");
-            note.className = "alt-empty";
-            note.textContent = "已选对象会显示在这里，可随时移除";
+            const note = document.createElement('div');
+            note.className = 'alt-empty';
+            note.textContent = '已选对象会显示在这里，可随时移除';
             selectedChips.append(note);
           }
           selectedItems.append(selectedChips);
-          const input = document.createElement("input");
-          input.className = "alt-search";
-          input.type = "search";
-          input.placeholder = "搜索应用、资源或类型…";
+          const input = document.createElement('input');
+          input.className = 'alt-search';
+          input.type = 'search';
+          input.placeholder = '搜索应用、资源或类型…';
           input.value = searchQuery;
-          input.setAttribute("aria-label", "搜索应用、资源或类型");
-          const results = document.createElement("div");
+          input.setAttribute('aria-label', '搜索应用、资源或类型');
+          const results = document.createElement('div');
           const populate = () => {
             const query = searchQuery.trim().toLocaleLowerCase();
             const apps = visibleApps.filter((item) =>
               `${item.name} ${item.project} ${item.team}`
                 .toLocaleLowerCase()
-                .includes(query),
+                .includes(query)
             );
             const resources = visibleResources.filter((item) =>
               `${item.name} ${item.kind} ${item.domain} ${item.project}`
                 .toLocaleLowerCase()
-                .includes(query),
+                .includes(query)
             );
             results.replaceChildren();
             results.append(
-              sectionTitle(`应用 · ${apps.length} 项`, apps.length),
+              sectionTitle(`应用 · ${apps.length} 项`, apps.length)
             );
             appendRows(results, apps, selectedApplications);
             results.append(
-              sectionTitle(`资源 · ${resources.length} 项`, resources.length),
+              sectionTitle(`资源 · ${resources.length} 项`, resources.length)
             );
             appendRows(results, resources, selectedResources, true);
           };
-          input.addEventListener("input", () => {
+          input.addEventListener('input', () => {
             searchQuery = input.value;
             populate();
           });
@@ -1779,43 +1779,43 @@
       }
 
       function setScheme(scheme) {
-        const isGrouped = scheme === "grouped";
-        const isTree = scheme === "tree";
-        document.querySelector("#list-view").hidden = !isGrouped;
-        document.querySelector("#tree-view").hidden = !isTree;
+        const isGrouped = scheme === 'grouped';
+        const isTree = scheme === 'tree';
+        document.querySelector('#list-view').hidden = !isGrouped;
+        document.querySelector('#tree-view').hidden = !isTree;
         alternateView.hidden = isGrouped || isTree;
         schemeSelect.value = scheme;
         schemeDescription.textContent = schemeDescriptions[scheme];
       }
 
       function renderCounts() {
-        document.querySelector("#application-count").textContent =
+        document.querySelector('#application-count').textContent =
           `${selectedApplications.size} 已选`;
-        document.querySelector("#resource-count").textContent =
+        document.querySelector('#resource-count').textContent =
           `${selectedResources.size} 已选`;
-        document.querySelector("#tree-application-count").textContent =
+        document.querySelector('#tree-application-count').textContent =
           `${selectedApplications.size} 已选`;
-        document.querySelector("#tree-resource-count").textContent =
+        document.querySelector('#tree-resource-count').textContent =
           `${selectedResources.size} 已选`;
-        document.querySelector("#selection-summary").textContent =
+        document.querySelector('#selection-summary').textContent =
           `${selectedApplications.size} 个应用 · ${selectedResources.size} 个资源已选`;
       }
 
       function render() {
-        const contextScroll = document.querySelector("#context-scroll");
+        const contextScroll = document.querySelector('#context-scroll');
         const scrollTop = contextScroll.scrollTop;
         const team = teamSelect.value;
         const project = projectSelect.value;
         const teamName =
-          team === "all"
-            ? "全部团队"
+          team === 'all'
+            ? '全部团队'
             : teamSelect.selectedOptions[0].textContent;
-        const projectName = project === "all" ? "全部项目" : project;
+        const projectName = project === 'all' ? '全部项目' : project;
         summary.textContent = `${teamName} · ${projectName}`;
         const visibleApps = applications.filter(inScope);
-        const appRoot = document.querySelector("#application-list");
+        const appRoot = document.querySelector('#application-list');
         appRoot.replaceChildren(
-          ...visibleApps.map((app) => entry(app, selectedApplications)),
+          ...visibleApps.map((app) => entry(app, selectedApplications))
         );
         const visibleResources = resources.filter(inScope);
         const groups = new Map();
@@ -1823,41 +1823,41 @@
           if (!groups.has(resource.domain)) groups.set(resource.domain, []);
           groups.get(resource.domain).push(resource);
         }
-        const groupRoot = document.querySelector("#resource-groups");
+        const groupRoot = document.querySelector('#resource-groups');
         groupRoot.replaceChildren();
         const domainOrder = [
-          "运行时",
-          "大模型",
-          "物料仓",
-          "数据库",
-          "存储池",
-          "微服务",
-          "可观测",
+          '运行时',
+          '大模型',
+          '物料仓',
+          '数据库',
+          '存储池',
+          '微服务',
+          '可观测'
         ];
         for (const domain of domainOrder) {
           const items = groups.get(domain);
           if (!items?.length) continue;
-          const details = document.createElement("details");
-          details.className = "resource-group";
+          const details = document.createElement('details');
+          details.className = 'resource-group';
           details.open = true;
-          const summaryRow = document.createElement("summary");
-          const title = document.createElement("span");
-          title.className = "group-name";
+          const summaryRow = document.createElement('summary');
+          const title = document.createElement('span');
+          title.className = 'group-name';
           title.textContent = domain;
-          const count = document.createElement("span");
-          count.className = "group-count";
+          const count = document.createElement('span');
+          count.className = 'group-count';
           const selectedCount = items.filter((item) =>
-            selectedResources.has(item.id),
+            selectedResources.has(item.id)
           ).length;
           count.textContent = selectedCount
             ? `已选 ${selectedCount} / ${items.length} 个`
             : `${items.length} 个`;
-          const chevron = document.createElement("span");
-          chevron.className = "chevron";
-          chevron.textContent = "›";
+          const chevron = document.createElement('span');
+          chevron.className = 'chevron';
+          chevron.textContent = '›';
           summaryRow.append(title, count, chevron);
-          const list = document.createElement("div");
-          list.className = "item-list";
+          const list = document.createElement('div');
+          list.className = 'item-list';
           for (const resource of items)
             list.append(entry(resource, selectedResources, true));
           details.append(summaryRow, list);
@@ -1867,7 +1867,7 @@
         renderResourceTree(visibleResources);
         const scheme = schemeSelect.value;
         setScheme(scheme);
-        if (!["grouped", "tree"].includes(scheme))
+        if (!['grouped', 'tree'].includes(scheme))
           renderAlternative(scheme, visibleApps, visibleResources);
         renderCounts();
         contextScroll.scrollTop = scrollTop;
@@ -1877,16 +1877,16 @@
         selectedApplications.clear();
         selectedResources.clear();
       }
-      teamSelect.addEventListener("change", () => {
+      teamSelect.addEventListener('change', () => {
         clearSelection();
         renderProjects();
         render();
       });
-      projectSelect.addEventListener("change", () => {
+      projectSelect.addEventListener('change', () => {
         clearSelection();
         render();
       });
-      schemeSelect.addEventListener("change", () => render());
+      schemeSelect.addEventListener('change', () => render());
       renderProjects();
       render();
     </script>

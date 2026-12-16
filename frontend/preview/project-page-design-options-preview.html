@@ -993,11 +993,11 @@
       .topology-legend .blue {
         background: var(--blue);
       }
-      .alert-list {
+      .event-list {
         display: grid;
         gap: 6px;
       }
-      .alert-row {
+      .event-row {
         display: grid;
         grid-template-columns: 7px minmax(0, 1fr) auto;
         align-items: center;
@@ -1007,25 +1007,25 @@
         border-bottom: 1px solid var(--line);
         font-size: 10px;
       }
-      .alert-row:last-child {
+      .event-row:last-child {
         border-bottom: 0;
       }
-      .alert-row i {
+      .event-row i {
         width: 6px;
         height: 23px;
         border-radius: 3px;
         background: var(--yellow);
       }
-      .alert-row.critical i {
+      .event-row.critical i {
         background: var(--danger);
       }
-      .alert-row small {
+      .event-row small {
         display: block;
         margin-top: 3px;
         color: var(--muted);
         font-size: 9px;
       }
-      .alert-row time {
+      .event-row time {
         color: var(--faint);
         font-size: 9px;
       }
@@ -1802,7 +1802,7 @@
           </button>
           <button type="button"><span class="nav-symbol">◈</span>资源</button>
           <button type="button"><span class="nav-symbol">◎</span>诊断</button>
-          <button type="button"><span class="nav-symbol">◌</span>告警</button>
+          <button type="button"><span class="nav-symbol">◌</span>事件</button>
         </nav>
         <div class="nav-label">管理</div>
         <nav class="nav">
@@ -1967,7 +1967,7 @@
                 ><span id="design-state">列表 ↔ 驾驶舱</span></span
               ><span><i></i><b>向导：</b>顶部步骤轨道，子步骤可跳过</span
               ><span
-                ><i></i><b>信息：</b>应用、实例、依赖、资源、告警、拓扑</span
+                ><i></i><b>信息：</b>应用、实例、依赖、资源、事件、拓扑</span
               >
             </div>
           </section>
@@ -2052,7 +2052,7 @@
                     ><span class="project-arrow">›</span
                     ><span class="card-footer"
                       ><span>4 应用 · 11 实例</span
-                      ><span class="health warn"><i></i>1 条告警</span></span
+                      ><span class="health warn"><i></i>1 条事件</span></span
                     >
                   </button>
                   <button
@@ -2142,7 +2142,7 @@
                   <label>依赖</label><strong>9</strong><em>依赖关系完整</em>
                 </div>
                 <div class="stat">
-                  <label>项目告警</label><strong>2</strong
+                  <label>项目事件</label><strong>2</strong
                   ><em class="warn">需要关注</em>
                 </div>
               </div>
@@ -2343,20 +2343,20 @@
                   <section class="panel">
                     <div class="panel-heading">
                       <div>
-                        <h3>项目告警</h3>
+                        <h3>项目事件</h3>
                         <p>按应用和资源聚合。</p>
                       </div>
                       <span class="count">2 条</span>
                     </div>
-                    <div class="alert-list">
-                      <div class="alert-row critical">
+                    <div class="event-list">
+                      <div class="event-row critical">
                         <i></i
                         ><span
                           ><b>settlement-console 未绑定运行资源</b
                           ><small>应用 · 需要完成实例绑定</small></span
                         ><time>12 分钟前</time>
                       </div>
-                      <div class="alert-row">
+                      <div class="event-row">
                         <i></i
                         ><span
                           ><b>Redis 连接延迟升高</b
@@ -2411,7 +2411,7 @@
             <b>3</b
             ><strong>实例绑定<span>Host / Docker / K8s</span></strong></button
           ><button type="button" class="wizard-step" data-step="3">
-            <b>4</b><strong>依赖关系<span>资源与告警校验</span></strong>
+            <b>4</b><strong>依赖关系<span>资源与事件校验</span></strong>
           </button>
         </nav>
         <div class="wizard-content">
@@ -2642,12 +2642,12 @@
         ],
         3: [
           '03 · 运营密度',
-          '用深色头部和紧凑行密度强化运营台感受，把应用状态和告警放在首屏，适合高频查看和快速处理。',
+          '用深色头部和紧凑行密度强化运营台感受，把应用状态和事件放在首屏，适合高频查看和快速处理。',
           '健康度 → 操作'
         ],
         4: [
           '04 · 拓扑优先',
-          '驾驶舱首先回答“应用连接了什么”，把拓扑提升为主视图，清单和告警围绕关系图展开，适合依赖复杂的项目。',
+          '驾驶舱首先回答“应用连接了什么”，把拓扑提升为主视图，清单和事件围绕关系图展开，适合依赖复杂的项目。',
           '关系图 → 实体'
         ],
         5: [
@@ -2658,11 +2658,11 @@
         6: [
           '06 · 夜间值守',
           '低亮深色表面与高对比状态颜色适合长时间值守，仍保留新增、编辑和向导入口，适合运维班次。',
-          '低亮 → 高对比告警'
+          '低亮 → 高对比事件'
         ],
         7: [
           '07 · 数据表',
-          '用高密度表格呈现项目与应用，便于批量比较状态、实例和告警。驾驶舱把应用与依赖并排，适合管理数量较多的项目。',
+          '用高密度表格呈现项目与应用，便于批量比较状态、实例和事件。驾驶舱把应用与依赖并排，适合管理数量较多的项目。',
           '表格比较 → 快速动作'
         ],
         8: [

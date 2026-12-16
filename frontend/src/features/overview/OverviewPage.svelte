@@ -12,7 +12,6 @@
     type Provider,
     type Resource,
     type SkillCatalogItem,
-    type ExpertCatalogItem,
     type Team
   } from '../../lib/api';
   import { resourceHasConnector } from '../../lib/resources';
@@ -26,7 +25,7 @@
   export let scopeId = '';
   export let providers: Provider[] = [];
   export let skills: SkillCatalogItem[] = [];
-  export let experts: ExpertCatalogItem[] = [];
+  export let expertCount = 0;
   export let organizationTeamCount = 0;
   export let organizationMemberCount: number | null = null;
   export let resourceSchemaName: (kind: string) => string;
@@ -70,12 +69,12 @@
     0,
     instanceCount - healthyInstanceCount
   );
-  $: alertCount = projects.reduce(
-    (sum, project) => sum + project.summary.alerts,
+  $: eventCount = projects.reduce(
+    (sum, project) => sum + project.summary.events,
     0
   );
-  $: projectsWithAlerts = projects.filter(
-    (project) => project.summary.alerts > 0
+  $: projectsWithEvents = projects.filter(
+    (project) => project.summary.events > 0
   ).length;
   $: connectorResources = visibleResources.filter(resourceHasConnector);
   $: testedResources = connectorResources.filter(
@@ -97,8 +96,8 @@
     }, {})
   ).sort((left, right) => right[1] - left[1]);
   $: exceptions = projects
-    .filter((project) => project.summary.alerts > 0)
-    .sort((left, right) => right.summary.alerts - left.summary.alerts);
+    .filter((project) => project.summary.events > 0)
+    .sort((left, right) => right.summary.events - left.summary.events);
   $: activeDiagnosisCount = diagnosisSessions.filter((session) =>
     ['queued', 'planning', 'collecting', 'analyzing'].includes(session.status)
   ).length;
@@ -138,7 +137,7 @@
       : inspectionSuccessRate >= 90
         ? '稳定'
         : '关注';
-  $: alertStatus = alertCount > 0 ? '需处理' : '正常';
+  $: eventStatus = eventCount > 0 ? '需处理' : '正常';
 
   $: if (scopeId) void loadScopeActivity(scopeId);
 
@@ -204,8 +203,8 @@
       </div>
       <strong>{projects.length}</strong><small
         class="overview-note"
-        class:danger={projectsWithAlerts > 0}
-        class:good={projectsWithAlerts === 0}>{projectsWithAlerts} 个异常</small
+        class:danger={projectsWithEvents > 0}
+        class:good={projectsWithEvents === 0}>{projectsWithEvents} 个异常</small
       >
     </article>
     <article class="overview-metric">
@@ -265,16 +264,16 @@
     </article>
     <article class="overview-metric">
       <div class="overview-metric-label">
-        <span>告警</span><svg
+        <span>事件</span><svg
           class="overview-sparkline"
           viewBox="0 0 70 23"
           aria-hidden="true"><use href="#overview-metric-sparkline" /></svg
         >
       </div>
-      <strong class:warning={alertCount > 0}>{alertCount}</strong><small
+      <strong class:warning={eventCount > 0}>{eventCount}</strong><small
         class="overview-note"
-        class:danger={alertCount > 0}
-        class:good={alertCount === 0}>{alertCount} 个待处理</small
+        class:danger={eventCount > 0}
+        class:good={eventCount === 0}>{eventCount} 个待处理</small
       >
     </article>
   </div>
@@ -406,11 +405,11 @@
               ></tr
             >
             <tr
-              ><td>未处理告警</td><td>{alertCount}</td><td class="no-trend"
+              ><td>未处理事件</td><td>{eventCount}</td><td class="no-trend"
                 >—</td
               ><td
-                ><span class:attention={alertCount > 0} class="metric-status"
-                  >{alertStatus}</span
+                ><span class:attention={eventCount > 0} class="metric-status"
+                  >{eventStatus}</span
                 ></td
               ></tr
             >
@@ -425,8 +424,8 @@
     >
       <header class="overview-card-heading">
         <h2 id="risk-events-heading">风险事件</h2>
-        <span class="exception-count" class:healthy={alertCount === 0}
-          >{alertCount}</span
+        <span class="exception-count" class:healthy={eventCount === 0}
+          >{eventCount}</span
         >
       </header>
       {#if exceptions.length}
@@ -444,7 +443,7 @@
                   >{projectTeamName(project)} · {project.summary.applications} 个应用</small
                 ></span
               >
-              <b>{project.summary.alerts}</b>
+              <b>{project.summary.events}</b>
             </button>
           {/each}
         </div>
@@ -456,7 +455,7 @@
       {:else}
         <div class="empty-exceptions">
           <CircleCheck size={18} aria-hidden="true" /><span
-            >当前范围没有未处理告警</span
+            >当前范围没有未处理事件</span
           >
         </div>
       {/if}
@@ -575,8 +574,8 @@
               >个活跃会话</span
             >{' '}<span>·</span>{' '}<b>{diagnosisSessions.length}</b>{' '}<span
               >个会话</span
-            >{' '}<span>·</span>{' '}<b>{alertCount}</b>{' '}<span
-              >条告警事件</span
+            >{' '}<span>·</span>{' '}<b>{eventCount}</b>{' '}<span
+              >条事件事件</span
             >{/if}
         </p>
       </div>
@@ -616,8 +615,7 @@
         <strong class="summary-primary">{providers.length}</strong>
         <p class="summary-secondary">
           <span>个模型引擎</span>{' '}<span>·</span>{' '}<b>{skills.length}</b
-          >{' '}<span>项技能</span>{' '}<span>·</span>{' '}<b
-            >{experts.length}</b
+          >{' '}<span>项技能</span>{' '}<span>·</span>{' '}<b>{expertCount}</b
           >{' '}<span>位专家</span>
         </p>
       </div>

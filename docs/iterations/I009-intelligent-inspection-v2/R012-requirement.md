@@ -22,7 +22,7 @@
 - 真实 PostgreSQL 专用 Schema 验证全部七种角色组合及默认全开，检查后台模块、业务 API 隔离、队列快照、启动与退出；包含嵌入前端和竞态检测。测试清理专用 Schema，不重建业务库。
 - Compose 配置解析、containerd override 的角色设置、Helm 默认/拆分配置渲染与 lint 通过。
 - 快速 Dockerfile 的 Server、Worker、Scheduler、App 测试镜像构建通过，测试标签与现有 `local` 标签隔离。
-- `Dockerfile.prd` 的 Server、Worker、Scheduler、App 源码镜像构建通过；构建检查无告警。两条构建链路分别使用 `role-test`、`role-prd-test` 本地标签，未覆盖 `local`。
+- `Dockerfile.prd` 的 Server、Worker、Scheduler、App 源码镜像构建通过；构建检查无编译器告警。两条构建链路分别使用 `role-test`、`role-prd-test` 本地标签，未覆盖 `local`。
 - 快速镜像检查了非 root 运行用户、就绪探针及未知角色启动拒绝；前端健康状态相关 3 项单元测试通过，生产构建通过。
 
 ## 角色部署补充收尾

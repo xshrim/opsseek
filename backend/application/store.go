@@ -1283,16 +1283,16 @@ func (s *store) Workspace(ctx context.Context, projectID string) (Workspace, err
 	if err != nil {
 		return Workspace{}, err
 	}
-	alerts, err := s.workspaceAlerts(ctx, projectID)
+	events, err := s.workspaceEvents(ctx, projectID)
 	if err != nil {
 		return Workspace{}, err
 	}
-	summary := ProjectSummary{ProjectID: projectID, Applications: len(apps), Resources: len(resources), Alerts: len(alerts)}
+	summary := ProjectSummary{ProjectID: projectID, Applications: len(apps), Resources: len(resources), Events: len(events)}
 	for _, item := range apps {
 		summary.Instances += len(item.Instances)
 		summary.Dependencies += len(item.Dependencies)
 	}
-	return Workspace{Summary: summary, Resources: resources, Alerts: alerts, Applications: apps}, nil
+	return Workspace{Summary: summary, Resources: resources, Events: events, Applications: apps}, nil
 }
 
 func instanceEndpointGroups(instances []Instance) []InstanceEndpoints {
@@ -1889,8 +1889,8 @@ SELECT r.id::text,r.name,r.kind,resource_scope.scope_type,COALESCE(reference.ref
 	return items, rows.Err()
 }
 
-func (s *store) workspaceAlerts(ctx context.Context, projectID string) ([]Alert, error) {
-	return []Alert{}, nil
+func (s *store) workspaceEvents(ctx context.Context, projectID string) ([]Event, error) {
+	return []Event{}, nil
 }
 
 func insertInstances(ctx context.Context, tx pgx.Tx, applicationID string, instances []CreateInstanceInput) error {

@@ -27,14 +27,14 @@ const (
 	RunCancelled = "cancelled"
 
 	ResultNormal   = "normal"
-	ResultReminder = "reminder"
+	ResultNotice   = "notice"
 	ResultWarning  = "warning"
 	ResultCritical = "critical"
 )
 
-// MaxResultLevel preserves the highest severity across batches and attempts.
+// MaxResultLevel preserves the highest inspection result level across batches and attempts.
 func MaxResultLevel(left, right string) string {
-	levels := []string{ResultNormal, ResultReminder, ResultWarning, ResultCritical}
+	levels := []string{ResultNormal, ResultNotice, ResultWarning, ResultCritical}
 	if slices.Index(levels, right) > slices.Index(levels, left) {
 		return right
 	}
@@ -118,26 +118,57 @@ type ExecutionResult struct {
 	ToolCallCount         int
 	TotalTokens           int64
 	Partial               bool
-	Alerts                []AlertInput
+	Events                []EventInput
 	TargetStates          []TargetState
 	ExecutionIDs          []string
 	EvidenceIDs           []string
 }
 
-type AlertInput struct {
-	Severity string
-	Title    string
+type EventInput struct {
+	Level string
+	Title string
 }
 
-type Alert struct {
+type Event struct {
 	ID        string    `json:"id"`
 	RunID     string    `json:"run_id"`
 	TaskID    string    `json:"task_id"`
 	TaskName  string    `json:"task_name"`
 	ScopeID   string    `json:"scope_id"`
-	Severity  string    `json:"severity"`
+	Level     string    `json:"level"`
 	Title     string    `json:"title"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+type Cursor struct {
+	CreatedAt time.Time `json:"created_at"`
+	ID        string    `json:"id"`
+}
+
+type RunCursor struct {
+	WindowStart time.Time `json:"window_start"`
+	ID          string    `json:"id"`
+}
+
+type EventPage struct {
+	Items      []Event `json:"items"`
+	Limit      int     `json:"limit"`
+	HasMore    bool    `json:"has_more"`
+	NextCursor *Cursor `json:"next_cursor,omitempty"`
+}
+
+type RunPage struct {
+	Items      []Run      `json:"items"`
+	Limit      int        `json:"limit"`
+	HasMore    bool       `json:"has_more"`
+	NextCursor *RunCursor `json:"next_cursor,omitempty"`
+}
+
+type NotificationRecordPage struct {
+	Items      []NotificationRecord `json:"items"`
+	Limit      int                  `json:"limit"`
+	HasMore    bool                 `json:"has_more"`
+	NextCursor *Cursor              `json:"next_cursor,omitempty"`
 }
 
 type Summary struct {
@@ -147,7 +178,7 @@ type Summary struct {
 	TodayRunCount      int `json:"today_run_count"`
 	TodaySucceededRuns int `json:"today_succeeded_runs"`
 	TodayFailedRuns    int `json:"today_failed_runs"`
-	TodayAlertCount    int `json:"today_alert_count"`
+	TodayEventCount    int `json:"today_event_count"`
 }
 
 type NotificationChannel struct {

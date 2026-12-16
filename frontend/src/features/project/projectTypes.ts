@@ -1,6 +1,6 @@
 import type { ApplicationInstance, Resource } from '../../lib/api';
 
-export function projectNodeStatus(status: string, alertCount = 0) {
+export function projectNodeStatus(status: string, eventCount = 0) {
   if (
     status &&
     !['active', 'healthy', 'up', 'normal', 'succeeded', 'warning'].includes(
@@ -8,12 +8,12 @@ export function projectNodeStatus(status: string, alertCount = 0) {
     )
   )
     return 'danger';
-  return alertCount > 0 || status === 'warning' ? 'warning' : 'success';
+  return eventCount > 0 || status === 'warning' ? 'warning' : 'success';
 }
 
-export function projectNodeStatusLabel(status: string, alertCount = 0) {
-  return { danger: '异常', warning: '告警', success: '正常' }[
-    projectNodeStatus(status, alertCount)
+export function projectNodeStatusLabel(status: string, eventCount = 0) {
+  return { danger: '异常', warning: '事件', success: '正常' }[
+    projectNodeStatus(status, eventCount)
   ];
 }
 

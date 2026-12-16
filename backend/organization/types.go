@@ -71,7 +71,7 @@ type ProjectSummary struct {
 	Instances           int `json:"instances"`
 	InstancesHealthy    int `json:"instances_healthy"`
 	Resources           int `json:"resources"`
-	Alerts              int `json:"alerts"`
+	Events              int `json:"events"`
 	Dependencies        int `json:"dependencies"`
 }
 

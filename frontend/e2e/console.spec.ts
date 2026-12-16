@@ -144,10 +144,10 @@ async function pageData(
           instances: 0,
           resources: 0,
           dependencies: 0,
-          alerts: 0
+          events: 0
         },
         resources: [],
-        alerts: [],
+        events: [],
         applications: []
       });
     if (path.includes('/projects'))
@@ -175,7 +175,7 @@ async function pageData(
               instances: 0,
               instances_healthy: 0,
               resources: 0,
-              alerts: 0,
+              events: 0,
               dependencies: 0
             },
             status: 'active',
@@ -994,7 +994,7 @@ test.describe('I009 inspection console', () => {
   test('saves and edits a disabled inspection task', async ({ page }) => {
     await pageData(page);
     await page.route(
-      /\/api\/v1\/inspection-(applications|summary|alerts)\?/,
+      /\/api\/v1\/inspection-(applications|summary|events)\?/,
       (route) =>
         route.fulfill({
           json: route.request().url().includes('summary') ? {} : []
@@ -1026,7 +1026,7 @@ test.describe('I009 inspection console', () => {
   }) => {
     await pageData(page);
     await page.route(
-      /\/api\/v1\/inspection-(applications|summary|alerts)\?/,
+      /\/api\/v1\/inspection-(applications|summary|events)\?/,
       (route) =>
         route.fulfill({
           json: route.request().url().includes('summary') ? {} : []

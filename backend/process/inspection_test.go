@@ -53,7 +53,7 @@ type inspectionEngineStub struct{ request engine.Request }
 
 func (e *inspectionEngineStub) Execute(_ context.Context, request engine.Request) (engine.Result, error) {
 	e.request = request
-	return engine.Result{Status: engine.StatusSucceeded, Output: "<!-- inspection-result: normal; skip; no alert -->", TargetStates: []engine.TargetExecutionState{{Ref: "target_1", ResourceID: "resource-1", Status: "succeeded", ToolCalls: 1}}}, nil
+	return engine.Result{Status: engine.StatusSucceeded, Output: "<!-- inspection-result: normal; skip; no event -->", TargetStates: []engine.TargetExecutionState{{Ref: "target_1", ResourceID: "resource-1", Status: "succeeded", ToolCalls: 1}}}, nil
 }
 
 type inspectionTestAuthorizationStore struct{}
@@ -107,6 +107,19 @@ func TestInspectionResultConsumesInternalMarker(t *testing.T) {
 	}
 }
 
+func TestInspectionResultAcceptsNoticeLevel(t *testing.T) {
+	level, notify, reason, report := inspectionResult(
+		inspection.Task{}, inspection.Run{},
+		"# 巡检结果\n\n建议关注复制延迟。\n\n<!-- inspection-result: notice; notify; 延迟高于关注阈值 -->",
+	)
+	if level != inspection.ResultNotice || !notify || reason != "延迟高于关注阈值" {
+		t.Fatalf("level=%q notify=%t reason=%q", level, notify, reason)
+	}
+	if report != "# 巡检结果\n\n建议关注复制延迟。" {
+		t.Fatalf("report still contains marker: %q", report)
+	}
+}
+
 func TestManualInspectionRunSuppressesNotification(t *testing.T) {
 	level, notify, reason, report := inspectionResult(inspection.Task{}, inspection.Run{Trigger: "manual"}, "# 试运行")
 	if level != inspection.ResultNormal || notify || reason != "手动试运行默认不通知" || report != "# 试运行" {
@@ -147,12 +160,12 @@ func TestInspectionBatchAuthorizationLoadsMetadataOnceAndKeepsPerTargetState(t *
 	}
 }
 
-func TestInspectionAlertsExtractsStructuredMarkers(t *testing.T) {
-	alerts, report := inspectionAlerts("# 巡检\n\n连接耗尽。\n<!-- inspection-alert: critical; 数据库连接池耗尽 -->\n<!-- inspection-alert: reminder; 复制延迟升高 -->")
-	if len(alerts) != 2 || alerts[0].Severity != "critical" || alerts[1].Title != "复制延迟升高" {
-		t.Fatalf("alerts = %#v", alerts)
+func TestInspectionEventsExtractsStructuredMarkers(t *testing.T) {
+	events, report := inspectionEvents("# 巡检\n\n连接耗尽。\n<!-- inspection-event: critical; 数据库连接池耗尽 -->\n<!-- inspection-event: notice; 复制延迟升高 -->")
+	if len(events) != 2 || events[0].Level != "critical" || events[1].Level != "notice" || events[1].Title != "复制延迟升高" {
+		t.Fatalf("events = %#v", events)
 	}
 	if report != "# 巡检\n\n连接耗尽。" {
-		t.Fatalf("report still contains alert markers: %q", report)
+		t.Fatalf("report still contains event markers: %q", report)
 	}
 }

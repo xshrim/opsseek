@@ -163,6 +163,9 @@
   let skills: SkillCatalogItem[] = [];
   let experts: ExpertCatalogItem[] = [];
   let expertGroups: ExpertGroupCatalogItem[] = [];
+  let expertCount = 0;
+  let expertOptionsScopeID = '';
+  let expertOptionsGeneration = 0;
   let catalogScopeID = '';
   let activeMessage = '';
   let activeMessageTone: 'success' | 'error' = 'success';
@@ -455,6 +458,7 @@
 
   async function loadWorkspace() {
     errorMessage = '';
+    invalidateExpertOptions();
     try {
       const [loadedPlatform, teamPage, loadedSchemas, loadedResources] =
         await Promise.all([
@@ -464,7 +468,7 @@
           api.resources()
         ]);
       platform = loadedPlatform;
-      teams = teamPage.items;
+      teams = teamPage;
       schemas = loadedSchemas;
       resources = loadedResources.items;
       const contextResourceResult = await Promise.allSettled([
@@ -517,10 +521,10 @@
         ])
       );
       await loadResourceConnectionChecks(resources);
-      const projectPages = await Promise.all(
+      const teamProjects = await Promise.all(
         teams.map((team) => api.projects(team.id))
       );
-      projects = projectPages.flatMap((page) => page.items);
+      projects = teamProjects.flat();
       const initialSelection = initialWorkspaceSelection(
         currentUser
           ? getUserRoleBindings(currentUser.id, groups, groupMembers, bindings)
@@ -535,14 +539,14 @@
       selectedScopeId = initialSelection.scopeId;
       const providerResult = await api.providers(selectedScopeId);
       providers = providerResult.items;
-      const [skillResult, expertResult, expertGroupResult] = await Promise.all([
+      const [skillResult, expertCountResult] = await Promise.all([
         api.skills(selectedScopeId),
-        api.experts(selectedScopeId),
-        api.expertGroups(selectedScopeId).catch(() => ({ items: [] }))
+        api.expertsPage(selectedScopeId, '', 1, 1)
       ]);
       skills = skillResult.items;
-      experts = expertResult.items;
-      expertGroups = expertGroupResult.items;
+      experts = [];
+      expertGroups = [];
+      expertCount = expertCountResult.total;
       catalogScopeID = selectedScopeId;
     } catch (error) {
       errorMessage = describeError(error, '工作区数据加载失败');
@@ -552,25 +556,62 @@
   $: if (currentUser && selectedScopeId && selectedScopeId !== catalogScopeID) {
     void loadDomainCatalogs(selectedScopeId);
   }
+  $: if (
+    currentUser &&
+    selectedScopeId &&
+    (view === 'diagnosis' || view === 'inspection') &&
+    selectedScopeId !== expertOptionsScopeID
+  ) {
+    void loadExpertOptions(selectedScopeId);
+  }
 
   async function loadDomainCatalogs(scopeID: string) {
+    const refreshingLoadedScope = catalogScopeID === scopeID;
     try {
-      const [providerResult, skillResult, expertResult, expertGroupResult] =
+      const [providerResult, skillResult, expertCountResult] =
         await Promise.all([
           api.providers(scopeID),
           api.skills(scopeID),
-          api.experts(scopeID),
-          api.expertGroups(scopeID).catch(() => ({ items: [] }))
+          api.expertsPage(scopeID, '', 1, 1)
         ]);
       if (selectedScopeId !== scopeID) return;
       providers = providerResult.items;
       skills = skillResult.items;
-      experts = expertResult.items;
-      expertGroups = expertGroupResult.items;
+      if (refreshingLoadedScope && expertOptionsScopeID === scopeID)
+        invalidateExpertOptions();
+      expertCount = expertCountResult.total;
       catalogScopeID = scopeID;
     } catch (error) {
       errorMessage = describeError(error, '大模型与技能目录加载失败');
     }
+  }
+
+  async function loadExpertOptions(scopeID: string) {
+    const generation = ++expertOptionsGeneration;
+    experts = [];
+    expertGroups = [];
+    expertOptionsScopeID = '';
+    try {
+      const [expertResult, groupResult] = await Promise.all([
+        api.experts(scopeID),
+        api.expertGroups(scopeID)
+      ]);
+      if (generation !== expertOptionsGeneration || selectedScopeId !== scopeID)
+        return;
+      experts = expertResult.items;
+      expertGroups = groupResult.items;
+      expertOptionsScopeID = scopeID;
+    } catch (error) {
+      if (generation === expertOptionsGeneration)
+        errorMessage = describeError(error, '专家选择项加载失败');
+    }
+  }
+
+  function invalidateExpertOptions() {
+    expertOptionsGeneration += 1;
+    expertOptionsScopeID = '';
+    experts = [];
+    expertGroups = [];
   }
 
   async function refreshDiagnosisContextResources() {
@@ -587,6 +628,7 @@
     try {
       await api.logout();
     } finally {
+      invalidateExpertOptions();
       currentUser = null;
       workspaceUsers = null;
       isPlatformAdmin = false;
@@ -1261,7 +1303,7 @@
             scopeId={selectedScopeId}
             {providers}
             {skills}
-            {experts}
+            {expertCount}
             organizationTeamCount={overviewTeamCount}
             organizationMemberCount={overviewMemberCount}
             {resourceSchemaName}
@@ -1562,7 +1604,6 @@
           </div>{/if}
       {:else if view === 'expert'}
         {#if ExpertsPage}<ExpertsPage
-            profiles={experts}
             {resources}
             {skills}
             scopeId={selectedScopeId}

@@ -53,19 +53,21 @@ func (s *draftStore) CreateManualRun(_ context.Context, task Task, _ time.Time, 
 	return "run", nil
 }
 func (s *draftStore) ListRuns(context.Context, string, int) ([]Run, error) { return nil, nil }
-func (s *draftStore) ListRunsPage(context.Context, string, int, int) ([]Run, bool, error) {
+func (s *draftStore) ListRunsPage(context.Context, string, int, *RunCursor) ([]Run, bool, error) {
 	return nil, false, nil
 }
-func (s *draftStore) ListTaskRunsPage(context.Context, string, string, int, int) ([]Run, bool, error) {
+func (s *draftStore) ListTaskRunsPage(context.Context, string, string, int, *RunCursor) ([]Run, bool, error) {
 	return nil, false, nil
 }
-func (s *draftStore) ListAlerts(context.Context, string, int) ([]Alert, error) { return nil, nil }
-func (s *draftStore) Summary(context.Context, string) (Summary, error)         { return Summary{}, nil }
+func (s *draftStore) ListEventsPage(context.Context, string, string, int, *Cursor) ([]Event, bool, error) {
+	return nil, false, nil
+}
+func (s *draftStore) Summary(context.Context, string) (Summary, error) { return Summary{}, nil }
 func (s *draftStore) SetTaskStatus(context.Context, string, string, string, *Task) error {
 	s.saved++
 	return nil
 }
-func (*draftStore) ListNotificationRecordsPage(context.Context, string, string, int, int) ([]NotificationRecord, bool, error) {
+func (*draftStore) ListNotificationRecordsPage(context.Context, string, string, int, *Cursor) ([]NotificationRecord, bool, error) {
 	return nil, false, nil
 }
 

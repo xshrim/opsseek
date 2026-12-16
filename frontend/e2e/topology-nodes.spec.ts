@@ -29,7 +29,7 @@ for (const theme of ['light', 'dark']) {
       const primary = app.locator('.topology-node-primary');
       await expect(primary).toContainText('订单服务');
       await expect(primary.locator('.topology-scope-badge')).toHaveCount(0);
-      await expect(primary.locator('.project-node-status')).toHaveText('告警');
+      await expect(primary.locator('.project-node-status')).toHaveText('事件');
       await expect(primary.locator('.project-node-status svg')).toHaveCount(1);
       await expect(app.locator('.topology-node-secondary')).toHaveText(
         '跨项目订单平台 项目外'
@@ -146,7 +146,7 @@ for (const theme of ['light', 'dark']) {
           .locator('dt')
           .filter({ hasText: /^状态$/ })
           .locator('+ dd')
-      ).toHaveText('告警');
+      ).toHaveText('事件');
       await expect(detail.locator('.project-node-status')).toHaveCount(0);
       const resource = page.locator('[data-topology-node="resource"]');
       await expect(resource.locator('.project-node-status')).toHaveText('异常');
@@ -212,12 +212,12 @@ test('application status column and entity configuration on a narrow viewport', 
         json: {
           summary: {},
           resources: [],
-          alerts: [
+          events: [
             {
-              id: 'alert',
+              id: 'event',
               target_resource_id: 'host',
-              severity: 'warning',
-              title: '关联告警',
+              level: 'warning',
+              title: '关联事件',
               status: 'active'
             }
           ],
@@ -256,7 +256,7 @@ test('application status column and entity configuration on a narrow viewport', 
   const statuses = page.locator(
     '.project-applications-panel .project-node-status'
   );
-  await expect(statuses).toHaveText(['告警', '异常', '正常']);
+  await expect(statuses).toHaveText(['事件', '异常', '正常']);
   await expect(statuses.locator('svg')).toHaveCount(3);
   await page.getByRole('tab', { name: '拓扑' }).click();
   const existing = page.locator(

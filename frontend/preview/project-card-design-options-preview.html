@@ -326,7 +326,7 @@
       .source-row,
       .metric-line,
       .status-line,
-      .alert-line {
+      .event-line {
         display: flex;
         align-items: center;
       }
@@ -872,13 +872,13 @@
         font-size: 9px;
       }
 
-      /* 09 · 告警优先 */
+      /* 09 · 事件优先 */
       .v9 .card-body {
         display: grid;
         align-content: center;
         gap: 12px;
       }
-      .alert-line {
+      .event-line {
         justify-content: space-between;
         gap: 10px;
         min-height: 40px;
@@ -889,18 +889,18 @@
         border-radius: 6px;
         font-size: 10px;
       }
-      .alert-line span {
+      .event-line span {
         display: inline-flex;
         align-items: center;
         gap: 6px;
         min-width: 0;
       }
-      .alert-line svg {
+      .event-line svg {
         width: 15px;
         height: 15px;
         flex: none;
       }
-      .alert-line strong {
+      .event-line strong {
         color: var(--theme-warning);
         font-size: 16px;
       }
@@ -1230,7 +1230,7 @@
         align-content: center;
         gap: 12px;
       }
-      .v15 .alert-focus {
+      .v15 .event-focus {
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -1240,18 +1240,18 @@
         border: 1px solid var(--theme-border);
         border-radius: 6px;
       }
-      .v15 .alert-focus strong {
+      .v15 .event-focus strong {
         color: var(--theme-warning);
         font-size: 33px;
         line-height: 0.9;
       }
-      .v15 .alert-focus span {
+      .v15 .event-focus span {
         display: grid;
         gap: 4px;
         color: var(--theme-fg-muted);
         font-size: 10px;
       }
-      .v15 .alert-focus b {
+      .v15 .event-focus b {
         color: var(--theme-fg-strong);
         font-size: 11px;
       }
@@ -2451,7 +2451,7 @@
             <p class="eyebrow">PROJECT CARD STUDY</p>
             <h1>项目卡片的四十种信息编排</h1>
             <p class="intro-copy">
-              这些方案只调整卡片内部的信息层级，不改变项目全景图的整体栅格。每张卡片都保留项目名称、编号、来源、状态、应用、资源、告警和依赖等信息，并将底部基线固定在同一位置，便于批量比较。
+              这些方案只调整卡片内部的信息层级，不改变项目全景图的整体栅格。每张卡片都保留项目名称、编号、来源、状态、应用、资源、事件和依赖等信息，并将底部基线固定在同一位置，便于批量比较。
             </p>
           </div>
           <p class="intro-note">
@@ -2500,7 +2500,7 @@
                   ><span class="metric-pill"
                     ><strong>21</strong><small>资源</small></span
                   ><span class="metric-pill"
-                    ><strong>02</strong><small>告警</small></span
+                    ><strong>02</strong><small>事件</small></span
                   ><span class="metric-pill"
                     ><strong>12</strong><small>依赖</small></span
                   >
@@ -2543,7 +2543,7 @@
                 <div class="metric-rail">
                   <div><strong>14</strong><small>应用</small></div>
                   <div><strong>36</strong><small>资源</small></div>
-                  <div><strong>03</strong><small>告警</small></div>
+                  <div><strong>03</strong><small>事件</small></div>
                   <div><strong>18</strong><small>依赖</small></div>
                 </div>
               </div>
@@ -2650,7 +2650,7 @@
                   <div class="metric-line">
                     <span
                       ><svg aria-hidden="true"><use href="#i-bell"></use></svg>
-                      未处理告警</span
+                      未处理事件</span
                     ><strong class="warning">01</strong>
                   </div>
                   <div class="metric-line">
@@ -2696,7 +2696,7 @@
                   <div><small>应用</small><strong>09 个</strong></div>
                   <div><small>关联资源</small><strong>24 个</strong></div>
                   <div>
-                    <small>告警</small><strong class="warning">04 个</strong>
+                    <small>事件</small><strong class="warning">04 个</strong>
                   </div>
                 </div>
                 <p class="archive-note">
@@ -2740,7 +2740,7 @@
               <div class="card-body">
                 <div class="table-head">
                   <span>项目指标</span><span>应用</span><span>资源</span
-                  ><span>依赖</span><span>告警</span>
+                  ><span>依赖</span><span>事件</span>
                 </div>
                 <div class="table-row">
                   <span><strong>运行摘要</strong></span
@@ -2777,7 +2777,7 @@
                     ><svg aria-hidden="true">
                       <use href="#i-map"></use></svg></span
                   ><span class="identity-copy"
-                    ><strong>主机监控告警</strong><small>mon001</small></span
+                    ><strong>主机监控事件</strong><small>mon001</small></span
                   >
                 </div>
                 <span class="status-badge"><i></i>正常</span>
@@ -2890,10 +2890,10 @@
           <article class="design-item">
             <div class="design-caption">
               <div>
-                <h2>09 · 告警优先</h2>
-                <p>告警成为第一视觉锚点，适合异常驱动的值守工作</p>
+                <h2>09 · 事件优先</h2>
+                <p>事件成为第一视觉锚点，适合异常驱动的值守工作</p>
               </div>
-              <small>告警型</small>
+              <small>事件型</small>
             </div>
             <div class="project-card v9">
               <div class="card-header">
@@ -2908,10 +2908,10 @@
                 <span class="status-badge warn"><i></i>需关注</span>
               </div>
               <div class="card-body">
-                <div class="alert-line">
+                <div class="event-line">
                   <span
                     ><svg aria-hidden="true"><use href="#i-bell"></use></svg
-                    ><strong>05</strong> 条告警待处理</span
+                    ><strong>05</strong> 条事件待处理</span
                   ><span>最高 P2</span>
                 </div>
                 <div class="quick-stats">
@@ -2921,9 +2921,9 @@
                 </div>
               </div>
               <div class="card-footer">
-                <span>手动创建 · 2 条告警已超过 30 分钟</span
+                <span>手动创建 · 2 条事件已超过 30 分钟</span
                 ><span class="footer-action"
-                  >处理告警
+                  >处理事件
                   <svg aria-hidden="true"><use href="#i-arrow"></use></svg
                 ></span>
               </div>
@@ -2957,7 +2957,7 @@
                 <div class="secondary-metrics">
                   <div><strong>42</strong><small>关联资源</small></div>
                   <div>
-                    <strong class="danger">06</strong><small>告警</small>
+                    <strong class="danger">06</strong><small>事件</small>
                   </div>
                   <div><strong>21</strong><small>应用依赖</small></div>
                 </div>
@@ -3026,7 +3026,7 @@
                   </div>
                   <div class="variant-metric-grid">
                     <div><strong>21</strong><small>资源</small></div>
-                    <div><strong>02</strong><small>告警</small></div>
+                    <div><strong>02</strong><small>事件</small></div>
                     <div><strong>12</strong><small>依赖</small></div>
                     <div><strong>16</strong><small>实例</small></div>
                   </div>
@@ -3079,7 +3079,7 @@
                     </div>
                     <div>
                       <strong>09</strong
-                      ><small>告警 <b class="change-down">+1</b></small>
+                      ><small>事件 <b class="change-down">+1</b></small>
                     </div>
                   </div>
                   <div class="project-tags">
@@ -3090,7 +3090,7 @@
                 </div>
                 <div class="card-footer">
                   <span class="footer-health warning"
-                    ><strong>有 1 项告警新增</strong
+                    ><strong>有 1 项事件新增</strong
                     ><small>最近状态更新 8 分钟前</small></span
                   ><span class="footer-action"
                     >查看变化
@@ -3133,7 +3133,7 @@
                       <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i
                       ><i></i><i></i>
                     </div>
-                    <small>14 个应用 · 36 个资源 · 03 条告警</small>
+                    <small>14 个应用 · 36 个资源 · 03 条事件</small>
                     <div class="project-tags">
                       <span class="project-tag accent">支付</span
                       ><span class="project-tag">生产</span>
@@ -3204,10 +3204,10 @@
             <article class="design-item">
               <div class="design-caption">
                 <div>
-                  <h2>15 · 告警侧写</h2>
-                  <p>让告警数量成为主指标，适合异常驱动的运维视图</p>
+                  <h2>15 · 事件侧写</h2>
+                  <p>让事件数量成为主指标，适合异常驱动的运维视图</p>
                 </div>
-                <small>告警型</small>
+                <small>事件型</small>
               </div>
               <div class="project-card v15">
                 <div class="card-header">
@@ -3225,10 +3225,10 @@
                   >
                 </div>
                 <div class="card-body">
-                  <div class="alert-focus">
+                  <div class="event-focus">
                     <strong>05</strong
                     ><span
-                      ><b>条告警待处理</b
+                      ><b>条事件待处理</b
                       ><small>最高等级 P2 · 2 条超过 30 分钟</small></span
                     >
                   </div>
@@ -3248,7 +3248,7 @@
                     ><strong>健康状态需关注 · 2 条超时</strong
                     ><small>最近状态更新 12 分钟前</small></span
                   ><span class="footer-action"
-                    >处理告警
+                    >处理事件
                     <svg aria-hidden="true"><use href="#i-arrow"></use></svg
                   ></span>
                 </div>
@@ -3270,7 +3270,7 @@
                       ><svg aria-hidden="true">
                         <use href="#i-map"></use></svg></span
                     ><span class="identity-copy"
-                      ><strong>主机监控告警</strong><small>mon001</small></span
+                      ><strong>主机监控事件</strong><small>mon001</small></span
                     >
                   </div>
                   <span class="status-badge"><i></i>正常</span>
@@ -3342,7 +3342,7 @@
                   <div class="variant-metric-grid">
                     <div><strong>18</strong><small>运行实例</small></div>
                     <div><strong>16</strong><small>应用依赖</small></div>
-                    <div><strong>04</strong><small>告警</small></div>
+                    <div><strong>04</strong><small>事件</small></div>
                   </div>
                   <div class="project-tags">
                     <span class="project-tag accent">物联网</span
@@ -3352,7 +3352,7 @@
                 </div>
                 <div class="card-footer">
                   <span class="footer-health warning"
-                    ><strong>4 条告警中有 1 条未确认</strong
+                    ><strong>4 条事件中有 1 条未确认</strong
                     ><small>最近状态更新 18 分钟前</small></span
                   ><span class="footer-action"
                     >进入驾驶舱
@@ -3511,14 +3511,14 @@
                   <div class="secondary-metrics">
                     <div><small>关联资源</small><strong>42</strong></div>
                     <div>
-                      <small>告警</small><strong class="danger">06</strong>
+                      <small>事件</small><strong class="danger">06</strong>
                     </div>
                     <div><small>应用依赖</small><strong>21</strong></div>
                   </div>
                 </div>
                 <div class="card-footer">
                   <span class="footer-health danger"
-                    ><strong>健康状态异常 · 6 条告警待处理</strong
+                    ><strong>健康状态异常 · 6 条事件待处理</strong
                     ><small>最近状态更新 2 分钟前</small></span
                   ><span class="footer-action"
                     >进入驾驶舱
@@ -3536,7 +3536,7 @@
               <p class="eyebrow">OPERATIONS SUMMARY · VISUAL BALANCE</p>
               <h2 id="visual-variants-title">观感优化的十种延展方案</h2>
               <p>
-                保留项目身份、来源、状态、应用、关联、依赖、告警、健康说明和更新时间，只改变统计数字的空间组织方式，让信息更容易扫读，也减少“密密麻麻”的压迫感。
+                保留项目身份、来源、状态、应用、关联、依赖、事件、健康说明和更新时间，只改变统计数字的空间组织方式，让信息更容易扫读，也减少“密密麻麻”的压迫感。
               </p>
             </div>
             <small>21 — 30 · 视觉平衡</small>
@@ -3571,7 +3571,7 @@
                     <div><strong>08</strong><small>应用</small></div>
                     <div><strong>21</strong><small>关联</small></div>
                     <div><strong>12</strong><small>依赖</small></div>
-                    <div><strong>02</strong><small>告警</small></div>
+                    <div><strong>02</strong><small>事件</small></div>
                   </div>
                   <div class="project-tags">
                     <span class="project-tag accent">生产</span
@@ -3619,7 +3619,7 @@
                     <div><small>关联</small><strong>17</strong></div>
                     <div><small>依赖</small><strong>09</strong></div>
                     <div>
-                      <small>告警</small><strong class="danger">01</strong>
+                      <small>事件</small><strong class="danger">01</strong>
                     </div>
                   </div>
                   <div class="project-tags">
@@ -3629,7 +3629,7 @@
                 </div>
                 <div class="card-footer">
                   <span class="footer-health warning"
-                    ><strong>有 1 项告警新增</strong
+                    ><strong>有 1 项事件新增</strong
                     ><small>最近状态更新 8 分钟前</small></span
                   ><span class="footer-action"
                     >查看变化
@@ -3664,7 +3664,7 @@
                     <div><strong>15</strong><small>应用</small></div>
                     <div><strong>31</strong><small>关联</small></div>
                     <div><strong>13</strong><small>依赖</small></div>
-                    <div><strong>00</strong><small>告警</small></div>
+                    <div><strong>00</strong><small>事件</small></div>
                   </div>
                   <div class="project-tags">
                     <span class="project-tag">持续交付</span
@@ -3711,7 +3711,7 @@
                     <div><small>关联</small><strong>36</strong></div>
                     <div><small>依赖</small><strong>11</strong></div>
                     <div>
-                      <small>告警</small><strong class="danger">03</strong>
+                      <small>事件</small><strong class="danger">03</strong>
                     </div>
                   </div>
                 </div>
@@ -3756,7 +3756,7 @@
                     <div><span>关联资源</span><strong>24</strong></div>
                     <div><span>应用依赖</span><strong>08</strong></div>
                     <div>
-                      <span>告警</span><strong class="danger">01</strong>
+                      <span>事件</span><strong class="danger">01</strong>
                     </div>
                   </div>
                   <div class="project-tags">
@@ -3802,7 +3802,7 @@
                     <div><strong>27</strong><small>关联</small></div>
                     <div><strong>08</strong><small>依赖</small></div>
                     <div>
-                      <strong class="danger">05</strong><small>告警</small>
+                      <strong class="danger">05</strong><small>事件</small>
                     </div>
                   </div>
                   <div class="project-tags">
@@ -3815,7 +3815,7 @@
                     ><strong>健康状态需关注 · 2 条超时</strong
                     ><small>最近状态更新 12 分钟前</small></span
                   ><span class="footer-action"
-                    >处理告警
+                    >处理事件
                     <svg aria-hidden="true"><use href="#i-arrow"></use></svg
                   ></span>
                 </div>
@@ -3853,7 +3853,7 @@
                     <div><strong>07</strong><small>应用</small></div>
                     <div><strong>19</strong><small>关联</small></div>
                     <div><strong>10</strong><small>依赖</small></div>
-                    <div><strong>00</strong><small>告警</small></div>
+                    <div><strong>00</strong><small>事件</small></div>
                   </div>
                   <div class="project-tags">
                     <span class="project-tag accent">日志审计</span
@@ -3876,7 +3876,7 @@
               <div class="design-caption">
                 <div>
                   <h2>28 · 双列摘要</h2>
-                  <p>把应用与关联资源放在左侧，依赖与告警放在右侧</p>
+                  <p>把应用与关联资源放在左侧，依赖与事件放在右侧</p>
                 </div>
                 <small>对照型</small>
               </div>
@@ -3887,7 +3887,7 @@
                       ><svg aria-hidden="true">
                         <use href="#i-map"></use></svg></span
                     ><span class="identity-copy"
-                      ><strong>主机监控告警</strong><small>mon001</small></span
+                      ><strong>主机监控事件</strong><small>mon001</small></span
                     >
                   </div>
                   <span class="status-badge"><i></i>正常</span>
@@ -3899,12 +3899,12 @@
                   </div>
                   <div class="metric-column">
                     <div><span>依赖</span><strong>16</strong></div>
-                    <div><span>告警</span><strong>04</strong></div>
+                    <div><span>事件</span><strong>04</strong></div>
                   </div>
                 </div>
                 <div class="card-footer">
                   <span class="footer-health warning"
-                    ><strong>4 条告警中有 1 条未确认</strong
+                    ><strong>4 条事件中有 1 条未确认</strong
                     ><small>最近状态更新 18 分钟前</small></span
                   ><span class="footer-action"
                     >查看资源
@@ -3942,7 +3942,7 @@
                     <div><strong>12</strong><small>应用</small></div>
                     <div><strong>28</strong><small>关联</small></div>
                     <div><strong>14</strong><small>依赖</small></div>
-                    <div><strong>00</strong><small>告警</small></div>
+                    <div><strong>00</strong><small>事件</small></div>
                   </div>
                   <div class="project-tags">
                     <span class="project-tag">服务治理</span
@@ -3951,7 +3951,7 @@
                 </div>
                 <div class="card-footer">
                   <span class="footer-health success"
-                    ><strong>运行稳定 · 暂无告警</strong
+                    ><strong>运行稳定 · 暂无事件</strong
                     ><small>最近状态更新 4 分钟前</small></span
                   ><span class="footer-action"
                     >进入驾驶舱
@@ -4004,7 +4004,7 @@
                     <div class="progress-metric">
                       <strong class="danger">06</strong
                       ><span
-                        ><small>告警</small><i style="width: 38%"></i
+                        ><small>事件</small><i style="width: 38%"></i
                       ></span>
                     </div>
                   </div>
@@ -4016,7 +4016,7 @@
                 </div>
                 <div class="card-footer">
                   <span class="footer-health danger"
-                    ><strong>健康状态异常 · 6 条告警待处理</strong
+                    ><strong>健康状态异常 · 6 条事件待处理</strong
                     ><small>最近状态更新 2 分钟前</small></span
                   ><span class="footer-action"
                     >进入驾驶舱

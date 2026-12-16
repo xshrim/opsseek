@@ -2211,8 +2211,8 @@
 .application-title small,
 .resource-map-row strong,
 .resource-map-row small,
-.alert-map-row strong,
-.alert-map-row small {
+.event-map-row strong,
+.event-map-row small {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2226,7 +2226,7 @@
 
 .application-title small,
 .resource-map-row small,
-.alert-map-row small {
+.event-map-row small {
   margin-top: 4px;
   color: var(--theme-fg-muted);
   font-size: 11px;
@@ -2293,7 +2293,7 @@
 }
 
 .resource-map-row,
-.alert-map-row {
+.event-map-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -2304,7 +2304,7 @@
 }
 
 .resource-map-row:last-child,
-.alert-map-row:last-child {
+.event-map-row:last-child {
   border-bottom: 0;
 }
 
@@ -2479,7 +2479,7 @@
 }
 
 .resource-map-row .status-label,
-.alert-map-row .status-label {
+.event-map-row .status-label {
   font-size: 10px;
 }
 
@@ -2504,15 +2504,19 @@
   line-height: 1.5;
 }
 
-.severity {
+.event-level {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--theme-danger);
 }
 
-.severity.warning {
+.event-level.warning {
   background: var(--theme-warning);
+}
+.event-level.notice,
+.event-level.info {
+  background: var(--theme-fg-muted);
 }
 
 .map-loading {

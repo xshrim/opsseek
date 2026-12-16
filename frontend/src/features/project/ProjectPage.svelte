@@ -162,7 +162,7 @@
   let workspaceSearch = '';
   let workspaceSearchFields: Record<string, string> = {};
   let relationTab: 'resources' | 'applications' = 'resources';
-  let alertPanelTab: 'alerts' | 'inspections' = 'alerts';
+  let eventPanelTab: 'events' | 'inspections' = 'events';
   let applicationWizardTab: 'basic' | 'bindings' | 'applications' = 'basic';
   let projectCreateOpen = false;
   let editingProject: Project | null = null;
@@ -286,7 +286,7 @@
         runtime: `${application.runtime_kind} ${runtimeLabel(application.runtime_kind as ApplicationRuntimeKind)}`,
         status: projectNodeStatusLabel(
           application.status,
-          applicationAlertCounts[application.id]
+          applicationEventCounts[application.id]
         ),
         label: Object.entries(application.labels ?? {})
           .map(([key, value]) => `${key}=${value}`)
@@ -381,10 +381,10 @@
       })
     ]);
   })();
-  $: visibleWorkspaceAlerts = (workspace?.alerts ?? []).filter(
-    (alert) =>
+  $: visibleWorkspaceEvents = (workspace?.events ?? []).filter(
+    (event) =>
       !inspectedResourceIDSet ||
-      inspectedResourceIDSet.has(alert.target_resource_id)
+      inspectedResourceIDSet.has(event.target_resource_id)
   );
   $: {
     const latest = new globalThis.Map<string, InspectionRun>();
@@ -425,22 +425,22 @@
               : 'scope')
     ])
   );
-  $: applicationAlertCounts = Object.fromEntries(
+  $: applicationEventCounts = Object.fromEntries(
     (workspace?.applications ?? []).map((application) => {
       return [
         application.id,
         applicationResourceIDs(application).reduce(
-          (total, id) => total + (resourceAlertCounts[id] ?? 0),
+          (total, id) => total + (resourceEventCounts[id] ?? 0),
           0
         )
       ];
     })
   );
-  $: resourceAlertCounts = (workspace?.alerts ?? []).reduce<
+  $: resourceEventCounts = (workspace?.events ?? []).reduce<
     Record<string, number>
-  >((counts, alert) => {
-    counts[alert.target_resource_id] =
-      (counts[alert.target_resource_id] ?? 0) + 1;
+  >((counts, event) => {
+    counts[event.target_resource_id] =
+      (counts[event.target_resource_id] ?? 0) + 1;
     return counts;
   }, {});
   $: normalizedProjectSearch = projectSearch.trim().toLocaleLowerCase();
@@ -566,7 +566,7 @@
       : new Date(value).toLocaleString();
   }
   function projectStatus(project: Project) {
-    return project.status === 'active' && project.summary.alerts === 0
+    return project.status === 'active' && project.summary.events === 0
       ? '正常'
       : project.status === 'disabled'
         ? '已停用'
@@ -1565,9 +1565,9 @@
                             ></span
                           >
                           <span
-                            ><small>项目告警</small><strong
-                              class:warning={project.summary.alerts > 0}
-                              >{project.summary.alerts}</strong
+                            ><small>项目事件</small><strong
+                              class:warning={project.summary.events > 0}
+                              >{project.summary.events}</strong
                             ></span
                           >
                         </div>
@@ -1673,7 +1673,7 @@
       </div>
     </header>
     <div class="workspace-stats">
-      {#each [['应用', workspace?.summary.applications ?? 0, '应用和服务'], ['实例', workspace?.summary.instances ?? 0, '运行中的实例'], ['资源', workspace?.summary.resources ?? 0, '当前项目可见范围'], ['关联', workspace?.summary.dependencies ?? 0, '暂未配置'], ['告警', workspace?.summary.alerts ?? 0, '待处理信号']] as stat}<div
+      {#each [['应用', workspace?.summary.applications ?? 0, '应用和服务'], ['实例', workspace?.summary.instances ?? 0, '运行中的实例'], ['资源', workspace?.summary.resources ?? 0, '当前项目可见范围'], ['关联', workspace?.summary.dependencies ?? 0, '暂未配置'], ['事件', workspace?.summary.events ?? 0, '待处理信号']] as stat}<div
           class="workspace-stat"
         >
           <span>{stat[0]}</span><strong>{stat[1]}</strong><small
@@ -1826,7 +1826,7 @@
                     />
                   {:else if column.key === 'status'}<ProjectNodeStatus
                       status={row.status}
-                      alertCount={applicationAlertCounts[row.id]}
+                      eventCount={applicationEventCounts[row.id]}
                     />
                   {:else if column.key === 'actions'}
                     <span class="application-table-actions">
@@ -1959,8 +1959,8 @@
               mode={topologyMode}
               configurationOpen={Boolean(topologyComponentIntent)}
               pendingComponent={topologyComponentIntent}
-              {applicationAlertCounts}
-              {resourceAlertCounts}
+              {applicationEventCounts}
+              {resourceEventCounts}
               {users}
               onSelectionChange={inspectTopologySelection}
               onRefresh={loadTopology}
@@ -2208,39 +2208,39 @@
               {:else}<div class="detail-empty">暂无应用依赖</div>{/each}
             {/if}
           </section>
-          <section class="panel map-side-panel alerts-panel">
-            <div class="relationship-heading alert-inspection-heading">
+          <section class="panel map-side-panel events-panel">
+            <div class="relationship-heading event-inspection-heading">
               <div
                 class="project-area-tabs relationship-tabs"
                 role="tablist"
-                aria-label="告警与巡检"
+                aria-label="事件与巡检"
               >
                 <button
-                  class:active={alertPanelTab === 'alerts'}
+                  class:active={eventPanelTab === 'events'}
                   type="button"
                   role="tab"
-                  aria-selected={alertPanelTab === 'alerts'}
-                  on:click={() => (alertPanelTab = 'alerts')}
-                  ><AlertTriangle size={16} />告警</button
+                  aria-selected={eventPanelTab === 'events'}
+                  on:click={() => (eventPanelTab = 'events')}
+                  ><AlertTriangle size={16} />事件</button
                 ><button
-                  class:active={alertPanelTab === 'inspections'}
+                  class:active={eventPanelTab === 'inspections'}
                   type="button"
                   role="tab"
-                  aria-selected={alertPanelTab === 'inspections'}
-                  on:click={() => (alertPanelTab = 'inspections')}
+                  aria-selected={eventPanelTab === 'inspections'}
+                  on:click={() => (eventPanelTab = 'inspections')}
                   ><ClipboardCheck size={16} />巡检</button
                 >
               </div>
             </div>
-            {#if alertPanelTab === 'alerts'}
-              {#each visibleWorkspaceAlerts as alert}<div class="alert-map-row">
-                  <span class="severity {alert.severity}"></span><span
-                    ><strong>{alert.title}</strong><small
-                      >{statusLabel(alert.status)}</small
+            {#if eventPanelTab === 'events'}
+              {#each visibleWorkspaceEvents as event}<div class="event-map-row">
+                  <span class="event-level {event.level}"></span><span
+                    ><strong>{event.title}</strong><small
+                      >{statusLabel(event.status)}</small
                     ></span
                   >
                 </div>{:else}<div class="detail-empty success-empty">
-                  <CheckCircle2 size={15} />当前没有项目告警
+                  <CheckCircle2 size={15} />当前没有项目事件
                 </div>{/each}
             {:else if inspectionLoading}
               <div class="detail-empty">正在加载巡检任务…</div>

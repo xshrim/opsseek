@@ -131,8 +131,8 @@ if (location.search.includes('configure')) {
       project: { id: 'project', name: '当前项目' } as Project,
       topology,
       applications: [{ id: 'app', instances, status: 'active' } as Application],
-      applicationAlertCounts: { app: 2 },
-      resourceAlertCounts: { resource: 2 },
+      applicationEventCounts: { app: 2 },
+      resourceEventCounts: { resource: 2 },
       users: [
         { id: 'tech', display_name: '张三' },
         { id: 'ops', username: '李四' }

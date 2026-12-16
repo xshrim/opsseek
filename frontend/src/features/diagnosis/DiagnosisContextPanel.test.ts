@@ -79,7 +79,7 @@ function project(id: string, name: string, teamID: string): Project {
       instances: 0,
       instances_healthy: 0,
       resources: 0,
-      alerts: 0,
+      events: 0,
       dependencies: 0
     },
     status: 'active',

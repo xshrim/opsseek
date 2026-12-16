@@ -68,13 +68,13 @@ type ProjectSummary struct {
 	Instances    int    `json:"instances"`
 	Resources    int    `json:"resources"`
 	Dependencies int    `json:"dependencies"`
-	Alerts       int    `json:"alerts"`
+	Events       int    `json:"events"`
 }
 
 type Workspace struct {
 	Summary      ProjectSummary    `json:"summary"`
 	Resources    []RelatedResource `json:"resources"`
-	Alerts       []Alert           `json:"alerts"`
+	Events       []Event           `json:"events"`
 	Applications []Application     `json:"applications"`
 }
 
@@ -297,7 +297,7 @@ func diagnosticResourceType(kind, displayName string) string {
 	case "Tempo", "Jaeger", "Skywalking":
 		return "链路追踪"
 	case "Alertmanager":
-		return "事件告警"
+		return "事件"
 	case "Host", "Docker", "Kubernetes":
 		return "运行时"
 	default:
@@ -353,10 +353,10 @@ type RelatedResource struct {
 	ScopeType                 string `json:"scope_type"`
 	ApplicationReferenceCount int    `json:"application_reference_count"`
 }
-type Alert struct {
+type Event struct {
 	ID               string `json:"id"`
 	TargetResourceID string `json:"target_resource_id"`
-	Severity         string `json:"severity"`
+	Level            string `json:"level"`
 	Title            string `json:"title"`
 	Status           string `json:"status"`
 }

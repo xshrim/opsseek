@@ -33,9 +33,9 @@ type Store interface {
 	StartRun(context.Context, Job) error
 	CompleteRun(context.Context, Job, ExecutionResult, error) error
 	ListRuns(context.Context, string, int) ([]Run, error)
-	ListRunsPage(context.Context, string, int, int) ([]Run, bool, error)
-	ListTaskRunsPage(context.Context, string, string, int, int) ([]Run, bool, error)
-	ListAlerts(context.Context, string, int) ([]Alert, error)
+	ListRunsPage(context.Context, string, int, *RunCursor) ([]Run, bool, error)
+	ListTaskRunsPage(context.Context, string, string, int, *RunCursor) ([]Run, bool, error)
+	ListEventsPage(context.Context, string, string, int, *Cursor) ([]Event, bool, error)
 	Summary(context.Context, string) (Summary, error)
 	SetTaskStatus(context.Context, string, string, string, *Task) error
 	CreateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
@@ -43,7 +43,7 @@ type Store interface {
 	ListNotificationRules(context.Context, string) ([]NotificationRule, error)
 	ListNotificationRulesPage(context.Context, string, string, int, int) (Page[NotificationRule], error)
 	ListNotificationRecords(context.Context, string, string) ([]NotificationRecord, error)
-	ListNotificationRecordsPage(context.Context, string, string, int, int) ([]NotificationRecord, bool, error)
+	ListNotificationRecordsPage(context.Context, string, string, int, *Cursor) ([]NotificationRecord, bool, error)
 	DeleteNotificationRule(context.Context, string, string) error
 	GetAccessibleConfiguredChannel(context.Context, string, string) (encryptedChannel, error)
 	ClaimNotification(context.Context, string, time.Duration) (NotificationJob, bool, error)
@@ -613,13 +613,13 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 	if tag.RowsAffected() != 1 {
 		return ErrNotFound
 	}
-	if len(result.Alerts) > 0 {
+	if len(result.Events) > 0 {
 		var taskID, scopeID string
 		if err := tx.QueryRow(ctx, `SELECT COALESCE(task_id,''),scope_id FROM inspection_runs WHERE id=$1`, runID).Scan(&taskID, &scopeID); err != nil {
 			return err
 		}
-		for _, alert := range distinctAlerts(result.Alerts) {
-			if _, err := tx.Exec(ctx, `INSERT INTO inspection_alerts(run_id,task_id,scope_id,severity,title) VALUES($1::text,NULLIF($2,'')::text,$3::text,$4,$5) ON CONFLICT(run_id,severity,title) DO NOTHING`, runID, taskID, scopeID, alert.Severity, alert.Title); err != nil {
+		for _, event := range distinctEvents(result.Events) {
+			if _, err := tx.Exec(ctx, `INSERT INTO inspection_events(run_id,task_id,scope_id,level,title) VALUES($1::text,NULLIF($2,'')::text,$3::text,$4,$5) ON CONFLICT(run_id,level,title) DO NOTHING`, runID, taskID, scopeID, event.Level, event.Title); err != nil {
 				return mapError(err)
 			}
 		}
@@ -664,11 +664,11 @@ func (s *store) createRunNotifications(ctx context.Context, tx pgx.Tx, runID str
 	if err := tx.QueryRow(ctx, `SELECT array_agg(resource_id ORDER BY resource_id),count(*) FILTER (WHERE status='succeeded') FROM inspection_run_targets WHERE run_id=$1`, runID).Scan(&targets, &checked); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT severity,title FROM inspection_alerts WHERE run_id=$1 ORDER BY created_at,id`, runID)
+	rows, err := tx.Query(ctx, `SELECT level,title FROM inspection_events WHERE run_id=$1 ORDER BY created_at,id`, runID)
 	if err != nil {
 		return err
 	}
-	alerts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[AlertInput])
+	events, err := pgx.CollectRows(rows, pgx.RowToStructByPos[EventInput])
 	if err != nil {
 		return err
 	}
@@ -689,7 +689,7 @@ func (s *store) createRunNotifications(ctx context.Context, tx pgx.Tx, runID str
 		channelRule := rule
 		channelRule.SubjectTemplate = channel.SubjectTemplate
 		channelRule.BodyTemplate = channel.BodyTemplate
-		subject, message := renderNotificationTemplate(channelRule, task, run, scopeType, targets, alerts)
+		subject, message := renderNotificationTemplate(channelRule, task, run, scopeType, targets, events)
 		message += fmt.Sprintf("\n\n目标覆盖：%d / %d", checked, len(targets))
 		if _, err := tx.Exec(ctx, `INSERT INTO inspection_run_notifications(run_id,scope_id,rule_id,channel_id,subject,message,body_format,max_attempts) VALUES($1::text,$2::text,$3::text,$4::text,$5,$6,$7,3) ON CONFLICT(run_id,channel_id) DO NOTHING`, runID, task.ScopeID, rule.ID, channel.ChannelID, subject, message, channel.BodyFormat); err != nil {
 			return mapError(err)
@@ -751,31 +751,35 @@ func mergeExecutionAttempt(previous, current ExecutionResult) ExecutionResult {
 }
 
 func (s *store) ListRuns(ctx context.Context, scopeID string, limit int) ([]Run, error) {
-	items, _, err := s.ListRunsPage(ctx, scopeID, limit, 0)
+	items, _, err := s.listRunsPage(ctx, scopeID, "", limit, nil, false)
 	return items, err
 }
 
-func (s *store) ListRunsPage(ctx context.Context, scopeID string, limit, offset int) ([]Run, bool, error) {
-	return s.listRunsPage(ctx, scopeID, "", limit, offset)
+func (s *store) ListRunsPage(ctx context.Context, scopeID string, limit int, cursor *RunCursor) ([]Run, bool, error) {
+	return s.listRunsPage(ctx, scopeID, "", limit, cursor, true)
 }
 
-func (s *store) ListTaskRunsPage(ctx context.Context, scopeID, taskID string, limit, offset int) ([]Run, bool, error) {
-	return s.listRunsPage(ctx, scopeID, taskID, limit, offset)
+func (s *store) ListTaskRunsPage(ctx context.Context, scopeID, taskID string, limit int, cursor *RunCursor) ([]Run, bool, error) {
+	return s.listRunsPage(ctx, scopeID, taskID, limit, cursor, true)
 }
 
-func (s *store) listRunsPage(ctx context.Context, scopeID, taskID string, limit, offset int) ([]Run, bool, error) {
-	paged := limit != 0 || offset != 0
+func (s *store) listRunsPage(ctx context.Context, scopeID, taskID string, limit int, cursor *RunCursor, paged bool) ([]Run, bool, error) {
 	if paged && (limit < 1 || limit > 200) {
 		limit = 50
 	}
-	if offset < 0 {
-		offset = 0
+	var beforeCreatedAt, beforeID any
+	if cursor != nil {
+		beforeCreatedAt, beforeID = cursor.WindowStart, cursor.ID
 	}
-	query := `SELECT id::text,COALESCE(task_id::text,''),COALESCE(task_snapshot->>'name','巡检任务'),scope_id::text,trigger,status,window_start,window_end,report_markdown,result_level,notification_requested,notification_reason,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids FROM inspection_runs WHERE resource_scope_contains($1::text,scope_id) AND ($2 = '' OR task_id=$2::text) ORDER BY created_at DESC,id DESC`
-	args := []any{scopeID, taskID}
+	query := `WITH RECURSIVE visible_scopes(id) AS (
+		SELECT id FROM scopes WHERE id=$1::text AND status='active' AND deleted_at IS NULL
+		UNION
+		SELECT child.id FROM scopes child JOIN visible_scopes parent ON child.parent_scope_id=parent.id WHERE child.status='active' AND child.deleted_at IS NULL
+	) SELECT id::text,COALESCE(task_id::text,''),COALESCE(task_snapshot->>'name','巡检任务'),scope_id::text,trigger,status,window_start,window_end,report_markdown,result_level,notification_requested,notification_reason,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids FROM inspection_runs WHERE scope_id IN (SELECT id FROM visible_scopes) AND ($2 = '' OR task_id=$2::text) AND ($3::timestamptz IS NULL OR (window_start,id)<($3::timestamptz,$4::text)) ORDER BY window_start DESC,id DESC`
+	args := []any{scopeID, taskID, beforeCreatedAt, beforeID}
 	if paged {
-		query += ` LIMIT $3 OFFSET $4`
-		args = append(args, limit+1, offset)
+		query += ` LIMIT $5`
+		args = append(args, limit+1)
 	}
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
@@ -829,44 +833,63 @@ func (s *store) listRunTargets(ctx context.Context, runIDs []string) (map[string
 	return items, rows.Err()
 }
 
-func (s *store) ListAlerts(ctx context.Context, scopeID string, limit int) ([]Alert, error) {
-	if limit < 0 || limit > 200 {
-		limit = 100
+func (s *store) ListEventsPage(ctx context.Context, scopeID, level string, limit int, cursor *Cursor) ([]Event, bool, error) {
+	if limit < 1 || limit > 200 {
+		limit = 50
 	}
-	query := `SELECT alert.id::text,alert.run_id::text,COALESCE(alert.task_id::text,''),COALESCE(run.task_snapshot->>'name','巡检任务'),alert.scope_id::text,alert.severity,alert.title,alert.created_at FROM inspection_alerts alert JOIN inspection_runs run ON run.id=alert.run_id WHERE resource_scope_contains($1::text,alert.scope_id) ORDER BY alert.created_at DESC`
-	args := []any{scopeID}
-	if limit > 0 {
-		query += ` LIMIT $2`
-		args = append(args, limit)
+	var beforeCreatedAt any
+	var beforeID any
+	if cursor != nil {
+		beforeCreatedAt = cursor.CreatedAt
+		beforeID = cursor.ID
 	}
-	rows, err := s.pool.Query(ctx, query, args...)
+	rows, err := s.pool.Query(ctx, `WITH RECURSIVE visible_scopes(id) AS (
+		SELECT id FROM scopes WHERE id=$1::text AND status='active' AND deleted_at IS NULL
+		UNION
+		SELECT child.id FROM scopes child JOIN visible_scopes parent ON child.parent_scope_id=parent.id WHERE child.status='active' AND child.deleted_at IS NULL
+	) SELECT event.id::text,event.run_id::text,COALESCE(event.task_id::text,''),COALESCE(run.task_snapshot->>'name','巡检任务'),event.scope_id::text,event.level,event.title,event.created_at
+	FROM inspection_events event JOIN inspection_runs run ON run.id=event.run_id
+	WHERE event.scope_id IN (SELECT id FROM visible_scopes) AND ($2='' OR event.level=$2)
+	AND ($3::timestamptz IS NULL OR (event.created_at,event.id)<($3::timestamptz,$4::text))
+	ORDER BY event.created_at DESC,event.id DESC LIMIT $5`, scopeID, level, beforeCreatedAt, beforeID, limit+1)
 	if err != nil {
-		return nil, mapError(err)
+		return nil, false, mapError(err)
 	}
 	defer rows.Close()
-	items := []Alert{}
+	items := make([]Event, 0, limit+1)
 	for rows.Next() {
-		var item Alert
-		if err := rows.Scan(&item.ID, &item.RunID, &item.TaskID, &item.TaskName, &item.ScopeID, &item.Severity, &item.Title, &item.CreatedAt); err != nil {
-			return nil, err
+		var item Event
+		if err := rows.Scan(&item.ID, &item.RunID, &item.TaskID, &item.TaskName, &item.ScopeID, &item.Level, &item.Title, &item.CreatedAt); err != nil {
+			return nil, false, err
 		}
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	hasMore := len(items) > limit
+	if hasMore {
+		items = items[:limit]
+	}
+	return items, hasMore, nil
 }
 
 func (s *store) Summary(ctx context.Context, scopeID string) (Summary, error) {
 	var item Summary
 	now := time.Now().In(time.Local)
 	localDayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local).UTC()
-	err := s.pool.QueryRow(ctx, `SELECT
-		(SELECT count(*) FROM inspection_tasks WHERE deleted_at IS NULL AND resource_scope_contains($1::text,scope_id)),
-		(SELECT count(*) FROM inspection_tasks WHERE deleted_at IS NULL AND status='active' AND resource_scope_contains($1::text,scope_id)),
-		(SELECT count(*) FROM inspection_runs WHERE status='queued' AND window_start>=$2 AND resource_scope_contains($1::text,scope_id)),
-		(SELECT count(*) FROM inspection_runs WHERE window_start>=$2 AND resource_scope_contains($1::text,scope_id)),
-		(SELECT count(*) FROM inspection_runs WHERE status='succeeded' AND window_start>=$2 AND resource_scope_contains($1::text,scope_id)),
-		(SELECT count(*) FROM inspection_runs WHERE status='failed' AND window_start>=$2 AND resource_scope_contains($1::text,scope_id)),
-		(SELECT count(*) FROM inspection_alerts WHERE created_at>=$2 AND resource_scope_contains($1::text,scope_id))`, scopeID, localDayStart).Scan(&item.TaskCount, &item.ActiveTaskCount, &item.TodayQueuedRuns, &item.TodayRunCount, &item.TodaySucceededRuns, &item.TodayFailedRuns, &item.TodayAlertCount)
+	err := s.pool.QueryRow(ctx, `WITH RECURSIVE visible_scopes(id) AS (
+		SELECT id FROM scopes WHERE id=$1::text AND status='active' AND deleted_at IS NULL
+		UNION
+		SELECT child.id FROM scopes child JOIN visible_scopes parent ON child.parent_scope_id=parent.id WHERE child.status='active' AND child.deleted_at IS NULL
+	) SELECT
+		(SELECT count(*) FROM inspection_tasks WHERE deleted_at IS NULL AND scope_id IN (SELECT id FROM visible_scopes)),
+		(SELECT count(*) FROM inspection_tasks WHERE deleted_at IS NULL AND status='active' AND scope_id IN (SELECT id FROM visible_scopes)),
+		(SELECT count(*) FROM inspection_runs WHERE status='queued' AND window_start>=$2 AND scope_id IN (SELECT id FROM visible_scopes)),
+		(SELECT count(*) FROM inspection_runs WHERE window_start>=$2 AND scope_id IN (SELECT id FROM visible_scopes)),
+		(SELECT count(*) FROM inspection_runs WHERE status='succeeded' AND window_start>=$2 AND scope_id IN (SELECT id FROM visible_scopes)),
+		(SELECT count(*) FROM inspection_runs WHERE status='failed' AND window_start>=$2 AND scope_id IN (SELECT id FROM visible_scopes)),
+		(SELECT count(*) FROM inspection_events WHERE created_at>=$2 AND scope_id IN (SELECT id FROM visible_scopes))`, scopeID, localDayStart).Scan(&item.TaskCount, &item.ActiveTaskCount, &item.TodayQueuedRuns, &item.TodayRunCount, &item.TodaySucceededRuns, &item.TodayFailedRuns, &item.TodayEventCount)
 	if err != nil {
 		return Summary{}, mapError(err)
 	}
@@ -963,19 +986,16 @@ func errorCode(err error) string {
 	return "execution"
 }
 
-func distinctAlerts(values []AlertInput) []AlertInput {
+func distinctEvents(values []EventInput) []EventInput {
 	seen := make(map[string]bool, len(values))
-	items := make([]AlertInput, 0, len(values))
+	items := make([]EventInput, 0, len(values))
 	for _, value := range values {
-		value.Severity = strings.ToLower(strings.TrimSpace(value.Severity))
+		value.Level = strings.ToLower(strings.TrimSpace(value.Level))
 		value.Title = strings.TrimSpace(value.Title)
-		if value.Severity == "info" {
-			value.Severity = ResultReminder
-		}
-		if (value.Severity != ResultCritical && value.Severity != ResultWarning && value.Severity != ResultReminder) || value.Title == "" || len([]rune(value.Title)) > 500 {
+		if (value.Level != "info" && value.Level != ResultCritical && value.Level != ResultWarning && value.Level != ResultNotice) || value.Title == "" || len([]rune(value.Title)) > 500 {
 			continue
 		}
-		key := value.Severity + "\x00" + value.Title
+		key := value.Level + "\x00" + value.Title
 		if !seen[key] {
 			seen[key] = true
 			items = append(items, value)

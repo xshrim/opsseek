@@ -46,9 +46,13 @@ describe('request', () => {
   });
 
   it('sends resource search fields independently from the free-text query', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ items: [], page: 1, page_size: 20, total: 0 }))
-    );
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({ items: [], page: 1, page_size: 20, total: 0 })
+        )
+      );
 
     await api.resources('Redis', 1, 20, 'cache', 'Direct', ['scope-1'], {
       label: 'team=platform',
@@ -60,6 +64,109 @@ describe('request', () => {
     expect(requestURL.searchParams.get('search_label')).toBe('team=platform');
     expect(requestURL.searchParams.get('search_level')).toBe('project');
     expect(requestURL.searchParams.get('scope_id')).toBe('scope-1');
+    document.querySelector('base')?.remove();
+  });
+
+  it('loads every organization page instead of silently stopping at the first 100', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (input) => {
+        const url = new URL(String(input));
+        const page = Number(url.searchParams.get('page'));
+        const pageSize = Number(url.searchParams.get('page_size'));
+        const items =
+          page === 1
+            ? Array.from({ length: 100 }, (_, i) => ({ id: `team-${i}` }))
+            : [{ id: 'team-100' }];
+        return new Response(
+          JSON.stringify({ items, page, page_size: pageSize, total: 101 })
+        );
+      });
+
+    const teams = await api.teams();
+
+    expect(teams).toHaveLength(101);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(
+      new URL(String(fetchMock.mock.calls[0][0])).searchParams.get('page')
+    ).toBe('1');
+    expect(
+      new URL(String(fetchMock.mock.calls[1][0])).searchParams.get('page')
+    ).toBe('2');
+    document.querySelector('base')?.remove();
+  });
+
+  it('sends inspection event level and cursor to the server page query', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        new Response(JSON.stringify({ items: [], limit: 50, has_more: false }))
+      );
+
+    await api.inspectionEventsPage('scope-1', 'warning', {
+      created_at: '2026-12-16T10:00:00Z',
+      id: 'event-1'
+    });
+
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(url.searchParams.get('scope_id')).toBe('scope-1');
+    expect(url.searchParams.get('level')).toBe('warning');
+    expect(url.searchParams.get('before_created_at')).toBe(
+      '2026-12-16T10:00:00Z'
+    );
+    expect(url.searchParams.get('before_id')).toBe('event-1');
+    expect(url.searchParams.get('limit')).toBe('50');
+    document.querySelector('base')?.remove();
+  });
+
+  it('sends inspection run window cursor to the server page query', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        new Response(JSON.stringify({ items: [], limit: 25, has_more: false }))
+      );
+
+    await api.inspectionRunsPage(
+      'scope-1',
+      { window_start: '2026-12-16T10:00:00Z', id: 'run-1' },
+      25,
+      'task-1'
+    );
+
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(url.searchParams.get('scope_id')).toBe('scope-1');
+    expect(url.searchParams.get('task_id')).toBe('task-1');
+    expect(url.searchParams.get('before_window_start')).toBe(
+      '2026-12-16T10:00:00Z'
+    );
+    expect(url.searchParams.get('before_created_at')).toBeNull();
+    expect(url.searchParams.get('before_id')).toBe('run-1');
+    expect(url.searchParams.get('limit')).toBe('25');
+    document.querySelector('base')?.remove();
+  });
+
+  it('sends notification record cursor and filters to the server page query', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        new Response(JSON.stringify({ items: [], limit: 20, has_more: false }))
+      );
+
+    await api.inspectionNotificationRecordsPage(
+      'rule-1',
+      'scope-1',
+      { created_at: '2026-12-16T10:00:00Z', id: 'notification-1' },
+      20
+    );
+
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(url.searchParams.get('scope_id')).toBe('scope-1');
+    expect(url.searchParams.get('before_created_at')).toBe(
+      '2026-12-16T10:00:00Z'
+    );
+    expect(url.searchParams.get('before_id')).toBe('notification-1');
+    expect(url.searchParams.get('limit')).toBe('20');
+    expect(url.pathname).toContain('/rule-1/notifications');
     document.querySelector('base')?.remove();
   });
 

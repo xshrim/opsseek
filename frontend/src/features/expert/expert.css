@@ -82,6 +82,18 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
+.expert-load-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 50px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--theme-divider);
+}
+.expert-load-more [role='alert'] {
+  color: var(--theme-danger);
+  font-size: 12px;
+}
 .expert-card {
   display: grid;
   gap: 8px;

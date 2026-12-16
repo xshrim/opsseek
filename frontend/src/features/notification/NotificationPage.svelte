@@ -26,6 +26,7 @@
     api,
     type InspectionNotificationRule,
     type InspectionRuleCondition,
+    type InspectionCursor,
     type NotificationChannel,
     type NotificationRecord,
     type NotificationProvider
@@ -77,13 +78,21 @@
   let recordsLoading = false;
   let recordsLoadingMore = false;
   let recordsHasMore = false;
+  let recordsCursor: InspectionCursor | undefined;
   let recordsRuleID = '';
+  let recordsError = '';
+  let recordsRequestGeneration = 0;
   let channelPage = 1;
   let rulePage = 1;
   let channelTotal = 0;
   let ruleTotal = 0;
-  let catalogPageGeneration = 0;
+  let channelPageGeneration = 0;
+  let rulePageGeneration = 0;
   let availableChannelGeneration = 0;
+  let channelPageLoading = false;
+  let rulePageLoading = false;
+  let channelPageError = '';
+  let rulePageError = '';
   const notificationPageSize = 20;
   const notificationRecordPageSize = 50;
   let channelDialogOpen = false;
@@ -92,7 +101,17 @@
 
   $: if (scopeId && scopeId !== loadedScopeId) {
     loadedScopeId = scopeId;
+    recordsRequestGeneration += 1;
+    expandedRuleId = '';
+    recordsRuleID = '';
+    notificationRecords = [];
+    recordsHasMore = false;
+    recordsCursor = undefined;
+    recordsError = '';
+    recordsLoading = false;
+    recordsLoadingMore = false;
     void loadData(scopeId);
+    void loadAvailableChannels(scopeId);
   }
   function describeError(error: unknown, fallback: string) {
     return formatErrorMessage(error, fallback, {
@@ -107,14 +126,15 @@
     else loading = true;
     loadError = '';
     try {
-      const [nextProviders, allChannels] = await Promise.all([
-        api.notificationProviders(targetScopeId),
-        api.notificationChannels(targetScopeId)
-      ]);
+      const nextProviders = await api.notificationProviders(targetScopeId);
       if (targetScopeId !== scopeId) return;
-      availableChannels = allChannels;
       providers = nextProviders;
-      if (silent) await loadCatalogPages();
+      if (silent)
+        await Promise.all([
+          loadChannelPage(),
+          loadRulePage(),
+          loadAvailableChannels(targetScopeId)
+        ]);
       if (!channelKind)
         channelKind =
           nextProviders.find((provider) => provider.supported)?.kind ?? '';
@@ -124,6 +144,25 @@
     } finally {
       loading = false;
       refreshing = false;
+    }
+  }
+
+  async function loadAvailableChannels(targetScopeId: string) {
+    const generation = ++availableChannelGeneration;
+    availableChannels = [];
+    try {
+      const result = await api.notificationChannels(targetScopeId);
+      if (
+        generation === availableChannelGeneration &&
+        targetScopeId === scopeId
+      )
+        availableChannels = result;
+    } catch (error) {
+      if (
+        generation === availableChannelGeneration &&
+        targetScopeId === scopeId
+      )
+        onError(describeError(error, '通知渠道选项加载失败'));
     }
   }
 
@@ -140,7 +179,7 @@
         share_with_children: channelShare
       });
       availableChannels = [created, ...availableChannels];
-      void loadCatalogPages();
+      void loadChannelPage();
       channelName = '';
       channelConfig = {};
       channelDialogOpen = false;
@@ -175,7 +214,7 @@
       availableChannels = availableChannels.map((item) =>
         item.id === updated.id ? updated : item
       );
-      void loadCatalogPages();
+      void loadChannelPage();
       onNotice(status === 'active' ? '通知渠道已启用。' : '通知渠道已停用。');
     } catch (error) {
       onError(describeError(error, '更新通知渠道状态失败'));
@@ -204,7 +243,7 @@
       availableChannels = availableChannels.filter(
         (item) => item.id !== channel.id
       );
-      void loadCatalogPages();
+      void loadChannelPage();
       onNotice(`通知渠道「${channel.name}」已删除。`);
     } catch (error) {
       onError(describeError(error, '删除通知渠道失败'));
@@ -317,53 +356,87 @@
   }
   async function toggleRuleRecords(rule: InspectionNotificationRule) {
     if (expandedRuleId === rule.id) {
+      recordsRequestGeneration += 1;
       expandedRuleId = '';
+      recordsRuleID = '';
+      notificationRecords = [];
+      recordsHasMore = false;
+      recordsCursor = undefined;
+      recordsError = '';
+      recordsLoading = false;
+      recordsLoadingMore = false;
       return;
     }
+    recordsRequestGeneration += 1;
+    recordsLoading = false;
+    recordsLoadingMore = false;
     expandedRuleId = rule.id;
     recordsRuleID = rule.id;
+    notificationRecords = [];
+    recordsHasMore = false;
+    recordsCursor = undefined;
+    recordsError = '';
+    await loadRuleRecords(rule.id);
+  }
+  async function loadRuleRecords(ruleID: string, append = false) {
+    if (recordsLoading || (append && recordsLoadingMore)) return;
+    const generation = ++recordsRequestGeneration;
     const requestedScopeID = scopeId;
-    recordsLoading = true;
+    const cursor = append ? recordsCursor : undefined;
+    recordsError = '';
+    if (append) recordsLoadingMore = true;
+    else {
+      notificationRecords = [];
+      recordsHasMore = false;
+      recordsCursor = undefined;
+      recordsLoading = true;
+    }
     try {
       const page = await api.inspectionNotificationRecordsPage(
-        rule.id,
+        ruleID,
         requestedScopeID,
-        0,
+        cursor,
         notificationRecordPageSize
       );
-      if (recordsRuleID !== rule.id || scopeId !== requestedScopeID) return;
-      notificationRecords = page.items;
+      if (
+        generation !== recordsRequestGeneration ||
+        recordsRuleID !== ruleID ||
+        scopeId !== requestedScopeID
+      )
+        return;
+      notificationRecords = append
+        ? [...notificationRecords, ...page.items]
+        : page.items;
       recordsHasMore = page.has_more;
+      recordsCursor = page.next_cursor;
     } catch (error) {
-      if (recordsRuleID !== rule.id || scopeId !== requestedScopeID) return;
-      onError(describeError(error, '读取通知记录失败'));
-      notificationRecords = [];
+      if (
+        generation !== recordsRequestGeneration ||
+        recordsRuleID !== ruleID ||
+        scopeId !== requestedScopeID
+      )
+        return;
+      recordsError = describeError(
+        error,
+        append ? '加载更多通知记录失败' : '读取通知记录失败'
+      );
+      onError(recordsError);
     } finally {
-      if (recordsRuleID === rule.id && scopeId === requestedScopeID)
+      if (generation === recordsRequestGeneration) {
         recordsLoading = false;
+        recordsLoadingMore = false;
+      }
     }
   }
   async function loadMoreRecords() {
-    if (recordsLoadingMore || !recordsHasMore || !recordsRuleID) return;
-    const requestedRuleID = recordsRuleID;
-    const requestedScopeID = scopeId;
-    recordsLoadingMore = true;
-    try {
-      const page = await api.inspectionNotificationRecordsPage(
-        requestedRuleID,
-        requestedScopeID,
-        notificationRecords.length,
-        notificationRecordPageSize
-      );
-      if (recordsRuleID !== requestedRuleID || scopeId !== requestedScopeID)
-        return;
-      notificationRecords = [...notificationRecords, ...page.items];
-      recordsHasMore = page.has_more;
-    } catch (error) {
-      onError(describeError(error, '加载更多通知记录失败'));
-    } finally {
-      recordsLoadingMore = false;
-    }
+    if (
+      recordsLoading ||
+      recordsLoadingMore ||
+      !recordsHasMore ||
+      !recordsRuleID
+    )
+      return;
+    await loadRuleRecords(recordsRuleID, true);
   }
 
   $: filteredChannels = channels;
@@ -378,59 +451,84 @@
     rulePage = Math.max(1, Math.ceil(ruleTotal / notificationPageSize));
   let previousChannelQuery = '';
   let previousRuleQuery = '';
-  $: if (channelQuery !== previousChannelQuery) {
-    previousChannelQuery = channelQuery;
+  $: if (`${scopeId}|${channelQuery}` !== previousChannelQuery) {
+    previousChannelQuery = `${scopeId}|${channelQuery}`;
     channelPage = 1;
   }
-  $: if (ruleQuery !== previousRuleQuery) {
-    previousRuleQuery = ruleQuery;
+  $: if (`${scopeId}|${ruleQuery}` !== previousRuleQuery) {
+    previousRuleQuery = `${scopeId}|${ruleQuery}`;
     rulePage = 1;
   }
-  $: catalogPageSignature = `${scopeId}|${channelQuery}|${ruleQuery}|${channelPage}|${rulePage}`;
-  let previousCatalogPageSignature = '';
-  $: if (scopeId && catalogPageSignature !== previousCatalogPageSignature) {
-    previousCatalogPageSignature = catalogPageSignature;
-    void loadCatalogPages();
+  $: channelPageSignature = `${scopeId}|${channelQuery}|${channelPage}`;
+  $: rulePageSignature = `${scopeId}|${ruleQuery}|${rulePage}`;
+  let previousChannelPageSignature = '';
+  let previousRulePageSignature = '';
+  $: if (scopeId && channelPageSignature !== previousChannelPageSignature) {
+    previousChannelPageSignature = channelPageSignature;
+    void loadChannelPage();
   }
-  async function loadCatalogPages() {
-    const generation = ++catalogPageGeneration;
+  $: if (scopeId && rulePageSignature !== previousRulePageSignature) {
+    previousRulePageSignature = rulePageSignature;
+    void loadRulePage();
+  }
+  async function loadChannelPage() {
+    const generation = ++channelPageGeneration;
     const requestedScopeID = scopeId;
+    channelPageLoading = true;
+    channelPageError = '';
+    channels = [];
     try {
-      const [channelResult, ruleResult] = await Promise.all([
-        api.notificationChannelsPage(
-          requestedScopeID,
-          channelQuery,
-          channelPage,
-          notificationPageSize
-        ),
-        api.inspectionNotificationRulesPage(
-          requestedScopeID,
-          ruleQuery,
-          rulePage,
-          notificationPageSize
-        )
-      ]);
+      const result = await api.notificationChannelsPage(
+        requestedScopeID,
+        channelQuery,
+        channelPage,
+        notificationPageSize
+      );
       if (
-        generation !== catalogPageGeneration ||
+        generation !== channelPageGeneration ||
         requestedScopeID !== scopeId ||
         requestedScopeID !== loadedScopeId
-      ) return;
-      const availableGeneration = ++availableChannelGeneration;
-      channels = channelResult.items;
-      channelTotal = channelResult.total;
-      rules = ruleResult.items;
-      ruleTotal = ruleResult.total;
-      const allChannels = await api.notificationChannels(requestedScopeID);
-      if (
-        generation !== catalogPageGeneration ||
-        availableGeneration !== availableChannelGeneration ||
-        requestedScopeID !== scopeId ||
-        requestedScopeID !== loadedScopeId
-      ) return;
-      availableChannels = allChannels;
+      )
+        return;
+      channels = result.items;
+      channelTotal = result.total;
     } catch (error) {
-      if (generation === catalogPageGeneration)
-        onError(describeError(error, '通知目录加载失败'));
+      if (generation === channelPageGeneration) {
+        channelPageError = describeError(error, '通知渠道列表加载失败');
+        onError(channelPageError);
+      }
+    } finally {
+      if (generation === channelPageGeneration) channelPageLoading = false;
+    }
+  }
+  async function loadRulePage() {
+    const generation = ++rulePageGeneration;
+    const requestedScopeID = scopeId;
+    rulePageLoading = true;
+    rulePageError = '';
+    rules = [];
+    try {
+      const result = await api.inspectionNotificationRulesPage(
+        requestedScopeID,
+        ruleQuery,
+        rulePage,
+        notificationPageSize
+      );
+      if (
+        generation !== rulePageGeneration ||
+        requestedScopeID !== scopeId ||
+        requestedScopeID !== loadedScopeId
+      )
+        return;
+      rules = result.items;
+      ruleTotal = result.total;
+    } catch (error) {
+      if (generation === rulePageGeneration) {
+        rulePageError = describeError(error, '通知规则列表加载失败');
+        onError(rulePageError);
+      }
+    } finally {
+      if (generation === rulePageGeneration) rulePageLoading = false;
     }
   }
   async function saveRule(status: 'active' | 'disabled' = 'active') {
@@ -459,7 +557,7 @@
         ? await api.updateInspectionNotificationRule(editingRuleId, body)
         : await api.createInspectionNotificationRule(body);
       rules = [saved, ...rules.filter((rule) => rule.id !== saved.id)];
-      void loadCatalogPages();
+      void loadRulePage();
       resetRule();
       ruleDialogOpen = false;
       onNotice(
@@ -482,7 +580,7 @@
         status
       });
       rules = rules.map((item) => (item.id === updated.id ? updated : item));
-      void loadCatalogPages();
+      void loadRulePage();
       onNotice(status === 'active' ? '通知规则已启用。' : '通知规则已停用。');
     } catch (error) {
       onError(describeError(error, '更新通知规则状态失败'));
@@ -495,7 +593,7 @@
     try {
       await api.deleteInspectionNotificationRule(rule.id, scopeId);
       rules = rules.filter((item) => item.id !== rule.id);
-      void loadCatalogPages();
+      void loadRulePage();
       if (editingRuleId === rule.id) resetRule();
       onNotice(`通知规则「${rule.name}」已删除。`);
     } catch (error) {
@@ -542,9 +640,17 @@
     {#if loadError}<div class="notification-error">
         <AlertTriangle size={15} />{loadError}
       </div>{/if}
-    {#if loading}
+    {#if loading || channelPageLoading}
       <div class="notification-state">
         <RefreshCw class="spin" size={22} /><span>正在读取通知渠道。</span>
+      </div>
+    {:else if channelPageError}
+      <div class="notification-error" role="alert">
+        <AlertTriangle size={15} />{channelPageError}<button
+          class="quiet-button"
+          type="button"
+          on:click={() => void loadChannelPage()}>重试</button
+        >
       </div>
     {:else}
       <div class="channel-list">
@@ -878,7 +984,7 @@
           </p>
           <p>
             根变量：<code>.Task</code>、<code>.Scope</code>、<code>.Run</code
-            >、<code>.Result</code>、<code>.Targets</code>、<code>.Alerts</code
+            >、<code>.Result</code>、<code>.Targets</code>、<code>.Events</code
             >。
           </p>
           <p>
@@ -893,7 +999,7 @@
               >&#123;&#123; if eq .Result.Level "critical"
               &#125;&#125;立即处理&#123;&#123; end &#125;&#125;</code
             >；<code
-              >&#123;&#123; range .Alerts &#125;&#125;- [&#123;&#123; .Severity
+              >&#123;&#123; range .Events &#125;&#125;- [&#123;&#123; .Level
               &#125;&#125;] &#123;&#123; .Title &#125;&#125;&#123;&#123; end
               &#125;&#125;</code
             >。
@@ -936,101 +1042,140 @@
         >
       </div>
     </div>
-    <div class="rule-list">
-      {#each pagedRules as rule}<article class="rule-row">
-          <div class="channel-icon"><Bell size={17} /></div>
-          <div class="channel-main">
-            <button
-              class="rule-expand-button"
-              type="button"
-              aria-expanded={expandedRuleId === rule.id}
-              on:click={() => void toggleRuleRecords(rule)}
-              >{#if expandedRuleId === rule.id}<ChevronDown
+    {#if rulePageLoading}<div class="notification-state" role="status">
+        <RefreshCw class="spin" size={22} /><span>正在读取通知规则。</span>
+      </div>{:else if rulePageError}<div
+        class="notification-error"
+        role="alert"
+      >
+        <AlertTriangle size={15} />{rulePageError}<button
+          class="quiet-button"
+          type="button"
+          on:click={() => void loadRulePage()}>重试</button
+        >
+      </div>{:else}<div class="rule-list">
+        {#each pagedRules as rule}<article class="rule-row">
+            <div class="channel-icon"><Bell size={17} /></div>
+            <div class="channel-main">
+              <button
+                class="rule-expand-button"
+                type="button"
+                aria-expanded={expandedRuleId === rule.id}
+                on:click={() => void toggleRuleRecords(rule)}
+                >{#if expandedRuleId === rule.id}<ChevronDown
+                    size={14}
+                  />{:else}<ChevronRight size={14} />{/if}<strong
+                  >{rule.name}</strong
+                ></button
+              ><span
+                >{rule.conditions.length
+                  ? rule.conditions
+                      .map(
+                        (condition, index) =>
+                          `${index ? (condition.join_with_previous === 'any' ? ' 或 ' : ' 且 ') : ''}${conditionText(condition)}`
+                      )
+                      .join('')
+                  : '匹配所有请求通知结果'} · {rule.active_start
+                  ? `${rule.active_start}–${rule.active_end}（运行环境时区）`
+                  : '全天生效'} · {rule.channel_ids.length} 个渠道</span
+              >
+            </div>
+            <div class="inline-actions">
+              <button
+                class="quiet-button"
+                type="button"
+                disabled={busyAction !== ''}
+                on:click={() => void toggleRule(rule)}
+                data-tooltip={rule.status === 'active'
+                  ? '停用规则'
+                  : '启用规则'}
+                aria-label={rule.status === 'active' ? '停用规则' : '启用规则'}
+                ><svelte:component
+                  this={rule.status === 'active' ? PowerOff : Power}
                   size={14}
-                />{:else}<ChevronRight size={14} />{/if}<strong
-                >{rule.name}</strong
-              ></button
-            ><span
-              >{rule.conditions.length
-                ? rule.conditions
-                    .map(
-                      (condition, index) =>
-                        `${index ? (condition.join_with_previous === 'any' ? ' 或 ' : ' 且 ') : ''}${conditionText(condition)}`
-                    )
-                    .join('')
-                : '匹配所有请求通知结果'} · {rule.active_start
-                ? `${rule.active_start}–${rule.active_end}（运行环境时区）`
-                : '全天生效'} · {rule.channel_ids.length} 个渠道</span
-            >
-          </div>
-          <div class="inline-actions">
-            <button
-              class="quiet-button"
-              type="button"
-              disabled={busyAction !== ''}
-              on:click={() => void toggleRule(rule)}
-              data-tooltip={rule.status === 'active' ? '停用规则' : '启用规则'}
-              aria-label={rule.status === 'active' ? '停用规则' : '启用规则'}
-              ><svelte:component
-                this={rule.status === 'active' ? PowerOff : Power}
-                size={14}
-              /></button
-            ><button
-              class="quiet-button"
-              type="button"
-              disabled={busyAction !== ''}
-              on:click={() => editRule(rule)}
-              aria-label={`编辑 ${rule.name}`}><Pencil size={14} /></button
-            ><button
-              class="quiet-button danger"
-              type="button"
-              disabled={busyAction !== ''}
-              on:click={() => deleteRule(rule)}
-              aria-label={`删除 ${rule.name}`}><Trash2 size={14} /></button
-            >
-          </div>
-          {#if expandedRuleId === rule.id}<div class="notification-records">
-              {#if recordsLoading}<p class="muted">
-                  正在读取通知记录…
-                </p>{:else}{#each notificationRecords as record}<div
-                    class="notification-record-row"
-                  >
-                    <div>
-                      <strong>{record.channel_name}</strong><span
-                        >{record.subject}</span
-                      >
-                    </div>
-                    <span class="notification-record-status"
-                      >{record.status}</span
+                /></button
+              ><button
+                class="quiet-button"
+                type="button"
+                disabled={busyAction !== ''}
+                on:click={() => editRule(rule)}
+                aria-label={`编辑 ${rule.name}`}><Pencil size={14} /></button
+              ><button
+                class="quiet-button danger"
+                type="button"
+                disabled={busyAction !== ''}
+                on:click={() => deleteRule(rule)}
+                aria-label={`删除 ${rule.name}`}><Trash2 size={14} /></button
+              >
+            </div>
+            {#if expandedRuleId === rule.id}<div class="notification-records">
+                {#if recordsLoading}<p class="muted">
+                    正在读取通知记录…
+                  </p>{:else if notificationRecords.length}
+                  {#each notificationRecords as record}<div
+                      class="notification-record-row"
                     >
-                    <time>{new Date(record.created_at).toLocaleString()}</time>
-                    {#if record.error_message}<small
-                        class="notification-record-error"
-                        >{record.error_message}</small
-                      >{/if}
-                  </div>{:else}<p class="muted">
-                    该规则暂无通知记录。
-                  </p>{/each}{/if}
-              {#if recordsHasMore}<button
-                  class="secondary notification-records-load-more"
-                  type="button"
-                  disabled={recordsLoadingMore}
-                  on:click={() => void loadMoreRecords()}
-                  >{recordsLoadingMore
-                    ? '正在加载…'
-                    : '加载更多通知记录'}</button
-                >{/if}
-            </div>{/if}
-        </article>{:else}<EmptyState className="empty-state"
-          >当前范围还没有通知规则。</EmptyState
-        >{/each}
-    </div>
-    <Pagination
-      page={rulePage}
-      total={ruleTotal}
-      pageSize={notificationPageSize}
-      onPageChange={(page) => (rulePage = page)}
-    />
+                      <div>
+                        <strong>{record.channel_name}</strong><span
+                          >{record.subject}</span
+                        >
+                      </div>
+                      <span class="notification-record-status"
+                        >{record.status}</span
+                      >
+                      <time>{new Date(record.created_at).toLocaleString()}</time
+                      >
+                      {#if record.error_message}<small
+                          class="notification-record-error"
+                          >{record.error_message}</small
+                        >{/if}
+                    </div>{/each}
+                {:else if !recordsError}
+                  <p class="muted">该规则暂无通知记录。</p>
+                {/if}
+                {#if recordsError && notificationRecords.length}<p
+                    class="notification-record-error"
+                    role="alert"
+                  >
+                    {recordsError}<button
+                      class="quiet-button"
+                      type="button"
+                      on:click={() => void loadRuleRecords(rule.id, true)}
+                      >重试</button
+                    >
+                  </p>{/if}
+                {#if recordsError && !notificationRecords.length}<p
+                    class="notification-record-error"
+                    role="alert"
+                  >
+                    {recordsError}<button
+                      class="quiet-button"
+                      type="button"
+                      on:click={() => void loadRuleRecords(rule.id)}
+                      >重试</button
+                    >
+                  </p>{/if}
+                {#if recordsHasMore && !recordsLoading}<button
+                    class="secondary notification-records-load-more"
+                    type="button"
+                    disabled={recordsLoadingMore || recordsLoading}
+                    on:click={() => void loadMoreRecords()}
+                    >{recordsLoadingMore
+                      ? '正在加载…'
+                      : '加载更多通知记录'}</button
+                  >{/if}
+              </div>{/if}
+          </article>{:else}<EmptyState className="empty-state"
+            >当前范围还没有通知规则。</EmptyState
+          >{/each}
+      </div>
+      <Pagination
+        page={rulePage}
+        total={ruleTotal}
+        pageSize={notificationPageSize}
+        onPageChange={(page) => (rulePage = page)}
+      />
+    {/if}
   </section>
 
   {#if channelDialogOpen}<ModalDialog

@@ -309,9 +309,9 @@ textarea:focus {
   --theme-resource-tag-trace-fg: #716583;
   --theme-resource-tag-trace-bg: #f1eef0;
   --theme-resource-tag-trace-border: #cec2c9;
-  --theme-resource-tag-alarm-fg: #985f50;
-  --theme-resource-tag-alarm-bg: #f7ede8;
-  --theme-resource-tag-alarm-border: #dcc0b7;
+  --theme-resource-tag-event-fg: #985f50;
+  --theme-resource-tag-event-bg: #f7ede8;
+  --theme-resource-tag-event-border: #dcc0b7;
   --theme-resource-domain-fg: #c5612d;
   --theme-resource-domain-divider: rgba(234, 223, 217, 0.4);
   --theme-overview-ring: #eab497;
@@ -536,9 +536,9 @@ textarea:focus {
   --theme-resource-tag-trace-fg: #a397b3;
   --theme-resource-tag-trace-bg: #3c363c;
   --theme-resource-tag-trace-border: #605565;
-  --theme-resource-tag-alarm-fg: #c89183;
-  --theme-resource-tag-alarm-bg: #46342e;
-  --theme-resource-tag-alarm-border: #775247;
+  --theme-resource-tag-event-fg: #c89183;
+  --theme-resource-tag-event-bg: #46342e;
+  --theme-resource-tag-event-border: #775247;
   --theme-resource-domain-fg: #a8d6c5;
   --theme-resource-domain-divider: rgba(71, 62, 57, 0.4);
   --theme-overview-ring: #325e4e;

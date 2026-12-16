@@ -129,7 +129,7 @@ export const resourceCatalogTags: Record<string, string[]> = {
   Tempo: ['链路追踪'],
   Jaeger: ['链路追踪'],
   Skywalking: ['链路追踪'],
-  Alertmanager: ['事件告警']
+  Alertmanager: ['事件管理']
 };
 
 export function resourceCatalogTagsFor(resource: ResourceShape | string) {
@@ -162,7 +162,7 @@ export function resourceCatalogTagClass(tag: string) {
     指标度量: 'metric',
     日志检索: 'log',
     链路追踪: 'trace',
-    事件告警: 'alarm'
+    事件管理: 'event'
   };
   return classes[tag] ?? 'default';
 }
@@ -194,7 +194,7 @@ export function connectorCapabilityName(capability: ConnectorCapability) {
     query_metrics: '查询指标',
     query_logs: '查询日志',
     query_traces: '查询链路',
-    get_alerts: '读取告警'
+    get_events: '读取事件'
   };
   return names[capability] ?? capability;
 }

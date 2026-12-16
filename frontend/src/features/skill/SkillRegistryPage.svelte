@@ -52,6 +52,8 @@
   let skillPageItems: SkillCatalogItem[] = [];
   let skillPageTotal = 0;
   let skillRequestGeneration = 0;
+  let skillPageLoading = false;
+  let skillPageError = '';
   let previousSkillFilterSignature = '';
   let selectedUsageTags: string[] = [];
   const usageTags = ['诊断', '巡检', '监控', '维护', '优化'];
@@ -130,7 +132,7 @@
     .trim()
     .toLocaleLowerCase();
   $: filteredSkills = skillPageItems;
-  $: skillFilterSignature = `${query}|${selectedUsageTags.join('|')}|${JSON.stringify(searchFields)}`;
+  $: skillFilterSignature = `${scopeId}|${query}|${selectedUsageTags.join('|')}|${JSON.stringify(searchFields)}`;
   $: if (skillFilterSignature !== previousSkillFilterSignature) {
     previousSkillFilterSignature = skillFilterSignature;
     skillPage = 1;
@@ -150,6 +152,9 @@
 
   async function loadSkillPage() {
     const generation = ++skillRequestGeneration;
+    skillPageLoading = true;
+    skillPageError = '';
+    skillPageItems = [];
     try {
       const result = await api.skillsPage(
         scopeId,
@@ -162,8 +167,12 @@
       skillPageItems = result.items;
       skillPageTotal = result.total;
     } catch (error) {
-      if (generation === skillRequestGeneration)
+      if (generation === skillRequestGeneration) {
+        skillPageError = errorMessage(error, '技能列表加载失败');
         onError(errorMessage(error, '技能列表加载失败'));
+      }
+    } finally {
+      if (generation === skillRequestGeneration) skillPageLoading = false;
     }
   }
   $: selectedSkill = skills.find((s) => s.id === selectedSkillId) ?? null;
@@ -730,9 +739,12 @@
       singleExpand
       selectedIds={selectedSkillId ? [selectedSkillId] : []}
       onRowToggle={onSkillRowToggle}
-      emptyText={skills.length
-        ? '没有匹配的技能，请调整筛选条件。'
-        : '尚无技能，可导入标准技能包或新建技能。'}
+      emptyText={skillPageLoading
+        ? '正在加载技能…'
+        : skillPageError ||
+          (skills.length
+            ? '没有匹配的技能，请调整筛选条件。'
+            : '尚无技能，可导入标准技能包或新建技能。')}
     >
       <svelte:fragment slot="cell" let:row let:column let:expanded let:toggle>
         {#if column.key === 'name'}<button

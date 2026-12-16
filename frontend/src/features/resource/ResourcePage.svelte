@@ -5758,6 +5758,8 @@
   let previousResourceFilterSignature = '';
   let serverResourceItems: Resource[] = [];
   let resourceCatalogTotal = 0;
+  let resourcePageLoading = false;
+  let resourcePageError = '';
   let resourceRequestGeneration = 0;
   let handledResourceNavigationToken = 0;
   let resourceFieldValues: Record<string, string> = {};
@@ -5800,7 +5802,7 @@
     .trim()
     .toLocaleLowerCase();
   $: resourceCatalogItems = serverResourceItems;
-  $: resourceFilterSignature = `${resourceCategory}|${resourceSubtype}|${resourceFilterQuery}|${JSON.stringify(resourceFieldValues)}`;
+  $: resourceFilterSignature = `${selectedScopeId}|${resourceCategory}|${resourceSubtype}|${resourceFilterQuery}|${JSON.stringify(resourceFieldValues)}`;
   $: if (resourceFilterSignature !== previousResourceFilterSignature) {
     previousResourceFilterSignature = resourceFilterSignature;
     resourcePage = 1;
@@ -5810,11 +5812,11 @@
     Math.ceil(resourceCatalogTotal / resourcePageSize)
   );
   $: if (resourcePage > resourcePageCount) resourcePage = resourcePageCount;
-  $: resourceRequestSignature = `${selectedScopeId}|${resourceCategory}|${resourceSubtype}|${resourcePage}|${resourceFilterQuery}|${JSON.stringify(resourceFieldValues)}|${visibleResources.map((resource) => `${resource.id}:${resource.updated_at}`).join(',')}`;
   $: resourceListScopeIDs =
     resourceScopeIDs.length > 0
       ? resourceScopeIDs
       : ['__no_visible_resource_scope__'];
+  $: resourceRequestSignature = `${resourceListScopeIDs.join(',')}|${resourceCategory}|${resourceSubtype}|${resourcePage}|${resourceFilterQuery}|${JSON.stringify(resourceFieldValues)}`;
   let previousResourceRequestSignature = '';
   $: if (
     !workflowOnly &&
@@ -5827,6 +5829,9 @@
   async function loadResourceCatalogPage() {
     const generation = ++resourceRequestGeneration;
     const query = resourceFreeQuery;
+    resourcePageLoading = true;
+    resourcePageError = '';
+    serverResourceItems = [];
     try {
       const result = await api.resources(
         resourceCategory === '全部' ? '' : resourceCategory,
@@ -5841,8 +5846,12 @@
       serverResourceItems = result.items;
       resourceCatalogTotal = result.total;
     } catch (error) {
-      if (generation === resourceRequestGeneration)
+      if (generation === resourceRequestGeneration) {
+        resourcePageError = describeError(error, '资源列表加载失败');
         onError(describeError(error, '资源列表加载失败'));
+      }
+    } finally {
+      if (generation === resourceRequestGeneration) resourcePageLoading = false;
     }
   }
   function selectResourceCategory(category: string, subtype = '全部') {
@@ -5932,52 +5941,67 @@
           >
         </div>
       </div>
-      <ResourceCatalogList
-        resources={resourceCatalogItems}
-        {selectedResourceId}
-        bind:selectedResourceIds
-        {resourceConnectionChecks}
-        {busy}
-        {connectionBusyResourceIds}
-        {resourceCanManage}
-        {resourcePermissionLabel}
-        {scopeType}
-        {resourceScopeLabel}
-        {resourceIcon}
-        {mcpServerEndpointFor}
-        onSelect={(resource) => void loadResourceDetails(resource.id)}
-        onLoadSnapshot={(resourceId) => void loadMCPSnapshots(resourceId)}
-        onTestConnection={(resource) =>
-          void testResourceRowConnection(resource)}
-        onEdit={openResourceEditor}
-        onDelete={requestResourceDelete}
-        onToggleStatus={toggleResourceStatus}
-      >
-        <svelte:fragment slot="details" let:resource let:resourceCheck>
-          <ResourceCatalogDetails
-            {resource}
-            {resourceCheck}
-            {operationSnapshots}
-            {selectedResourceId}
-            {connectionCheck}
-            {formatDate}
-            {resourceCanManage}
-            {mcpServerEndpointFor}
-            applicationReferences={applicationReferences[resource.id] ?? []}
-            on:resourceupdate={(event) => {
-              resources = resources.map((item) =>
-                item.id === event.detail.id ? event.detail : item
-              );
-            }}
-          />
-        </svelte:fragment>
-      </ResourceCatalogList>
-      <Pagination
-        page={resourcePage}
-        total={resourceCatalogTotal}
-        pageSize={resourcePageSize}
-        onPageChange={(page) => (resourcePage = page)}
-      />
+      {#if resourcePageLoading}<p class="resource-page-state" role="status">
+          正在加载资源…
+        </p>{:else if resourcePageError}<div
+          class="resource-page-state resource-page-error"
+          role="alert"
+        >
+          <span>{resourcePageError}</span>
+          <button
+            class="secondary"
+            type="button"
+            on:click={() => void loadResourceCatalogPage()}
+          >
+            重试
+          </button>
+        </div>{:else}<ResourceCatalogList
+          resources={resourceCatalogItems}
+          {selectedResourceId}
+          bind:selectedResourceIds
+          {resourceConnectionChecks}
+          {busy}
+          {connectionBusyResourceIds}
+          {resourceCanManage}
+          {resourcePermissionLabel}
+          {scopeType}
+          {resourceScopeLabel}
+          {resourceIcon}
+          {mcpServerEndpointFor}
+          onSelect={(resource) => void loadResourceDetails(resource.id)}
+          onLoadSnapshot={(resourceId) => void loadMCPSnapshots(resourceId)}
+          onTestConnection={(resource) =>
+            void testResourceRowConnection(resource)}
+          onEdit={openResourceEditor}
+          onDelete={requestResourceDelete}
+          onToggleStatus={toggleResourceStatus}
+        >
+          <svelte:fragment slot="details" let:resource let:resourceCheck>
+            <ResourceCatalogDetails
+              {resource}
+              {resourceCheck}
+              {operationSnapshots}
+              {selectedResourceId}
+              {connectionCheck}
+              {formatDate}
+              {resourceCanManage}
+              {mcpServerEndpointFor}
+              applicationReferences={applicationReferences[resource.id] ?? []}
+              on:resourceupdate={(event) => {
+                resources = resources.map((item) =>
+                  item.id === event.detail.id ? event.detail : item
+                );
+              }}
+            />
+          </svelte:fragment>
+        </ResourceCatalogList>
+        <Pagination
+          page={resourcePage}
+          total={resourceCatalogTotal}
+          pageSize={resourcePageSize}
+          onPageChange={(page) => (resourcePage = page)}
+        />
+      {/if}
     </section>
     {#if resourceAddMenuOpen}
       <ModalDialog

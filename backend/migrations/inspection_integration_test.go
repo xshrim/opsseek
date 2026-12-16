@@ -110,7 +110,7 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	if err = store.CompleteRun(ctx, stale, inspection.ExecutionResult{}, failure); err == nil {
 		t.Fatal("stale lease attempt saved report")
 	}
-	if err = store.CompleteRun(ctx, job, inspection.ExecutionResult{ReportMarkdown: "已有输出", ResultLevel: inspection.ResultCritical, Alerts: []inspection.AlertInput{{Severity: inspection.ResultCritical, Title: "严重异常"}}}, failure); err != nil {
+	if err = store.CompleteRun(ctx, job, inspection.ExecutionResult{ReportMarkdown: "已有输出", ResultLevel: inspection.ResultCritical, Events: []inspection.EventInput{{Level: inspection.ResultCritical, Title: "严重异常"}, {Level: inspection.ResultCritical, Title: "关联异常"}}}, failure); err != nil {
 		t.Fatal(err)
 	}
 	run, _, _, err = store.GetRun(ctx, id)
@@ -134,9 +134,108 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	if err != nil || run.ReportMarkdown != "已有输出" || !run.Partial || run.Status != inspection.RunFailed || run.ResultLevel != inspection.ResultCritical {
 		t.Fatalf("empty retry lost previous report: %#v %v", run, err)
 	}
-	alerts, err := store.ListAlerts(ctx, scope, 10)
-	if err != nil || len(alerts) != 1 || alerts[0].Title != "严重异常" {
-		t.Fatalf("retry lost alert: %+v %v", alerts, err)
+	events, more, err := store.ListEventsPage(ctx, scope, "critical", 10, nil)
+	if err != nil || len(events) != 2 || more {
+		t.Fatalf("retry lost event: %+v more=%t err=%v", events, more, err)
+	}
+	firstPage, more, err := store.ListEventsPage(ctx, scope, "critical", 1, nil)
+	if err != nil || len(firstPage) != 1 || !more {
+		t.Fatalf("first event page: %+v more=%t err=%v", firstPage, more, err)
+	}
+	cursor := &inspection.Cursor{CreatedAt: firstPage[0].CreatedAt, ID: firstPage[0].ID}
+	secondPage, more, err := store.ListEventsPage(ctx, scope, "critical", 1, cursor)
+	if err != nil || len(secondPage) != 1 || more || secondPage[0].ID == firstPage[0].ID {
+		t.Fatalf("cursor event page: %+v more=%t err=%v", secondPage, more, err)
+	}
+}
+
+func TestInspectionHistoryExcludesInactiveDescendantScopes(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := context.Background()
+	if err := Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var root string
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM scopes WHERE scope_type='platform' AND status='active' AND deleted_at IS NULL LIMIT 1`).Scan(&root); err != nil {
+		t.Fatal(err)
+	}
+	var activeTeam, activeProject, disabledTeam, hiddenProject, deletedProject string
+	for _, item := range []struct {
+		kind, parent string
+		output       *string
+	}{
+		{kind: "team", parent: root, output: &activeTeam},
+		{kind: "project", parent: "active-team", output: &activeProject},
+		{kind: "team", parent: root, output: &disabledTeam},
+		{kind: "project", parent: "disabled-team", output: &hiddenProject},
+		{kind: "project", parent: "active-team", output: &deletedProject},
+	} {
+		parent := item.parent
+		if parent == "active-team" {
+			parent = activeTeam
+		} else if parent == "disabled-team" {
+			parent = disabledTeam
+		}
+		if err := pool.QueryRow(ctx, `INSERT INTO scopes(scope_type,parent_scope_id,status) VALUES($1,$2::text,'active') RETURNING id::text`, item.kind, parent).Scan(item.output); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `UPDATE scopes SET status='disabled' WHERE id=$1::text`, disabledTeam); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE scopes SET deleted_at=now() WHERE id=$1::text`, deletedProject); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	runs := map[string]string{}
+	for name, scope := range map[string]string{
+		"active": activeProject, "inactive-parent": hiddenProject, "deleted": deletedProject,
+	} {
+		var runID string
+		if err := pool.QueryRow(ctx, `INSERT INTO inspection_runs(scope_id,window_start,window_end,trigger,status,task_snapshot) VALUES($1::text,$2,$2,'manual','succeeded','{}'::jsonb) RETURNING id::text`, scope, now).Scan(&runID); err != nil {
+			t.Fatal(err)
+		}
+		runs[name] = runID
+		if _, err := pool.Exec(ctx, `INSERT INTO inspection_events(run_id,scope_id,level,title) VALUES($1::text,$2::text,'info',$3)`, runID, scope, "scope-check-"+name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := inspection.NewStore(pool)
+	events, _, err := store.ListEventsPage(ctx, root, "info", 200, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, runID := range runs {
+		found := false
+		for _, event := range events {
+			if event.RunID == runID {
+				found = true
+				if name != "active" {
+					t.Errorf("event from %s scope leaked into parent history: %+v", name, event)
+				}
+			}
+		}
+		if (name == "active") != found {
+			t.Errorf("event visibility for %s scope = %t", name, found)
+		}
+	}
+	runsPage, _, err := store.ListRunsPage(ctx, root, 200, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, runID := range runs {
+		found := false
+		for _, run := range runsPage {
+			if run.ID == runID {
+				found = true
+				if name != "active" {
+					t.Errorf("run from %s scope leaked into parent history: %+v", name, run)
+				}
+			}
+		}
+		if (name == "active") != found {
+			t.Errorf("run visibility for %s scope = %t", name, found)
+		}
 	}
 }
 

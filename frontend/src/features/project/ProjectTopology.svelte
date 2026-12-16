@@ -71,8 +71,8 @@
   };
   export let onConfigureNode: (intent: ComponentIntent) => void = () => {};
   export let onEditApplication: (application: Application) => void = () => {};
-  export let applicationAlertCounts: Record<string, number> = {};
-  export let resourceAlertCounts: Record<string, number> = {};
+  export let applicationEventCounts: Record<string, number> = {};
+  export let resourceEventCounts: Record<string, number> = {};
   export let users: User[] = [];
   export let onSelectionChange: (selection: {
     node: ProjectTopology['nodes'][number] | null;
@@ -169,7 +169,7 @@
                 String(node.metadata?.runtime_kind ?? ''),
               status: projectNodeStatusLabel(
                 application?.status ?? String(node.metadata?.status ?? ''),
-                applicationAlertCounts[node.id]
+                applicationEventCounts[node.id]
               ),
               label: labels
             };
@@ -1521,9 +1521,9 @@
                       iconOnly
                       status={application?.status ??
                         String(node.metadata?.status ?? '')}
-                      alertCount={node.kind === 'application'
-                        ? applicationAlertCounts[node.id]
-                        : resourceAlertCounts[node.id]}
+                      eventCount={node.kind === 'application'
+                        ? applicationEventCounts[node.id]
+                        : resourceEventCounts[node.id]}
                     /></span
                   ><span class="topology-node-row topology-node-secondary">
                     <small class="topology-node-object"
@@ -1756,7 +1756,7 @@
                   <dd>
                     {projectNodeStatusLabel(
                       app?.status ?? String(meta?.status ?? ''),
-                      applicationAlertCounts[selectedNode.id]
+                      applicationEventCounts[selectedNode.id]
                     )}
                   </dd>
                   <dt>描述</dt>
@@ -1785,7 +1785,7 @@
                   <dd>
                     {projectNodeStatusLabel(
                       String(meta?.status ?? ''),
-                      resourceAlertCounts[selectedNode.id]
+                      resourceEventCounts[selectedNode.id]
                     )}
                   </dd>
                 </dl>{/if}{#if !hoverDetailActive && mode === 'edit' && ((selectedNode.kind === 'application' && selectedNode.project_id === project.id) || selectedNode.kind === 'annotation' || (selectedNode.kind === 'resource' && selectedNode.metadata?.topology_member))}<div

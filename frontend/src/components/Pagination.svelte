@@ -2,10 +2,9 @@
   export let page = 1;
   export let total = 0;
   export let pageSize = 20;
-  export let pageCountOverride = 0;
   export let onPageChange: (page: number) => void = () => {};
 
-  $: pageCount = Math.max(1, pageCountOverride || Math.ceil(total / pageSize));
+  $: pageCount = Math.max(1, Math.ceil(total / pageSize));
   $: currentPage = Math.min(Math.max(1, page), pageCount);
 </script>
 
@@ -29,11 +28,14 @@
   .pagination {
     display: flex;
     align-items: center;
-    justify-content: flex-end;
-    gap: 8px;
-    padding: 9px 15px;
+    justify-content: center;
+    gap: 10px;
+    min-height: 46px;
+    padding: 8px 14px;
     color: var(--theme-fg-muted);
     font-size: 11px;
+    border-top: 1px solid var(--theme-divider);
+    background: var(--theme-bg-surface);
   }
   .pagination button {
     min-height: 28px;
@@ -47,5 +49,14 @@
   .pagination button:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+  }
+  @media (max-width: 520px) {
+    .pagination {
+      gap: 7px;
+      padding-inline: 8px;
+    }
+    .pagination span {
+      text-align: center;
+    }
   }
 </style>

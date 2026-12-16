@@ -154,23 +154,31 @@ func scanNotificationRules(rows pgx.Rows) ([]NotificationRule, error) {
 }
 
 func (s *store) ListNotificationRecords(ctx context.Context, scopeID, ruleID string) ([]NotificationRecord, error) {
-	items, _, err := s.ListNotificationRecordsPage(ctx, scopeID, ruleID, 0, 0)
+	items, _, err := s.listNotificationRecordsPage(ctx, scopeID, ruleID, 0, nil, false)
 	return items, err
 }
 
-func (s *store) ListNotificationRecordsPage(ctx context.Context, scopeID, ruleID string, limit, offset int) ([]NotificationRecord, bool, error) {
-	paged := limit != 0 || offset != 0
+func (s *store) ListNotificationRecordsPage(ctx context.Context, scopeID, ruleID string, limit int, cursor *Cursor) ([]NotificationRecord, bool, error) {
+	return s.listNotificationRecordsPage(ctx, scopeID, ruleID, limit, cursor, true)
+}
+
+func (s *store) listNotificationRecordsPage(ctx context.Context, scopeID, ruleID string, limit int, cursor *Cursor, paged bool) ([]NotificationRecord, bool, error) {
 	if paged && (limit < 1 || limit > 200) {
 		limit = 50
 	}
-	if offset < 0 {
-		offset = 0
+	var beforeCreatedAt, beforeID any
+	if cursor != nil {
+		beforeCreatedAt, beforeID = cursor.CreatedAt, cursor.ID
 	}
-	query := `SELECT notification.id::text,notification.run_id::text,notification.channel_id::text,channel.name,notification.status,notification.subject,notification.message,NULLIF(notification.error_message,''),notification.created_at,notification.completed_at FROM inspection_run_notifications notification JOIN notification_channels channel ON channel.id=notification.channel_id JOIN inspection_notification_rules rule ON rule.id=notification.rule_id WHERE notification.rule_id=$1::text AND resource_scope_contains($2::text,notification.scope_id) AND resource_scope_contains($2::text,rule.scope_id) ORDER BY notification.created_at DESC,notification.id DESC`
-	args := []any{ruleID, scopeID}
+	query := `WITH RECURSIVE visible_scopes(id) AS (
+		SELECT id FROM scopes WHERE id=$2::text AND status='active' AND deleted_at IS NULL
+		UNION
+		SELECT child.id FROM scopes child JOIN visible_scopes parent ON child.parent_scope_id=parent.id WHERE child.status='active' AND child.deleted_at IS NULL
+	) SELECT notification.id::text,notification.run_id::text,notification.channel_id::text,channel.name,notification.status,notification.subject,notification.message,NULLIF(notification.error_message,''),notification.created_at,notification.completed_at FROM inspection_run_notifications notification JOIN notification_channels channel ON channel.id=notification.channel_id JOIN inspection_notification_rules rule ON rule.id=notification.rule_id WHERE notification.rule_id=$1::text AND notification.scope_id IN (SELECT id FROM visible_scopes) AND rule.scope_id IN (SELECT id FROM visible_scopes) AND ($3::timestamptz IS NULL OR (notification.created_at,notification.id)<($3::timestamptz,$4::text)) ORDER BY notification.created_at DESC,notification.id DESC`
+	args := []any{ruleID, scopeID, beforeCreatedAt, beforeID}
 	if paged {
-		query += ` LIMIT $3 OFFSET $4`
-		args = append(args, limit+1, offset)
+		query += ` LIMIT $5`
+		args = append(args, limit+1)
 	}
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
@@ -415,7 +423,7 @@ type notificationTemplateData struct {
 	Run     Run
 	Result  notificationTemplateResult
 	Targets []string
-	Alerts  []AlertInput
+	Events  []EventInput
 }
 
 func validateNotificationTemplate(name, value string) error {
@@ -423,12 +431,12 @@ func validateNotificationTemplate(name, value string) error {
 	return err
 }
 
-func renderNotificationTemplate(rule NotificationRule, task Task, run Run, scopeType string, targets []string, alerts []AlertInput) (string, string) {
-	levelLabel := map[string]string{ResultNormal: "正常", ResultReminder: "提醒", ResultWarning: "警告", ResultCritical: "严重"}[run.ResultLevel]
+func renderNotificationTemplate(rule NotificationRule, task Task, run Run, scopeType string, targets []string, events []EventInput) (string, string) {
+	levelLabel := map[string]string{ResultNormal: "正常", ResultNotice: "提示", ResultWarning: "警告", ResultCritical: "严重"}[run.ResultLevel]
 	if levelLabel == "" {
 		levelLabel = run.ResultLevel
 	}
-	data := notificationTemplateData{Task: task, Scope: notificationTemplateScope{ID: task.ScopeID, Type: scopeType}, Run: run, Result: notificationTemplateResult{Level: run.ResultLevel, LevelLabel: levelLabel, NotificationRequested: run.NotificationRequested, Reason: run.NotificationReason, Content: run.ReportMarkdown, Partial: run.Partial, ErrorCode: run.ErrorCode, ErrorMessage: run.ErrorMessage, ToolCallCount: run.ToolCallCount, TotalTokens: run.TotalTokens}, Targets: targets, Alerts: alerts}
+	data := notificationTemplateData{Task: task, Scope: notificationTemplateScope{ID: task.ScopeID, Type: scopeType}, Run: run, Result: notificationTemplateResult{Level: run.ResultLevel, LevelLabel: levelLabel, NotificationRequested: run.NotificationRequested, Reason: run.NotificationReason, Content: run.ReportMarkdown, Partial: run.Partial, ErrorCode: run.ErrorCode, ErrorMessage: run.ErrorMessage, ToolCallCount: run.ToolCallCount, TotalTokens: run.TotalTokens}, Targets: targets, Events: events}
 	subject, subjectErr := executeNotificationTemplate("subject", rule.SubjectTemplate, data)
 	message, messageErr := executeNotificationTemplate("body", rule.BodyTemplate, data)
 	if subjectErr != nil || strings.TrimSpace(subject) == "" {

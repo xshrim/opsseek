@@ -132,7 +132,7 @@ it('retains unsupported Markdown in source mode instead of dropping it', () => {
 
 it('allows Markdown comment examples to switch modes without losing their text', async () => {
   const marker =
-    '<!-- inspection-result: normal|reminder|warning|critical; notify|skip; reason -->';
+    '<!-- inspection-result: normal|notice|warning|critical; notify|skip; reason -->';
   component = mount(MarkdownEditor, {
     target: document.body,
     props: { value: `## Result\n\n\`${marker}\`` }

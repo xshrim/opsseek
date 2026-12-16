@@ -257,5 +257,5 @@ func normalizeRuleCondition(input RuleCondition) (RuleCondition, error) {
 }
 
 func validResultLevel(value string) bool {
-	return value == ResultNormal || value == ResultReminder || value == ResultWarning || value == ResultCritical
+	return value == ResultNormal || value == ResultNotice || value == ResultWarning || value == ResultCritical
 }

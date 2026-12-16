@@ -116,7 +116,7 @@ describe('resource catalog types and tags', () => {
     expect(resourceCatalogTagsFor('Prometheus')).toEqual(['指标度量']);
     expect(resourceCatalogTagsFor('Loki')).toEqual(['日志检索']);
     expect(resourceCatalogTagsFor('Skywalking')).toEqual(['链路追踪']);
-    expect(resourceCatalogTagsFor('Alertmanager')).toEqual(['事件告警']);
+    expect(resourceCatalogTagsFor('Alertmanager')).toEqual(['事件管理']);
   });
 
   it('assigns every catalog resource type to one logical domain', () => {

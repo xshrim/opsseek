@@ -354,7 +354,7 @@ API 采用当前 `/api/v1` 风格，至少包括：
 - 迁移 up/down、重复执行、并发迁移和已有 Webhook 数据迁移验证；
 - Go 单元、竞态、HTTP/API、PostgreSQL 集成、并发领取和 provider 契约测试；
 - 前端 `npm run check`、单测、构建和主要 Playwright 场景；
-- PostgreSQL 队列的配置示例、健康检查、指标、告警和故障恢复说明；
+- PostgreSQL 队列的配置示例、健康检查、指标、事件和故障恢复说明；
 - 更新通知使用指南、巡检指南和架构链接；
 - 验收报告记录命令、提交、数据库影响、回滚和已知边界。
 
