@@ -372,18 +372,23 @@ func (s *store) CreateProject(ctx context.Context, input CreateProjectInput) (Pr
 }
 
 func (s *store) ListProjects(ctx context.Context, teamID string, pagination Pagination) (Page[Project], error) {
-	if _, err := s.GetTeam(ctx, teamID); err != nil {
-		return Page[Project]{}, err
+	where := " AND EXISTS (SELECT 1 FROM teams t JOIN scopes ts ON ts.id=t.scope_id WHERE t.id=p.team_id AND t.deleted_at IS NULL AND ts.deleted_at IS NULL)"
+	var args []any
+	if teamID != "" {
+		if _, err := s.GetTeam(ctx, teamID); err != nil {
+			return Page[Project]{}, err
+		}
+		where = " AND p.team_id=$1"
+		args = append(args, teamID)
 	}
-
+	where, args = scopedQuery(where, "p", ctx, args...)
 	var total int64
-	countQuery, countArgs := scopedQuery("SELECT count(*) FROM projects p WHERE p.team_id = $1::text AND p.deleted_at IS NULL", "p", ctx, teamID)
-	if err := s.pool.QueryRow(ctx, countQuery, countArgs...).Scan(&total); err != nil {
-		return Page[Project]{}, fmt.Errorf("count projects: %w", err)
+	if pagination.PageSize > 0 {
+		if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM projects p JOIN scopes s ON s.id=p.scope_id WHERE p.deleted_at IS NULL AND s.deleted_at IS NULL"+where, args...).Scan(&total); err != nil {
+			return Page[Project]{}, err
+		}
 	}
-
-	listQuery, listArgs := scopedQuery(projectSelect+" AND p.team_id = $1::text", "p", ctx, teamID)
-	listQuery += " ORDER BY p.created_at DESC, p.id"
+	listQuery, listArgs := projectSelect+where+" ORDER BY p.created_at DESC,p.id", args
 	if pagination.PageSize > 0 {
 		listQuery += " LIMIT $" + strconv.Itoa(len(listArgs)+1) + " OFFSET $" + strconv.Itoa(len(listArgs)+2)
 		listArgs = append(listArgs, pagination.PageSize, pagination.Offset())
@@ -408,6 +413,9 @@ func (s *store) ListProjects(ctx context.Context, teamID string, pagination Pagi
 	page, pageSize := pagination.Page, pagination.PageSize
 	if page == 0 {
 		page, pageSize = 1, len(items)
+	}
+	if pagination.PageSize == 0 {
+		total = int64(len(items))
 	}
 	return Page[Project]{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
 }

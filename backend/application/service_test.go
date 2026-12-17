@@ -167,7 +167,7 @@ func TestCreateTopologyAnnotationRequiresProjectOrApplication(t *testing.T) {
 	}
 }
 
-func TestWorkspaceRefreshesListeningAddressAsynchronously(t *testing.T) {
+func TestWorkspaceReadsDoNotTriggerListenerResolution(t *testing.T) {
 	store := &testStore{workspace: Workspace{Applications: []Application{{
 		ID:        "application-1",
 		UpdatedAt: time.Now(),
@@ -201,18 +201,9 @@ func TestWorkspaceRefreshesListeningAddressAsynchronously(t *testing.T) {
 	}
 	select {
 	case <-resolver.entered:
-	case <-time.After(time.Second):
 		close(resolver.release)
-		t.Fatal("workspace listener resolution did not start")
-	}
-	close(resolver.release)
-	select {
-	case got := <-store.listenerWrites:
-		if got != "127.0.0.1:8080" {
-			t.Fatalf("saved listener address = %q", got)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("workspace listener address was not saved")
+		t.Fatal("workspace read triggered listener resolution")
+	case <-time.After(50 * time.Millisecond):
 	}
 }
 

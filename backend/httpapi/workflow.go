@@ -22,20 +22,12 @@ type workflowRunHandler struct {
 }
 
 type workflowExecutionService interface {
-	Execute(context.Context, engine.Workflow, string) (engine.WorkflowRun, error)
+	ExecuteRun(context.Context, engine.Workflow, engine.WorkflowRun) (engine.WorkflowRun, error)
 }
 
 type createWorkflowRunRequest struct {
 	ExecutionID string         `json:"execution_id,omitempty"`
 	Input       map[string]any `json:"input,omitempty"`
-}
-
-type updateWorkflowRunRequest struct {
-	CurrentNodeID string         `json:"current_node_id,omitempty"`
-	Attempt       int            `json:"attempt,omitempty"`
-	State         map[string]any `json:"state,omitempty"`
-	ErrorCode     string         `json:"error_code,omitempty"`
-	ErrorMessage  string         `json:"error_message,omitempty"`
 }
 
 func registerWorkflowRoutes(router chi.Router, resources resourceService, runs engine.WorkflowRunStore, executor workflowExecutionService, events engine.EventStore, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
@@ -56,7 +48,6 @@ func registerWorkflowRoutes(router chi.Router, resources resourceService, runs e
 	router.With(guard(authorization.DiagnosisStart)).Post("/workflow-runs/{runID}/start", h.start)
 	router.With(guard(authorization.DiagnosisStart)).Post("/workflow-runs/{runID}/resume", h.resume)
 	router.With(guard(authorization.DiagnosisStart)).Post("/workflow-runs/{runID}/cancel", h.cancel)
-	router.With(guard(authorization.DiagnosisStart)).Patch("/workflow-runs/{runID}", h.update)
 }
 
 func (h workflowRunHandler) eventsForRun(w http.ResponseWriter, r *http.Request) {
@@ -155,64 +146,28 @@ func (h workflowRunHandler) get(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, run)
 }
 
-func (h workflowRunHandler) transition(w http.ResponseWriter, r *http.Request, status engine.WorkflowRunStatus) {
+func (h workflowRunHandler) start(w http.ResponseWriter, r *http.Request)  { h.execute(w, r, false) }
+func (h workflowRunHandler) resume(w http.ResponseWriter, r *http.Request) { h.execute(w, r, true) }
+func (h workflowRunHandler) execute(w http.ResponseWriter, r *http.Request, resume bool) {
 	run, err := h.runs.GetWorkflowRun(r.Context(), chi.URLParam(r, "runID"))
 	if err != nil {
 		writeWorkflowError(w, r, err)
 		return
 	}
-	if _, err := h.workflow(r.Context(), run.WorkflowID); err != nil {
-		writeWorkflowError(w, r, err)
-		return
-	}
-	updated, err := h.runs.UpdateWorkflowRun(r.Context(), run.ID, engine.WorkflowRunPatch{Status: status, Attempt: run.Attempt + 1})
-	if err != nil {
-		writeWorkflowError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, updated)
-}
-
-func (h workflowRunHandler) start(w http.ResponseWriter, r *http.Request) {
-	h.execute(w, r, false)
-}
-func (h workflowRunHandler) resume(w http.ResponseWriter, r *http.Request) {
-	run, err := h.runs.GetWorkflowRun(r.Context(), chi.URLParam(r, "runID"))
-	if err != nil {
-		writeWorkflowError(w, r, err)
-		return
-	}
-	if _, err := h.workflow(r.Context(), run.WorkflowID); err != nil {
-		writeWorkflowError(w, r, err)
-		return
-	}
-	if run.Status != engine.WorkflowRunWaitingApproval {
-		writeError(w, r, http.StatusConflict, "conflict", "Workflow run is not waiting for approval")
-		return
-	}
-	h.executeRun(w, r, run)
-}
-
-func (h workflowRunHandler) execute(w http.ResponseWriter, r *http.Request, _ bool) {
-	run, err := h.runs.GetWorkflowRun(r.Context(), chi.URLParam(r, "runID"))
-	if err != nil {
-		writeWorkflowError(w, r, err)
-		return
-	}
-	h.executeRun(w, r, run)
-}
-
-func (h workflowRunHandler) executeRun(w http.ResponseWriter, r *http.Request, run engine.WorkflowRun) {
 	wf, err := h.workflow(r.Context(), run.WorkflowID)
 	if err != nil {
 		writeWorkflowError(w, r, err)
+		return
+	}
+	if resume != (run.Status == engine.WorkflowRunWaitingApproval) {
+		writeWorkflowError(w, r, engine.ErrWorkflowRunConflict)
 		return
 	}
 	if h.executor == nil {
 		writeError(w, r, http.StatusNotImplemented, "not_configured", "workflow executor is not configured")
 		return
 	}
-	updated, err := h.executor.Execute(r.Context(), wf, run.ID)
+	updated, err := h.executor.ExecuteRun(r.Context(), wf, run)
 	if err != nil {
 		writeWorkflowError(w, r, err)
 		return
@@ -220,33 +175,18 @@ func (h workflowRunHandler) executeRun(w http.ResponseWriter, r *http.Request, r
 	writeJSON(w, http.StatusOK, updated)
 }
 func (h workflowRunHandler) cancel(w http.ResponseWriter, r *http.Request) {
-	h.transition(w, r, engine.WorkflowRunCancelled)
-}
-
-func (h workflowRunHandler) update(w http.ResponseWriter, r *http.Request) {
 	run, err := h.runs.GetWorkflowRun(r.Context(), chi.URLParam(r, "runID"))
+	if err == nil {
+		_, err = h.workflow(r.Context(), run.WorkflowID)
+	}
+	if err == nil {
+		run, err = h.runs.CancelWorkflowRun(r.Context(), run.ID)
+	}
 	if err != nil {
 		writeWorkflowError(w, r, err)
 		return
 	}
-	if _, err := h.workflow(r.Context(), run.WorkflowID); err != nil {
-		writeWorkflowError(w, r, err)
-		return
-	}
-	var body updateWorkflowRunRequest
-	if !decodeRequest(w, r, &body) {
-		return
-	}
-	if body.Attempt < 0 {
-		writeError(w, r, http.StatusBadRequest, "invalid_request", "attempt must not be negative")
-		return
-	}
-	updated, err := h.runs.UpdateWorkflowRun(r.Context(), run.ID, engine.WorkflowRunPatch{Status: run.Status, CurrentNodeID: body.CurrentNodeID, Attempt: body.Attempt, State: body.State, ErrorCode: body.ErrorCode, ErrorMessage: body.ErrorMessage})
-	if err != nil {
-		writeWorkflowError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, updated)
+	writeJSON(w, http.StatusOK, run)
 }
 
 func writeWorkflowError(w http.ResponseWriter, r *http.Request, err error) {

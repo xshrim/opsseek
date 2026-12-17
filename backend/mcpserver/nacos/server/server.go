@@ -1,16 +1,15 @@
 package server
 
 import (
-	"context"
-	"crypto/subtle"
 	"errors"
-	"github.com/modelcontextprotocol/go-sdk/auth"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"log"
 	"net/http"
+	"opsseek/backend/mcpserver/shared"
 	nt "opsseek/backend/tool/nacos"
 	"os"
 	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const StreamableHTTPPath = "/mcp"
@@ -37,27 +36,5 @@ func New(cfg Config) (http.Handler, error) {
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "opsseek-nacos-mcp", Title: "OpsSeek Nacos MCP", Description: "Read-only Nacos API tools.", Version: "dev"}, nil)
 	RegisterTools(s)
-	get := func(*http.Request) *mcp.Server { return s }
-	stream, sse := mcp.NewStreamableHTTPHandler(get, nil), mcp.NewSSEHandler(get, nil)
-	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case StreamableHTTPPath, StreamableHTTPPath + "/":
-			stream.ServeHTTP(w, r)
-		case SSEPath, SSEPath + "/":
-			sse.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
-	if strings.TrimSpace(cfg.BearerToken) != "" {
-		token := []byte(cfg.BearerToken)
-		verify := func(_ context.Context, t string, _ *http.Request) (*auth.TokenInfo, error) {
-			if subtle.ConstantTimeCompare([]byte(t), token) != 1 {
-				return nil, auth.ErrInvalidToken
-			}
-			return &auth.TokenInfo{UserID: "nacos-mcp-static-token"}, nil
-		}
-		h = auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(h)
-	}
-	return h, nil
+	return shared.NewTransport(s, shared.TransportOptions{BearerToken: cfg.BearerToken, TokenUserID: "nacos-mcp-static-token", CORSEnabled: cfg.CORSEnabled}), nil
 }

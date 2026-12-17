@@ -59,6 +59,69 @@ func TestApplyWaitsForAdvisoryLock(t *testing.T) {
 	}
 }
 
+func TestAuthorizationCacheMigration(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := context.Background()
+	if err := Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var cacheTable *string
+	if err := pool.QueryRow(ctx, "SELECT to_regclass('cache_entries')::text").Scan(&cacheTable); err != nil {
+		t.Fatal(err)
+	}
+	if cacheTable == nil {
+		t.Fatal("authorization cache table is missing")
+	}
+	var condition any
+	if err := pool.QueryRow(ctx, "SELECT schema #> '{properties,edges,items,properties,condition}' FROM resource_schemas WHERE kind='Workflow'").Scan(&condition); err != nil {
+		t.Fatal(err)
+	}
+	if condition != nil {
+		t.Fatalf("workflow condition edge schema remains: %s", condition)
+	}
+	var nodeTypes []byte
+	if err := pool.QueryRow(ctx, "SELECT schema #> '{properties,nodes,items,properties,type,enum}' FROM resource_schemas WHERE kind='Workflow'").Scan(&nodeTypes); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(nodeTypes), `"condition"`) {
+		t.Fatalf("workflow condition node remains supported: %s", nodeTypes)
+	}
+	var before int64
+	if err := pool.QueryRow(ctx, "SELECT revision FROM authorization_revision WHERE id=true").Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO users(id,name,password_hash) VALUES('cache-migration-user','before','unused')"); err != nil {
+		t.Fatal(err)
+	}
+	var afterInsert int64
+	if err := pool.QueryRow(ctx, "SELECT revision FROM authorization_revision WHERE id=true").Scan(&afterInsert); err != nil {
+		t.Fatal(err)
+	}
+	if afterInsert <= before {
+		t.Fatalf("user creation did not invalidate authorization revision: before=%d after=%d", before, afterInsert)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE users SET name='after' WHERE id='cache-migration-user'"); err != nil {
+		t.Fatal(err)
+	}
+	var afterMetadataUpdate int64
+	if err := pool.QueryRow(ctx, "SELECT revision FROM authorization_revision WHERE id=true").Scan(&afterMetadataUpdate); err != nil {
+		t.Fatal(err)
+	}
+	if afterMetadataUpdate != afterInsert {
+		t.Fatalf("user display-name update invalidated authorization revision: before=%d after=%d", afterInsert, afterMetadataUpdate)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE users SET status='disabled' WHERE id='cache-migration-user'"); err != nil {
+		t.Fatal(err)
+	}
+	var afterStatusUpdate int64
+	if err := pool.QueryRow(ctx, "SELECT revision FROM authorization_revision WHERE id=true").Scan(&afterStatusUpdate); err != nil {
+		t.Fatal(err)
+	}
+	if afterStatusUpdate <= afterMetadataUpdate {
+		t.Fatalf("user status update did not invalidate authorization revision: before=%d after=%d", afterMetadataUpdate, afterStatusUpdate)
+	}
+}
+
 func TestConcurrentApplyIsIdempotent(t *testing.T) {
 	pool := integrationPool(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

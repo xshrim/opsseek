@@ -1263,9 +1263,6 @@
   padding-top: 11px;
   padding-bottom: 9px;
 }
-.resource-add-step-actions {
-  display: none !important;
-}
 .resource-add-step-heading {
   position: relative;
   display: grid;
@@ -1313,16 +1310,6 @@
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.resource-add-step-actions {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  grid-column: 3;
-  grid-row: 1;
-  justify-self: end;
 }
 .resource-add-description {
   margin: 0 0 12px;

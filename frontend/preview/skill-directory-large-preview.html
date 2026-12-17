@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>技能目录 · 大量条目预览</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --page: #f4f6f8; --surface: #fff; --raised: #f9fafb; --text: #263238;
+        --muted: #65747b; --subtle: #87949a; --line: #dce3e6; --accent: #167b72;
+        --accent-soft: #e4f3f0; --blue: #3979b9; --blue-soft: #eaf2fb;
+        --green: #287653; --green-soft: #e8f4ed; --amber: #9b681a; --amber-soft: #fff3dc;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark; --page: #1d2528; --surface: #263034; --raised: #303b3f;
+        --text: #e8eeee; --muted: #b3c0c3; --subtle: #90a0a4; --line: #3d4a4e;
+        --accent: #69c5b3; --accent-soft: #24463f; --blue: #82b5e4; --blue-soft: #293e50;
+        --green: #84c99f; --green-soft: #284738; --amber: #e4bd70; --amber-soft: #4b3e26;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--page); color: var(--text); font: 13px/1.5 Inter, ui-sans-serif, system-ui, sans-serif; }
+      button, input, select { font: inherit; color: inherit; }
+      button { cursor: pointer; }
+      .shell { min-height: 100vh; display: grid; grid-template-columns: 204px minmax(0,1fr); }
+      aside.nav { padding: 18px 12px; background: #202b30; color: #d5dedf; }
+      .brand { padding: 4px 9px 24px; font-size: 14px; font-weight: 700; color: white; }
+      .brand-mark { display: inline-grid; place-items: center; width: 25px; height: 25px; margin-right: 8px; border-radius: 5px; color: white; background: #167b72; }
+      .nav-label { padding: 14px 10px 6px; color: #8fa0a4; font-size: 10px; }
+      .nav-item { padding: 8px 10px; margin: 2px 0; border-radius: 4px; color: #c5d0d2; font-size: 12px; }
+      .nav-item.active { background: #344449; color: white; }
+      .workspace { min-width: 0; }
+      .topbar { height: 48px; display: flex; align-items: center; justify-content: space-between; padding: 0 24px; border-bottom: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: 11px; }
+      .topbar button, .button { border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px; background: var(--surface); }
+      main { max-width: 1440px; margin: 0 auto; padding: 22px 24px 36px; }
+      .page-heading { display: flex; align-items: start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+      h1 { margin: 0; font-size: 20px; line-height: 1.3; }
+      .subtitle { margin-top: 5px; color: var(--muted); font-size: 12px; }
+      .heading-actions { display: flex; gap: 8px; }
+      .primary { color: white; border-color: var(--accent); background: var(--accent); }
+      .panel { border: 1px solid var(--line); border-radius: 6px; background: var(--surface); overflow: hidden; }
+      .toolbar { min-height: 62px; display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+      .toolbar-title { flex: 0 0 175px; min-width: 120px; }
+      .toolbar-title strong { display: block; font-size: 14px; }
+      .toolbar-title small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+      .filters { display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: 4px; }
+      .filter { min-height: 29px; padding: 3px 9px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); font-size: 11px; }
+      .filter.active { border-color: var(--line); background: var(--raised); color: var(--text); }
+      .search { width: min(310px, 25vw); min-width: 170px; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
+      .table-wrap { overflow-x: auto; }
+      table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+      th { height: 37px; padding: 0 10px; background: var(--raised); color: var(--muted); text-align: left; font-size: 10px; font-weight: 600; white-space: nowrap; }
+      td { height: 53px; padding: 7px 10px; border-top: 1px solid var(--line); vertical-align: middle; }
+      tbody tr.data-row { cursor: pointer; }
+      tbody tr.data-row:hover { background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface)); }
+      tbody tr.selected { background: color-mix(in srgb, var(--accent-soft) 65%, var(--surface)); }
+      .name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .name-icon { display: grid; flex: 0 0 26px; place-items: center; width: 26px; height: 26px; border-radius: 5px; background: var(--blue-soft); color: var(--blue); font-size: 12px; font-weight: 700; }
+      .name strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+      .name small { display: block; color: var(--muted); font-size: 10px; }
+      .object, .description { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+      .tags { display: flex; gap: 4px; overflow: hidden; }
+      .tag { flex: 0 0 auto; padding: 2px 6px; border: 1px solid var(--line); border-radius: 3px; color: var(--muted); font-size: 9px; white-space: nowrap; }
+      .tag.green { color: var(--green); border-color: color-mix(in srgb, var(--green) 30%, var(--line)); background: var(--green-soft); }
+      .tag.blue { color: var(--blue); border-color: color-mix(in srgb, var(--blue) 30%, var(--line)); background: var(--blue-soft); }
+      .tag.amber { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 30%, var(--line)); background: var(--amber-soft); }
+      .source, .status { color: var(--muted); font-size: 10px; white-space: nowrap; }
+      .status::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: var(--green); vertical-align: 1px; }
+      .status.disabled::before { background: var(--subtle); }
+      .row-actions { display: flex; gap: 3px; }
+      .row-actions button { width: 26px; height: 26px; padding: 0; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--muted); }
+      .row-actions button:hover { border-color: var(--line); background: var(--raised); }
+      .detail-row td { height: auto; padding: 0; background: var(--raised); }
+      .detail { display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 16px; padding: 14px 18px; border-top: 1px solid var(--line); }
+      .detail h3 { margin: 0 0 6px; font-size: 11px; }
+      .detail p { margin: 0; color: var(--muted); font-size: 11px; }
+      .detail pre { max-height: 80px; margin: 0; overflow: hidden; color: var(--muted); font: 10px/1.5 ui-monospace, monospace; white-space: pre-wrap; }
+      .table-footer { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: 7px 13px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; }
+      .pagination { display: flex; align-items: center; gap: 5px; }
+      .pagination button { min-width: 28px; height: 27px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-size: 11px; }
+      .pagination button.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+      .pagination button:disabled { opacity: .45; cursor: default; }
+      .empty { padding: 50px 12px; color: var(--muted); text-align: center; }
+      @media (max-width: 950px) { .shell { grid-template-columns: 58px minmax(0,1fr); } .nav { padding-inline: 7px !important; } .brand { padding-inline: 7px; font-size: 0; } .brand-mark { margin: 0; } .nav-label { display: none; } .nav-item { overflow: hidden; font-size: 0; } .nav-item::first-letter { font-size: 13px; } .toolbar { flex-wrap: wrap; } .toolbar-title { flex: 1 1 120px; } .filters { order: 3; flex-basis: 100%; } .search { flex: 1 1 200px; width: auto; } }
+      @media (max-width: 700px) { main { padding: 16px 10px 28px; } .topbar { padding: 0 12px; } .page-heading { align-items: center; } .heading-actions .button:not(.primary) { display: none; } table { min-width: 940px; } .detail { grid-template-columns: 1fr; } .table-footer { align-items: flex-start; gap: 8px; flex-direction: column; } }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="nav">
+        <div class="brand"><span class="brand-mark">O</span>OpsSeek</div>
+        <div class="nav-label">工作台</div><div class="nav-item">◫　概览</div><div class="nav-item">◇　资源</div><div class="nav-item">⌘　诊断</div>
+        <div class="nav-label">智能能力</div><div class="nav-item">▤　模型</div><div class="nav-item active">✦　技能</div><div class="nav-item">◉　专家</div>
+        <div class="nav-label">管理</div><div class="nav-item">▧　权限</div>
+      </aside>
+      <div class="workspace">
+        <div class="topbar"><span>平台范围　/　技能目录</span><button id="theme">切换主题</button></div>
+        <main>
+          <header class="page-heading"><div><h1>技能目录</h1><div class="subtitle">按范围管理可复用的诊断、巡检和维护技能</div></div><div class="heading-actions"><button class="button">导入技能</button><button class="button primary">＋ 新建技能</button></div></header>
+          <section class="panel">
+            <div class="toolbar">
+              <div class="toolbar-title"><strong>技能列表 <span id="total-label">84</span></strong><small>平台范围 · 最近更新优先</small></div>
+              <div class="filters" id="filters"><button class="filter active" data-filter="全部">全部 <span>84</span></button><button class="filter" data-filter="诊断">诊断 <span>28</span></button><button class="filter" data-filter="巡检">巡检 <span>24</span></button><button class="filter" data-filter="监控">监控 <span>16</span></button><button class="filter" data-filter="维护">维护 <span>11</span></button><button class="filter" data-filter="优化">优化 <span>5</span></button></div>
+              <input class="search" id="search" type="search" placeholder="搜索名称、对象、标签或描述" />
+            </div>
+            <div class="table-wrap"><table><colgroup><col style="width:20%"><col style="width:12%"><col style="width:17%"><col><col style="width:65px"><col style="width:70px"><col style="width:75px"><col style="width:105px"></colgroup><thead><tr><th>名称</th><th>对象</th><th>标签</th><th>描述</th><th>版本</th><th>引用</th><th>状态</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table></div>
+            <div class="table-footer"><span id="summary">显示 1–20 条，共 84 条</span><div class="pagination" id="pagination"></div></div>
+          </section>
+        </main>
+      </div>
+    </div>
+    <script>
+      const domains = ['PostgreSQL','Kubernetes','Redis','MySQL','Docker','Kafka','Nginx','主机资源','Elasticsearch','RabbitMQ','Nacos','MinIO'];
+      const jobs = ['连接池诊断','慢查询巡检','容量趋势分析','故障恢复检查','日志异常排查','资源健康检查','配置基线核验'];
+      const tags = ['诊断','巡检','监控','维护','优化'];
+      const items = Array.from({length:84},(_,i)=>({
+        id:i+1, name:`${domains[i%domains.length]} ${jobs[i%jobs.length]}${i>11?` ${String(i+1).padStart(2,'0')}`:''}`,
+        domain:domains[i%domains.length], tag:tags[i%tags.length], version:`v${1+Math.floor(i/18)}.${i%7+1}`,
+        refs:(i*7)%19, enabled:i%9!==0, source:i%4===0?'内置':i%4===1?'导入':'自建',
+        desc:`分析${domains[i%domains.length]}运行状态，检查关键指标、近期异常和配置风险，并整理可复核的证据。`
+      }));
+      let page=1, activeFilter='全部', selected=2, query=''; const pageSize=20;
+      const rows=document.querySelector('#rows'), pagination=document.querySelector('#pagination');
+      function render(){
+        const matched=items.filter(x=>(activeFilter==='全部'||x.tag===activeFilter)&&`${x.name} ${x.domain} ${x.tag} ${x.desc}`.toLowerCase().includes(query.toLowerCase()));
+        const pages=Math.max(1,Math.ceil(matched.length/pageSize)); page=Math.min(page,pages);
+        const shown=matched.slice((page-1)*pageSize,page*pageSize);
+        document.querySelector('#total-label').textContent=matched.length;
+        document.querySelector('#summary').textContent=matched.length?`显示 ${(page-1)*pageSize+1}–${Math.min(page*pageSize,matched.length)} 条，共 ${matched.length} 条`:'没有匹配的技能';
+        rows.innerHTML=shown.map(x=>`<tr class="data-row ${selected===x.id?'selected':''}" data-id="${x.id}"><td><div class="name"><span class="name-icon">✦</span><span><strong title="${x.name}">${x.name}</strong><small>${x.source==='内置'?'内置 · 只读':x.source}</small></span></div></td><td class="object">${x.domain}</td><td><div class="tags"><span class="tag ${x.tag==='诊断'?'blue':x.tag==='巡检'?'green':'amber'}">${x.tag}</span><span class="tag">${x.domain}</span></div></td><td class="description" title="${x.desc}">${x.desc}</td><td>${x.version}</td><td>${x.refs}</td><td><span class="status ${x.enabled?'':'disabled'}">${x.enabled?'启用':'停用'}</span></td><td><div class="row-actions"><button title="查看详情">◉</button><button title="复制">▢</button><button title="编辑">✎</button></div></td></tr>${selected===x.id?`<tr class="detail-row"><td colspan="8"><div class="detail"><section><h3>${x.name} · ${x.version}</h3><p>${x.desc}</p><p style="margin-top:7px">适用对象：${x.domain}　·　引用位置：${x.refs} 项</p></section><section><h3>版本记录</h3><p>● ${x.version}　已发布　　${x.version.replace('v','')}　历史版本</p><p style="margin-top:5px">维护者：平台运维组　·　更新于 2026-12-${String(17-x.id%16).padStart(2,'0')}</p></section><section><h3>技能指令预览</h3><pre># ${x.name}\n采集关键状态与近期变化。\n区分事实、推断和待核实项；所有判断附上来源证据。</pre></section></div></td></tr>`:''}`).join('');
+        rows.querySelectorAll('.data-row').forEach(row=>row.addEventListener('click',()=>{selected=selected===Number(row.dataset.id)?0:Number(row.dataset.id);render()}));
+        pagination.innerHTML=`<button ${page===1?'disabled':''} data-page="${page-1}">‹</button>${Array.from({length:pages},(_,i)=>i+1).slice(Math.max(0,page-3),Math.max(5,page+2)).map(n=>`<button class="${n===page?'active':''}" data-page="${n}">${n}</button>`).join('')}<button ${page===pages?'disabled':''} data-page="${page+1}">›</button>`;
+        pagination.querySelectorAll('[data-page]').forEach(b=>b.addEventListener('click',()=>{page=Number(b.dataset.page);selected=0;render()}));
+      }
+      document.querySelector('#filters').addEventListener('click',e=>{const b=e.target.closest('[data-filter]');if(!b)return;activeFilter=b.dataset.filter;page=1;document.querySelectorAll('.filter').forEach(x=>x.classList.toggle('active',x===b));render()});
+      document.querySelector('#search').addEventListener('input',e=>{query=e.target.value;page=1;render()});
+      document.querySelector('#theme').addEventListener('click',()=>document.documentElement.dataset.theme=document.documentElement.dataset.theme==='light'?'dark':'light');
+      render();
+    </script>
+  </body>
+</html>

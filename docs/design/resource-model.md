@@ -121,7 +121,7 @@ Kubernetes 来源的 Application 在 `kubernetes.workload_kind` 中保留 Deploy
 
 登录用户密码哈希直接保存在 `users.password_hash`；资源连接密文直接保存在所属 `resources` 行，两者都不使用独立凭据表。前端使用类型化表单收集资源字段，提交时由 API 将非敏感字段写入 `config`，将敏感字段加密后写入同一资源行；用户不需要手写配置 JSON。
 
-Connector 不是新的资源类型。它根据资源 `kind + schema_version` 解析适配器，读取资源配置和资源自身的连接密文，并声明该资源支持的查询能力。连接测试结果独立保存在 `resource_connection_checks`，资源本身仍是配置和授权的权威对象。
+Connector 不是新的资源类型。注册表按资源 `kind` 解析适配器；Resource Catalog 按 `kind + schema_version` 校验配置形状。适配器读取资源配置和资源自身的连接密文，并声明该资源支持的查询能力。连接测试结果独立保存在 `resource_connection_checks`，资源本身仍是配置和授权的权威对象。新资源版本若尚未改变连接语义，复用该 kind 的适配器；只有真实协议或连接语义分叉时才新增显式适配器策略。
 
 ## 4. 可见性与引用规则
 

@@ -1,8 +1,6 @@
 package server
 
 import (
-	"context"
-	"crypto/subtle"
 	"errors"
 	"log"
 	"net/http"
@@ -10,7 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/auth"
+	"opsseek/backend/mcpserver/shared"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -37,31 +36,7 @@ func New(cfg Config) (http.Handler, error) {
 	}
 	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "opsseek-tongrds-mcp", Title: "OpsSeek TongRDS MCP", Description: "Read-only TongRDS inspection tools.", Version: "dev"}, nil)
 	RegisterTools(mcpServer)
-	get := func(*http.Request) *mcp.Server { return mcpServer }
-	stream, sse := mcp.NewStreamableHTTPHandler(get, nil), mcp.NewSSEHandler(get, nil)
-	var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case StreamableHTTPPath, StreamableHTTPPath + "/":
-			stream.ServeHTTP(w, r)
-		case SSEPath, SSEPath + "/":
-			sse.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
-	if strings.TrimSpace(cfg.BearerToken) != "" {
-		token := []byte(cfg.BearerToken)
-		verify := func(_ context.Context, value string, _ *http.Request) (*auth.TokenInfo, error) {
-			if subtle.ConstantTimeCompare([]byte(value), token) != 1 {
-				return nil, auth.ErrInvalidToken
-			}
-			return &auth.TokenInfo{UserID: "tongrds-mcp-static-token"}, nil
-		}
-		handler = auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(handler)
-	}
-	if cfg.CORSEnabled {
-		handler = allowCORS(handler)
-	}
+	handler := shared.NewTransport(mcpServer, shared.TransportOptions{BearerToken: cfg.BearerToken, TokenUserID: "tongrds-mcp-static-token", CORSEnabled: cfg.CORSEnabled})
 	if cfg.Logger != nil {
 		handler = requestLogger(handler, cfg.Logger)
 	}
@@ -76,21 +51,6 @@ func envBool(name string, fallback bool) bool {
 		return false
 	}
 	return fallback
-}
-
-func allowCORS(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Origin") != "" {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, Mcp-Session-Id, Last-Event-ID")
-			if r.Method == http.MethodOptions {
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 func requestLogger(next http.Handler, logger *log.Logger) http.Handler {

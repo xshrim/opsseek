@@ -1,17 +1,15 @@
 package server
 
 import (
-	"context"
-	"crypto/subtle"
 	"errors"
-	"github.com/modelcontextprotocol/go-sdk/auth"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"log"
 	"net/http"
+	"opsseek/backend/mcpserver/shared"
 	es "opsseek/backend/tool/elasticsearch"
 	"os"
 	"strings"
-	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const StreamableHTTPPath = "/mcp"
@@ -38,28 +36,5 @@ func New(c Config) (http.Handler, error) {
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "opsseek-elasticsearch-mcp", Title: "OpsSeek Elasticsearch MCP", Description: "Read-only Elasticsearch tools.", Version: "dev"}, nil)
 	RegisterTools(s)
-	get := func(*http.Request) *mcp.Server { return s }
-	stream, sse := mcp.NewStreamableHTTPHandler(get, nil), mcp.NewSSEHandler(get, nil)
-	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/mcp", "/mcp/":
-			stream.ServeHTTP(w, r)
-		case "/sse", "/sse/":
-			sse.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
-	if c.BearerToken != "" {
-		tok := []byte(c.BearerToken)
-		h = auth.RequireBearerToken(func(_ context.Context, g string, _ *http.Request) (*auth.TokenInfo, error) {
-			if subtle.ConstantTimeCompare([]byte(g), tok) != 1 {
-				return nil, auth.ErrInvalidToken
-			}
-			return &auth.TokenInfo{UserID: "elasticsearch-mcp-static-token"}, nil
-		}, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(h)
-	}
-	return h, nil
+	return shared.NewTransport(s, shared.TransportOptions{BearerToken: c.BearerToken, TokenUserID: "elasticsearch-mcp-static-token", CORSEnabled: c.CORSEnabled}), nil
 }
-
-var _ = time.Second

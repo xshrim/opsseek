@@ -13,7 +13,7 @@ const user = {
   id: 'user-1',
   username: 'acceptance-admin',
   email: 'admin@example.test',
-  display_name: '验收管理员',
+  name: '验收管理员',
   status: 'active',
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z'
@@ -45,7 +45,9 @@ async function pageData(
   let preferences = {
     theme: 'auto',
     sidebar_mode: 'fixed',
-    sidebar_collapsed: false
+    sidebar_collapsed: false,
+    page_size: 20,
+    auto_load_more: false
   };
   return page.route('**/api/v1/**', async (route) => {
     const request = route.request();
@@ -659,21 +661,9 @@ test.describe('T07 console', () => {
 
   test('logs in and restores the workspace session', async ({ page }) => {
     let healthRequests = 0;
-    await page.route('**/health/ready', (route) => {
-      healthRequests += 1;
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          status: 'ready',
-          service: 'opsseek-server',
-          version: 'test',
-          commit: 'test',
-          build_time: '2026-01-01T00:00:00Z',
-          timestamp: '2026-01-01T00:00:00Z',
-          checks: {}
-        })
-      });
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname.endsWith('/health/live'))
+        healthRequests++;
     });
     await pageData(page, true);
     await page.goto('/');
@@ -706,23 +696,192 @@ test.describe('T07 console', () => {
     await expect.poll(() => healthRequests).toBe(1);
   });
 
+  test('loads workspace in batches and selects diagnosis resource 125 without paging', async ({
+    page
+  }) => {
+    await pageData(page, false, true);
+    const items = Array.from({ length: 125 }, (_, i) => ({
+      id: 'host-' + i,
+      name: 'fixture-host-' + (i + 1),
+      scope_id: ids.platform,
+      kind: 'Host',
+      subtype: 'Direct',
+      status: 'active',
+      config: {},
+      labels: {},
+      created_at: user.created_at,
+      updated_at: user.updated_at
+    }));
+    const requests: URL[] = [];
+    page.on('request', (r) => {
+      if (r.url().includes('/api/v1/')) requests.push(new URL(r.url()));
+    });
+    await page.route('**/api/v1/resources**', (route) => {
+      const url = new URL(route.request().url());
+      if (!/\/resources(\/context)?$/.test(url.pathname))
+        return route.fallback();
+      return route.fulfill({ json: { items, total: items.length } });
+    });
+    await page.route('**/api/v1/groups/', (r) =>
+      r.fulfill({
+        json: items.map((i) => ({
+          id: i.id,
+          scope_id: ids.platform,
+          name: i.name,
+          member_ids: [user.id]
+        }))
+      })
+    );
+    await page.route('**/api/v1/teams/?*', (r) =>
+      r.fulfill({
+        json: {
+          items: items.slice(0, 80).map((i) => ({
+            id: i.id,
+            scope: { id: 'scope-' + i.id, type: 'team' },
+            name: i.name,
+            summary: { projects: 0 }
+          })),
+          total: 80
+        }
+      })
+    );
+    await page.goto('/');
+    await expect(
+      page.getByRole('button', { name: '诊断', exact: true })
+    ).toBeVisible();
+    const matching = (re: RegExp) =>
+      requests.filter((url) => re.test(url.pathname));
+    await expect.poll(() => matching(/\/resources$/).length).toBe(1);
+    expect(matching(/\/resources$/)[0].searchParams.get('include_checks')).toBe(
+      'true'
+    );
+    expect(matching(/\/projects$/)).toHaveLength(1);
+    expect(
+      matching(/\/members$|\/connection-tests\/latest$|\/resources\/context$/)
+    ).toHaveLength(0);
+    await page.getByRole('button', { name: '诊断', exact: true }).click();
+    await page.getByRole('button', { name: '新建诊断会话' }).first().click();
+    const expand = page.getByRole('button', { name: '展开诊断上下文' });
+    if (await expand.isVisible()) await expand.click();
+    await expect(page.getByText('0 已选 · 125 个可见')).toBeVisible();
+    await page.getByText('fixture-host-125', { exact: true }).first().click();
+    await expect(page.getByText('1 已选 · 125 个可见')).toBeVisible();
+    expect(matching(/\/resources\/context$/).map((url) => url.search)).toEqual([
+      ''
+    ]);
+  });
+
+  test('edits Redis without replacing saved credentials', async ({ page }) => {
+    await pageData(page, false, true);
+    const resource = {
+      id: 'redis-edit',
+      scope_id: ids.platform,
+      name: 'redis-example',
+      kind: 'Redis',
+      subtype: 'Direct',
+      schema_version: 1,
+      status: 'active',
+      labels: { env: 'test' },
+      config: {
+        host: 'cache.example.test',
+        database: 2,
+        port: 6379,
+        timeout_seconds: 27
+      },
+      credential_configured: true,
+      created_at: user.created_at,
+      updated_at: user.updated_at
+    };
+    const checks: unknown[] = [];
+    await page.route('**/api/v1/resources**', (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/resources'))
+        return route.fulfill({ json: { items: [resource], total: 1 } });
+      if (path.endsWith('/resources/schemas'))
+        return route.fulfill({
+          json: [
+            {
+              kind: 'Redis',
+              name: 'Redis',
+              version: 1,
+              status: 'active',
+              schema: { properties: {} }
+            }
+          ]
+        });
+      if (path.endsWith('/redis-edit/'))
+        return route.fulfill({ json: resource });
+      if (path.endsWith('/connection-tests'))
+        return route.fulfill({
+          json: {
+            resource_id: resource.id,
+            status: 'succeeded',
+            capabilities: [],
+            message: 'ok'
+          }
+        });
+      return route.fallback();
+    });
+    await page.route('**/api/v1/redis/connection-tests', (route) => {
+      checks.push(route.request().postDataJSON());
+      return route.fulfill({
+        json: { status: 'succeeded', message: 'ok', latency_ms: 3 }
+      });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: '资源', exact: true }).click();
+    await page.getByRole('button', { name: '编辑资源', exact: true }).click();
+    const dialog = page.locator('.resource-workflow-dialog');
+    await expect(dialog.getByRole('textbox', { name: '资源名称' })).toHaveValue(
+      'redis-example'
+    );
+    const next = dialog.getByRole('button', { name: '下一步', exact: true });
+    await next.click();
+    await expect(dialog.getByPlaceholder('例如 cache.example.com')).toHaveValue(
+      'cache.example.test'
+    );
+    await next.click();
+    await expect.poll(() => checks.length).toBe(1);
+    const patch = page.waitForRequest(
+      (req) =>
+        req.method() === 'PATCH' && req.url().endsWith('/resources/redis-edit/')
+    );
+    await dialog.getByRole('button', { name: '保存', exact: true }).click();
+    const input = (await patch).postDataJSON();
+    expect(input).toMatchObject({
+      name: resource.name,
+      labels: resource.labels,
+      config: resource.config
+    });
+    expect(input).not.toHaveProperty('credential');
+    await expect(dialog).toBeHidden();
+    expect(checks).toHaveLength(1);
+  });
+
   test('switches scope and renders resources on desktop and mobile', async ({
     page
   }) => {
     await pageData(page);
     await page.goto('/');
-    await page.getByRole('button', { name: '项目' }).click();
-    await page.getByRole('button', { name: /平台工程/ }).click();
-    await page.getByLabel('切换项目').selectOption('project-1');
-    await page.getByRole('button', { name: '资源' }).click();
+    await page.getByRole('button', { name: /切换范围：平台工程/ }).click();
+    const projectRequest = page.waitForRequest(
+      (r) =>
+        new URL(r.url()).searchParams.get('workspace_scope_id') === ids.project
+    );
+    await page
+      .locator('.global-scope-project-option')
+      .filter({ hasText: '支付服务' })
+      .click();
+    await projectRequest;
+    await page.getByRole('button', { name: '资源', exact: true }).click();
     await expect(
       page.getByRole('heading', { name: '资源管理' }).first()
     ).toBeVisible();
-    await page.getByRole('button', { name: '添加资源' }).click();
+    await page.getByRole('button', { name: '新增资源', exact: true }).click();
     await expect(page.getByRole('heading', { name: '基础配置' })).toBeVisible();
-    await expect(page.locator('.resource-list-panel')).toBeHidden();
+    await expect(page.locator('.resource-workflow-dialog')).toBeVisible();
     await page.getByRole('button', { name: '取消' }).click();
-    await expect(page.locator('.resource-list-panel')).toBeVisible();
+    await expect(page.locator('.resource-workflow-dialog')).toBeHidden();
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(
       page.getByRole('button', { name: '资源', exact: true })
@@ -785,6 +944,77 @@ test.describe('T07 console', () => {
 
     await expect(page.getByLabel('切换项目')).toHaveCount(0);
     await expect(page.getByLabel('打开用户菜单')).toBeVisible();
+  });
+
+  test('auto load more follows the saved profile preference across pages', async ({
+    page
+  }) => {
+    await pageData(page);
+    const requests: number[] = [];
+    await page.route('**/api/v1/experts?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('page_size') !== '10') return route.fallback();
+      const current = Number(params.get('page'));
+      requests.push(current);
+      if (current === 3 && requests.length === 3)
+        return route.fulfill({
+          status: 503,
+          json: { error: { message: '暂时无法读取专家' } }
+        });
+      const items = Array.from({ length: 10 }, (_, index) => ({
+        id: 'expert-' + (current * 10 + index),
+        scope_id: ids.platform,
+        name: 'Expert ' + (current * 10 + index),
+        tags: [],
+        description: 'test',
+        config: {},
+        status: 'active'
+      }));
+      return route.fulfill({
+        json: { items, total: 40, has_more: current < 4 }
+      });
+    });
+    await page.setViewportSize({ width: 1100, height: 560 });
+    await page.goto('./');
+    const experts = page.getByRole('button', { name: '专家', exact: true });
+    await experts.click();
+    const toggle = page.getByRole('switch', {
+      name: '自动滚动加载更多',
+      exact: true
+    });
+    await toggle.scrollIntoViewIfNeeded();
+    await expect(toggle).not.toBeChecked();
+    expect(requests).toEqual([1]);
+    await toggle.click();
+    await expect(page.getByText('已显示 20', { exact: true })).toBeVisible();
+    await toggle.scrollIntoViewIfNeeded();
+    const retry = page.getByRole('button', { name: '重试加载' });
+    await expect(retry).toBeVisible();
+    expect(requests).toEqual([1, 2, 3]);
+    await retry.click();
+    await expect(page.getByText('已显示 30', { exact: true })).toBeVisible();
+    expect(requests).toEqual([1, 2, 3, 3]);
+    await page.reload();
+    await page.getByLabel('打开用户菜单').click();
+    await page.getByRole('menuitem', { name: '个人中心' }).click();
+    const profileToggle = page.getByRole('switch', {
+      name: '自动滚动加载更多条目'
+    });
+    await expect(profileToggle).toBeChecked();
+    await profileToggle.click();
+    await page.getByRole('button', { name: '取消', exact: true }).click();
+    await page.getByLabel('打开用户菜单').click();
+    await page.getByRole('menuitem', { name: '个人中心' }).click();
+    await expect(profileToggle).toBeChecked();
+    await profileToggle.click();
+    await page.getByRole('button', { name: '保存配置' }).click();
+    await expect(profileToggle).toHaveCount(0);
+    await experts.click();
+    await toggle.scrollIntoViewIfNeeded();
+    await expect(toggle).not.toBeChecked();
+    await page.getByRole('button', { name: '加载更多专家' }).click();
+    await expect(page.getByText('已显示 20', { exact: true })).toBeVisible();
+    expect(requests).toEqual([1, 2, 3, 3, 1, 2]);
   });
 
   test('opens the user center and saves user display preferences', async ({
@@ -984,10 +1214,10 @@ test.describe('T10 and T11 workbenches', () => {
     await page.goto('/');
     await page.getByRole('button', { name: '专家' }).click();
     await expect(
-      page.getByRole('heading', { name: '专家配置', exact: true })
+      page.getByRole('heading', { name: '专家协同', exact: true })
     ).toBeVisible();
     await expect(
-      page.getByRole('heading', { name: '创建专家版本', exact: true })
+      page.getByRole('button', { name: /Default Diagnostic/ })
     ).toBeVisible();
   });
 
@@ -1005,7 +1235,9 @@ test.describe('T10 and T11 workbenches', () => {
     ).toBeVisible();
     const expand = page.getByRole('button', { name: '展开诊断上下文' });
     if (await expand.isVisible()) await expand.click();
-    await expect(page.getByText('1 / 1 已完成')).toBeVisible();
+    await expect(
+      page.getByRole('listitem').filter({ hasText: /resource-1\s*读取完成/ })
+    ).toBeVisible();
   });
 });
 

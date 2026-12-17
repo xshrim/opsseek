@@ -35,6 +35,13 @@ func (s *WorkflowService) Execute(ctx context.Context, workflow Workflow, runID 
 	return s.Executor.Execute(ctx, workflow, runID, s.node)
 }
 
+func (s *WorkflowService) ExecuteRun(ctx context.Context, workflow Workflow, run WorkflowRun) (WorkflowRun, error) {
+	if s == nil || s.Engine == nil {
+		return WorkflowRun{}, fmt.Errorf("workflow Engine is unavailable")
+	}
+	return s.Executor.executeRun(ctx, workflow, run, s.node)
+}
+
 func (s *WorkflowService) node(ctx context.Context, run WorkflowRun, node WorkflowNode) (WorkflowNodeResult, error) {
 	switch node.Type {
 	case WorkflowNodeApproval:
@@ -45,8 +52,6 @@ func (s *WorkflowService) node(ctx context.Context, run WorkflowRun, node Workfl
 		return s.tool(ctx, run, node)
 	case WorkflowNodeAgent, WorkflowNodeSkill:
 		return s.model(ctx, run, node)
-	case WorkflowNodeCondition:
-		return evaluateCondition(run, node)
 	case WorkflowNodeParallel:
 		return s.parallel(ctx, run, node)
 	default:
@@ -214,20 +219,4 @@ func decodeNodeConfig(config map[string]any, target any) error {
 		return fmt.Errorf("workflow node config is invalid: %w", err)
 	}
 	return nil
-}
-
-func evaluateCondition(run WorkflowRun, node WorkflowNode) (WorkflowNodeResult, error) {
-	var config struct {
-		Key    string `json:"key"`
-		Equals any    `json:"equals"`
-	}
-	if err := decodeNodeConfig(node.Config, &config); err != nil {
-		return WorkflowNodeResult{}, err
-	}
-	if strings.TrimSpace(config.Key) == "" {
-		return WorkflowNodeResult{}, fmt.Errorf("condition key is required")
-	}
-	value, ok := run.State[config.Key]
-	matched := ok && fmt.Sprint(value) == fmt.Sprint(config.Equals)
-	return WorkflowNodeResult{Output: map[string]any{"matched": matched}}, nil
 }

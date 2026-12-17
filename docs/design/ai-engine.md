@@ -172,7 +172,6 @@ Provider 作为独立领域对象保存在 `providers` 表中。连接密文保�
   "timeout_seconds": 60,
   "max_concurrency": 8,
   "rate_limit_per_minute": 600,
-  "enabled": true,
   "default_model": "deepseek-chat",
   "models": [
     {
@@ -181,13 +180,13 @@ Provider 作为独立领域对象保存在 `providers` 表中。连接密文保�
       "max_output_tokens": 128000,
       "temperature": 0.7,
       "temperature_mutable": true,
-      "capabilities": [
+      "tags": [
         "text",
         "tool_calling",
         "structured_output",
         "stream"
       ],
-      "enabled": true
+      "status": "active"
     }
   ]
 }
@@ -203,8 +202,7 @@ Provider 作为独立领域对象保存在 `providers` 表中。连接密文保�
 | `timeout_seconds` | 否 | Provider 默认请求超时 |
 | `max_concurrency` | 否 | Provider 级并发上限 |
 | `rate_limit_per_minute` | 否 | Provider 级速率限制 |
-| `enabled` | 是 | Provider 是否允许新执行 |
-| `default_model` | 否 | Provider 默认模型，必须存在于 `models[]` 且已启用 |
+| `default_model` | 否 | Provider 默认模型，必须存在于 `models[]` 且 status 为 `active` |
 | `models` | 是 | 模型目录，至少一个条目 |
 
 Provider 本身不保存诊断、巡检或工作流标签。标签属于 Scope 与 Provider 的绑定关系，表示某个场景下的默认选择；同一个 Provider 可以在同一个 Scope 同时拥有多个场景标签。
@@ -220,8 +218,8 @@ Provider 本身不保存诊断、巡检或工作流标签。标签属于 Scope �
 | `max_output_tokens` | 否 | 模型允许的最大输出 Token；未填写时默认 `128000`，仍受 Provider 实际模型能力和上下文窗口约束 |
 | `temperature` | 否 | 模型默认温度，建议范围 0-2 |
 | `temperature_mutable` | 否 | 是否允许执行请求覆盖温度 |
-| `capabilities` | 是 | 模型能力集合 |
-| `enabled` | 是 | 模型是否可被新执行选择 |
+| `tags` | 是 | 模型能力集合 |
+| `status` | 是 | `active` 或 `disabled`；只有 active 模型可被新执行选择 |
 | `priority` | 否 | 仅在显式开启故障切换或候选排序时使用 |
 
 模型能力使用可扩展集合，而不是为每项能力增加数据库列：
@@ -311,7 +309,7 @@ CREATE UNIQUE INDEX scope_provider_one_tagged_provider
 | `inspection` | `text`、`tool_calling`、`structured_output` |
 | `workflow` | `text`、`tool_calling`、`structured_output` |
 
-管理员添加或修改标签时，后端读取 Provider 的 `default_model`，确认该模型存在、启用并满足标签能力要求；不满足时拒绝保存并返回缺失能力列表。Provider 修改 `default_model` 或模型能力时，也必须重新校验已有标签，不能让绑定进入失效状态。
+管理员添加或修改标签时，后端读取 Provider 的 `default_model`，确认该模型存在、状态为 `active` 并满足标签能力要求；不满足时拒绝保存并返回缺失能力列表。Provider 修改 `default_model` 或模型标签时，也必须重新校验已有标签，不能让绑定进入失效状态。
 
 解析顺序：
 
@@ -325,8 +323,8 @@ CREATE UNIQUE INDEX scope_provider_one_tagged_provider
 显式 Provider 必须满足：
 
 - 当前 Actor 对该 Provider 具有 `provider:use`；
-- Provider 处于启用状态；
-- 目标模型存在、启用且满足当前执行的能力要求。
+- Provider 的 `status` 为 `active`；
+- 目标模型存在、`status` 为 `active` 且 `tags` 满足当前执行的能力要求。
 
 ## 6. Engine 请求契约
 
@@ -365,7 +363,7 @@ type GenerationParameters struct {
 ```text
 请求中的 ModelName
   -> Provider.default_model
-  -> Provider.models[] 中唯一启用模型
+  -> Provider.models[] 中唯一 `status=active` 模型
 ```
 
 如果 `ModelOverride` 由受控内部流程传入，仍然必须经过同样的模型存在性和能力校验。模型一旦固定，本次执行不得因为普通错误或流式中断而静默切换。
@@ -621,7 +619,6 @@ GET  /api/v1/workflow-runs/{id}/events
 POST /api/v1/workflow-runs/{id}/start
 POST /api/v1/workflow-runs/{id}/resume
 POST /api/v1/workflow-runs/{id}/cancel
-PATCH /api/v1/workflow-runs/{id}
 ```
 
 KnowledgeBase 和 Workflow 本体使用 Resource API 管理；当前初始化 Schema 位于
@@ -632,8 +629,12 @@ KnowledgeBase 和 Workflow 本体使用 Resource API 管理；当前初始化 Sc
 输入和状态快照。运行 API 在每次操作前重新读取 Workflow Resource 并检查资源权限，
 因此不能通过猜测运行 ID 跨 Scope 访问数据。`WorkflowService` 将 Agent/Skill 节点转换为
 统一 `engine.Request`，Tool 节点强制经过 `PolicyGateway`，Retrieval 节点强制经过
-`KnowledgeRetriever`。`start` 和 `resume` 会执行节点并写入节点输出快照；节点失败按有限
-重试策略终止运行，审批节点进入 `waiting_approval`，恢复后从未完成节点继续。并行节点使用
+`KnowledgeRetriever`。数据库按状态、版本和尝试次数原子领取运行。租约为 30 秒，每 10 秒续约，
+过期后可通过 `start` 重新领取。旧执行者不能再写入快照。只有 `resume` 可以恢复审批等待中的运行。
+DAG 同时最多执行 8 个已就绪的普通节点。调度器合并脱敏后的输出并保存进度，下游通过 `$ref` 引用上游结果。
+遇到审批节点时先等待已启动的节点结束，再进入 `waiting_approval`。节点重试耗尽后取消同批仍在执行的节点。
+外部操作成功至写入快照之间发生进程崩溃时，恢复可能重试该操作，带副作用的工具仍需自行保证幂等。
+并行节点使用
 配置中的 `branches` 声明式分支，每次最多 32 个分支，并传播取消。所有工作流生命周期和
 节点状态事件会写入 Engine 事件存储。
 
@@ -649,7 +650,13 @@ KnowledgeBase 和 Workflow 本体使用 Resource API 管理；当前初始化 Sc
 回归，尚不足以证明线上语义质量提升。
 
 节点配置只允许引用 Provider/模型、资源 ID、Skill/Agent ID 或检索参数，禁止注入 Provider
-地址、凭据或任意代码。Condition 节点只支持受限的 `state` 键与 `equals` 值比较。
+地址、凭据或任意代码。当前工作流仅支持依赖边，不支持条件节点或条件边。
+
+节点输入可通过 `$ref` 显式读取上游节点输出，结构为
+`{"$ref":{"node":"fetch","path":["items",0,"name"]}}`。`node` 必须是当前节点的上游依赖；
+`path` 可省略（引用完整输出），也可由对象键和数组下标组成。引用在调用节点执行器前解析，
+若来源输出、对象键或数组下标不存在，该节点失败并按其有限重试策略处理。节点输出以脱敏值保存在
+`state.node_outputs`，该机制保留 DAG 的依赖关系和并行分支语义，不要求工作流退化为顺序任务。
 
 工作流节点配置示例：
 
@@ -732,7 +739,7 @@ SSE 在发送终态事件后关闭连接；客户端通过 `Last-Event-ID` 或 `
 | 权限 | 作用 |
 |---|---|
 | `provider:read` | 查看 Provider 非敏感配置和模型目录 |
-| `provider:use` | 使用 Provider 和其启用模型进行测试或 Engine 执行 |
+| `provider:use` | 使用 Provider 和其 `status=active` 模型进行测试或 Engine 执行 |
 | `provider:manage` | 创建 Provider |
 | `provider:manage` | 修改 Provider 配置和模型目录 |
 | `provider:manage` | 删除或停用 Provider |
@@ -754,7 +761,7 @@ POST /api/v1/providers/test-draft
 GET  /api/v1/providers/available?purpose=diagnosis&scope_id=...
 ```
 
-`available` 只返回当前用户可使用、且模型能力满足该场景要求的 Provider 和已启用模型摘要；不返回地址、凭据或敏感配置。`purpose` 仅用于能力筛选和标记当前 Scope 的默认 Provider，不作为 Provider 的用途许可字段。
+`available` 只返回当前用户可使用、且模型标签满足该场景要求的 Provider 和 `status=active` 模型摘要；不返回地址、凭据或敏感配置。`purpose` 仅用于能力筛选和标记当前 Scope 的默认 Provider，不作为 Provider 的用途许可字段。
 
 ### Scope 默认绑定
 

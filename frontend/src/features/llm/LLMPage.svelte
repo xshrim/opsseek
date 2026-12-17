@@ -137,7 +137,6 @@
     timeoutSeconds: number;
     maxConcurrency: number;
     rateLimitPerMinute: number;
-    enabled: boolean;
     defaultModel: string;
     models: DraftModel[];
   };
@@ -151,8 +150,6 @@
       temperature: 0.2,
       temperature_mutable: true,
       tags: [...defaultModelTags],
-      capabilities: [...defaultModelTags],
-      enabled: true,
       status: 'active',
       priority: 1
     };
@@ -171,13 +168,12 @@
       timeoutSeconds: 60,
       maxConcurrency: 5,
       rateLimitPerMinute: 0,
-      enabled: true,
       defaultModel: '',
       models: [emptyModel()]
     };
   }
   function modelTagsOf(model: ProviderModel) {
-    const tags = model.tags?.length ? model.tags : (model.capabilities ?? []);
+    const tags = model.tags;
     return tags.filter((tag) => tag !== 'structured_output');
   }
   function engineCapabilities(engine: EngineCatalogItem) {
@@ -434,21 +430,8 @@
       timeoutSeconds: config.timeout_seconds || 60,
       maxConcurrency: config.max_concurrency || 5,
       rateLimitPerMinute: config.rate_limit_per_minute || 0,
-      enabled: config.enabled !== false,
       defaultModel: config.default_model || config.models?.[0]?.name || '',
-      models: (config.models || []).map((model) => {
-        const tags = modelTagsOf(model);
-        const effectiveTags = tags.length ? tags : [...defaultModelTags];
-        return {
-          ...model,
-          status:
-            model.status ?? (model.enabled === false ? 'disabled' : 'active'),
-          tags: effectiveTags,
-          capabilities: model.capabilities?.length
-            ? model.capabilities
-            : effectiveTags
-        };
-      })
+      models: config.models.map((model) => ({ ...model, tags: [...model.tags] }))
     };
   }
   function openNewProvider() {
@@ -598,7 +581,6 @@
     model.tags = model.tags.includes(tag)
       ? model.tags.filter((item) => item !== tag)
       : [...model.tags, tag];
-    model.capabilities = model.tags;
     providerDraft.models = providerDraft.models;
   }
   function addModel() {
@@ -628,16 +610,10 @@
       timeout_seconds: providerDraft.timeoutSeconds,
       max_concurrency: providerDraft.maxConcurrency,
       rate_limit_per_minute: providerDraft.rateLimitPerMinute,
-      enabled: providerDraft.status === 'active' && providerDraft.enabled,
       default_model:
         providerDraft.defaultModel || providerDraft.models[0]?.name,
       icon: providerDraft.icon,
-      models: providerDraft.models.map(({ tags, ...model }) => ({
-        ...model,
-        enabled: model.status !== 'disabled',
-        tags,
-        capabilities: tags
-      }))
+      models: providerDraft.models.map((model) => ({ ...model, tags: [...model.tags] }))
     };
   }
   function providerTypeLabel(value: string) {
@@ -731,7 +707,7 @@
       providerDraft.defaultModel.trim() &&
       !providerDraft.models.some(
         (model) =>
-          model.name === providerDraft.defaultModel && model.enabled !== false
+          model.name === providerDraft.defaultModel && model.status === 'active'
       )
     ) {
       errors.defaultModel = 'invalid';
@@ -1494,7 +1470,6 @@
                             providerDraft.status = enabled
                               ? 'active'
                               : 'disabled';
-                            providerDraft.enabled = enabled;
                           }}
                         />
                       </div>
@@ -1776,11 +1751,9 @@
                             /></label
                           ><label class="model-enabled-control"
                             ><FieldLabel text="状态" /><Switch
-                              checked={model.status !== 'disabled' &&
-                                model.enabled !== false}
+                              checked={model.status === 'active'}
                               ariaLabel="启用模型"
                               on:change={(event) => {
-                                model.enabled = event.detail;
                                 model.status = event.detail
                                   ? 'active'
                                   : 'disabled';
@@ -2032,8 +2005,7 @@
                         </div>
                         <div class="model-enabled-control">
                           <FieldLabel text="状态" /><Switch
-                            checked={model.status !== 'disabled' &&
-                              model.enabled !== false}
+                            checked={model.status === 'active'}
                             disabled
                             ariaLabel="模型状态"
                           />

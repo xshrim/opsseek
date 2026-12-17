@@ -130,6 +130,14 @@ func (s *store) List(ctx context.Context, pagination Pagination, kind string, la
 		args = append(args, encoded)
 		base += " AND resource.labels @> $" + strconv.Itoa(len(args)) + "::jsonb"
 	}
+	if pagination.WorkspaceScopeID != "" {
+		args = append(args, pagination.WorkspaceScopeID)
+		base += fmt.Sprintf(` AND resource.scope_id IN (
+ SELECT member.id FROM scopes active JOIN scopes member ON
+ (active.scope_type='platform' OR member.scope_type='platform' OR member.id=active.id
+ OR member.id=active.parent_scope_id OR member.parent_scope_id=active.id)
+ WHERE active.id=$%d AND active.deleted_at IS NULL AND member.deleted_at IS NULL)`, len(args))
+	}
 	if len(pagination.ScopeIDs) > 0 {
 		args = append(args, pagination.ScopeIDs)
 		base += " AND resource.scope_id = ANY($" + strconv.Itoa(len(args)) + "::text[])"
@@ -140,8 +148,10 @@ func (s *store) List(ctx context.Context, pagination Pagination, kind string, la
 		base += " AND (resource.id ILIKE $" + strconv.Itoa(len(args)) + " OR resource.name ILIKE $" + strconv.Itoa(len(args)) + " OR resource.kind ILIKE $" + strconv.Itoa(len(args)) + " OR COALESCE(resource.subtype,'') ILIKE $" + strconv.Itoa(len(args)) + " OR resource.labels::text ILIKE $" + strconv.Itoa(len(args)) + " OR resource.config::text ILIKE $" + strconv.Itoa(len(args)) + " OR EXISTS (SELECT 1 FROM scopes scope WHERE scope.id=resource.scope_id AND (scope.id ILIKE $" + strconv.Itoa(len(args)) + " OR scope.scope_type ILIKE $" + strconv.Itoa(len(args)) + ")))"
 	}
 	var total int64
-	if err := s.pool.QueryRow(ctx, "SELECT count(*)"+base, args...).Scan(&total); err != nil {
-		return Page[Resource]{}, fmt.Errorf("count resources: %w", err)
+	if pagination.PageSize > 0 {
+		if err := s.pool.QueryRow(ctx, "SELECT count(*)"+base, args...).Scan(&total); err != nil {
+			return Page[Resource]{}, fmt.Errorf("count resources: %w", err)
+		}
 	}
 	query := "SELECT resource.id::text, resource.scope_id::text, resource.kind, resource.name, resource.status, resource.subtype, resource.agent_ref::text, resource.schema_version, resource.external_uid, resource.source_resource_id, resource.labels, resource.config, resource.credential_ciphertext IS NOT NULL, (SELECT COUNT(DISTINCT reference.application_id) FROM (SELECT instance.application_id FROM application_instances instance WHERE instance.target_resource_id = resource.id UNION SELECT dependency.application_id FROM application_dependencies dependency WHERE dependency.target_resource_id = resource.id) reference JOIN applications application ON application.id = reference.application_id WHERE application.deleted_at IS NULL), resource.created_at, resource.updated_at,resource.created_by::text, resource.updated_by::text, resource.updated_by_name" + base + " ORDER BY resource.created_at DESC, resource.id"
 	queryArgs := append([]any{}, args...)
@@ -170,8 +180,53 @@ func (s *store) List(ctx context.Context, pagination Pagination, kind string, la
 	page, pageSize := pagination.Page, pagination.PageSize
 	if page == 0 {
 		page, pageSize = 1, len(items)
+		total = int64(len(items))
+	}
+	if pagination.IncludeChecks && len(items) > 0 {
+		if err := s.attachConnectionChecks(ctx, items); err != nil {
+			return Page[Resource]{}, err
+		}
 	}
 	return Page[Resource]{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
+}
+
+// Fetch only the latest status per visible resource. An agent can reference
+// a server outside the user's permissions, so check that server separately.
+func (s *store) attachConnectionChecks(ctx context.Context, items []Resource) error {
+	ids := make([]string, len(items))
+	byID := make(map[string]*Resource, len(items))
+	for i := range items {
+		ids[i] = items[i].ID
+		byID[items[i].ID] = &items[i]
+	}
+	query, args := appendResourceVisibility(`
+ SELECT r.id,c.id,c.endpoint,c.status,c.message,c.latency_ms,c.capabilities,c.checked_at
+ FROM resources r CROSS JOIN LATERAL (
+ SELECT id,endpoint,status,message,latency_ms,capabilities,checked_at
+ FROM resource_connection_checks WHERE resource_id=r.id
+ ORDER BY checked_at DESC,id DESC LIMIT 1
+ ) c WHERE r.id=ANY($1::text[]) AND r.kind <> 'MCP' AND lower(coalesce(r.subtype,'')) <> 'agent'
+ UNION ALL
+ SELECT r.id,s.id,'',s.status,s.error_message,0,'{}'::text[],s.created_at
+ FROM resources r JOIN resources server ON server.id=CASE WHEN r.kind='MCP' THEN r.id ELSE r.agent_ref END
+ CROSS JOIN LATERAL (
+ SELECT id,status,error_message,created_at FROM mcp_server_snapshots WHERE server_resource_id=server.id
+ ORDER BY created_at DESC,id DESC LIMIT 1
+ ) s WHERE r.id=ANY($1::text[]) AND (r.kind='MCP' OR lower(r.subtype)='agent')
+ AND server.deleted_at IS NULL AND server.kind='MCP'`, []any{ids}, ctx, "server")
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("query connection checks: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var c ConnectionCheck
+		if err := rows.Scan(&c.ResourceID, &c.ID, &c.Endpoint, &c.Status, &c.Message, &c.LatencyMS, &c.Capabilities, &c.CheckedAt); err != nil {
+			return fmt.Errorf("scan connection check: %w", err)
+		}
+		byID[c.ResourceID].ConnectionCheck = &c
+	}
+	return rows.Err()
 }
 
 const resourceSubtypeExpression = `COALESCE(NULLIF(resource.subtype, ''), NULLIF(resource.config->>'subtype', ''), CASE

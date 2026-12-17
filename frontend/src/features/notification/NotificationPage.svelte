@@ -8,6 +8,8 @@
   import TextInput from '../../components/TextInput.svelte';
   import SearchInput from '../../components/SearchInput.svelte';
   import Pagination from '../../components/Pagination.svelte';
+  import LoadMore from '../../components/LoadMore.svelte';
+  import { pageSizePreference } from '../../lib/paginationPreferences';
   import {
     AlertTriangle,
     Bell,
@@ -92,7 +94,7 @@
   let rulePageLoading = false;
   let channelPageError = '';
   let rulePageError = '';
-  const notificationPageSize = 20;
+  $: notificationPageSize = $pageSizePreference;
   const notificationRecordPageSize = 50;
   let channelDialogOpen = false;
   let ruleDialogOpen = false;
@@ -458,8 +460,8 @@
     previousRuleQuery = `${scopeId}|${ruleQuery}`;
     rulePage = 1;
   }
-  $: channelPageSignature = `${scopeId}|${channelQuery}|${channelPage}`;
-  $: rulePageSignature = `${scopeId}|${ruleQuery}|${rulePage}`;
+  $: channelPageSignature = `${scopeId}|${channelQuery}|${channelPage}|${notificationPageSize}`;
+  $: rulePageSignature = `${scopeId}|${ruleQuery}|${rulePage}|${notificationPageSize}`;
   let previousChannelPageSignature = '';
   let previousRulePageSignature = '';
   $: if (scopeId && channelPageSignature !== previousChannelPageSignature) {
@@ -712,7 +714,6 @@
       <Pagination
         page={channelPage}
         total={channelTotal}
-        pageSize={notificationPageSize}
         onPageChange={(page) => (channelPage = page)}
       />
     {/if}
@@ -1154,15 +1155,18 @@
                       >重试</button
                     >
                   </p>{/if}
-                {#if recordsHasMore && !recordsLoading}<button
-                    class="secondary notification-records-load-more"
-                    type="button"
-                    disabled={recordsLoadingMore || recordsLoading}
-                    on:click={() => void loadMoreRecords()}
-                    >{recordsLoadingMore
-                      ? '正在加载…'
-                      : '加载更多通知记录'}</button
-                  >{/if}
+                {#if recordsHasMore && !recordsLoading}<div
+                    class="notification-records-load-more"
+                  >
+                    <LoadMore
+                      label="加载更多通知记录"
+                      loading={recordsLoadingMore}
+                      failed={!!recordsError}
+                      loadingLabel="正在加载通知记录"
+                      shownCount={notificationRecords.length}
+                      onClick={() => void loadMoreRecords()}
+                    />
+                  </div>{/if}
               </div>{/if}
           </article>{:else}<EmptyState className="empty-state"
             >当前范围还没有通知规则。</EmptyState
@@ -1171,7 +1175,6 @@
       <Pagination
         page={rulePage}
         total={ruleTotal}
-        pageSize={notificationPageSize}
         onPageChange={(page) => (rulePage = page)}
       />
     {/if}

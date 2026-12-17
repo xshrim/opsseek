@@ -10,6 +10,7 @@ import (
 )
 
 type Group struct {
+	MemberIDs   []string  `json:"member_ids,omitempty"`
 	ID          string    `json:"id"`
 	ScopeID     string    `json:"scope_id"`
 	Name        string    `json:"name"`

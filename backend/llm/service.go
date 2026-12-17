@@ -14,9 +14,10 @@ import (
 	"strings"
 	"time"
 
+	"opsseek/backend/authorization"
+
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/genai"
-	"opsseek/backend/authorization"
 )
 
 const embeddingDimensions = 1536
@@ -132,8 +133,8 @@ func (s *Service) resolveEmbeddingProvider(ctx context.Context, scopeID, provide
 	if !allowsScope(ctx, provider.ScopeID) {
 		return ResolvedProvider{}, authorization.ErrForbidden
 	}
-	selected, ok := findEnabledModel(provider.Config.Models, modelName)
-	if !ok || !slices.Contains(selected.Capabilities, "embedding") {
+	selected, ok := findActiveModel(provider.Config.Models, modelName)
+	if !ok || !slices.Contains(selected.Tags, "embedding") {
 		return ResolvedProvider{}, invalid("selected model lacks embedding capability")
 	}
 	return s.attachCredential(ctx, ResolvedProvider{ProviderID: provider.ID, ProviderName: provider.Name, Provider: provider, Model: selected})
@@ -168,13 +169,13 @@ func (s *Service) Available(ctx context.Context, scopeID string, purpose Purpose
 		binding, _ := s.store.ResolveBinding(ctx, scopeID, purpose)
 		items := make([]AvailableProvider, 0, len(providers))
 		for _, provider := range providers {
-			if !allowsScope(ctx, provider.ScopeID) || !provider.Config.Enabled {
+			if !allowsScope(ctx, provider.ScopeID) || provider.Status != "active" {
 				continue
 			}
 			models := make([]AvailableModel, 0)
 			for _, model := range provider.Config.Models {
-				if model.Enabled && model.Status != "disabled" && len(missingCapabilities(model, requiredCapabilities(purpose))) == 0 {
-					models = append(models, AvailableModel{Name: model.Name, ContextWindowTokens: model.ContextWindowTokens, Capabilities: model.Capabilities})
+				if model.Status == "active" && len(missingCapabilities(model, requiredCapabilities(purpose))) == 0 {
+					models = append(models, AvailableModel{Name: model.Name, ContextWindowTokens: model.ContextWindowTokens, Capabilities: model.Tags})
 				}
 			}
 			if len(models) > 0 {
@@ -212,7 +213,9 @@ func (s *Service) CreateProvider(ctx context.Context, input ProviderInput) (Prov
 	if input.Name == "" || !allowsExactScope(ctx, input.ScopeID) {
 		return Provider{}, authorization.ErrForbidden
 	}
-	normalizeProviderInput(&input.Config)
+	if input.Config.Icon == "" {
+		input.Config.Icon = "lucide:Bot"
+	}
 	if err := validateProviderConfig(input.Config); err != nil {
 		return Provider{}, err
 	}
@@ -266,7 +269,9 @@ func (s *Service) UpdateProvider(ctx context.Context, id string, patch ProviderP
 		}
 	}
 	if patch.Config != nil {
-		normalizeProviderInput(patch.Config)
+		if patch.Config.Icon == "" {
+			patch.Config.Icon = "lucide:Bot"
+		}
 		if err := validateProviderConfig(*patch.Config); err != nil {
 			return Provider{}, err
 		}
@@ -287,30 +292,6 @@ func (s *Service) DeleteProvider(ctx context.Context, id string) error {
 		return authorization.ErrForbidden
 	}
 	return writer.DeleteProvider(ctx, current.ID)
-}
-
-func normalizeProviderInput(config *ProviderConfig) {
-	if config.Icon == "" {
-		config.Icon = "lucide:Bot"
-	}
-	for index := range config.Models {
-		model := &config.Models[index]
-		if model.Status == "" {
-			model.Status = "active"
-			if !model.Enabled {
-				model.Status = "disabled"
-			}
-		}
-		model.Enabled = model.Status != "disabled"
-		model.Tags = normalizeModelTags(model.Tags)
-		model.Capabilities = normalizeModelTags(model.Capabilities)
-		if len(model.Tags) == 0 {
-			model.Tags = append([]string(nil), model.Capabilities...)
-		}
-		if len(model.Capabilities) == 0 {
-			model.Capabilities = append([]string(nil), model.Tags...)
-		}
-	}
 }
 
 func (s *Service) Provider(ctx context.Context, id string) (Provider, error) {
@@ -344,16 +325,15 @@ func (s *Service) SetBinding(ctx context.Context, actorID, scopeID string, purpo
 	if err != nil {
 		return ScopeProviderBinding{}, err
 	}
-	if provider.Status != "active" || !provider.Config.Enabled {
+	if provider.Status != "active" {
 		return ScopeProviderBinding{}, invalid("Provider is disabled")
 	}
-	normalizeProviderConfig(&provider.Config)
 	if err := validateProviderConfig(provider.Config); err != nil {
 		return ScopeProviderBinding{}, err
 	}
 	model, ok := selectedDefaultModel(provider.Config)
 	if !ok {
-		return ScopeProviderBinding{}, invalid("Provider default_model must reference an enabled model")
+		return ScopeProviderBinding{}, invalid("Provider default_model must reference an active model")
 	}
 	if missing := missingCapabilities(model, requiredCapabilities(purpose)); len(missing) > 0 {
 		return ScopeProviderBinding{}, invalid("default model lacks capabilities: " + strings.Join(missing, ", "))
@@ -399,16 +379,16 @@ func (s *Service) Resolve(ctx context.Context, scopeID, providerID, modelName st
 		modelName = provider.Config.DefaultModel
 		if modelName == "" {
 			for _, candidate := range provider.Config.Models {
-				if candidate.Enabled {
+				if candidate.Status == "active" {
 					modelName = candidate.Name
 					break
 				}
 			}
 		}
 	}
-	selected, ok := findEnabledModel(provider.Config.Models, modelName)
+	selected, ok := findActiveModel(provider.Config.Models, modelName)
 	if !ok {
-		return ResolvedProvider{}, invalid("model_name is not an enabled model of the Provider")
+		return ResolvedProvider{}, invalid("model_name is not an active model of the Provider")
 	}
 	if missing := missingCapabilities(selected, requiredCapabilities(purpose)); len(missing) > 0 {
 		return ResolvedProvider{}, invalid("selected model lacks capabilities: " + strings.Join(missing, ", "))
@@ -473,7 +453,7 @@ func (s *Service) TestDraftConnection(ctx context.Context, draft DraftConnection
 	if draft.ScopeID == "" || !allowsScope(ctx, draft.ScopeID) {
 		return ConnectionResult{}, authorization.ErrForbidden
 	}
-	config := ProviderConfig{ProviderType: draft.ProviderType, Protocol: draft.Protocol, BaseURL: draft.BaseURL, Enabled: true, Models: []ProviderModel{{Name: draft.ModelName, ContextWindowTokens: draft.ContextWindow, Temperature: draft.Temperature, Capabilities: draft.Capabilities, Enabled: true}}, DefaultModel: draft.ModelName, TimeoutSeconds: int(timeout / time.Second)}
+	config := ProviderConfig{ProviderType: draft.ProviderType, Protocol: draft.Protocol, BaseURL: draft.BaseURL, Models: []ProviderModel{{Name: draft.ModelName, ContextWindowTokens: draft.ContextWindow, Temperature: draft.Temperature, Tags: draft.Capabilities, Status: "active"}}, DefaultModel: draft.ModelName, TimeoutSeconds: int(timeout / time.Second)}
 	if err := validateProviderConfig(config); err != nil {
 		return ConnectionResult{}, err
 	}
@@ -545,7 +525,7 @@ func (s *Service) readProvider(ctx context.Context, id string, requireActive boo
 	if err := validateProviderConfig(item.Config); err != nil {
 		return Provider{}, err
 	}
-	if requireActive && (item.Status != "active" || !item.Config.Enabled) {
+	if requireActive && item.Status != "active" {
 		return Provider{}, invalid("Provider is disabled")
 	}
 	return item, nil
@@ -579,6 +559,9 @@ func validateProviderConfig(config ProviderConfig) error {
 		if strings.TrimSpace(item.Name) == "" || item.ContextWindowTokens <= 0 || item.Temperature < 0 || item.Temperature > 2 {
 			return invalid("every provider model requires a name and positive context_window_tokens")
 		}
+		if item.Tags == nil {
+			return invalid("every provider model requires tags")
+		}
 		for _, tag := range item.Tags {
 			if !slices.Contains(ModelTags, tag) {
 				return invalid("unsupported provider model tag: " + tag)
@@ -594,8 +577,8 @@ func validateProviderConfig(config ProviderConfig) error {
 	}
 	if config.DefaultModel != "" {
 		selected, ok := findModel(config.Models, config.DefaultModel)
-		if !ok || !selected.Enabled || selected.Status == "disabled" {
-			return invalid("default_model must reference an enabled model")
+		if !ok || selected.Status != "active" {
+			return invalid("default_model must reference an active model")
 		}
 	}
 	if config.TimeoutSeconds < 0 || config.TimeoutSeconds > int((5*time.Minute).Seconds()) {
@@ -633,20 +616,20 @@ func findModel(models []ProviderModel, name string) (ProviderModel, bool) {
 	}
 	return ProviderModel{}, false
 }
-func findEnabledModel(models []ProviderModel, name string) (ProviderModel, bool) {
+func findActiveModel(models []ProviderModel, name string) (ProviderModel, bool) {
 	if name != "" {
 		item, ok := findModel(models, name)
-		return item, ok && item.Enabled && item.Status != "disabled"
+		return item, ok && item.Status == "active"
 	}
 	for _, item := range models {
-		if item.Enabled && item.Status != "disabled" {
+		if item.Status == "active" {
 			return item, true
 		}
 	}
 	return ProviderModel{}, false
 }
 func selectedDefaultModel(config ProviderConfig) (ProviderModel, bool) {
-	return findEnabledModel(config.Models, config.DefaultModel)
+	return findActiveModel(config.Models, config.DefaultModel)
 }
 func validPurpose(purpose Purpose) bool {
 	switch purpose {
@@ -669,7 +652,7 @@ func requiredCapabilities(purpose Purpose) []string {
 func missingCapabilities(model ProviderModel, required []string) []string {
 	missing := make([]string, 0)
 	for _, capability := range required {
-		if !slices.Contains(model.Capabilities, capability) {
+		if !slices.Contains(model.Tags, capability) {
 			missing = append(missing, capability)
 		}
 	}

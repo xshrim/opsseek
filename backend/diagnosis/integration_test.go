@@ -10,11 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"opsseek/backend/diagnosis"
 	"opsseek/backend/llm"
 	"opsseek/backend/migrations"
 	"opsseek/backend/resource"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestStorePersistsTraceableEvidenceAndRejectsCrossSessionReference(t *testing.T) {
@@ -33,8 +34,8 @@ func TestStorePersistsTraceableEvidenceAndRejectsCrossSessionReference(t *testin
 		Models: []llm.ProviderModel{{
 			Name:                "diagnostic-model",
 			ContextWindowTokens: 128000,
-			Capabilities:        []string{"text", "tool_calling"},
-			Enabled:             true,
+			Tags:                []string{"text", "tool_calling"},
+			Status:              "active",
 		}},
 	}})
 	if err != nil {

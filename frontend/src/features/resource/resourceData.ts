@@ -8,13 +8,13 @@ import type {
   TopologyNode
 } from '../../lib/api';
 
-export async function loadResourceRelations(resourceId: string): Promise<{
+export async function loadResourceRelations(resourceId: string, signal?: AbortSignal): Promise<{
   relations: Relation[];
   topology: TopologyNode[];
 }> {
   const [relations, topology] = await Promise.all([
-    api.relations(resourceId),
-    api.topology(resourceId)
+    api.relations(resourceId, signal),
+    api.topology(resourceId, signal)
   ]);
   return { relations, topology: topology.items };
 }
@@ -75,23 +75,4 @@ export function prependMCPSnapshot(
     ...snapshots,
     [resourceId]: [snapshot, ...(snapshots[resourceId] ?? [])]
   };
-}
-
-export async function loadResourceConnectionChecks(resources: Resource[]) {
-  const connectorItems = resources.filter(resourceHasConnector);
-  if (!connectorItems.length)
-    return {} as Record<string, ConnectionCheck | null>;
-  const checks = await Promise.all(
-    connectorItems.map(async (resource) => {
-      try {
-        return [
-          resource.id,
-          await loadResourceConnectionCheck(resource)
-        ] as const;
-      } catch {
-        return [resource.id, null] as const;
-      }
-    })
-  );
-  return Object.fromEntries(checks) as Record<string, ConnectionCheck | null>;
 }

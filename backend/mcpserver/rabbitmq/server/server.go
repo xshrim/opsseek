@@ -1,15 +1,15 @@
 package server
 
 import (
-	"context"
 	"errors"
-	"github.com/modelcontextprotocol/go-sdk/auth"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"log"
 	"net/http"
+	"opsseek/backend/mcpserver/shared"
 	rmq "opsseek/backend/tool/rabbitmq"
 	"os"
 	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const StreamableHTTPPath = "/mcp"
@@ -36,36 +36,5 @@ func New(cfg Config) (http.Handler, error) {
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "opsseek-rabbitmq-mcp", Title: "OpsSeek RabbitMQ MCP", Description: "Read-only RabbitMQ Management API tools.", Version: "dev"}, nil)
 	RegisterTools(s)
-	get := func(*http.Request) *mcp.Server { return s }
-	stream, sse := mcp.NewStreamableHTTPHandler(get, nil), mcp.NewSSEHandler(get, nil)
-	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case StreamableHTTPPath, StreamableHTTPPath + "/":
-			stream.ServeHTTP(w, r)
-		case SSEPath, SSEPath + "/":
-			sse.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
-	if strings.TrimSpace(cfg.BearerToken) != "" {
-		token := []byte(cfg.BearerToken)
-		h = auth.RequireBearerToken(func(_ context.Context, g string, _ *http.Request) (*auth.TokenInfo, error) {
-			if !equal(g, token) {
-				return nil, auth.ErrInvalidToken
-			}
-			return &auth.TokenInfo{UserID: "rabbitmq-mcp-static-token"}, nil
-		}, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(h)
-	}
-	return h, nil
-}
-func equal(g string, w []byte) bool {
-	if len(g) != len(w) {
-		return false
-	}
-	var x byte
-	for i := range w {
-		x |= g[i] ^ w[i]
-	}
-	return x == 0
+	return shared.NewTransport(s, shared.TransportOptions{BearerToken: cfg.BearerToken, TokenUserID: "rabbitmq-mcp-static-token", CORSEnabled: cfg.CORSEnabled}), nil
 }

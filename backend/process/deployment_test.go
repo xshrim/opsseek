@@ -38,7 +38,7 @@ func TestComposeRolesAndSharedEnvironment(t *testing.T) {
 			}
 			continue
 		}
-		for _, key := range []string{"OPSK_CREDENTIAL_KEY", "OPSK_STORAGE_BACKEND", "OPSK_STORAGE_S3_ENDPOINT", "OPSK_STORAGE_S3_SECRET_KEY", "OPSK_CACHE_BACKEND", "OPSK_REDIS_URL", "OPSK_MCP_ENHANCED_SECURITY"} {
+		for _, key := range []string{"OPSK_CREDENTIAL_KEY", "OPSK_STORAGE_BACKEND", "OPSK_STORAGE_S3_ENDPOINT", "OPSK_STORAGE_S3_SECRET_KEY", "OPSK_MCP_ENHANCED_SECURITY"} {
 			if !strings.Contains(svc.Environment[key], "${"+key) || svc.Environment[key] != compose.Services["app"].Environment[key] {
 				t.Errorf("%s does not share %s configuration", name, key)
 			}

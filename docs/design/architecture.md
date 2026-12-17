@@ -51,7 +51,7 @@ flowchart LR
     API --> Catalog[Resource Catalog]
     API --> AI[Engine Runtime]
     API --> PG[(PostgreSQL)]
-    API --> Cache[Cache: Memory / PostgreSQL]
+    API --> Cache[Authorization cache: Memory / PostgreSQL / Redis]
     Scheduler[Inspection Scheduler] --> Jobs[PostgreSQL Job Queue]
     Jobs --> Worker[Worker Pool]
     Worker --> Profiles[Expert Resolver]
@@ -79,12 +79,12 @@ flowchart LR
 | OpenAI-compatible | 项目内 Chat Completions Adapter | 已实现，T10 | 实现 ADK `model.LLM`，支持文本、SSE、usage 和 Tool Calling；来源归属见根目录 `THIRD_PARTY_NOTICES.md` |
 | MCP | Model Context Protocol 官方 Go SDK | 已实现，T14 | MCP 连接、能力发现和 Tool 调用，不自行实现协议栈 |
 | 数据库 | PostgreSQL 16 + pgvector | 已实现，T01-T15 | 保存组织、身份、授权、审计、资源、诊断、巡检、审批和任务数据；默认 Compose 镜像包含并启用 `vector` 扩展 |
-| 缓存 | Memory / PostgreSQL | 默认 PostgreSQL；按配置切换 | 授权缓存等短期状态可使用内存或共享 PostgreSQL |
+| 授权缓存 | Memory / PostgreSQL / Redis | 默认 PostgreSQL | 通过 `OPSK_CACHE_BACKEND` 选择；每次解析先读取 PostgreSQL revision，revision 变化后旧键不再命中 |
 | Bundle 存储 | Local / PostgreSQL | 默认 PostgreSQL；按配置切换 | Repository Bundle 以 Git Bundle 原始二进制写入 PostgreSQL `bytea`，不额外套 FlatBuffers；也可写本地磁盘 |
 | 实时交互 | SSE | 已实现，T11 | 推送诊断过程和工具调用事件 |
 | 日志 | `slog` + 项目日志 Handler（`json`/`text`/`raw`） | 规范已确定，待统一接入 | 全部 Go 进程遵循[后端日志规范](../standards/backend-logging.md) |
 | 指标和链路 | OpenTelemetry OTLP/HTTP | 已实现，T15，待环境验收 | HTTP 链路以及任务、Connector、LLM Token 和错误等低基数指标；未配置端点时本地无外部依赖 |
-| 本地部署 | Docker Compose | 已实现 | `make up` 默认启动全角色 App 与 PostgreSQL；数据库、缓存和 Bundle 存储共用该实例 |
+| 本地部署 | Docker Compose | 已实现 | `make up` 默认启动全角色 App 与 PostgreSQL；数据库、默认 PostgreSQL 授权缓存和 Bundle 存储共用该实例 |
 | 生产部署 | Server/App、Worker、Scheduler 镜像，Kubernetes、Helm、Ingress | Chart 已实现，T15，待干净集群验收 | 同一程序多角色；默认全角色单体，可拆分扩容；所有角色迁移 |
 
 任务模型以 PostgreSQL Job 表和 `FOR UPDATE SKIP LOCKED` 为权威，确保缓存或消息传输故障不会造成任务丢失。`OPSK_MQ_BACKEND=nats` 可选用 NATS JetStream 传递 Worker 唤醒消息；它不承载作业状态，重复或遗漏消息由 PostgreSQL 领取与定时唤醒补偿。`OPSK_NATS_PREFIX` 隔离不同部署的 Stream、Subject 和 durable consumer，避免共享 NATS 时相互争用唤醒消息。规模确实超过该边界后，再评估 Temporal，不将其作为当前预设依赖。

@@ -2,8 +2,6 @@ package server
 
 import (
 	"bytes"
-	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,9 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/auth"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"opsseek/backend/mcpserver/shared"
 	"opsseek/backend/toolcatalog"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
@@ -55,32 +54,7 @@ func New(cfg Config) (http.Handler, error) {
 	}, nil)
 	RegisterTools(mcpServer)
 
-	getServer := func(*http.Request) *mcp.Server { return mcpServer }
-	streamableHandler := mcp.NewStreamableHTTPHandler(getServer, nil)
-	sseHandler := mcp.NewSSEHandler(getServer, nil)
-	var handler http.Handler = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		switch request.URL.Path {
-		case StreamableHTTPPath, StreamableHTTPPath + "/":
-			streamableHandler.ServeHTTP(writer, request)
-		case SSEPath, SSEPath + "/":
-			sseHandler.ServeHTTP(writer, request)
-		default:
-			http.NotFound(writer, request)
-		}
-	})
-	if strings.TrimSpace(cfg.BearerToken) != "" {
-		configured := []byte(cfg.BearerToken)
-		verifier := func(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
-			if subtle.ConstantTimeCompare([]byte(token), configured) != 1 {
-				return nil, auth.ErrInvalidToken
-			}
-			return &auth.TokenInfo{UserID: "docker-mcp-static-token"}, nil
-		}
-		handler = auth.RequireBearerToken(verifier, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(handler)
-	}
-	if cfg.CORSEnabled {
-		handler = allowCORS(handler)
-	}
+	handler := shared.NewTransport(mcpServer, shared.TransportOptions{BearerToken: cfg.BearerToken, TokenUserID: "docker-mcp-static-token", CORSEnabled: cfg.CORSEnabled})
 	if cfg.Logger != nil {
 		handler = requestLogger(handler, cfg.Logger)
 	}
@@ -195,30 +169,4 @@ func envBool(name string, fallback bool) bool {
 	default:
 		return fallback
 	}
-}
-
-// allowCORS enables browser clients to call the MCP endpoint from any origin.
-// It deliberately does not enable credentialed requests; authentication, when
-// configured, is sent through the Authorization header instead of cookies.
-func allowCORS(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.Header.Get("Origin") == "" {
-			next.ServeHTTP(writer, request)
-			return
-		}
-
-		header := writer.Header()
-		header.Set("Access-Control-Allow-Origin", "*")
-		header.Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-		header.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, Mcp-Session-Id, Last-Event-ID")
-		header.Set("Access-Control-Expose-Headers", "Mcp-Session-Id, Last-Event-ID")
-		header.Set("Access-Control-Max-Age", "600")
-		header.Add("Vary", "Origin")
-
-		if request.Method == http.MethodOptions && request.Header.Get("Access-Control-Request-Method") != "" {
-			writer.WriteHeader(http.StatusNoContent)
-			return
-		}
-		next.ServeHTTP(writer, request)
-	})
 }

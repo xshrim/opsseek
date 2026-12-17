@@ -14,6 +14,7 @@
     RefreshCw
   } from 'lucide-svelte';
   import EntityBrandIcon from '../../components/EntityBrandIcon.svelte';
+  import LoadMore from '../../components/LoadMore.svelte';
   import IconPicker from '../../components/IconPicker.svelte';
   import PasswordInput from '../../components/PasswordInput.svelte';
   import FormField from '../../components/FormField.svelte';
@@ -329,16 +330,8 @@
       resourceRoles = result[4].status === 'fulfilled' ? result[4].value : [];
       resourceBindings =
         result[5].status === 'fulfilled' ? result[5].value : [];
-      const memberResults = await Promise.allSettled(
-        groups.map((group) => api.groupMembers(group.id))
-      );
       groupMembers = Object.fromEntries(
-        groups.map((group, index) => [
-          group.id,
-          memberResults[index]?.status === 'fulfilled'
-            ? memberResults[index].value.map((member) => member.user_id)
-            : []
-        ])
+        groups.map(group => [group.id, group.member_ids ?? []])
       );
       const rejectedItems = result
         .map((item, index) => (item.status === 'rejected' ? index : -1))
@@ -1383,17 +1376,18 @@
             {#if auditLoadMoreError}<div class="access-state access-error">
                 {auditLoadMoreError}
               </div>{/if}
-            {#if auditHasMore}<button
-                class="secondary access-audit-load-more"
-                type="button"
-                disabled={auditLoadingMore}
-                on:click={() => void loadMoreAuditLogs()}
-                >{auditLoadingMore
-                  ? '正在加载…'
-                  : auditLoadMoreError
+            {#if auditHasMore}<div class="access-audit-load-more">
+                <LoadMore
+                  label={auditLoadMoreError
                     ? '重试加载审计记录'
-                    : '加载更多审计记录'}</button
-              >{/if}
+                    : '加载更多审计记录'}
+                  loading={auditLoadingMore}
+                  failed={!!auditLoadMoreError}
+                  loadingLabel="正在加载审计记录"
+                  shownCount={auditEvents.length}
+                  onClick={() => void loadMoreAuditLogs()}
+                />
+              </div>{/if}
           </div>{/if}
       </div>
     {/if}

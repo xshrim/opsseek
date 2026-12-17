@@ -10,12 +10,65 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"opsseek/backend/authorization"
 	"opsseek/backend/identity"
 	"opsseek/backend/migrations"
 	"opsseek/backend/organization"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 )
+
+func TestPostgresScopeCacheRoundTrip(t *testing.T) {
+	pool := authorizationIntegrationPool(t)
+	cache := authorization.NewPostgresScopeCache(pool)
+	ctx := context.Background()
+	want := authorization.ScopeFilter{SubjectID: "cache-user", Permission: authorization.OrganizationRead, ScopeIDs: []string{"scope-a", "scope-b"}}
+	if err := cache.Set(ctx, "authorization-cache-integration", want, time.Minute); err != nil {
+		t.Fatalf("Set() error = %v", err)
+	}
+	got, found, err := cache.Get(ctx, "authorization-cache-integration")
+	if err != nil || !found || got.SubjectID != want.SubjectID || len(got.ScopeIDs) != 2 || got.ScopeIDs[1] != "scope-b" {
+		t.Fatalf("Get() = %#v, %v, %v", got, found, err)
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM cache_entries WHERE cache_key=$1", "opsseek:authorization:current-cache-integration-user:organization:read"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO cache_entries(cache_key,value,expires_at) VALUES('opsseek:authorization:' || (SELECT revision::text FROM authorization_revision WHERE id=true) || ':current-cache-integration-user:organization:read',$1::jsonb,now()+interval '1 minute')`, `{"SubjectID":"current-cache-integration-user","Permission":"organization:read","ScopeIDs":["scope-current"]}`); err != nil {
+		t.Fatal(err)
+	}
+	currentRevision, current, found, err := cache.GetCurrent(ctx, "current-cache-integration-user", authorization.OrganizationRead)
+	if err != nil || !found || currentRevision <= 0 || current.SubjectID != "current-cache-integration-user" || len(current.ScopeIDs) != 1 || current.ScopeIDs[0] != "scope-current" {
+		t.Fatalf("GetCurrent() = %d, %#v, %v, %v", currentRevision, current, found, err)
+	}
+}
+
+func TestRedisScopeCacheRoundTrip(t *testing.T) {
+	raw := os.Getenv("OPSK_REDIS_URL")
+	if raw == "" {
+		t.Skip("OPSK_REDIS_URL is required")
+	}
+	options, err := redis.ParseURL(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := redis.NewClient(options)
+	t.Cleanup(func() { _ = client.Close() })
+	cache := authorization.NewRedisScopeCache(client)
+	ctx := context.Background()
+	key := fmt.Sprintf("opsseek:test:authorization:%d", time.Now().UnixNano())
+	want := authorization.ScopeFilter{SubjectID: "cache-user", Permission: authorization.OrganizationRead, ScopeIDs: []string{"scope-a"}}
+	if err := cache.Set(ctx, key, want, time.Minute); err != nil {
+		t.Fatalf("Set() error = %v", err)
+	}
+	got, found, err := cache.Get(ctx, key)
+	if err != nil || !found || got.SubjectID != want.SubjectID || len(got.ScopeIDs) != 1 || got.ScopeIDs[0] != "scope-a" {
+		t.Fatalf("Get() = %#v, %v, %v", got, found, err)
+	}
+	if err := client.Del(ctx, key).Err(); err != nil {
+		t.Fatalf("delete test key: %v", err)
+	}
+}
 
 func TestRoleInheritanceAndOrganizationFiltering(t *testing.T) {
 	pool := authorizationIntegrationPool(t)
@@ -45,7 +98,7 @@ func TestRoleInheritanceAndOrganizationFiltering(t *testing.T) {
 
 	teamUser := insertUser(t, pool, "team-viewer@example.com")
 	bindRole(t, pool, teamUser, "TeamViewer", teamA.Scope.ID)
-	service := authorization.NewService(authorization.NewStore(pool))
+	service := authorization.NewService(authorization.NewStore(pool, authorization.NewMemoryScopeCache()))
 	filter, err := service.ScopeFilter(ctx, authorization.Subject{UserID: teamUser}, authorization.OrganizationRead)
 	if err != nil {
 		t.Fatalf("ScopeFilter(team viewer) error = %v", err)
@@ -108,7 +161,7 @@ func TestBootstrapAdminReceivesPlatformAdminBinding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BootstrapAdmin() error = %v", err)
 	}
-	service := authorization.NewService(authorization.NewStore(pool))
+	service := authorization.NewService(authorization.NewStore(pool, authorization.NewMemoryScopeCache()))
 	if err := service.EnsureBootstrapAdmin(ctx, admin.ID); err != nil {
 		t.Fatalf("EnsureBootstrapAdmin() error = %v", err)
 	}

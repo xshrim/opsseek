@@ -18,6 +18,8 @@ export interface UserPreferences {
   theme: 'auto' | 'light' | 'dark';
   sidebar_mode: 'fixed' | 'hover';
   sidebar_collapsed: boolean;
+  page_size: 10 | 20 | 50 | 100;
+  auto_load_more: boolean;
   avatar_updated_at?: string;
 }
 
@@ -114,6 +116,7 @@ export interface ApplicationInstance {
   name: string;
   endpoints: string[];
   endpoints_pending: boolean;
+  endpoints_checked_at?: string;
   runtime_kind: string;
   target_resource_id: string;
   target_resource_name?: string;
@@ -236,6 +239,7 @@ async function fetchAllPages<T>(
 }
 
 export interface Resource {
+  connection_check?: ConnectionCheck;
   id: string;
   scope_id: string;
   kind: string;
@@ -366,10 +370,8 @@ export interface ProviderModel {
   max_output_tokens?: number;
   temperature?: number;
   temperature_mutable?: boolean;
-  tags?: string[];
-  capabilities?: string[];
-  enabled: boolean;
-  status?: 'active' | 'disabled';
+  tags: string[];
+  status: 'active' | 'disabled';
   priority?: number;
 }
 
@@ -380,7 +382,6 @@ export interface ProviderConfig {
   timeout_seconds?: number;
   max_concurrency?: number;
   rate_limit_per_minute?: number;
-  enabled: boolean;
   default_model?: string;
   icon?: string;
   models: ProviderModel[];
@@ -993,6 +994,7 @@ export interface DiagnosisInvestigationTask {
 }
 
 export interface Group {
+  member_ids?: string[];
   id: string;
   scope_id: string;
   name: string;
@@ -1397,10 +1399,10 @@ export const api = {
         cascade: true
       })
     }),
-  projects: (teamId: string) =>
+  projects: () =>
     fetchAllPages((page, pageSize) =>
       request<ListResult<Project>>(
-        `api/v1/teams/${teamId}/projects?page=${page}&page_size=${pageSize}`
+        `api/v1/projects?page=${page}&page_size=${pageSize}`
       )
     ),
   project: (id: string) => request<Project>(`api/v1/projects/${id}/`),
@@ -1542,6 +1544,10 @@ export const api = {
       `api/v1/projects/${projectId}/applications/${applicationId}/instances/${id}/`,
       { method: 'DELETE' }
     ),
+  workspaceResources: (scopeId: string) =>
+    request<ListResult<Resource>>(
+      `api/v1/resources?workspace_scope_id=${encodeURIComponent(scopeId)}&include_checks=true`
+    ),
   resources: (
     kind = '',
     page?: number,
@@ -1634,12 +1640,12 @@ export const api = {
       truncated?: boolean;
     }>('api/v1/application-candidates', json(body)),
   contextResources: () =>
-    request<ListResult<Resource>>(
-      'api/v1/resources/context?page=1&page_size=100'
-    ),
+    request<ListResult<Resource>>('api/v1/resources/context'),
   resource: (id: string) => request<Resource>(`api/v1/resources/${id}/`),
-  resourceApplications: (id: string) =>
-    request<ApplicationReference[]>(`api/v1/resources/${id}/applications`),
+  resourceApplications: (id: string, signal?: AbortSignal) =>
+    request<ApplicationReference[]>(`api/v1/resources/${id}/applications`, {
+      signal
+    }),
   knowledgeIndex: (id: string) =>
     request<KnowledgeIndexState>(`api/v1/knowledge-bases/${id}/index`),
   rebuildKnowledgeIndex: (id: string) =>
@@ -1937,6 +1943,10 @@ export const api = {
       `api/v1/scopes/${encodeURIComponent(scopeId)}/engine-bindings/${encodeURIComponent(tag)}/${encodeURIComponent(engineId)}`,
       { method: 'DELETE' }
     ),
+  skillOptions: (scopeId: string): Promise<SkillCatalogItem[]> =>
+    fetchAllPages((page, size) => api.skills(scopeId, '', [], page, size)),
+  expertOptions: (scopeId: string): Promise<ExpertCatalogItem[]> =>
+    fetchAllPages((page, size) => api.experts(scopeId, '', page, size)),
   skills: (
     scopeId: string,
     query = '',
@@ -2511,17 +2521,18 @@ export const api = {
       'api/v1/elasticsearch/connection-tests',
       json(body)
     ),
-  relations: (id: string) =>
-    request<Relation[]>(`api/v1/resources/${id}/relations`),
+  relations: (id: string, signal?: AbortSignal) =>
+    request<Relation[]>(`api/v1/resources/${id}/relations`, { signal }),
   createRelation: (id: string, body: Record<string, unknown>) =>
     request<Relation>(`api/v1/resources/${id}/relations`, json(body)),
   deleteRelation: (resourceId: string, relationId: string) =>
     request<void>(`api/v1/resources/${resourceId}/relations/${relationId}`, {
       method: 'DELETE'
     }),
-  topology: (id: string) =>
+  topology: (id: string, signal?: AbortSignal) =>
     request<{ items: TopologyNode[] }>(
-      `api/v1/resources/${id}/topology?depth=4&max_nodes=40`
+      `api/v1/resources/${id}/topology?depth=4&max_nodes=40`,
+      { signal }
     ),
   users: () => request<User[]>('api/v1/users/'),
   createUser: (body: {
@@ -2557,10 +2568,6 @@ export const api = {
     }
   ) => request<User>(`api/v1/users/${id}`, patch(body)),
   groups: () => request<Group[]>('api/v1/groups/'),
-  groupMembers: (id: string) =>
-    request<Array<{ group_id: string; user_id: string; created_at: string }>>(
-      `api/v1/groups/${id}/members`
-    ),
   roles: () => request<RoleDefinition[]>('api/v1/roles/'),
   bindings: () => request<RoleBinding[]>('api/v1/role-bindings/'),
   createGroup: (body: Record<string, unknown>) =>

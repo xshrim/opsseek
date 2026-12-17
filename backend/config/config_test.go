@@ -50,7 +50,6 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("OPSK_DB_NAME", "test")
 	t.Setenv("OPSK_DB_USER", "test")
 	t.Setenv("OPSK_DB_PASSWORD", "test password")
-	t.Setenv("OPSK_REDIS_URL", "redis://test")
 
 	cfg, err := Load()
 	if err != nil {
@@ -62,8 +61,11 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.LogFormat != "raw" {
 		t.Fatalf("Load() LogFormat = %q, want raw", cfg.LogFormat)
 	}
-	if cfg.CacheBackend != "postgres" || cfg.StorageBackend != "postgres" {
-		t.Fatalf("Load() backend defaults = cache %q, storage %q", cfg.CacheBackend, cfg.StorageBackend)
+	if cfg.StorageBackend != "postgres" {
+		t.Fatalf("Load() storage backend = %q, want postgres", cfg.StorageBackend)
+	}
+	if cfg.CacheBackend != "postgres" {
+		t.Fatalf("Load() cache backend = %q, want postgres", cfg.CacheBackend)
 	}
 	if cfg.StorageS3Provider != "minio" {
 		t.Fatalf("Load() S3 provider = %q, want minio", cfg.StorageS3Provider)
@@ -205,9 +207,9 @@ func TestLoadRejectsInvalidStorageBackends(t *testing.T) {
 		key   string
 		value string
 	}{
-		{key: "OPSK_CACHE_BACKEND", value: "filesystem"},
 		{key: "OPSK_STORAGE_BACKEND", value: "redis"},
 		{key: "OPSK_MQ_BACKEND", value: "redis"},
+		{key: "OPSK_CACHE_BACKEND", value: "filesystem"},
 	}
 	for _, test := range tests {
 		t.Run(test.key, func(t *testing.T) {
@@ -224,6 +226,11 @@ func TestLoadRequiresRedisURLOnlyForRedisCache(t *testing.T) {
 	t.Setenv("OPSK_REDIS_URL", "")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load() error = nil, want Redis URL validation")
+	}
+	t.Setenv("OPSK_REDIS_URL", "redis://cache:6379/2")
+	cfg, err := Load()
+	if err != nil || cfg.CacheBackend != "redis" || cfg.RedisURL != "redis://cache:6379/2" {
+		t.Fatalf("Load() Redis config = %#v, err=%v", cfg, err)
 	}
 }
 
@@ -386,7 +393,6 @@ func TestLoadRequiresSecureCookiesInProduction(t *testing.T) {
 	t.Setenv("OPSK_ENVIRONMENT", "production")
 	t.Setenv("OPSK_DB_HOST", "production-db:5432")
 	t.Setenv("OPSK_DB_PASSWORD", "production password")
-	t.Setenv("OPSK_REDIS_URL", "rediss://production-redis/0")
 	t.Setenv("OPSK_COOKIE_SECURE", "false")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load() error = nil for insecure production cookies")
@@ -408,7 +414,6 @@ func TestLoadRejectsDevelopmentDefaultsInProduction(t *testing.T) {
 
 	t.Setenv("OPSK_DB_HOST", "production-db:5432")
 	t.Setenv("OPSK_DB_PASSWORD", "production password")
-	t.Setenv("OPSK_REDIS_URL", "rediss://production-redis/0")
 	t.Setenv("OPSK_ALLOWED_ORIGINS", "http://ops.example.com")
 	if _, err := Load(); err == nil {
 		t.Fatal("Load() error = nil for production HTTP origin")

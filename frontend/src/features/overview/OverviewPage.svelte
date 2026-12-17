@@ -11,7 +11,6 @@
     type Project,
     type Provider,
     type Resource,
-    type SkillCatalogItem,
     type Team
   } from '../../lib/api';
   import { resourceHasConnector } from '../../lib/resources';
@@ -24,7 +23,7 @@
     {};
   export let scopeId = '';
   export let providers: Provider[] = [];
-  export let skills: SkillCatalogItem[] = [];
+  export let skillCount = 0;
   export let expertCount = 0;
   export let organizationTeamCount = 0;
   export let organizationMemberCount: number | null = null;
@@ -614,7 +613,7 @@
       <div class="preview-card-content capability-summary">
         <strong class="summary-primary">{providers.length}</strong>
         <p class="summary-secondary">
-          <span>个模型引擎</span>{' '}<span>·</span>{' '}<b>{skills.length}</b
+          <span>个模型引擎</span>{' '}<span>·</span>{' '}<b>{skillCount}</b
           >{' '}<span>项技能</span>{' '}<span>·</span>{' '}<b>{expertCount}</b
           >{' '}<span>位专家</span>
         </p>

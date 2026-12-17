@@ -39,7 +39,9 @@ OPSK_SERVICE_ROLES=server,scheduler,worker
 
 Compose 显式固定 server/scheduler/worker 服务的单角色，App 固定全角色，不被根 `.env` 中的全角色配置意外覆盖。角色镜像名称仅便于发布，worker/scheduler 镜像继承 Server 制品，不维护独立程序；也可直接复用同一镜像并覆盖角色变量。不要同时运行 App 全角色和拆分 Server 占用同一宿主端口。拆分时各进程使用同一个业务库、同一加密密钥、同一个可访问的仓库存储；Worker 必须具备实际资源网络、凭据和 socket 访问能力。
 
-Compose 将运行参数集中在共享环境配置中，透传密钥、缓存、仓库存储、连接器限制、巡检/通知周期和退出时间；Scheduler 不接收资源密钥和 S3 凭据。容器内 HTTP 端口固定 8080，`OPSK_LISTEN_PORT` 只调整宿主映射，避免独立前端代理仍访问 8080 而连接失败。容器中的数据库、遥测地址使用 Compose DNS；根 `.env` 的本机地址不直接覆盖它们。独立 Nginx 前端仍使用 `/opsseek` 路径，自定义路径优先采用 App 或同时调整 Nginx 配置。
+Compose 将运行参数集中在共享环境配置中，透传密钥、仓库存储、连接器限制、巡检/通知周期和退出时间；Scheduler 不接收资源密钥和 S3 凭据。容器内 HTTP 端口固定 8080，`OPSK_LISTEN_PORT` 只调整宿主映射，避免独立前端代理仍访问 8080 而连接失败。容器中的数据库、遥测地址使用 Compose DNS；根 `.env` 的本机地址不直接覆盖它们。独立 Nginx 前端仍使用 `/opsseek` 路径，自定义路径优先采用 App 或同时调整 Nginx 配置。
+
+授权缓存通过 `OPSK_CACHE_BACKEND` 选择 `memory`、`postgres` 或 `redis`，默认 `postgres`。选择 Redis 时还需为 Server/App/Worker 设置 `OPSK_REDIS_URL`；Helm 部署通过 `existingSecret` 提供该变量，并按 Redis 地址设置 `networkPolicy.redisCIDR` 和 `networkPolicy.redisPort`。
 
 注意：此前未透传的 `OPSK_CREDENTIAL_KEY` 现在会生效。已有容器若一直使用默认开发密钥，不可在重启时随意换成新密钥，否则旧凭据无法解密。首次部署生产环境应设置并妥善保存稳定密钥。`local` 仓库存储还需要自行为 Server/App/Worker 挂载同一可读写目录（UID 65532）；只设置目录变量不会自动共享容器磁盘，默认 PostgreSQL 存储无需额外卷。
 

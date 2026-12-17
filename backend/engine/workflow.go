@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
+
+	"opsseek/backend/workflowcontract"
 )
 
 // WorkflowNodeType identifies the bounded operations that can appear in a
@@ -19,21 +21,9 @@ const (
 	WorkflowNodeSkill     WorkflowNodeType = "skill"
 	WorkflowNodeTool      WorkflowNodeType = "tool"
 	WorkflowNodeRetrieval WorkflowNodeType = "retrieval"
-	WorkflowNodeCondition WorkflowNodeType = "condition"
 	WorkflowNodeParallel  WorkflowNodeType = "parallel"
 	WorkflowNodeApproval  WorkflowNodeType = "approval"
 )
-
-func (t WorkflowNodeType) valid() bool {
-	switch t {
-	case WorkflowNodeAgent, WorkflowNodeSkill, WorkflowNodeTool,
-		WorkflowNodeRetrieval, WorkflowNodeCondition, WorkflowNodeParallel,
-		WorkflowNodeApproval:
-		return true
-	default:
-		return false
-	}
-}
 
 // Workflow is a scope-owned, versioned DAG. Nodes are immutable once an
 // execution starts; edits create a new version at the resource layer.
@@ -56,7 +46,9 @@ func WorkflowFromResource(id, scopeID, name string, config map[string]any) (Work
 		return Workflow{}, fmt.Errorf("%w: workflow config is not JSON", ErrWorkflowInvalid)
 	}
 	var workflow Workflow
-	if err := json.Unmarshal(raw, &workflow); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&workflow); err != nil {
 		return Workflow{}, fmt.Errorf("%w: workflow config is invalid", ErrWorkflowInvalid)
 	}
 	workflow.ID, workflow.ScopeID, workflow.Name = strings.TrimSpace(id), strings.TrimSpace(scopeID), strings.TrimSpace(name)
@@ -70,12 +62,8 @@ func WorkflowFromResource(id, scopeID, name string, config map[string]any) (Work
 // metadata available. Resource services use this to reject cyclic graphs at
 // write time instead of waiting until the first run.
 func ValidateWorkflowConfig(config map[string]any) error {
-	workflow, err := WorkflowFromResource("workflow", "scope", "workflow", config)
-	if err != nil {
-		return err
-	}
-	_ = workflow
-	return nil
+	_, err := WorkflowFromResource("workflow", "scope", "workflow", config)
+	return err
 }
 
 type WorkflowNode struct {
@@ -88,9 +76,8 @@ type WorkflowNode struct {
 }
 
 type WorkflowEdge struct {
-	From      string `json:"from"`
-	To        string `json:"to"`
-	Condition string `json:"condition,omitempty"`
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 type RetryPolicy struct {
@@ -109,87 +96,35 @@ func (w Workflow) Validate() error {
 	if strings.TrimSpace(w.ID) == "" || strings.TrimSpace(w.ScopeID) == "" || strings.TrimSpace(w.Name) == "" {
 		return fmt.Errorf("%w: id, scope_id and name are required", ErrWorkflowInvalid)
 	}
-	if w.Version < 1 {
-		return fmt.Errorf("%w: version must be positive", ErrWorkflowInvalid)
+	_, err := w.Order()
+	return err
+}
+
+func (w Workflow) Order() ([]WorkflowNode, error) {
+	definition := workflowcontract.Definition{Version: w.Version, Enabled: w.Enabled}
+	definition.Nodes = make([]workflowcontract.Node, 0, len(w.Nodes))
+	for _, node := range w.Nodes {
+		definition.Nodes = append(definition.Nodes, workflowcontract.Node{ID: node.ID, Type: string(node.Type), Name: node.Name, Config: node.Config, Retry: workflowcontract.RetryPolicy(node.Retry), TimeoutSeconds: node.TimeoutSecs})
 	}
-	if len(w.Nodes) == 0 {
-		return fmt.Errorf("%w: at least one node is required", ErrWorkflowInvalid)
+	for _, edge := range w.Edges {
+		definition.Edges = append(definition.Edges, workflowcontract.Edge{From: edge.From, To: edge.To})
+	}
+	ids, err := definition.Validate()
+	if err != nil {
+		if errors.Is(err, workflowcontract.ErrCycle) {
+			return nil, fmt.Errorf("%w: %v", ErrWorkflowCycle, err)
+		}
+		return nil, fmt.Errorf("%w: %v", ErrWorkflowInvalid, err)
 	}
 	nodes := make(map[string]WorkflowNode, len(w.Nodes))
 	for _, node := range w.Nodes {
-		id := strings.TrimSpace(node.ID)
-		if id == "" || strings.TrimSpace(node.Name) == "" {
-			return fmt.Errorf("%w: node id and name are required", ErrWorkflowInvalid)
-		}
-		if !node.Type.valid() {
-			return fmt.Errorf("%w: unsupported node type %q", ErrWorkflowInvalid, node.Type)
-		}
-		if _, exists := nodes[id]; exists {
-			return fmt.Errorf("%w: duplicate node id %q", ErrWorkflowInvalid, id)
-		}
-		if node.TimeoutSecs < 0 || node.TimeoutSecs > 3600 {
-			return fmt.Errorf("%w: node %q timeout is out of range", ErrWorkflowInvalid, id)
-		}
-		if node.Retry.MaxAttempts < 0 || node.Retry.MaxAttempts > 10 || node.Retry.BackoffSecs < 0 || node.Retry.BackoffSecs > 3600 {
-			return fmt.Errorf("%w: node %q retry policy is out of range", ErrWorkflowInvalid, id)
-		}
-		nodes[id] = node
+		nodes[node.ID] = node
 	}
-	adjacency := make(map[string][]string, len(nodes))
-	for _, edge := range w.Edges {
-		from, to := strings.TrimSpace(edge.From), strings.TrimSpace(edge.To)
-		if from == "" || to == "" {
-			return fmt.Errorf("%w: edge endpoints are required", ErrWorkflowInvalid)
-		}
-		if from == to {
-			return fmt.Errorf("%w: self-loop at %q", ErrWorkflowInvalid, from)
-		}
-		if _, ok := nodes[from]; !ok {
-			return fmt.Errorf("%w: edge references unknown node %q", ErrWorkflowInvalid, from)
-		}
-		if _, ok := nodes[to]; !ok {
-			return fmt.Errorf("%w: edge references unknown node %q", ErrWorkflowInvalid, to)
-		}
-		adjacency[from] = append(adjacency[from], to)
-	}
-	if err := validateAcyclic(adjacency, nodes); err != nil {
-		return err
-	}
-	return nil
-}
-
-func validateAcyclic(adjacency map[string][]string, nodes map[string]WorkflowNode) error {
-	state := make(map[string]uint8, len(nodes))
-	var visit func(string) error
-	visit = func(id string) error {
-		switch state[id] {
-		case 1:
-			return fmt.Errorf("%w: node %q", ErrWorkflowCycle, id)
-		case 2:
-			return nil
-		}
-		state[id] = 1
-		children := append([]string(nil), adjacency[id]...)
-		sort.Strings(children)
-		for _, child := range children {
-			if err := visit(child); err != nil {
-				return err
-			}
-		}
-		state[id] = 2
-		return nil
-	}
-	ids := make([]string, 0, len(nodes))
-	for id := range nodes {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
+	order := make([]WorkflowNode, 0, len(ids))
 	for _, id := range ids {
-		if err := visit(id); err != nil {
-			return err
-		}
+		order = append(order, nodes[id])
 	}
-	return nil
+	return order, nil
 }
 
 type WorkflowRunStatus string

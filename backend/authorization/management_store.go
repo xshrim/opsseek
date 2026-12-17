@@ -33,8 +33,9 @@ func (s *managementStore) CreateGroup(ctx context.Context, input CreateGroupInpu
 
 func (s *managementStore) ListGroups(ctx context.Context, scopeIDs []string) ([]Group, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id::text, scope_id::text, name, description, status, created_at, updated_at,COALESCE(created_by,''),COALESCE(updated_by,'')
-		  FROM groups
+		SELECT id::text, scope_id::text, name, description, status, created_at, updated_at,COALESCE(created_by,''),COALESCE(updated_by,''),
+		       ARRAY(SELECT gm.user_id FROM group_members gm WHERE gm.group_id = g.id ORDER BY gm.created_at, gm.user_id)
+		  FROM groups g
 		 WHERE deleted_at IS NULL AND scope_id = ANY($1::text[])
 		 ORDER BY name, id`, scopeIDs)
 	if err != nil {
@@ -44,7 +45,7 @@ func (s *managementStore) ListGroups(ctx context.Context, scopeIDs []string) ([]
 	groups := make([]Group, 0)
 	for rows.Next() {
 		var group Group
-		if err := rows.Scan(&group.ID, &group.ScopeID, &group.Name, &group.Description, &group.Status, &group.CreatedAt, &group.UpdatedAt, &group.CreatedBy, &group.UpdatedBy); err != nil {
+		if err := rows.Scan(&group.ID, &group.ScopeID, &group.Name, &group.Description, &group.Status, &group.CreatedAt, &group.UpdatedAt, &group.CreatedBy, &group.UpdatedBy, &group.MemberIDs); err != nil {
 			return nil, fmt.Errorf("scan group: %w", err)
 		}
 		groups = append(groups, group)

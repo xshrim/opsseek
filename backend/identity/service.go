@@ -469,6 +469,9 @@ func (s *Service) UpdatePreferences(ctx context.Context, userID string, input Up
 	if input.SidebarMode != "fixed" && input.SidebarMode != "hover" {
 		return Preferences{}, invalid("sidebar_mode must be fixed or hover")
 	}
+	if input.PageSize != 10 && input.PageSize != 20 && input.PageSize != 50 && input.PageSize != 100 {
+		return Preferences{}, invalid("page_size must be 10, 20, 50, or 100")
+	}
 	store, ok := s.store.(PreferencesStore)
 	if !ok {
 		return Preferences{}, errors.New("user preferences are unavailable")

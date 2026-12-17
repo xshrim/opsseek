@@ -38,6 +38,12 @@ spec:
         - ipBlock: {cidr: {{ .Values.networkPolicy.databaseCIDR }}}
       ports:
         - {protocol: TCP, port: {{ .Values.networkPolicy.databasePort }}}
+    {{- if eq .Values.cacheBackend "redis" }}
+    - to:
+        - ipBlock: {cidr: {{ .Values.networkPolicy.redisCIDR }}}
+      ports:
+        - {protocol: TCP, port: {{ .Values.networkPolicy.redisPort }}}
+    {{- end }}
     {{- if .Values.nats.enabled }}
     - to:
         - podSelector:

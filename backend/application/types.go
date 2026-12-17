@@ -43,6 +43,7 @@ type Instance struct {
 	TargetResourceKind string         `json:"target_resource_kind,omitempty"`
 	Endpoints          []string       `json:"endpoints"`
 	EndpointsPending   bool           `json:"endpoints_pending"`
+	EndpointsCheckedAt *time.Time     `json:"-"`
 	Selector           map[string]any `json:"selector"`
 	LogBinding         map[string]any `json:"log_binding"`
 	Status             string         `json:"status"`

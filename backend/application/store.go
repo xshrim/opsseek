@@ -9,10 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"opsseek/backend/authorization"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"opsseek/backend/authorization"
 )
 
 type store struct{ pool *pgxpool.Pool }
@@ -575,7 +576,7 @@ func (s *store) Update(ctx context.Context, projectID, applicationID string, inp
 		}
 	}
 	if input.Instances != nil || input.RuntimeKind != nil {
-		if _, err := tx.Exec(ctx, `UPDATE application_instances SET endpoints='{}',endpoints_pending=true WHERE application_id=$1::text`, updatedID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE application_instances SET endpoints='{}',endpoints_pending=true,endpoints_checked_at=NULL WHERE application_id=$1::text`, updatedID); err != nil {
 			return Application{}, fmt.Errorf("reset application listener address: %w", err)
 		}
 	}
@@ -629,7 +630,7 @@ WHERE a.id=$1::text AND a.project_id=p.id AND a.updated_at=$2 AND a.deleted_at I
 FROM jsonb_each($2::jsonb) entry WHERE i.application_id=$1::text AND i.id::text=entry.key`, applicationID, encoded); err != nil {
 		return fmt.Errorf("save instance listener addresses: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE application_instances SET endpoints_pending=false WHERE application_id=$1::text`, applicationID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE application_instances SET endpoints_pending=false,endpoints_checked_at=now() WHERE application_id=$1::text`, applicationID); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -750,7 +751,7 @@ VALUES($1::text,$2,$3,$4::text,$5::jsonb,$6::jsonb,COALESCE(NULLIF($7,''),'activ
 func (s *store) getInstance(ctx context.Context, projectID, applicationID, instanceID string) (Instance, error) {
 	args := []any{instanceID, applicationID}
 	query := `SELECT i.id::text,i.application_id::text,i.name,i.runtime_kind,i.target_resource_id::text,
-       r.name,r.kind,i.selector,i.log_binding,i.status,i.endpoints,i.endpoints_pending
+       r.name,r.kind,i.selector,i.log_binding,i.status,i.endpoints,i.endpoints_pending,i.endpoints_checked_at
   FROM application_instances i
   JOIN applications a ON a.id=i.application_id
   JOIN projects p ON p.id=a.project_id
@@ -765,7 +766,7 @@ func (s *store) getInstance(ctx context.Context, projectID, applicationID, insta
 	var item Instance
 	var selector, logs []byte
 	if err := s.pool.QueryRow(ctx, query, args...).Scan(&item.ID, &item.ApplicationID, &item.Name, &item.RuntimeKind,
-		&item.TargetResourceID, &item.TargetResourceName, &item.TargetResourceKind, &selector, &logs, &item.Status, &item.Endpoints, &item.EndpointsPending); err != nil {
+		&item.TargetResourceID, &item.TargetResourceName, &item.TargetResourceKind, &selector, &logs, &item.Status, &item.Endpoints, &item.EndpointsPending, &item.EndpointsCheckedAt); err != nil {
 		return Instance{}, mapStoreError(err)
 	}
 	sortInstanceEndpoints(item.Endpoints)
@@ -780,7 +781,7 @@ func (s *store) getInstance(ctx context.Context, projectID, applicationID, insta
 
 func (s *store) listInstances(ctx context.Context, applicationID string) ([]Instance, error) {
 	query, args := appendResourceScopeVisibility(`SELECT i.id::text,i.application_id::text,i.name,i.runtime_kind,i.target_resource_id::text,
-       r.name,r.kind,i.selector,i.log_binding,i.status,i.endpoints,i.endpoints_pending
+       r.name,r.kind,i.selector,i.log_binding,i.status,i.endpoints,i.endpoints_pending,i.endpoints_checked_at
   FROM application_instances i JOIN resources r ON r.id=i.target_resource_id
  WHERE i.application_id=$1::text AND r.deleted_at IS NULL`, []any{applicationID}, ctx, "r")
 	query += ` ORDER BY i.name,i.id`
@@ -794,7 +795,7 @@ func (s *store) listInstances(ctx context.Context, applicationID string) ([]Inst
 		var item Instance
 		var selector, logs []byte
 		if err := rows.Scan(&item.ID, &item.ApplicationID, &item.Name, &item.RuntimeKind, &item.TargetResourceID,
-			&item.TargetResourceName, &item.TargetResourceKind, &selector, &logs, &item.Status, &item.Endpoints, &item.EndpointsPending); err != nil {
+			&item.TargetResourceName, &item.TargetResourceKind, &selector, &logs, &item.Status, &item.Endpoints, &item.EndpointsPending, &item.EndpointsCheckedAt); err != nil {
 			return nil, fmt.Errorf("scan application instance: %w", err)
 		}
 		sortInstanceEndpoints(item.Endpoints)
@@ -812,7 +813,7 @@ func (s *store) listInstances(ctx context.Context, applicationID string) ([]Inst
 func (s *store) listInstancesMany(ctx context.Context, applicationIDs []string) (map[string][]Instance, error) {
 	result := make(map[string][]Instance, len(applicationIDs))
 	query, args := appendResourceScopeVisibility(`SELECT i.id::text,i.application_id::text,i.name,i.runtime_kind,i.target_resource_id::text,
-       r.name,r.kind,i.selector,i.log_binding,i.status,i.endpoints,i.endpoints_pending
+       r.name,r.kind,i.selector,i.log_binding,i.status,i.endpoints,i.endpoints_pending,i.endpoints_checked_at
   FROM application_instances i JOIN resources r ON r.id=i.target_resource_id
 	WHERE i.application_id=ANY($1::text[]) AND r.deleted_at IS NULL`, []any{applicationIDs}, ctx, "r")
 	query += ` ORDER BY i.application_id,i.name,i.id`
@@ -825,7 +826,7 @@ func (s *store) listInstancesMany(ctx context.Context, applicationIDs []string) 
 		var item Instance
 		var selector, logs []byte
 		if err := rows.Scan(&item.ID, &item.ApplicationID, &item.Name, &item.RuntimeKind, &item.TargetResourceID,
-			&item.TargetResourceName, &item.TargetResourceKind, &selector, &logs, &item.Status, &item.Endpoints, &item.EndpointsPending); err != nil {
+			&item.TargetResourceName, &item.TargetResourceKind, &selector, &logs, &item.Status, &item.Endpoints, &item.EndpointsPending, &item.EndpointsCheckedAt); err != nil {
 			return nil, fmt.Errorf("scan application instance: %w", err)
 		}
 		sortInstanceEndpoints(item.Endpoints)

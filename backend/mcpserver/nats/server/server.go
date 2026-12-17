@@ -1,16 +1,16 @@
 package server
 
 import (
-	"context"
 	"errors"
 	"log"
 	"net/http"
 	"os"
 	"strings"
 
-	"github.com/modelcontextprotocol/go-sdk/auth"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"opsseek/backend/mcpserver/shared"
 	natstool "opsseek/backend/tool/nats"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const StreamableHTTPPath = "/mcp"
@@ -40,37 +40,5 @@ func New(cfg Config) (http.Handler, error) {
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "opsseek-nats-mcp", Title: "OpsSeek NATS MCP", Description: "只读 NATS 与 JetStream 工具。", Version: "dev"}, nil)
 	RegisterTools(server)
-	get := func(*http.Request) *mcp.Server { return server }
-	stream, sse := mcp.NewStreamableHTTPHandler(get, nil), mcp.NewSSEHandler(get, nil)
-	var handler http.Handler = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		switch request.URL.Path {
-		case StreamableHTTPPath, StreamableHTTPPath + "/":
-			stream.ServeHTTP(writer, request)
-		case SSEPath, SSEPath + "/":
-			sse.ServeHTTP(writer, request)
-		default:
-			http.NotFound(writer, request)
-		}
-	})
-	if strings.TrimSpace(cfg.BearerToken) != "" {
-		token := []byte(cfg.BearerToken)
-		handler = auth.RequireBearerToken(func(_ context.Context, got string, _ *http.Request) (*auth.TokenInfo, error) {
-			if !equal(got, token) {
-				return nil, auth.ErrInvalidToken
-			}
-			return &auth.TokenInfo{UserID: "nats-mcp-static-token"}, nil
-		}, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(handler)
-	}
-	return handler, nil
-}
-
-func equal(got string, want []byte) bool {
-	if len(got) != len(want) {
-		return false
-	}
-	var difference byte
-	for index := range want {
-		difference |= got[index] ^ want[index]
-	}
-	return difference == 0
+	return shared.NewTransport(server, shared.TransportOptions{BearerToken: cfg.BearerToken, TokenUserID: "nats-mcp-static-token", CORSEnabled: cfg.CORSEnabled}), nil
 }

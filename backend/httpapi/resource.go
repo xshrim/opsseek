@@ -118,7 +118,7 @@ func registerResourceRoutes(router chi.Router, services resourceService, auditor
 	}
 	if services != nil {
 		// Context selection must only expose resources the caller can use.
-		router.With(guard(authorization.ResourceUse)).Get("/resources/context", handler.listResources)
+		router.With(guard(authorization.ResourceUse)).Get("/resources/context", handler.listContextResources)
 		router.With(guard(authorization.ResourceRead)).Get("/resources", handler.listResources)
 		router.With(guard(authorization.ResourceCreate)).Post("/resources", handler.createResource)
 		router.With(guard(authorization.ResourceDelete)).Delete("/resources", handler.deleteResources)
@@ -138,7 +138,15 @@ func registerResourceRoutes(router chi.Router, services resourceService, auditor
 	}
 }
 
+func (h resourceHandler) listContextResources(writer http.ResponseWriter, request *http.Request) {
+	h.list(writer, request, false)
+}
+
 func (h resourceHandler) listResources(writer http.ResponseWriter, request *http.Request) {
+	h.list(writer, request, request.URL.Query().Get("include_checks") == "true")
+}
+
+func (h resourceHandler) list(writer http.ResponseWriter, request *http.Request, includeChecks bool) {
 	listRequest, ok := parsePageRequest(writer, request)
 	if !ok {
 		return
@@ -150,6 +158,8 @@ func (h resourceHandler) listResources(writer http.ResponseWriter, request *http
 			labels[key[6:]] = values[0]
 		}
 	}
+	pagination.IncludeChecks = includeChecks
+	pagination.WorkspaceScopeID = request.URL.Query().Get("workspace_scope_id")
 	pagination.Query = request.URL.Query().Get("q")
 	pagination.Subtype = request.URL.Query().Get("subtype")
 	pagination.ScopeIDs = request.URL.Query()["scope_id"]

@@ -10,21 +10,9 @@ import (
 	"opsseek/backend/engine"
 	"opsseek/backend/resource"
 	elasticsearch "opsseek/backend/tool/elasticsearch"
-	kafka "opsseek/backend/tool/kafka"
-	kubernetes "opsseek/backend/tool/kubernetes"
-	minio "opsseek/backend/tool/minio"
 	mongodb "opsseek/backend/tool/mongodb"
-	mysql "opsseek/backend/tool/mysql"
-	nacos "opsseek/backend/tool/nacos"
-	nats "opsseek/backend/tool/nats"
-	oceanbase "opsseek/backend/tool/oceanbase"
-	oracle "opsseek/backend/tool/oracle"
-	postgresql "opsseek/backend/tool/postgresql"
-	rabbitmq "opsseek/backend/tool/rabbitmq"
 	redis "opsseek/backend/tool/redis"
 	"opsseek/backend/tool/relational"
-	repository "opsseek/backend/tool/repository"
-	tongrds "opsseek/backend/tool/tongrds"
 	"opsseek/backend/toolcatalog"
 )
 
@@ -192,88 +180,17 @@ func (p mcpContextProvider) Resolve(ctx context.Context, resource engine.Context
 }
 
 func agentToolNames(kind string) map[string]struct{} {
-	names := make([]string, 0)
-	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "host":
-		names = []string{"host_info", "host_metrics", "host_processes", "host_process_listeners", "host_file_logs", "host_health"}
-	case "docker":
-		names = []string{"docker_health", "docker_info", "docker_images", "docker_containers", "docker_container_logs", "docker_container_file", "docker_container_inspect", "docker_container_listeners", "docker_container_stats"}
-	case "kubernetes":
-		for _, tool := range kubernetes.AvailableTools() {
-			names = append(names, tool.Name)
+	for _, group := range toolcatalog.List() {
+		if !strings.EqualFold(strings.TrimSpace(group.Object), strings.TrimSpace(kind)) {
+			continue
 		}
-	case "nacos":
-		for _, tool := range nacos.ListTools() {
-			names = append(names, tool.Name)
+		allowed := make(map[string]struct{}, len(group.Tools))
+		for _, tool := range group.Tools {
+			allowed[tool.Name] = struct{}{}
 		}
-	case "repository":
-		for _, tool := range repository.ListTools() {
-			names = append(names, tool.Name)
-		}
-	case "redis":
-		for _, tool := range redis.ListTools() {
-			names = append(names, tool.Name)
-		}
-	case "tongrds":
-		for _, tool := range tongrds.ListTools() {
-			names = append(names, tool.Name)
-		}
-	case "mongodb":
-		for _, tool := range mongodb.ListTools() {
-			names = append(names, tool.Name)
-		}
-	case "postgresql":
-		for _, tool := range postgresql.ListTools() {
-			names = append(names, tool.Name)
-		}
-	case "mysql":
-		for _, tool := range mysql.ListTools() {
-			names = append(names, tool.Name)
-		}
-	case "oracle":
-		for _, tool := range oracle.ListTools() {
-			names = append(names, tool.Name)
-		}
-	case "oceanbase":
-		for _, tool := range oceanbase.ListTools() {
-			names = append(names, tool.Name)
-		}
-	case "kafka":
-		for _, tool := range kafka.ListTools() {
-			names = append(names, tool.Name)
-		}
-	case "rabbitmq":
-		for _, tool := range rabbitmq.ListTools() {
-			names = append(names, tool.Name)
-		}
-	case "nats":
-		for _, tool := range nats.ListTools() {
-			names = append(names, tool.Name)
-		}
-	case "minio":
-		for _, tool := range minio.ListTools() {
-			names = append(names, tool.Name)
-		}
-	case "elasticsearch":
-		for _, tool := range elasticsearch.ListTools() {
-			names = append(names, tool.Name)
-		}
-	case "prometheus":
-		names = []string{"prometheus_health", "connector.query_metrics", "connector.get_alerts"}
-	case "loki":
-		names = []string{"loki_health", "connector.query_logs"}
-	case "tempo", "jaeger", "skywalking", "alertmanager":
-		if healthTool, ok := toolcatalog.HealthToolName(kind); ok {
-			names = []string{healthTool}
-		}
-	default:
-		return nil
+		return allowed
 	}
-	allowed := make(map[string]struct{}, len(names))
-	for _, name := range names {
-		allowed[name] = struct{}{}
-	}
-	return allowed
+	return nil
 }
 
 func kubernetesAgentSchema(raw json.RawMessage) json.RawMessage {

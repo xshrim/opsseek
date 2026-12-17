@@ -11,14 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"opsseek/backend/engine"
+	"opsseek/backend/resource"
+
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
-	"opsseek/backend/engine"
-	"opsseek/backend/resource"
 )
 
 type stubResourceReader struct {
@@ -154,7 +155,7 @@ func (s *memoryCheckStore) Latest(context.Context, string) (Check, error) {
 func TestServiceConnectionTestPersistsSuccess(t *testing.T) {
 	checks := &memoryCheckStore{}
 	registry := NewRegistry()
-	if err := registry.Register("Prometheus", 1, 1, func(target Target) (Adapter, error) {
+	if err := registry.Register("Prometheus", func(target Target) (Adapter, error) {
 		if string(target.Secret) != `{"token":"secret"}` {
 			t.Fatalf("factory secret = %q", target.Secret)
 		}
@@ -266,7 +267,7 @@ func TestServiceConnectionTestPersistsSanitizedFailureAndRetriesTemporaryErrors(
 	checks := &memoryCheckStore{}
 	registry := NewRegistry()
 	calls := 0
-	if err := registry.Register("Prometheus", 1, 1, func(Target) (Adapter, error) {
+	if err := registry.Register("Prometheus", func(Target) (Adapter, error) {
 		return &stubAdapter{kind: "Prometheus", test: func(context.Context) error {
 			calls++
 			return connectorError(CategoryUpstream, "query private.example", true, errors.New("secret response body"))
@@ -298,7 +299,7 @@ func TestServiceConnectionTestPersistsSanitizedFailureAndRetriesTemporaryErrors(
 func TestServiceDoesNotRetryPermanentFailure(t *testing.T) {
 	registry := NewRegistry()
 	calls := 0
-	if err := registry.Register("Prometheus", 1, 1, func(Target) (Adapter, error) {
+	if err := registry.Register("Prometheus", func(Target) (Adapter, error) {
 		return &stubAdapter{test: func(context.Context) error {
 			calls++
 			return connectorError(CategoryAuthentication, "authenticate", false, errors.New("denied"))

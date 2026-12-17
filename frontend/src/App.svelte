@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onMount, setContext, tick } from 'svelte';
   import { syncFavicon } from './lib/favicon';
   import {
     Bell,
@@ -32,7 +32,6 @@
     resourceIcon as getResourceIcon,
     resourceSchemaName as getResourceSchemaName
   } from './lib/resources';
-  import { loadResourceConnectionChecks as loadResourceConnectionChecksData } from './features/resource/resourceData';
   import {
     buildScopeChoices,
     scopesInWorkspace,
@@ -100,6 +99,12 @@
     type Provider
   } from './lib/api';
   import { errorMessage as formatErrorMessage } from './lib/errorMessage';
+  import {
+    autoLoadMorePreference,
+    pageSizePreference,
+    paginationPreferencesContext,
+    type PaginationPreferencesContext
+  } from './lib/paginationPreferences';
   import type {
     ApplicationResourceCreationRequest,
     ApplicationResourceCreationResult
@@ -166,19 +171,59 @@
   let expertCount = 0;
   let expertOptionsScopeID = '';
   let expertOptionsGeneration = 0;
-  let catalogScopeID = '';
+  let catalogGeneration = 0;
+  let workspaceGeneration = 0;
+  let resourceGeneration = 0;
+  let contextGeneration = 0;
+  let skillGeneration = 0;
+  let skillCount = 0;
+  let skillOptionsScopeID = '';
   let activeMessage = '';
   let activeMessageTone: 'success' | 'error' = 'success';
   let messageInChildSurface = false;
   let resourceChildSurfaceActive = false;
   let busy = false;
   let view: View = 'overview';
-  let previousView: View = view;
   let preferences: UserPreferences = {
     theme: 'auto',
     sidebar_mode: 'fixed',
-    sidebar_collapsed: false
+    sidebar_collapsed: false,
+    page_size: 20,
+    auto_load_more: false
   };
+  const paginationPreferences: PaginationPreferencesContext = {
+    pageSize: pageSizePreference,
+    autoLoadMore: autoLoadMorePreference,
+    savePageSize: async (pageSize) => {
+      try {
+        preferences = await api.updatePreferences({
+          ...preferences,
+          page_size: pageSize as UserPreferences['page_size']
+        });
+        return true;
+      } catch (error) {
+        errorMessage = describeError(error, '每页显示条数保存失败');
+        return false;
+      }
+    },
+    saveAutoLoadMore: async (enabled) => {
+      try {
+        preferences = await api.updatePreferences({
+          ...preferences,
+          auto_load_more: enabled
+        });
+        return true;
+      } catch (error) {
+        errorMessage = describeError(error, '自动滚动设置保存失败');
+        return false;
+      }
+    }
+  };
+  setContext(paginationPreferencesContext, paginationPreferences);
+  $: if (preferences.page_size !== $pageSizePreference)
+    pageSizePreference.set(preferences.page_size);
+  $: if (preferences.auto_load_more !== $autoLoadMorePreference)
+    autoLoadMorePreference.set(preferences.auto_load_more);
   let sidebarHovered = false;
   let previousSidebarCompact = false;
   let userMenuOpen = false;
@@ -372,9 +417,8 @@
   $: activeMessageTone = errorMessage ? 'error' : 'success';
   $: messageInChildSurface = resourceChildSurfaceActive;
 
-  $: if (view !== previousView) {
-    previousView = view;
-    if (view === 'diagnosis') void refreshDiagnosisContextResources();
+  $: if (view === 'diagnosis' && currentUser && selectedScopeId) {
+    void refreshDiagnosisContextResources();
   }
   $: if (
     authState === 'ready' &&
@@ -458,41 +502,41 @@
 
   async function loadWorkspace() {
     errorMessage = '';
-    invalidateExpertOptions();
+    const generation = ++workspaceGeneration;
     try {
-      const [loadedPlatform, teamPage, loadedSchemas, loadedResources] =
-        await Promise.all([
-          api.platform(),
-          api.teams(),
-          api.schemas().catch(() => []),
-          api.resources()
-        ]);
+      const [
+        loadedPlatform,
+        teamPage,
+        loadedSchemas,
+        loadedProjects,
+        permissionResult
+      ] = await Promise.all([
+        api.platform(),
+        api.teams(),
+        api.schemas().catch(() => []),
+        api.projects(),
+        Promise.allSettled([
+          api.groups(),
+          api.roles(),
+          api.bindings(),
+          api.users(),
+          api.resourceRoles(),
+          api.resourceBindings()
+        ])
+      ]);
+      if (generation !== workspaceGeneration) return;
       platform = loadedPlatform;
       teams = teamPage;
       schemas = loadedSchemas;
-      resources = loadedResources.items;
-      const contextResourceResult = await Promise.allSettled([
-        api.contextResources(),
-        api.resourceRoles(),
-        api.resourceBindings()
-      ]);
-      const contextPage = contextResourceResult[0];
-      contextResources =
-        contextPage.status === 'fulfilled' ? contextPage.value.items : [];
+      projects = loadedProjects;
       resourceRoles =
-        contextResourceResult[1].status === 'fulfilled'
-          ? contextResourceResult[1].value
+        permissionResult[4].status === 'fulfilled'
+          ? permissionResult[4].value
           : [];
       resourceRoleBindings =
-        contextResourceResult[2].status === 'fulfilled'
-          ? contextResourceResult[2].value
+        permissionResult[5].status === 'fulfilled'
+          ? permissionResult[5].value
           : [];
-      const permissionResult = await Promise.allSettled([
-        api.groups(),
-        api.roles(),
-        api.bindings(),
-        api.users()
-      ]);
       groups =
         permissionResult[0].status === 'fulfilled'
           ? permissionResult[0].value
@@ -509,22 +553,9 @@
         permissionResult[3].status === 'fulfilled'
           ? permissionResult[3].value
           : null;
-      const memberResults = await Promise.allSettled(
-        groups.map((group) => api.groupMembers(group.id))
-      );
       groupMembers = Object.fromEntries(
-        groups.map((group, index) => [
-          group.id,
-          memberResults[index]?.status === 'fulfilled'
-            ? memberResults[index].value.map((member) => member.user_id)
-            : []
-        ])
+        groups.map((group) => [group.id, group.member_ids ?? []])
       );
-      await loadResourceConnectionChecks(resources);
-      const teamProjects = await Promise.all(
-        teams.map((team) => api.projects(team.id))
-      );
-      projects = teamProjects.flat();
       const initialSelection = initialWorkspaceSelection(
         currentUser
           ? getUserRoleBindings(currentUser.id, groups, groupMembers, bindings)
@@ -537,24 +568,23 @@
       selectedTeamId = initialSelection.teamId;
       selectedProjectId = initialSelection.projectId;
       selectedScopeId = initialSelection.scopeId;
-      const providerResult = await api.providers(selectedScopeId);
-      providers = providerResult.items;
-      const [skillResult, expertCountResult] = await Promise.all([
-        api.skills(selectedScopeId),
-        api.experts(selectedScopeId, '', 1, 1)
-      ]);
-      skills = skillResult.items;
-      experts = [];
-      expertGroups = [];
-      expertCount = expertCountResult.total ?? expertCountResult.items.length;
-      catalogScopeID = selectedScopeId;
+      await loadScope(selectedScopeId);
     } catch (error) {
       errorMessage = describeError(error, '工作区数据加载失败');
     }
   }
 
-  $: if (currentUser && selectedScopeId && selectedScopeId !== catalogScopeID) {
-    void loadDomainCatalogs(selectedScopeId);
+  let loadedScopeID = '';
+  $: if (currentUser && selectedScopeId && selectedScopeId !== loadedScopeID) {
+    void loadScope(selectedScopeId);
+  }
+  $: if (
+    currentUser &&
+    selectedScopeId &&
+    ['skill', 'expert', 'diagnosis', 'inspection'].includes(view) &&
+    selectedScopeId !== skillOptionsScopeID
+  ) {
+    void loadSkillOptions(selectedScopeId);
   }
   $: if (
     currentUser &&
@@ -565,24 +595,69 @@
     void loadExpertOptions(selectedScopeId);
   }
 
+  async function loadScope(scopeID: string) {
+    loadedScopeID = scopeID;
+    const generation = ++resourceGeneration;
+    resources = [];
+    resourceConnectionChecks = {};
+    providers = [];
+    skillCount = expertCount = 0;
+    await Promise.all([
+      loadDomainCatalogs(scopeID),
+      api
+        .workspaceResources(scopeID)
+        .then((page) => {
+          if (generation !== resourceGeneration || selectedScopeId !== scopeID)
+            return;
+          resources = page.items;
+          resourceConnectionChecks = Object.fromEntries(
+            resources.map((resource) => [
+              resource.id,
+              resource.connection_check ?? null
+            ])
+          );
+        })
+        .catch((error) => {
+          if (generation === resourceGeneration)
+            errorMessage = describeError(error, '工作区资源加载失败');
+        })
+    ]);
+  }
+
   async function loadDomainCatalogs(scopeID: string) {
-    const refreshingLoadedScope = catalogScopeID === scopeID;
+    const generation = ++catalogGeneration;
+    ++skillGeneration;
+    skills = [];
+    skillOptionsScopeID = '';
+    invalidateExpertOptions();
     try {
       const [providerResult, skillResult, expertCountResult] =
         await Promise.all([
           api.providers(scopeID),
-          api.skills(scopeID),
+          api.skills(scopeID, '', [], 1, 1),
           api.experts(scopeID, '', 1, 1)
         ]);
-      if (selectedScopeId !== scopeID) return;
+      if (generation !== catalogGeneration || selectedScopeId !== scopeID)
+        return;
       providers = providerResult.items;
-      skills = skillResult.items;
-      if (refreshingLoadedScope && expertOptionsScopeID === scopeID)
-        invalidateExpertOptions();
+      skillCount = skillResult.total ?? skillResult.items.length;
       expertCount = expertCountResult.total ?? expertCountResult.items.length;
-      catalogScopeID = scopeID;
     } catch (error) {
-      errorMessage = describeError(error, '大模型与技能目录加载失败');
+      if (generation === catalogGeneration)
+        errorMessage = describeError(error, '大模型与技能目录加载失败');
+    }
+  }
+
+  async function loadSkillOptions(scopeID: string) {
+    const generation = ++skillGeneration;
+    try {
+      const items = await api.skillOptions(scopeID);
+      if (generation !== skillGeneration || selectedScopeId !== scopeID) return;
+      skills = items;
+      skillOptionsScopeID = scopeID;
+    } catch (error) {
+      if (generation === skillGeneration)
+        errorMessage = describeError(error, '技能选择项加载失败');
     }
   }
 
@@ -593,12 +668,12 @@
     expertOptionsScopeID = '';
     try {
       const [expertResult, groupResult] = await Promise.all([
-        api.experts(scopeID),
+        api.expertOptions(scopeID),
         api.expertGroups(scopeID)
       ]);
       if (generation !== expertOptionsGeneration || selectedScopeId !== scopeID)
         return;
-      experts = expertResult.items;
+      experts = expertResult;
       expertGroups = groupResult.items;
       expertOptionsScopeID = scopeID;
     } catch (error) {
@@ -615,11 +690,14 @@
   }
 
   async function refreshDiagnosisContextResources() {
+    const generation = ++contextGeneration;
+    contextResources = [];
     try {
       const page = await api.contextResources();
-      contextResources = page.items;
-    } catch {
-      // Keep the last visible context when a background refresh is unavailable.
+      if (generation === contextGeneration) contextResources = page.items;
+    } catch (error) {
+      if (generation === contextGeneration && view === 'diagnosis')
+        errorMessage = describeError(error, '诊断资源加载失败');
     }
   }
 
@@ -628,6 +706,15 @@
     try {
       await api.logout();
     } finally {
+      ++workspaceGeneration;
+      ++contextGeneration;
+      ++resourceGeneration;
+      ++catalogGeneration;
+      ++skillGeneration;
+      selectedScopeId = loadedScopeID = skillOptionsScopeID = '';
+      contextResources = [];
+      resources = [];
+      skills = [];
       invalidateExpertOptions();
       currentUser = null;
       workspaceUsers = null;
@@ -661,6 +748,8 @@
   async function loadPreferences() {
     try {
       preferences = await api.preferences();
+      pageSizePreference.set(preferences.page_size);
+      autoLoadMorePreference.set(preferences.auto_load_more);
       applyTheme();
     } catch (error) {
       errorMessage = describeError(error, '个人偏好加载失败');
@@ -723,7 +812,9 @@
       preferences = await api.updatePreferences({
         theme: preferences.theme,
         sidebar_mode: preferences.sidebar_mode,
-        sidebar_collapsed: preferences.sidebar_collapsed
+        sidebar_collapsed: preferences.sidebar_collapsed,
+        page_size: preferences.page_size,
+        auto_load_more: preferences.auto_load_more
       });
     } catch (error) {
       errorMessage = describeError(error, '侧边导航设置保存失败');
@@ -781,14 +872,6 @@
       selectedTeamProjects.map((project) => project.scope.id),
       selectedProject?.scope.id
     );
-  }
-
-  async function loadResourceConnectionChecks(items: Resource[]) {
-    const checks = await loadResourceConnectionChecksData(items);
-    resourceConnectionChecks = {
-      ...resourceConnectionChecks,
-      ...checks
-    };
   }
 
   async function action(operation: () => Promise<void>) {
@@ -1302,7 +1385,7 @@
             {resourceConnectionChecks}
             scopeId={selectedScopeId}
             {providers}
-            {skills}
+            {skillCount}
             {expertCount}
             organizationTeamCount={overviewTeamCount}
             organizationMemberCount={overviewMemberCount}

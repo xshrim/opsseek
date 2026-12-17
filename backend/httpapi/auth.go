@@ -91,6 +91,8 @@ type updatePreferencesRequest struct {
 	Theme            string `json:"theme"`
 	SidebarMode      string `json:"sidebar_mode"`
 	SidebarCollapsed bool   `json:"sidebar_collapsed"`
+	PageSize         int    `json:"page_size"`
+	AutoLoadMore     bool   `json:"auto_load_more"`
 }
 
 type authenticatedUserContextKey struct{}
@@ -319,6 +321,8 @@ func (h authHandler) updatePreferences(writer http.ResponseWriter, request *http
 		Theme:            body.Theme,
 		SidebarMode:      body.SidebarMode,
 		SidebarCollapsed: body.SidebarCollapsed,
+		PageSize:         body.PageSize,
+		AutoLoadMore:     body.AutoLoadMore,
 	})
 	if err != nil {
 		writeIdentityError(writer, request, err)

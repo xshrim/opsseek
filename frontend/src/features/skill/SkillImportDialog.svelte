@@ -781,11 +781,11 @@
     try {
       const [report, skills] = await Promise.all([
         api.previewSkillImport(targetScope, formData(), abort.signal),
-        api.skills(targetScope)
+        api.skillOptions(targetScope)
       ]);
       if (abort.signal.aborted) return;
       candidates = report.items;
-      catalog = skills.items;
+      catalog = skills;
       selected = candidates
         .filter((p) => !p.issues.some((i) => i.severity === 'error'))
         .map((p) => p.root);

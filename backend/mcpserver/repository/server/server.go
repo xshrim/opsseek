@@ -3,13 +3,15 @@ package server
 import (
 	"context"
 	"errors"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"log"
 	"net/http"
+	"opsseek/backend/mcpserver/shared"
 	rt "opsseek/backend/tool/repository"
 	"opsseek/backend/toolcatalog"
 	"os"
 	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const StreamableHTTPPath = "/mcp"
@@ -92,16 +94,5 @@ func New(cfg Config) (http.Handler, error) {
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "opsseek-repository-mcp", Title: "OpsSeek Repository MCP", Description: "Read-only repository inspection tools.", Version: "dev"}, nil)
 	RegisterTools(s)
-	get := func(*http.Request) *mcp.Server { return s }
-	stream, sse := mcp.NewStreamableHTTPHandler(get, nil), mcp.NewSSEHandler(get, nil)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case StreamableHTTPPath, StreamableHTTPPath + "/":
-			stream.ServeHTTP(w, r)
-		case SSEPath, SSEPath + "/":
-			sse.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	}), nil
+	return shared.NewTransport(s, shared.TransportOptions{BearerToken: cfg.BearerToken, TokenUserID: "repository-mcp-static-token"}), nil
 }

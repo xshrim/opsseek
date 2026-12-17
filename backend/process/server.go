@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/redis/go-redis/v9"
 	"opsseek/backend/application"
 	"opsseek/backend/audit"
 	"opsseek/backend/authorization"
@@ -41,6 +40,8 @@ import (
 	repositorytool "opsseek/backend/tool/repository"
 	"opsseek/backend/version"
 	"opsseek/backend/webui"
+
+	"github.com/redis/go-redis/v9"
 )
 
 func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr error) {
@@ -82,6 +83,19 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 		return errors.Join(errors.New("configure PostgreSQL client"), err)
 	}
 	defer pool.Close()
+	var redisClient *redis.Client
+	if cfg.CacheBackend == "redis" && (cfg.HasRole("server") || cfg.HasRole("worker")) {
+		redisOptions, err := redis.ParseURL(cfg.RedisURL)
+		if err != nil {
+			return errors.Join(errors.New("configure Redis authorization cache"), err)
+		}
+		redisClient = redis.NewClient(redisOptions)
+		defer func() {
+			if closeErr := redisClient.Close(); closeErr != nil {
+				logger.Warn("close Redis client", "kind", "error", "error_type", "redis-close", "error", closeErr)
+			}
+		}()
+	}
 	migrationCtx, cancelMigration := context.WithTimeout(ctx, 10*time.Minute)
 	err = migrations.Apply(migrationCtx, pool)
 	cancelMigration()
@@ -90,6 +104,9 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 	}
 
 	checks := []health.Check{{Name: "postgres", Run: pool.Ping}}
+	if redisClient != nil {
+		checks = append(checks, health.Check{Name: "redis", Run: func(checkCtx context.Context) error { return redisClient.Ping(checkCtx).Err() }})
+	}
 	loops := newBackground(logger)
 	defer func() {
 		stop()
@@ -126,20 +143,6 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 	if !cfg.HasRole("server") && !cfg.HasRole("worker") {
 		handler := httpapi.NewRouter(logger, health.NewService(serviceName, cfg.DependencyTimeout, checks), build, httpapi.Options{BasePath: cfg.BasePath, LogHealthIgnore: cfg.LogHealthIgnore}, nil, nil)
 		return serve(ctx, logger, cfg, handler)
-	}
-	var redisClient *redis.Client
-	if cfg.HasRole("server") && cfg.CacheBackend == "redis" {
-		redisOptions, err := redis.ParseURL(cfg.RedisURL)
-		if err != nil {
-			return errors.Join(errors.New("configure Redis client"), err)
-		}
-		redisClient = redis.NewClient(redisOptions)
-		defer func() {
-			if closeErr := redisClient.Close(); closeErr != nil {
-				logger.Warn("close Redis client", "kind", "error", "error_type", "redis-close", "error", closeErr)
-			}
-		}()
-		checks = append(checks, health.Check{Name: "redis", Run: func(checkCtx context.Context) error { return redisClient.Ping(checkCtx).Err() }})
 	}
 	healthService := health.NewService(serviceName, cfg.DependencyTimeout, checks)
 	organizationStore := organization.NewStore(pool)
@@ -237,7 +240,7 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 		if err != nil {
 			return engine.ModelBuildResult{}, err
 		}
-		return engine.ModelBuildResult{Client: client, ProviderID: resolved.Provider.ID, ModelName: resolved.Model.Name, Capabilities: resolved.Model.Capabilities, ContextWindowTokens: resolved.Model.ContextWindowTokens, MaxOutputTokens: resolved.Model.MaxOutputTokens, Temperature: resolved.Model.Temperature}, nil
+		return engine.ModelBuildResult{Client: client, ProviderID: resolved.Provider.ID, ModelName: resolved.Model.Name, Capabilities: resolved.Model.Tags, ContextWindowTokens: resolved.Model.ContextWindowTokens, MaxOutputTokens: resolved.Model.MaxOutputTokens, Temperature: resolved.Model.Temperature}, nil
 	}
 	engineRuntime := engine.NewWithContextAndStore(engine.NewAgentRunner(modelBuilder), contextTooling.Resolver, contextTooling.Gateway, aiStore).
 		WithExpertResolver(expertResolver).

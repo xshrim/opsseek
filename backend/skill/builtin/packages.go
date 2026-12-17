@@ -1,8 +1,6 @@
 package builtin
 
 import (
-	"archive/zip"
-	"bytes"
 	"embed"
 	"fmt"
 	"io/fs"
@@ -17,7 +15,7 @@ import (
 var packageFiles embed.FS
 
 // Packages returns the platform's standard skills after running the same
-// parser and validation used for uploaded skill archives. Each resource source
+// file and document validation used for uploaded skill archives. Each resource source
 // document becomes separate diagnosis and inspection packages so that
 // question-driven investigation never shares a task contract with scheduled
 // checks.
@@ -26,8 +24,7 @@ func Packages() ([]skill.Package, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read built-in skills: %w", err)
 	}
-	var archive bytes.Buffer
-	writer := zip.NewWriter(&archive)
+	files := make(map[string][]byte)
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -43,24 +40,20 @@ func Packages() ([]skill.Package, error) {
 		if parseErr != nil {
 			return nil, fmt.Errorf("parse built-in skill %s: %w", entry.Name(), parseErr)
 		}
+		for _, heading := range []string{"适用范围", "调查路径", "工具协同", "证据边界", "报告口径", "巡检要点"} {
+			if strings.TrimSpace(sourceSection(document.Body, heading)) == "" {
+				return nil, fmt.Errorf("built-in skill %s is missing section %s", entry.Name(), heading)
+			}
+		}
 		for _, layer := range []string{"diagnosis", "inspection"} {
 			name := strings.TrimSuffix(document.FrontMatter.Name, "-builtin") + "-" + layer + "-builtin"
-			entry, createErr := writer.Create(path.Join(name, "SKILL.md"))
-			if createErr != nil {
-				return nil, createErr
-			}
-			if _, writeErr := entry.Write(layeredDocument(document, layer)); writeErr != nil {
-				return nil, writeErr
-			}
+			files[path.Join(name, "SKILL.md")] = layeredDocument(document, layer)
 		}
 		if strings.TrimSuffix(document.FrontMatter.Name, "-builtin") == document.FrontMatter.Name {
 			return nil, fmt.Errorf("built-in skill name must end in -builtin: %s", document.FrontMatter.Name)
 		}
 	}
-	if err = writer.Close(); err != nil {
-		return nil, err
-	}
-	packages, err := skill.ParsePackages("opsseek-builtins.zip", archive.Bytes())
+	packages, err := skill.ParsePackageFiles(files)
 	if err != nil {
 		return nil, fmt.Errorf("parse built-in skills: %w", err)
 	}
@@ -262,7 +255,7 @@ func sourceSection(body, heading string) string {
 	marker := "\n## " + heading + "\n"
 	start := strings.Index(body, marker)
 	if start < 0 {
-		return "未提供资源专属说明；应在执行时明确记录覆盖边界。"
+		return ""
 	}
 	start += len(marker)
 	end := strings.Index(body[start:], "\n## ")

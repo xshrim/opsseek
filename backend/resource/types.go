@@ -7,7 +7,19 @@ const (
 	AccessModeAgent  = "agent"
 )
 
+type ConnectionCheck struct {
+	ID           string    `json:"id"`
+	ResourceID   string    `json:"resource_id"`
+	Endpoint     string    `json:"endpoint,omitempty"`
+	Status       string    `json:"status"`
+	Message      string    `json:"message"`
+	LatencyMS    int64     `json:"latency_ms"`
+	Capabilities []string  `json:"capabilities"`
+	CheckedAt    time.Time `json:"checked_at"`
+}
+
 type Resource struct {
+	ConnectionCheck      *ConnectionCheck  `json:"connection_check,omitempty"`
 	ID                   string            `json:"id"`
 	ScopeID              string            `json:"scope_id"`
 	Kind                 string            `json:"kind"`
@@ -96,12 +108,14 @@ type Page[T any] struct {
 }
 
 type Pagination struct {
-	Page     int
-	PageSize int
-	Query    string
-	Subtype  string
-	ScopeIDs []string
-	Search   map[string]string
+	IncludeChecks    bool
+	WorkspaceScopeID string
+	Page             int
+	PageSize         int
+	Query            string
+	Subtype          string
+	ScopeIDs         []string
+	Search           map[string]string
 }
 
 func (p Pagination) Offset() int { return (p.Page - 1) * p.PageSize }

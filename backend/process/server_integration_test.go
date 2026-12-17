@@ -15,9 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"opsseek/backend/config"
 	"opsseek/backend/health"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func TestRoleCombinationsStartAndStop(t *testing.T) {
@@ -53,7 +54,7 @@ func TestRoleCombinationsStartAndStop(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cfg.DatabaseURL, cfg.OTLPExporterEndpoint, cfg.CacheBackend, cfg.Environment = testDSN, "", "memory", "test"
+			cfg.DatabaseURL, cfg.OTLPExporterEndpoint, cfg.Environment = testDSN, "", "test"
 			cfg.StorageBackend = "postgres"
 			cfg.InspectionScheduleInterval, cfg.InspectionWorkerPollInterval, cfg.NotificationQueuePollInterval = 20*time.Millisecond, 20*time.Millisecond, 20*time.Millisecond
 			listener, err := net.Listen("tcp", "127.0.0.1:0")

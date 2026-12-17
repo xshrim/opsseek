@@ -163,7 +163,7 @@ func (s *Service) CreateProject(ctx context.Context, input CreateProjectInput) (
 }
 
 func (s *Service) ListProjects(ctx context.Context, teamID string, pagination Pagination) (Page[Project], error) {
-	if err := validateID(teamID, "team_id"); err != nil {
+	if err := validateID(teamID, "team_id"); teamID != "" && err != nil {
 		return Page[Project]{}, err
 	}
 	pagination, err := normalizePagination(pagination)

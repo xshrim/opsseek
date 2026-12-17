@@ -8,11 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"opsseek/backend/authorization"
+	"opsseek/backend/secret"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"opsseek/backend/authorization"
-	"opsseek/backend/secret"
 )
 
 type ProviderReader interface {
@@ -162,7 +163,6 @@ func (s *ProviderStore) GetProvider(ctx context.Context, id string) (Provider, e
 	if err := json.Unmarshal(encoded, &item.Config); err != nil {
 		return Provider{}, fmt.Errorf("decode provider config: %w", err)
 	}
-	normalizeProviderConfig(&item.Config)
 	if testAt != nil {
 		item.LastConnectionTest = &ProviderConnectionTest{Status: testStatus, Message: testMessage, LatencyMS: testLatency, CheckedAt: *testAt}
 	}
@@ -213,7 +213,6 @@ FROM visible v ORDER BY v.name`, scopeID)
 		if err := json.Unmarshal(tags, &item.Tags); err != nil {
 			return nil, fmt.Errorf("decode provider tags: %w", err)
 		}
-		normalizeProviderConfig(&item.Config)
 		if testAt != nil {
 			item.LastConnectionTest = &ProviderConnectionTest{Status: testStatus, Message: testMessage, LatencyMS: testLatency, CheckedAt: *testAt}
 		}
@@ -318,39 +317,6 @@ func (s *ProviderStore) DeleteProvider(ctx context.Context, id string) error {
 		return ErrNotFound
 	}
 	return nil
-}
-
-func normalizeProviderConfig(config *ProviderConfig) {
-	if config.Icon == "" {
-		config.Icon = "lucide:Bot"
-	}
-	for i := range config.Models {
-		if config.Models[i].Status == "" {
-			config.Models[i].Status = "active"
-			if !config.Models[i].Enabled {
-				config.Models[i].Status = "disabled"
-			}
-		}
-		config.Models[i].Enabled = config.Models[i].Status != "disabled"
-		config.Models[i].Tags = normalizeModelTags(config.Models[i].Tags)
-		config.Models[i].Capabilities = normalizeModelTags(config.Models[i].Capabilities)
-		if len(config.Models[i].Tags) == 0 {
-			config.Models[i].Tags = append([]string(nil), config.Models[i].Capabilities...)
-		}
-		if len(config.Models[i].Capabilities) == 0 {
-			config.Models[i].Capabilities = append([]string(nil), config.Models[i].Tags...)
-		}
-	}
-}
-
-func normalizeModelTags(tags []string) []string {
-	filtered := make([]string, 0, len(tags))
-	for _, tag := range tags {
-		if tag != "image" {
-			filtered = append(filtered, tag)
-		}
-	}
-	return filtered
 }
 
 func (s *ProviderStore) RevealProviderSecret(ctx context.Context, id string) ([]byte, error) {

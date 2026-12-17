@@ -95,7 +95,7 @@ func (s *stubIdentityService) UpdateProfile(_ context.Context, userID string, in
 
 func (s *stubIdentityService) Preferences(context.Context, string) (identity.Preferences, error) {
 	if s.preferences.Theme == "" {
-		s.preferences = identity.Preferences{Theme: "auto", SidebarMode: "fixed"}
+		s.preferences = identity.Preferences{Theme: "auto", SidebarMode: "fixed", PageSize: 20}
 	}
 	return s.preferences, nil
 }
@@ -104,6 +104,8 @@ func (s *stubIdentityService) UpdatePreferences(_ context.Context, _ string, inp
 	s.preferences.Theme = input.Theme
 	s.preferences.SidebarMode = input.SidebarMode
 	s.preferences.SidebarCollapsed = input.SidebarCollapsed
+	s.preferences.PageSize = input.PageSize
+	s.preferences.AutoLoadMore = input.AutoLoadMore
 	return s.preferences, nil
 }
 
@@ -344,13 +346,13 @@ func TestProfileUpdateUsesAuthenticatedUser(t *testing.T) {
 
 func TestPreferencesUpdateUsesAuthenticatedUser(t *testing.T) {
 	service := &stubIdentityService{user: identity.User{ID: handlerTestUUID}}
-	request := httptest.NewRequest(http.MethodPut, "/test/api/v1/auth/me/preferences", strings.NewReader(`{"theme":"dark","sidebar_mode":"hover","sidebar_collapsed":true}`))
+	request := httptest.NewRequest(http.MethodPut, "/test/api/v1/auth/me/preferences", strings.NewReader(`{"theme":"dark","sidebar_mode":"hover","sidebar_collapsed":true,"page_size":50,"auto_load_more":true}`))
 	request.AddCookie(&http.Cookie{Name: accessCookieName, Value: "access-token"})
 	response := httptest.NewRecorder()
 
 	newAuthTestRouter(service, false).ServeHTTP(response, request)
 
-	if response.Code != http.StatusOK || service.preferences.Theme != "dark" || service.preferences.SidebarMode != "hover" || !service.preferences.SidebarCollapsed {
+	if response.Code != http.StatusOK || service.preferences.Theme != "dark" || service.preferences.SidebarMode != "hover" || !service.preferences.SidebarCollapsed || service.preferences.PageSize != 50 || !service.preferences.AutoLoadMore {
 		t.Fatalf("preferences response = %d preferences=%#v", response.Code, service.preferences)
 	}
 }

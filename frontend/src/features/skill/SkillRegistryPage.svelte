@@ -32,6 +32,7 @@
   import TextInput from '../../components/TextInput.svelte';
   import ModalDialog from '../../components/ModalDialog.svelte';
   import Pagination from '../../components/Pagination.svelte';
+  import { pageSizePreference } from '../../lib/paginationPreferences';
   import SkillImportDialog from './SkillImportDialog.svelte';
   type WorkspaceDraft = {
     files: { path: string; content: string }[];
@@ -48,7 +49,7 @@
   export let onError: (message: string) => void;
   let query = '';
   let skillPage = 1;
-  const skillPageSize = 20;
+  $: skillPageSize = $pageSizePreference;
   let skillPageItems: SkillCatalogItem[] = [];
   let skillPageTotal = 0;
   let skillRequestGeneration = 0;
@@ -132,7 +133,7 @@
     .trim()
     .toLocaleLowerCase();
   $: filteredSkills = skillPageItems;
-  $: skillFilterSignature = `${scopeId}|${query}|${selectedUsageTags.join('|')}|${JSON.stringify(searchFields)}`;
+  $: skillFilterSignature = `${scopeId}|${query}|${selectedUsageTags.join('|')}|${JSON.stringify(searchFields)}|${skillPageSize}`;
   $: if (skillFilterSignature !== previousSkillFilterSignature) {
     previousSkillFilterSignature = skillFilterSignature;
     skillPage = 1;
@@ -143,7 +144,7 @@
   $: skillRequestQuery = [freeQuery, ...Object.values(searchFields)]
     .filter(Boolean)
     .join(' ');
-  $: skillRequestSignature = `${scopeId}|${skillPage}|${skillRequestQuery}|${selectedUsageTags.join('|')}`;
+  $: skillRequestSignature = `${scopeId}|${skillPage}|${skillPageSize}|${skillRequestQuery}|${selectedUsageTags.join('|')}`;
   let previousSkillRequestSignature = '';
   $: if (scopeId && skillRequestSignature !== previousSkillRequestSignature) {
     previousSkillRequestSignature = skillRequestSignature;
@@ -1113,7 +1114,6 @@
     <Pagination
       page={skillPage}
       total={skillPageTotal}
-      pageSize={skillPageSize}
       onPageChange={(page) => (skillPage = page)}
     />
   </section>

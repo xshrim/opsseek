@@ -2,13 +2,13 @@ package resource
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
 
 	"opsseek/backend/authorization"
 	"opsseek/backend/secret"
+	"opsseek/backend/workflowcontract"
 )
 
 type Store interface {
@@ -124,11 +124,6 @@ func (s *Service) prepareCreateInput(ctx context.Context, input CreateInput, req
 	}
 	if err := validateAccessConfig(input.Kind, accessMode, input.Config); err != nil {
 		return CreateInput{}, err
-	}
-	if input.Kind == "Provider" {
-		if err := validateProviderConfig(input.Config); err != nil {
-			return CreateInput{}, err
-		}
 	}
 	input.SchemaVersion = schema.Version
 	return input, nil
@@ -315,11 +310,6 @@ func (s *Service) prepareUpdate(ctx context.Context, id string, input UpdateInpu
 		if err := validateConfig(*input.Config, schema); err != nil {
 			return Resource{}, UpdateInput{}, err
 		}
-		if current.Kind == "Provider" {
-			if err := validateProviderConfig(*input.Config); err != nil {
-				return Resource{}, UpdateInput{}, err
-			}
-		}
 		if current.Kind == "Workflow" {
 			if err := validateWorkflowConfig(*input.Config); err != nil {
 				return Resource{}, UpdateInput{}, err
@@ -449,156 +439,15 @@ func (s *Service) normalizeAccess(ctx context.Context, resourceID, kind, subtype
 	return mode, &linkedID, nil
 }
 
-func validateProviderConfig(config map[string]any) error {
-	providerType, _ := config["provider_type"].(string)
-	baseURL, _ := config["base_url"].(string)
-	if strings.TrimSpace(providerType) == "" {
-		return invalid("Provider provider_type is required")
-	}
-	if strings.TrimSpace(baseURL) == "" {
-		return invalid("Provider base_url is required")
-	}
-	parsed, err := url.ParseRequestURI(baseURL)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return invalid("Provider base_url must be an absolute HTTP URL")
-	}
-	models, ok := config["models"].([]any)
-	if !ok || len(models) == 0 {
-		return invalid("Provider models must contain at least one model")
-	}
-	seen := map[string]bool{}
-	for index, raw := range models {
-		model, ok := raw.(map[string]any)
-		if !ok {
-			return invalid(fmt.Sprintf("Provider models[%d] must be an object", index))
-		}
-		name, _ := model["name"].(string)
-		if strings.TrimSpace(name) == "" {
-			return invalid(fmt.Sprintf("Provider models[%d].name is required", index))
-		}
-		if seen[name] {
-			return invalid("Provider model names must be unique")
-		}
-		seen[name] = true
-		contextWindow, ok := configInt(model["context_window_tokens"])
-		if !ok || contextWindow <= 0 {
-			return invalid(fmt.Sprintf("Provider models[%d].context_window_tokens must be positive", index))
-		}
-		if temperature, exists := model["temperature"]; exists {
-			value, ok := configFloat(temperature)
-			if !ok || value < 0 || value > 2 {
-				return invalid(fmt.Sprintf("Provider models[%d].temperature must be between 0 and 2", index))
-			}
-		}
-		if enabled, exists := model["enabled"]; exists {
-			if _, ok := enabled.(bool); !ok {
-				return invalid(fmt.Sprintf("Provider models[%d].enabled must be boolean", index))
-			}
-		}
-		if capabilities, exists := model["capabilities"]; exists {
-			if _, ok := capabilities.([]any); !ok {
-				return invalid(fmt.Sprintf("Provider models[%d].capabilities must be an array", index))
-			}
-		}
-	}
-	if defaultModel, exists := config["default_model"]; exists {
-		name, _ := defaultModel.(string)
-		if name != "" && !seen[name] {
-			return invalid("Provider default_model must be declared in models")
-		}
-	}
-	return nil
-}
-
-func configInt(value any) (int, bool) {
-	switch number := value.(type) {
-	case int:
-		return number, true
-	case int32:
-		return int(number), true
-	case int64:
-		return int(number), true
-	case float64:
-		return int(number), number == float64(int(number))
-	case float32:
-		return int(number), number == float32(int(number))
-	default:
-		return 0, false
-	}
-}
-
-func configFloat(value any) (float64, bool) {
-	switch number := value.(type) {
-	case float64:
-		return number, true
-	case float32:
-		return float64(number), true
-	case int:
-		return float64(number), true
-	case int64:
-		return float64(number), true
-	default:
-		return 0, false
-	}
-}
-
-// validateWorkflowConfig keeps resource writes independent from the
-// Engine package (which consumes resources for context tooling) while
-// enforcing the same persisted DAG invariants at the catalog boundary.
+// validateWorkflowConfig keeps resource writes independent from the Engine
+// package while sharing its workflow contract and DAG validation.
 func validateWorkflowConfig(config map[string]any) error {
-	raw, err := json.Marshal(config)
+	definition, err := workflowcontract.Parse(config)
 	if err != nil {
-		return invalid("Workflow config is invalid")
+		return invalid("Workflow config is invalid: " + err.Error())
 	}
-	var parsed struct {
-		Version int `json:"version"`
-		Nodes   []struct {
-			ID string `json:"id"`
-		} `json:"nodes"`
-		Edges []struct {
-			From string `json:"from"`
-			To   string `json:"to"`
-		} `json:"edges"`
-	}
-	if err := json.Unmarshal(raw, &parsed); err != nil || parsed.Version < 1 || len(parsed.Nodes) == 0 {
-		return invalid("Workflow config requires a positive version and at least one node")
-	}
-	seen := make(map[string]bool, len(parsed.Nodes))
-	for _, node := range parsed.Nodes {
-		if strings.TrimSpace(node.ID) == "" || seen[node.ID] {
-			return invalid("Workflow node IDs must be non-empty and unique")
-		}
-		seen[node.ID] = true
-	}
-	graph := make(map[string][]string, len(seen))
-	for _, edge := range parsed.Edges {
-		if !seen[edge.From] || !seen[edge.To] || edge.From == edge.To {
-			return invalid("Workflow edge references an invalid node")
-		}
-		graph[edge.From] = append(graph[edge.From], edge.To)
-	}
-	state := make(map[string]uint8, len(seen))
-	var visit func(string) bool
-	visit = func(id string) bool {
-		if state[id] == 1 {
-			return false
-		}
-		if state[id] == 2 {
-			return true
-		}
-		state[id] = 1
-		for _, child := range graph[id] {
-			if !visit(child) {
-				return false
-			}
-		}
-		state[id] = 2
-		return true
-	}
-	for id := range seen {
-		if !visit(id) {
-			return invalid("Workflow config contains a cycle")
-		}
+	if _, err := definition.Validate(); err != nil {
+		return invalid("Workflow config is invalid: " + err.Error())
 	}
 	return nil
 }

@@ -76,6 +76,8 @@ networkPolicy:
   ingressNamespaceSelector: {}
   databaseCIDR: 10.0.0.0/8
   databasePort: 5432
+  redisCIDR: 10.0.0.0/8
+  redisPort: 6379
   allowExternalHTTPS: true
 
 podAnnotations: {}

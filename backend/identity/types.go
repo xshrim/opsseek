@@ -53,6 +53,8 @@ type Preferences struct {
 	Theme            string     `json:"theme"`
 	SidebarMode      string     `json:"sidebar_mode"`
 	SidebarCollapsed bool       `json:"sidebar_collapsed"`
+	PageSize         int        `json:"page_size"`
+	AutoLoadMore     bool       `json:"auto_load_more"`
 	AvatarUpdatedAt  *time.Time `json:"avatar_updated_at,omitempty"`
 }
 
@@ -60,6 +62,8 @@ type UpdatePreferencesInput struct {
 	Theme            string
 	SidebarMode      string
 	SidebarCollapsed bool
+	PageSize         int
+	AutoLoadMore     bool
 }
 
 type CreateUserInput struct {

@@ -12,11 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"opsseek/backend/config"
 	"opsseek/backend/identity"
 	"opsseek/backend/secret"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
@@ -325,7 +326,6 @@ func seed(ctx context.Context, pool *pgxpool.Pool, samplePassword string, settin
 				"timeout_seconds":       60,
 				"max_concurrency":       5,
 				"rate_limit_per_minute": 0,
-				"enabled":               true,
 				"default_model":         "GLM-4-Flash",
 				"icon":                  "lucide:Bot",
 				"models": []map[string]any{{
@@ -335,8 +335,6 @@ func seed(ctx context.Context, pool *pgxpool.Pool, samplePassword string, settin
 					"temperature":           0.2,
 					"temperature_mutable":   true,
 					"tags":                  []string{"text", "stream", "tool_calling"},
-					"capabilities":          []string{"text", "stream", "tool_calling"},
-					"enabled":               true,
 					"priority":              1,
 				}},
 				markerKey: markerValue,

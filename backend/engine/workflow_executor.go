@@ -3,9 +3,10 @@ package engine
 import (
 	"context"
 	"errors"
-	"fmt"
-	"sort"
+	"sync"
 	"time"
+
+	"opsseek/backend/workflowcontract"
 )
 
 type WorkflowNodeResult struct {
@@ -26,25 +27,51 @@ func (e WorkflowExecutor) Execute(ctx context.Context, workflow Workflow, runID 
 	if e.Runs == nil || execute == nil {
 		return WorkflowRun{}, errors.New("workflow executor dependencies are unavailable")
 	}
-	if err := workflow.Validate(); err != nil {
-		return WorkflowRun{}, err
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	run, err := e.Runs.GetWorkflowRun(ctx, runID)
+	expected, err := e.Runs.GetWorkflowRun(ctx, runID)
 	if err != nil {
 		return WorkflowRun{}, err
 	}
-	if run.WorkflowID != workflow.ID || run.WorkflowVersion != workflow.Version {
-		return WorkflowRun{}, fmt.Errorf("%w: workflow version does not match run", ErrWorkflowInvalid)
+	return e.executeRun(ctx, workflow, expected, execute)
+}
+
+const maxWorkflowConcurrency = 8
+
+func (e WorkflowExecutor) executeRun(ctx context.Context, workflow Workflow, expected WorkflowRun, execute WorkflowNodeExecutor) (WorkflowRun, error) {
+	order, err := workflow.Order()
+	if err != nil {
+		return WorkflowRun{}, err
 	}
-	if run.Status == WorkflowRunSucceeded || run.Status == WorkflowRunFailed || run.Status == WorkflowRunCancelled {
-		return run, nil
+	if expected.WorkflowID != workflow.ID || expected.WorkflowVersion != workflow.Version {
+		return WorkflowRun{}, ErrWorkflowInvalid
 	}
-	// Reserve a sequence range per workflow attempt so an approval resume never
-	// overwrites events emitted by the previous attempt.
-	eventSequence := int64(run.Attempt) * 10000
+	run, err := e.Runs.ClaimWorkflowRun(ctx, expected)
+	if err != nil {
+		return WorkflowRun{}, err
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	var workers sync.WaitGroup
+	defer func() { cancel(nil); workers.Wait() }()
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		tick := time.NewTicker(workflowLease / 3)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				renewCtx, stop := context.WithTimeout(ctx, workflowLease/3)
+				err := e.Runs.RenewWorkflowRun(renewCtx, run.ID, run.Attempt)
+				stop()
+				if err != nil {
+					cancel(err)
+					return
+				}
+			}
+		}
+	}()
+	eventSequence := int64(run.Attempt-1) * 10000
 	emit := func(eventType string, status Status, node WorkflowNode, payload map[string]any) {
 		if e.Events == nil {
 			return
@@ -57,162 +84,164 @@ func (e WorkflowExecutor) Execute(ctx context.Context, workflow Workflow, runID 
 		if node.ID != "" {
 			payload["node_id"], payload["node_name"], payload["node_type"] = node.ID, node.Name, node.Type
 		}
-		_ = e.Events.AppendEvent(context.Background(), Event{ExecutionID: run.ExecutionID, ScopeID: run.ScopeID, ActorID: run.CreatedBy, Sequence: eventSequence, Type: eventType, Status: status, Timestamp: time.Now().UTC(), Payload: payload})
+		eventCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer stop()
+		_ = e.Events.AppendEvent(eventCtx, Event{ExecutionID: run.ExecutionID, ScopeID: run.ScopeID, ActorID: run.CreatedBy, Sequence: eventSequence, Type: eventType, Status: status, Timestamp: time.Now().UTC(), Payload: payload})
 	}
+
 	emit("workflow.started", StatusRunning, WorkflowNode{}, map[string]any{"status": run.Status})
 	state := cloneMap(run.State)
-	completed := map[string]any{}
-	if value, ok := state["completed_nodes"].(map[string]any); ok {
-		completed = value
+	done, _ := state["completed_nodes"].(map[string]any)
+	done = cloneMap(done)
+	outputs := cloneMap(workflowOutputs(state))
+	state["completed_nodes"], state["node_outputs"] = done, outputs
+	if expected.Status == WorkflowRunWaitingApproval {
+		done[run.CurrentNodeID] = true
 	}
-	if run.Status == WorkflowRunPending || run.Status == WorkflowRunWaitingApproval {
-		run, err = e.Runs.UpdateWorkflowRun(ctx, run.ID, WorkflowRunPatch{Status: WorkflowRunRunning, Attempt: run.Attempt + 1, State: state})
-		if err != nil {
-			return WorkflowRun{}, err
-		}
-		if run.CurrentNodeID != "" && run.Status == WorkflowRunRunning {
-			if node, ok := workflowNode(workflow, run.CurrentNodeID); ok && node.Type == WorkflowNodeApproval {
-				completed[run.CurrentNodeID] = true
-			}
-		}
+
+	save := func(status WorkflowRunStatus, id, code, message string) (WorkflowRun, error) {
+		writeCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		return e.Runs.UpdateWorkflowRun(writeCtx, run.ID, WorkflowRunPatch{Status: status, Attempt: run.Attempt, CurrentNodeID: id, State: state, ErrorCode: code, ErrorMessage: message})
 	}
-	order, err := workflowOrder(workflow)
-	if err != nil {
-		return WorkflowRun{}, err
+	type completion struct {
+		node   WorkflowNode
+		result WorkflowNodeResult
+		err    error
 	}
-	for _, node := range order {
-		if _, ok := completed[node.ID]; ok {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			emit("workflow.cancelled", StatusCancelled, WorkflowNode{}, map[string]any{"error": err.Error()})
-			return e.failOrCancel(ctx, run, WorkflowRunCancelled, "cancelled", err.Error(), state)
-		}
-		run, err = e.Runs.UpdateWorkflowRun(ctx, run.ID, WorkflowRunPatch{Status: WorkflowRunRunning, CurrentNodeID: node.ID, Attempt: run.Attempt, State: state})
-		if err != nil {
-			return WorkflowRun{}, err
-		}
-		if node.Type == WorkflowNodeApproval {
-			emit("workflow.waiting_approval", StatusRunning, node, map[string]any{"status": WorkflowRunWaitingApproval})
-			return e.Runs.UpdateWorkflowRun(ctx, run.ID, WorkflowRunPatch{Status: WorkflowRunWaitingApproval, CurrentNodeID: node.ID, Attempt: run.Attempt, State: state})
-		}
-		emit("workflow.node.started", StatusRunning, node, nil)
-		maxAttempts := node.Retry.MaxAttempts
-		if maxAttempts < 1 {
-			maxAttempts = 1
-		}
-		var result WorkflowNodeResult
-		var nodeErr error
-		for attempt := 1; attempt <= maxAttempts; attempt++ {
-			nodeCtx := ctx
-			var cancel context.CancelFunc
-			if node.TimeoutSecs > 0 {
-				nodeCtx, cancel = context.WithTimeout(ctx, time.Duration(node.TimeoutSecs)*time.Second)
-			}
-			result, nodeErr = execute(nodeCtx, run, node)
-			if cancel != nil {
-				cancel()
-			}
-			if nodeErr == nil {
+	results := make(chan completion, maxWorkflowConcurrency)
+	parents := map[string][]string{}
+	for _, edge := range workflow.Edges {
+		parents[edge.To] = append(parents[edge.To], edge.From)
+	}
+	active := map[string]bool{}
+	for {
+		var approval WorkflowNode
+		for _, node := range order {
+			if len(active) >= maxWorkflowConcurrency || ctx.Err() != nil {
 				break
 			}
-			if attempt < maxAttempts && node.Retry.BackoffSecs > 0 {
-				timer := time.NewTimer(time.Duration(node.Retry.BackoffSecs) * time.Second)
-				select {
-				case <-timer.C:
-				case <-ctx.Done():
-					timer.Stop()
-					nodeErr = ctx.Err()
+			if _, ok := done[node.ID]; ok || active[node.ID] {
+				continue
+			}
+			ready := true
+			for _, id := range parents[node.ID] {
+				if _, ok := done[id]; !ok {
+					ready = false
+					break
 				}
 			}
-		}
-		if nodeErr != nil {
-			status := WorkflowRunFailed
-			code := "node_failed"
-			if errors.Is(nodeErr, context.Canceled) || errors.Is(nodeErr, context.DeadlineExceeded) {
-				status, code = WorkflowRunCancelled, "cancelled"
+			if !ready {
+				continue
 			}
-			emit("workflow.node.failed", StatusFailed, node, map[string]any{"error_code": code, "error": nodeErr.Error()})
-			if status == WorkflowRunCancelled {
-				emit("workflow.cancelled", StatusCancelled, node, map[string]any{"error": nodeErr.Error()})
-			} else {
-				emit("workflow.failed", StatusFailed, node, map[string]any{"error": nodeErr.Error()})
+			if node.Type == WorkflowNodeApproval {
+				approval = node
+				break
 			}
-			return e.failOrCancel(ctx, run, status, code, nodeErr.Error(), state)
-		}
-		emit("workflow.node.completed", StatusSucceeded, node, nil)
-		completed[node.ID] = true
-		state["completed_nodes"] = completed
-		if result.Output != nil {
-			if outputs, ok := state["node_outputs"].(map[string]any); ok {
-				outputs[node.ID] = redactValue(result.Output)
-				state["node_outputs"] = outputs
-			} else {
-				state["node_outputs"] = map[string]any{node.ID: redactValue(result.Output)}
+			if _, err := save(WorkflowRunRunning, node.ID, "", ""); err != nil {
+				return WorkflowRun{}, err
 			}
+			active[node.ID] = true
+			emit("workflow.node.started", StatusRunning, node, nil)
+			snapshot := run
+			snapshot.CurrentNodeID = node.ID
+			snapshot.State = cloneMap(state)
+			snapshot.State["completed_nodes"], snapshot.State["node_outputs"] = cloneMap(done), cloneMap(outputs)
+			workers.Add(1)
+			go func(node WorkflowNode) {
+				defer workers.Done()
+				result, err := executeWorkflowNode(ctx, snapshot, node, execute)
+				results <- completion{node, result, err}
+			}(node)
 		}
-		if _, err := e.Runs.UpdateWorkflowRun(ctx, run.ID, WorkflowRunPatch{Status: WorkflowRunRunning, CurrentNodeID: node.ID, Attempt: run.Attempt, State: state}); err != nil {
+		if ctx.Err() == nil && len(active) == 0 {
+			if approval.ID != "" {
+				updated, err := save(WorkflowRunWaitingApproval, approval.ID, "", "")
+				if err == nil {
+					emit("workflow.waiting_approval", StatusRunning, approval, nil)
+				}
+				return updated, err
+			}
+			updated, err := save(WorkflowRunSucceeded, "", "", "")
+			if err == nil {
+				emit("workflow.completed", StatusSucceeded, WorkflowNode{}, nil)
+			}
+			return updated, err
+		}
+		var item completion
+		select {
+		case item = <-results:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			item.err = context.Cause(ctx)
+		}
+		if item.err != nil {
+			status, code, event, eventStatus := WorkflowRunFailed, "node_failed", "workflow.failed", StatusFailed
+			if errors.Is(item.err, context.Canceled) || errors.Is(item.err, context.DeadlineExceeded) {
+				status, code, event, eventStatus = WorkflowRunCancelled, "cancelled", "workflow.cancelled", StatusCancelled
+			}
+			cancel(item.err)
+			updated, err := save(status, item.node.ID, code, item.err.Error())
+			if err == nil {
+				if item.node.ID != "" {
+					emit("workflow.node.failed", StatusFailed, item.node, map[string]any{"error_code": code, "error": item.err.Error()})
+				}
+				emit(event, eventStatus, item.node, map[string]any{"error": item.err.Error()})
+			}
+			return updated, err
+		}
+		delete(active, item.node.ID)
+		done[item.node.ID] = true
+		if item.result.Output != nil {
+			outputs[item.node.ID] = redactValue(item.result.Output)
+		}
+		if _, err := save(WorkflowRunRunning, item.node.ID, "", ""); err != nil {
 			return WorkflowRun{}, err
 		}
+		emit("workflow.node.completed", StatusSucceeded, item.node, nil)
 	}
-	emit("workflow.completed", StatusSucceeded, WorkflowNode{}, nil)
-	return e.Runs.UpdateWorkflowRun(ctx, run.ID, WorkflowRunPatch{Status: WorkflowRunSucceeded, CurrentNodeID: "", Attempt: run.Attempt, State: state})
 }
 
-func (e WorkflowExecutor) failOrCancel(ctx context.Context, run WorkflowRun, status WorkflowRunStatus, code, message string, state map[string]any) (WorkflowRun, error) {
-	if ctx.Err() != nil && status == WorkflowRunFailed {
-		status, code = WorkflowRunCancelled, "cancelled"
+func executeWorkflowNode(ctx context.Context, run WorkflowRun, node WorkflowNode, execute WorkflowNodeExecutor) (WorkflowNodeResult, error) {
+	config, err := workflowcontract.ResolveReferences(node.Config, workflowOutputs(run.State))
+	if err != nil {
+		return WorkflowNodeResult{}, err
 	}
-	return e.Runs.UpdateWorkflowRun(context.Background(), run.ID, WorkflowRunPatch{Status: status, CurrentNodeID: run.CurrentNodeID, Attempt: run.Attempt, State: state, ErrorCode: code, ErrorMessage: message})
-}
-
-func workflowNode(workflow Workflow, id string) (WorkflowNode, bool) {
-	for _, node := range workflow.Nodes {
-		if node.ID == id {
-			return node, true
+	node.Config = config
+	for attempt := 1; ; attempt++ {
+		if ctx.Err() != nil {
+			return WorkflowNodeResult{}, ctx.Err()
 		}
-	}
-	return WorkflowNode{}, false
-}
-
-func workflowOrder(workflow Workflow) ([]WorkflowNode, error) {
-	indegree := make(map[string]int, len(workflow.Nodes))
-	graph := make(map[string][]string, len(workflow.Nodes))
-	nodes := make(map[string]WorkflowNode, len(workflow.Nodes))
-	for _, node := range workflow.Nodes {
-		indegree[node.ID] = 0
-		nodes[node.ID] = node
-	}
-	for _, edge := range workflow.Edges {
-		graph[edge.From] = append(graph[edge.From], edge.To)
-		indegree[edge.To]++
-	}
-	ready := make([]string, 0)
-	for id, degree := range indegree {
-		if degree == 0 {
-			ready = append(ready, id)
+		nodeCtx := ctx
+		stop := func() {}
+		if node.TimeoutSecs > 0 {
+			nodeCtx, stop = context.WithTimeout(ctx, time.Duration(node.TimeoutSecs)*time.Second)
 		}
-	}
-	sort.Strings(ready)
-	order := make([]WorkflowNode, 0, len(nodes))
-	for len(ready) > 0 {
-		id := ready[0]
-		ready = ready[1:]
-		order = append(order, nodes[id])
-		children := append([]string(nil), graph[id]...)
-		sort.Strings(children)
-		for _, child := range children {
-			indegree[child]--
-			if indegree[child] == 0 {
-				ready = append(ready, child)
+		result, err := execute(nodeCtx, run, node)
+		if err == nil {
+			err = nodeCtx.Err()
+		}
+		stop()
+		if err == nil || attempt >= node.Retry.MaxAttempts {
+			return result, err
+		}
+		if node.Retry.BackoffSecs > 0 {
+			select {
+			case <-time.After(time.Duration(node.Retry.BackoffSecs) * time.Second):
+			case <-ctx.Done():
+				return WorkflowNodeResult{}, ctx.Err()
 			}
 		}
-		sort.Strings(ready)
 	}
-	if len(order) != len(nodes) {
-		return nil, ErrWorkflowCycle
+}
+
+func workflowOutputs(state map[string]any) map[string]any {
+	outputs, ok := state["node_outputs"].(map[string]any)
+	if !ok {
+		return map[string]any{}
 	}
-	return order, nil
+	return outputs
 }
 
 func cloneMap(input map[string]any) map[string]any {

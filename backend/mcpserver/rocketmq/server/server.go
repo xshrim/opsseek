@@ -1,8 +1,6 @@
 package server
 
 import (
-	"context"
-	"crypto/subtle"
 	"errors"
 	"log"
 	"net/http"
@@ -10,9 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/auth"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"opsseek/backend/mcpserver/shared"
 	rmq "opsseek/backend/tool/rocketmq"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const StreamableHTTPPath = "/mcp"
@@ -42,30 +41,7 @@ func New(cfg Config) (http.Handler, error) {
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "opsseek-rocketmq-mcp", Title: "OpsSeek RocketMQ MCP", Description: "Read-only RocketMQ inspection tools.", Version: "dev"}, nil)
 	RegisterTools(server)
-	get := func(*http.Request) *mcp.Server { return server }
-	stream, sse := mcp.NewStreamableHTTPHandler(get, nil), mcp.NewSSEHandler(get, nil)
-	var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case StreamableHTTPPath, StreamableHTTPPath + "/":
-			stream.ServeHTTP(w, r)
-		case SSEPath, SSEPath + "/":
-			sse.ServeHTTP(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	})
-	if strings.TrimSpace(cfg.BearerToken) != "" {
-		token := []byte(cfg.BearerToken)
-		handler = auth.RequireBearerToken(func(_ context.Context, got string, _ *http.Request) (*auth.TokenInfo, error) {
-			if subtle.ConstantTimeCompare([]byte(got), token) != 1 {
-				return nil, auth.ErrInvalidToken
-			}
-			return &auth.TokenInfo{UserID: "rocketmq-mcp-static-token"}, nil
-		}, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(handler)
-	}
-	if cfg.CORSEnabled {
-		handler = allowCORS(handler)
-	}
+	handler := shared.NewTransport(server, shared.TransportOptions{BearerToken: cfg.BearerToken, TokenUserID: "rocketmq-mcp-static-token", CORSEnabled: cfg.CORSEnabled})
 	if cfg.Logger != nil {
 		handler = requestLogger(handler, cfg.Logger)
 	}
@@ -81,21 +57,6 @@ func envBool(name string, fallback bool) bool {
 	default:
 		return fallback
 	}
-}
-
-func allowCORS(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Origin") != "" {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, Mcp-Session-Id, Last-Event-ID")
-			if r.Method == http.MethodOptions {
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 func requestLogger(next http.Handler, logger *log.Logger) http.Handler {

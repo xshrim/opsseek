@@ -333,12 +333,12 @@ func (s *store) UpdateUser(ctx context.Context, userID string, input UpdateUserI
 }
 
 func (s *store) GetPreferences(ctx context.Context, userID string) (Preferences, error) {
-	preferences := Preferences{Theme: "auto", SidebarMode: "fixed"}
+	preferences := Preferences{Theme: "auto", SidebarMode: "fixed", PageSize: 20}
 	err := s.pool.QueryRow(ctx, `
-		SELECT theme, sidebar_mode, sidebar_collapsed, avatar_updated_at
+		SELECT theme, sidebar_mode, sidebar_collapsed, page_size, auto_load_more, avatar_updated_at
 		  FROM users
 		 WHERE id = $1::text AND deleted_at IS NULL`, userID).
-		Scan(&preferences.Theme, &preferences.SidebarMode, &preferences.SidebarCollapsed, &preferences.AvatarUpdatedAt)
+		Scan(&preferences.Theme, &preferences.SidebarMode, &preferences.SidebarCollapsed, &preferences.PageSize, &preferences.AutoLoadMore, &preferences.AvatarUpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Preferences{}, ErrNotFound
 	}
@@ -355,11 +355,13 @@ func (s *store) UpdatePreferences(ctx context.Context, userID string, input Upda
 		   SET theme = $2,
 		       sidebar_mode = $3,
 		       sidebar_collapsed = $4,
+		       page_size = $5,
+		       auto_load_more = $6,
 		       updated_at = now()
 		 WHERE id = $1::text AND deleted_at IS NULL
-		RETURNING theme, sidebar_mode, sidebar_collapsed, avatar_updated_at`,
-		userID, input.Theme, input.SidebarMode, input.SidebarCollapsed).
-		Scan(&preferences.Theme, &preferences.SidebarMode, &preferences.SidebarCollapsed, &preferences.AvatarUpdatedAt)
+		RETURNING theme, sidebar_mode, sidebar_collapsed, page_size, auto_load_more, avatar_updated_at`,
+		userID, input.Theme, input.SidebarMode, input.SidebarCollapsed, input.PageSize, input.AutoLoadMore).
+		Scan(&preferences.Theme, &preferences.SidebarMode, &preferences.SidebarCollapsed, &preferences.PageSize, &preferences.AutoLoadMore, &preferences.AvatarUpdatedAt)
 	if err != nil {
 		return Preferences{}, fmt.Errorf("update user preferences: %w", err)
 	}
@@ -375,9 +377,9 @@ func (s *store) UpdateAvatar(ctx context.Context, userID, contentType string, co
 		       avatar_updated_at = now(),
 		       updated_at = now()
 		 WHERE id = $1::text AND deleted_at IS NULL
-		RETURNING theme, sidebar_mode, sidebar_collapsed, avatar_updated_at`,
+		RETURNING theme, sidebar_mode, sidebar_collapsed, page_size, auto_load_more, avatar_updated_at`,
 		userID, contentType, content).
-		Scan(&preferences.Theme, &preferences.SidebarMode, &preferences.SidebarCollapsed, &preferences.AvatarUpdatedAt)
+		Scan(&preferences.Theme, &preferences.SidebarMode, &preferences.SidebarCollapsed, &preferences.PageSize, &preferences.AutoLoadMore, &preferences.AvatarUpdatedAt)
 	if err != nil {
 		return Preferences{}, fmt.Errorf("update user avatar: %w", err)
 	}

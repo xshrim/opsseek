@@ -1,18 +1,20 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import Pagination from './Pagination.svelte';
+import { pageSizePreference } from '../lib/paginationPreferences';
 
 let component: ReturnType<typeof mount>;
 
 afterEach(async () => {
   if (component) await unmount(component);
+  pageSizePreference.set(20);
   document.body.innerHTML = '';
 });
 
 it('shows the full pagination control and disables navigation when a list fits on one page', () => {
   component = mount(Pagination, {
     target: document.body,
-    props: { page: 1, total: 10, pageSize: 20 }
+    props: { page: 1, total: 10 }
   });
   flushSync();
 
@@ -29,7 +31,7 @@ it('calls page change and disables navigation at the boundaries', async () => {
   const onPageChange = vi.fn();
   component = mount(Pagination, {
     target: document.body,
-    props: { page: 2, total: 45, pageSize: 20, onPageChange }
+    props: { page: 2, total: 45, onPageChange }
   });
   flushSync();
 
@@ -43,7 +45,7 @@ it('calls page change and disables navigation at the boundaries', async () => {
   await unmount(component);
   component = mount(Pagination, {
     target: document.body,
-    props: { page: 3, total: 45, pageSize: 20 }
+    props: { page: 3, total: 45 }
   });
   flushSync();
   expect(

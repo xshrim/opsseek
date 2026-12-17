@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>专家目录 · 大量条目预览</title>
+    <style>
+      :root { color-scheme: light; --page:#f4f6f8; --surface:#fff; --raised:#f9fafb; --text:#263238; --muted:#65747b; --subtle:#87949a; --line:#dce3e6; --accent:#167b72; --accent-soft:#e4f3f0; --blue:#3979b9; --blue-soft:#eaf2fb; --green:#287653; --amber:#9b681a; }
+      :root[data-theme="dark"] { color-scheme:dark; --page:#1d2528; --surface:#263034; --raised:#303b3f; --text:#e8eeee; --muted:#b3c0c3; --subtle:#90a0a4; --line:#3d4a4e; --accent:#69c5b3; --accent-soft:#24463f; --blue:#82b5e4; --blue-soft:#293e50; --green:#84c99f; --amber:#e4bd70; }
+      *{box-sizing:border-box} body{margin:0;background:var(--page);color:var(--text);font:13px/1.5 Inter,ui-sans-serif,system-ui,sans-serif} button,input{font:inherit;color:inherit} button{cursor:pointer}
+      .shell{min-height:100vh;display:grid;grid-template-columns:204px minmax(0,1fr)} aside.nav{padding:18px 12px;background:#202b30;color:#d5dedf}.brand{padding:4px 9px 24px;font-size:14px;font-weight:700;color:#fff}.brand-mark{display:inline-grid;place-items:center;width:25px;height:25px;margin-right:8px;border-radius:5px;color:#fff;background:#167b72}.nav-label{padding:14px 10px 6px;color:#8fa0a4;font-size:10px}.nav-item{padding:8px 10px;margin:2px 0;border-radius:4px;color:#c5d0d2;font-size:12px}.nav-item.active{background:#344449;color:#fff}.workspace{min-width:0}.topbar{height:48px;display:flex;align-items:center;justify-content:space-between;padding:0 24px;border-bottom:1px solid var(--line);background:var(--surface);color:var(--muted);font-size:11px}.topbar button,.button{border:1px solid var(--line);border-radius:4px;padding:6px 10px;background:var(--surface)}main{max-width:1440px;margin:0 auto;padding:22px 24px 36px}
+      .page-heading{display:flex;align-items:start;justify-content:space-between;gap:16px;margin-bottom:16px}h1{margin:0;font-size:20px;line-height:1.3}.subtitle{margin-top:5px;color:var(--muted);font-size:12px}.heading-actions{display:flex;gap:8px}.primary{color:#fff;border-color:var(--accent);background:var(--accent)}
+      .toolbar{display:grid;grid-template-columns:minmax(175px,1fr) minmax(260px,1.4fr) minmax(240px,1fr);align-items:center;gap:12px;padding:10px 13px;border:1px solid var(--line);border-radius:6px 6px 0 0;background:var(--surface)}.title strong{display:block;font-size:14px}.title small{display:block;margin-top:2px;color:var(--muted);font-size:11px}.kind-filters{display:flex;width:max-content;max-width:100%;padding:3px;gap:3px;border:1px solid var(--line);border-radius:5px;background:var(--raised)}.kind-filters button{min-height:29px;padding:0 10px;border:0;border-radius:3px;background:transparent;color:var(--muted);font-size:11px}.kind-filters button.active{background:var(--accent);color:white}.search{width:100%;height:34px;padding:0 10px;border:1px solid var(--line);border-radius:4px;background:var(--surface)}.toolbar-actions{display:flex;justify-content:flex-end;gap:7px}.toolbar-actions button{white-space:nowrap}
+      .directory{min-height:280px;padding:10px;border:1px solid var(--line);border-top:0;border-radius:0 0 6px 6px;background:var(--surface)}.card-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.card{display:grid;align-content:start;gap:8px;min-height:146px;padding:10px;border:1px solid var(--line);border-radius:6px;background:var(--surface);text-align:left}.card:hover,.card.selected{border-color:var(--accent);background:color-mix(in srgb,var(--accent-soft) 28%,var(--surface))}.card-heading{display:flex;align-items:center;gap:6px;min-width:0}.kind{flex:0 0 auto;padding:3px 6px;border-radius:3px;background:var(--accent-soft);color:var(--accent);font-size:9px}.kind.group{background:var(--blue-soft);color:var(--blue)}.card-title{flex:1;min-width:0}.card-title strong,.card-title small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.card-title strong{font-size:12px}.card-title small{margin-top:2px;color:var(--muted);font:10px ui-monospace,monospace}.source,.version{flex:0 0 auto;padding:2px 5px;border-radius:3px;background:var(--raised);color:var(--muted);font-size:9px}.version{background:var(--blue-soft);color:var(--blue);font-variant-numeric:tabular-nums}.card p{display:-webkit-box;min-height:32px;margin:0;overflow:hidden;color:var(--muted);font-size:10px;line-height:1.55;-webkit-line-clamp:2;-webkit-box-orient:vertical}.tags{display:flex;gap:5px;overflow:hidden}.tags span{max-width:94px;overflow:hidden;padding:3px 6px;border-radius:3px;background:var(--raised);color:var(--muted);font-size:9px;text-overflow:ellipsis;white-space:nowrap}.meta{display:flex;justify-content:space-between;gap:8px;min-width:0;padding-top:6px;border-top:1px solid var(--line);color:var(--muted);font-size:9px}.meta span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.more{display:flex;align-items:center;justify-content:center;min-height:48px;margin-top:8px;border-top:1px solid var(--line)} .empty{padding:60px 10px;color:var(--muted);text-align:center}
+      .more{gap:10px;flex-wrap:wrap;color:var(--muted);font-size:10px}
+      .more button{padding:6px 2px;border:0;background:transparent;color:var(--accent);font-size:12px;text-decoration:underline;text-underline-offset:3px}
+      .more button:disabled::before{content:'';display:inline-block;width:10px;height:10px;margin-right:5px;vertical-align:middle;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:spin .7s linear infinite}
+      @keyframes spin{to{transform:rotate(360deg)}}
+      .more label{display:inline-flex;align-items:center;gap:5px;cursor:pointer;min-height:32px}
+      .more input{appearance:none;margin:0;width:24px;height:14px;border-radius:10px;padding:2px;background:var(--subtle);cursor:pointer}
+      .more input::before{content:'';display:block;background:var(--surface);width:10px;height:10px;border-radius:50%;transition:transform .14s}
+      .more input:checked{background:var(--accent)}
+      .more input:checked::before{transform:translateX(10px)}
+      .scrim{position:fixed;inset:0;z-index:5;background:#10191d55}.detail{position:fixed;z-index:6;inset:0 0 0 auto;width:min(460px,100vw);overflow:auto;border-left:1px solid var(--line);background:var(--surface);box-shadow:-8px 0 28px #10191d20}.detail-head{display:flex;align-items:flex-start;justify-content:space-between;padding:18px;border-bottom:1px solid var(--line)}.detail-head h2{margin:0;font-size:17px}.detail-head p{margin:4px 0 0;color:var(--muted);font-size:11px}.close{width:30px;height:30px;border:1px solid var(--line);border-radius:4px;background:var(--surface)}.detail-body{display:grid;gap:16px;padding:18px}.detail-section{padding-bottom:14px;border-bottom:1px solid var(--line)}.detail-section h3{margin:0 0 7px;font-size:12px}.detail-section p{margin:0;color:var(--muted);font-size:11px}.detail-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}.detail-tags span{padding:3px 7px;border-radius:3px;background:var(--raised);color:var(--muted);font-size:10px}.detail-actions{display:flex;gap:8px}.detail-actions button{padding:7px 11px;border:1px solid var(--line);border-radius:4px;background:var(--surface)}.detail-actions .primary{background:var(--accent);color:white}
+      @media(max-width:1080px){.card-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.toolbar{grid-template-columns:minmax(150px,1fr) minmax(250px,1fr)}.toolbar-actions{grid-column:1/-1;justify-content:flex-end}}@media(max-width:760px){.shell{grid-template-columns:58px minmax(0,1fr)}.nav{padding-inline:7px!important}.brand{padding-inline:7px;font-size:0}.brand-mark{margin:0}.nav-label{display:none}.nav-item{overflow:hidden;font-size:0}.nav-item::first-letter{font-size:13px}main{padding:16px 10px 28px}.topbar{padding:0 12px}.toolbar{grid-template-columns:1fr}.toolbar-actions{grid-column:auto;justify-content:flex-start}.card-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.heading-actions .button:not(.primary){display:none}}@media(max-width:480px){.card-grid{grid-template-columns:1fr}.card{min-height:136px}.page-heading{align-items:center}.kind-filters{width:100%;justify-content:space-between}.kind-filters button{padding:0 8px}}
+    </style>
+  </head>
+  <body>
+    <div class="shell"><aside class="nav"><div class="brand"><span class="brand-mark">O</span>OpsSeek</div><div class="nav-label">工作台</div><div class="nav-item">◫　概览</div><div class="nav-item">◇　资源</div><div class="nav-label">智能能力</div><div class="nav-item">▤　模型</div><div class="nav-item">✦　技能</div><div class="nav-item active">◉　专家</div><div class="nav-item">⌘　诊断</div></aside>
+      <div class="workspace"><div class="topbar"><span>平台范围　/　专家与专家组</span><button id="theme">切换主题</button></div><main>
+        <header class="page-heading"><div><h1>专家目录</h1><div class="subtitle">管理可复用的专家配置及其协作团队</div></div><div class="heading-actions"><button class="button">↻ 刷新</button><button class="button primary">＋ 新建专家</button></div></header>
+        <section class="toolbar"><div class="title"><strong>专家与专家组</strong><small><span id="count">48</span> 个条目 · 按需加载</small></div><div class="kind-filters"><button class="active" data-kind="all">全部 <span>48</span></button><button data-kind="expert">专家 <span>36</span></button><button data-kind="group">专家组 <span>12</span></button></div><input class="search" id="search" type="search" placeholder="搜索名称、能力或标签" /><div class="toolbar-actions"><button class="button">专家组</button><button class="button primary">＋ 新建专家组</button></div></section>
+        <section class="directory"><div class="card-grid" id="cards"></div>
+          <div class="more" id="more">
+            <button id="load" type="button">加载更多</button>
+            <span id="shown"></span>
+            <label><input type="checkbox" role="switch" id="automatic" />自动滚动</label>
+          </div>
+        </section>
+      </main></div></div>
+    <script>
+      const domains=['PostgreSQL','Kubernetes','Redis','MySQL','Docker','Kafka','云原生','可观测性','网络','存储','中间件','安全'];
+      const roles=['故障诊断专家','性能优化专家','巡检分析专家','容量规划专家','安全审计专家','变更评估专家'];
+      const tags=['SQL','告警分析','容量','日志','拓扑','变更','高可用','成本优化'];
+      const entries=Array.from({length:48},(_,i)=>{const group=i>=36;const domain=domains[i%domains.length];return{id:i+1,kind:group?'group':'expert',domain,name:group?`${domain}协作组${i-35}`:`${domain}${roles[i%roles.length]}${i>=12?` ${String(i-11).padStart(2,'0')}`:''}`,description:group?`由${domain}领域专家协作分析故障线索、运行指标和变更影响，形成一致的诊断结论。`:`负责${domain}相关问题的证据分析、根因判断与修复建议，关注可验证性和变更风险。`,tags:[tags[i%tags.length],tags[(i+3)%tags.length]],source:i%4===0?'内置':'自建',version:`v${1+Math.floor(i/15)}.${i%6+1}`,members:group?3+i%5:0,skillCount:1+i%4}});
+      let kind='all',query='',limit=10,selected=3;
+      const cards=document.querySelector('#cards');
+      const load=document.querySelector('#load'), automatic=document.querySelector('#automatic');
+      const key='opsseek.preview.autoLoadMore';
+      automatic.checked=localStorage.getItem(key)==='true';
+      let pending;
+      const observer=new IntersectionObserver(entries=>{
+        if(automatic.checked && entries.at(-1)?.isIntersecting) loadNext();
+      });
+      function observe(){
+        observer.disconnect();
+        if(automatic.checked && !load.hidden && !load.disabled) observer.observe(load);
+      }
+      function loadNext(){
+        if(load.disabled || load.hidden) return;
+        load.disabled=true;
+        load.textContent='正在加载';
+        pending=setTimeout(()=>{limit+=10;render()},400);
+      }
+      automatic.addEventListener('change',()=>{
+        localStorage.setItem(key,String(automatic.checked));
+        observe();
+      });
+      load.addEventListener('click',loadNext);
+      function render(){const filtered=entries.filter(x=>(kind==='all'||x.kind===kind)&&`${x.name} ${x.domain} ${x.description} ${x.tags.join(' ')}`.toLowerCase().includes(query.toLowerCase()));const visible=filtered.slice(0,limit);document.querySelector('#count').textContent=filtered.length;cards.innerHTML=visible.length?visible.map(x=>`<button class="card ${x.id===selected?'selected':''}" data-id="${x.id}"><div class="card-heading"><span class="kind ${x.kind==='group'?'group':''}">${x.kind==='group'?'专家组':'专家'}</span><span class="card-title"><strong title="${x.name}">${x.name}</strong><small>${x.domain} · ${x.source==='内置'?'builtin':'platform'}</small></span><span class="source">${x.source}</span><span class="version">${x.version}</span></div><p>${x.description}</p><div class="tags">${x.tags.map(t=>`<span>${t}</span>`).join('')}</div><div class="meta"><span>${x.kind==='group'?`${x.members} 位成员`:`${x.skillCount} 个技能`}</span><span>${x.kind==='group'?'协作配置':'已发布版本'}</span></div></button>`).join(''):'<div class="empty">没有匹配的条目</div>';cards.querySelectorAll('.card').forEach(b=>b.addEventListener('click',()=>{selected=Number(b.dataset.id);render();openDetail(entries.find(x=>x.id===selected))}));
+        clearTimeout(pending);
+        load.disabled=false;
+        load.textContent='加载更多';
+        load.hidden=visible.length>=filtered.length;
+        document.querySelector('#shown').textContent=load.hidden
+          ? '已显示全部 '+filtered.length+' 个匹配条目'
+          : '已显示 '+visible.length+' / '+filtered.length;
+        observe();
+      }
+      function openDetail(x){document.querySelector('.scrim')?.remove();document.querySelector('.detail')?.remove();document.body.insertAdjacentHTML('beforeend',`<div class="scrim"></div><aside class="detail"><header class="detail-head"><div><h2>${x.name}</h2><p>${x.kind==='group'?'专家组':'专家'}　·　${x.domain}　·　${x.version}</p></div><button class="close" aria-label="关闭">×</button></header><div class="detail-body"><section class="detail-section"><h3>简介</h3><p>${x.description}</p><div class="detail-tags">${x.tags.map(t=>`<span>${t}</span>`).join('')}</div></section><section class="detail-section"><h3>${x.kind==='group'?'成员与职责':'能力配置'}</h3><p>${x.kind==='group'?`${x.members} 位成员：领域分析、证据复核、结论汇总`:`允许调用 ${x.skillCount} 项技能，并通过授权资源检索运行证据。`}</p></section><section class="detail-section"><h3>当前版本</h3><p>${x.version} · 已发布<br>平台范围 · 最近更新于 2026-12-16</p></section><div class="detail-actions"><button class="primary">查看版本</button><button>编辑配置</button></div></div></aside>`);document.querySelector('.scrim').addEventListener('click',closeDetail);document.querySelector('.close').addEventListener('click',closeDetail)}
+      function closeDetail(){document.querySelector('.scrim')?.remove();document.querySelector('.detail')?.remove()}
+      document.querySelector('.kind-filters').addEventListener('click',e=>{const b=e.target.closest('[data-kind]');if(!b)return;kind=b.dataset.kind;limit=10;document.querySelectorAll('[data-kind]').forEach(x=>x.classList.toggle('active',x===b));render()});document.querySelector('#search').addEventListener('input',e=>{query=e.target.value;limit=10;render()});document.querySelector('#theme').addEventListener('click',()=>document.documentElement.dataset.theme=document.documentElement.dataset.theme==='light'?'dark':'light');render();
+    </script>
+  </body>
+</html>

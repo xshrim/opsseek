@@ -19,6 +19,7 @@
   import TextInput from '../../components/TextInput.svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import SearchInput from '../../components/SearchInput.svelte';
+  import LoadMore from '../../components/LoadMore.svelte';
   import {
     api,
     type ExpertCatalogItem,
@@ -243,13 +244,13 @@
     const requestedScope = scopeId;
     const generation = ++expertSelectionGeneration;
     try {
-      const result = await api.experts(requestedScope);
+      const result = await api.expertOptions(requestedScope);
       if (
         generation !== expertSelectionGeneration ||
         requestedScope !== scopeId
       )
         return false;
-      expertSelectionProfiles = result.items;
+      expertSelectionProfiles = result;
       expertSelectionScope = requestedScope;
       return true;
     } catch (error) {
@@ -784,7 +785,10 @@
         </div>
       </div>
     {/each}
-    {#if expertPageLoading}<div class="expert-empty" role="status">
+    {#if expertPageLoading && !expertHasMore}<div
+        class="expert-empty"
+        role="status"
+      >
         正在加载专家目录…
       </div>{:else if expertPageError}<div class="expert-empty" role="alert">
         {expertPageError}
@@ -795,17 +799,14 @@
       </div>{/if}
   </div>
   {#if expertHasMore || expertPageError}<div class="expert-load-more">
-      <button
-        class="secondary"
-        type="button"
-        disabled={expertPageLoading}
-        on:click={loadMoreExperts}
-        >{expertPageLoading
-          ? '正在加载…'
-          : expertPageError
-            ? '重试加载'
-            : '加载更多专家'}</button
-      >
+      <LoadMore
+        label={expertPageError ? '重试加载' : '加载更多专家'}
+        loading={expertPageLoading}
+        failed={!!expertPageError}
+        loadingLabel="正在加载专家"
+        shownCount={pageProfiles.length + pageGroups.length}
+        onClick={loadMoreExperts}
+      />
     </div>{/if}
   {#if selectedProfile}<aside class="expert-detail-panel">
       <div class="expert-detail-header">

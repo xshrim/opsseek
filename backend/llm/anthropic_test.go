@@ -1,9 +1,10 @@
 package llm
 
 import (
+	"testing"
+
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/genai"
-	"testing"
 )
 
 func TestAnthropicMessagesBuildsToolsAndToolResults(t *testing.T) {
@@ -24,7 +25,7 @@ func TestAnthropicMessagesBuildsToolsAndToolResults(t *testing.T) {
 }
 
 func TestProviderProtocolValidation(t *testing.T) {
-	base := ProviderConfig{ProviderType: "anthropic", BaseURL: "https://api.anthropic.com/v1", Models: []ProviderModel{{Name: "claude", ContextWindowTokens: 1000, Enabled: true, Status: "active"}}}
+	base := ProviderConfig{ProviderType: "anthropic", BaseURL: "https://api.anthropic.com/v1", Models: []ProviderModel{{Name: "claude", ContextWindowTokens: 1000, Tags: []string{"text"}, Status: "active"}}}
 	if err := validateProviderConfig(base); err != nil {
 		t.Fatal(err)
 	}

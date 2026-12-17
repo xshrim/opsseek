@@ -2,6 +2,8 @@
   import { Monitor, Moon, Sun, Upload } from 'lucide-svelte';
   import ModalDialog from '../../components/ModalDialog.svelte';
   import FormField from '../../components/FormField.svelte';
+  import DropdownSelect from '../../components/DropdownSelect.svelte';
+  import Switch from '../../components/Switch.svelte';
   import PasswordInput from '../../components/PasswordInput.svelte';
   import TextInput from '../../components/TextInput.svelte';
   import {
@@ -31,6 +33,9 @@
   let profileConfirmPassword = '';
   let avatarBusy = false;
   let busy = false;
+  let pageSizeSelection = String(preferences.page_size);
+  let autoLoadMoreSelection = preferences.auto_load_more;
+  let observedPageSize = preferences.page_size;
   let profileUserID = '';
   let savedPreferences: UserPreferences = { ...preferences };
 
@@ -39,10 +44,17 @@
     profileDisplayName = currentUser?.name ?? '';
     profileEmail = currentUser?.email ?? '';
     profilePhone = currentUser?.phone ?? '';
+    pageSizeSelection = String(preferences.page_size);
+    autoLoadMoreSelection = preferences.auto_load_more;
+    observedPageSize = preferences.page_size;
     profileCurrentPassword = '';
     profileNewPassword = '';
     profileConfirmPassword = '';
     savedPreferences = { ...preferences };
+  }
+  $: if (preferences.page_size !== observedPageSize) {
+    observedPageSize = preferences.page_size;
+    pageSizeSelection = String(preferences.page_size);
   }
   $: organizationRoles = roleBindings.map((binding) => ({
     ...binding,
@@ -70,7 +82,9 @@
       preferences = await api.updatePreferences({
         theme: preferences.theme,
         sidebar_mode: preferences.sidebar_mode,
-        sidebar_collapsed: preferences.sidebar_collapsed
+        sidebar_collapsed: preferences.sidebar_collapsed,
+        page_size: Number(pageSizeSelection) as UserPreferences['page_size'],
+        auto_load_more: autoLoadMoreSelection
       });
       savedPreferences = { ...preferences };
       onApplyTheme();
@@ -140,6 +154,8 @@
 
   function cancel() {
     preferences = { ...savedPreferences };
+    pageSizeSelection = String(preferences.page_size);
+    autoLoadMoreSelection = preferences.auto_load_more;
     onApplyTheme();
     onCancel();
   }
@@ -338,6 +354,28 @@
           >
         </div></FormField
       >
+      <FormField label="每页显示条目数">
+        <DropdownSelect
+          bind:value={pageSizeSelection}
+          options={[
+            { value: '10', label: '10 条' },
+            { value: '20', label: '20 条' },
+            { value: '50', label: '50 条' },
+            { value: '100', label: '100 条' }
+          ]}
+          ariaLabel="每页显示条目数"
+        />
+      </FormField>
+      <FormField label="自动滚动">
+        <div class="profile-preference-switch">
+          <Switch
+            checked={autoLoadMoreSelection}
+            ariaLabel="自动滚动加载更多条目"
+            on:change={(event) => (autoLoadMoreSelection = event.detail)}
+          />
+          <span>触底自动加载更多</span>
+        </div>
+      </FormField>
     </div>
   </section>
 
@@ -358,3 +396,14 @@
     {/if}
   </section>
 </ModalDialog>
+
+<style>
+  .profile-preference-switch {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 38px;
+    color: var(--theme-fg-muted);
+    font-size: 12px;
+  }
+</style>

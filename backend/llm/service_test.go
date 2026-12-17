@@ -8,23 +8,35 @@ import (
 	"testing"
 )
 
-func TestNormalizeProviderConfigRemovesDeprecatedImageTag(t *testing.T) {
-	config := ProviderConfig{Models: []ProviderModel{{
-		Tags:         []string{"text", "image", "vision"},
-		Capabilities: []string{"image"},
-	}}}
-
-	normalizeProviderConfig(&config)
-	model := config.Models[0]
-	if got := model.Tags; len(got) != 2 || got[0] != "text" || got[1] != "vision" {
-		t.Fatalf("normalized model tags = %#v, want text and vision", got)
+func TestProviderModelRequiresCanonicalStatusAndTags(t *testing.T) {
+	config := ProviderConfig{ProviderType: "openai_compatible", BaseURL: "https://example.test/v1", Models: []ProviderModel{{Name: "model", ContextWindowTokens: 1000, Status: "active", Tags: []string{"text"}}}}
+	if err := validateProviderConfig(config); err != nil {
+		t.Fatal(err)
 	}
-	if got := model.Capabilities; len(got) != 2 || got[0] != "text" || got[1] != "vision" {
-		t.Fatalf("normalized model capabilities = %#v, want text and vision", got)
+	config.Models[0].Status = ""
+	if err := validateProviderConfig(config); err == nil {
+		t.Fatal("missing status accepted")
 	}
-	for _, tag := range ModelTags {
-		if tag == "image" {
-			t.Fatal("deprecated image tag is still accepted")
+	config.Models[0].Status = "active"
+	config.Models[0].Tags = nil
+	if err := validateProviderConfig(config); err == nil {
+		t.Fatal("missing tags accepted")
+	}
+	config.Models[0].Tags = []string{"image"}
+	if err := validateProviderConfig(config); err == nil {
+		t.Fatal("obsolete capability accepted")
+	}
+	raw, err := json.Marshal(config.Models[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, obsolete := range []string{"enabled", "capabilities"} {
+		if _, ok := fields[obsolete]; ok {
+			t.Fatalf("obsolete field %s is still serialized", obsolete)
 		}
 	}
 }
@@ -83,8 +95,8 @@ func TestEmbedUsesAuthorizedModelAndRestoresResponseOrder(t *testing.T) {
 	provider := Provider{
 		ID: "provider-1", ScopeID: "team-1", Name: "Embedding", Status: "active",
 		Config: ProviderConfig{
-			ProviderType: "openai_compatible", BaseURL: server.URL, Enabled: true, DefaultModel: "embed-test",
-			Models: []ProviderModel{{Name: "embed-test", ContextWindowTokens: 2048, Capabilities: []string{"embedding"}, Enabled: true, Status: "active"}},
+			ProviderType: "openai_compatible", BaseURL: server.URL, DefaultModel: "embed-test",
+			Models: []ProviderModel{{Name: "embed-test", ContextWindowTokens: 2048, Tags: []string{"embedding"}, Status: "active"}},
 		},
 	}
 	service := NewService(embeddingStoreStub{}, embeddingProviderStub{provider: provider})
@@ -95,7 +107,7 @@ func TestEmbedUsesAuthorizedModelAndRestoresResponseOrder(t *testing.T) {
 	if len(result) != 2 || result[0][0] != 1 || result[1][1] != 1 {
 		t.Fatalf("embedding response order = (%v,%v), want indices 0 then 1", result[0][0], result[1][1])
 	}
-	provider.Config.Models[0].Capabilities = []string{"text"}
+	provider.Config.Models[0].Tags = []string{"text"}
 	service = NewService(embeddingStoreStub{}, embeddingProviderStub{provider: provider})
 	if _, err := service.Embed(context.Background(), "team-1", "provider-1", "embed-test", []string{"first"}); err == nil {
 		t.Fatal("model without embedding capability was accepted")

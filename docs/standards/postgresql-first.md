@@ -1,6 +1,6 @@
 # PostgreSQL First 规约
 
-OpsSeek 平台自身的持久化、缓存和异步处理默认只依赖 PostgreSQL。不得为平台内部功能默认引入 Redis、Kafka/Redpanda、Elasticsearch、MongoDB、独立时序数据库或对象存储服务。NATS JetStream 是一个显式可选的轻量分发后端，只传递作业唤醒消息，不能保存业务真相或替代 PostgreSQL 作业表。
+OpsSeek 平台自身的持久化、授权缓存和异步处理默认只依赖 PostgreSQL。授权缓存也可显式切换到有界进程内 Memory 或 Redis。不得为平台内部功能默认引入 Redis、Kafka/Redpanda、Elasticsearch、MongoDB、独立时序数据库或对象存储服务。NATS JetStream 是一个显式可选的轻量分发后端，只传递作业唤醒消息，不能保存业务真相或替代 PostgreSQL 作业表。
 
 这条规则不限制资源目录接入和诊断用户已有的 Redis、Kafka、S3、Elasticsearch 等外部资源；它们不是 OpsSeek 自身的部署依赖。
 
@@ -28,9 +28,9 @@ OpsSeek 平台自身的持久化、缓存和异步处理默认只依赖 PostgreS
 
 ## 2. 当前替代状态
 
-- Redis 授权缓存由 `cache_entries` 替代。该表为 `UNLOGGED`，保存短 TTL、可安全重建的数据。
+- 授权 Scope filter 默认使用 PostgreSQL 缓存表；也支持进程内 Memory LRU 或 Redis，通过 `OPSK_CACHE_BACKEND` 选择。revision 始终由 PostgreSQL 提供权威失效版本。
 - S3/MinIO Repository Bundle 存储由 `repository_bundles.bundle` 的 `bytea` 替代，直接保存原始 Git Bundle，不使用 FlatBuffers。
 - 任务与投递由 `inspection_jobs`、`inspection_run_notifications` 等 PostgreSQL 表保存，使用事务、租约和 `FOR UPDATE SKIP LOCKED`。可选 NATS JetStream 仅分发唤醒消息；重复、丢失或重投都由 PostgreSQL 领取逻辑补偿。
 - 默认本地部署只启动含 pgvector 的 PostgreSQL；Redis、Redpanda、MinIO 均不是默认 Compose 服务。
 
-Redis 缓存、S3-compatible 存储和 NATS JetStream 分发仍是显式配置的可选后端，用于已有外部基础设施或 PostgreSQL 已超过适用边界的部署；启用它们同样需要在部署说明中记录理由。
+Redis 授权缓存、S3-compatible 存储和 NATS JetStream 分发是显式配置的可选后端；启用它们同样需要在部署说明中记录理由。

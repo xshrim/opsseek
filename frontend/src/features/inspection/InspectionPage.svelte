@@ -9,6 +9,8 @@
   import TextInput from '../../components/TextInput.svelte';
   import SearchInput from '../../components/SearchInput.svelte';
   import Pagination from '../../components/Pagination.svelte';
+  import LoadMore from '../../components/LoadMore.svelte';
+  import { pageSizePreference } from '../../lib/paginationPreferences';
   import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
   import {
     api,
@@ -223,7 +225,7 @@
     .toLocaleLowerCase();
   $: filteredTasks = tasks;
   let taskPage = 1;
-  const taskPageSize = 20;
+  $: taskPageSize = $pageSizePreference;
   let previousTaskFilterSignature = '';
   $: taskFilterSignature = `${scopeId}|${taskQuery}|${JSON.stringify(taskSearchFields)}`;
   $: if (taskFilterSignature !== previousTaskFilterSignature) {
@@ -236,7 +238,7 @@
   $: taskRequestQuery = [freeTaskQuery, ...Object.values(taskSearchFields)]
     .filter(Boolean)
     .join(' ');
-  $: taskRequestSignature = `${scopeId}|${taskPage}|${taskRequestQuery}`;
+  $: taskRequestSignature = `${scopeId}|${taskPage}|${taskPageSize}|${taskRequestQuery}`;
   let previousTaskRequestSignature = '';
   $: if (scopeId && taskRequestSignature !== previousTaskRequestSignature) {
     previousTaskRequestSignature = taskRequestSignature;
@@ -1070,10 +1072,11 @@
             >{/if}
         </svelte:fragment>
         <svelte:fragment slot="details" let:row={task}>
+          {@const history = runs.filter((run) => run.task_id === task.id)}
           <div class="task-history-list">
             <h3>
               {loadedTaskRunIDs.has(task.id)
-                ? `执行历史（已加载 ${taskRuns(task.id).length} 条）`
+                ? `执行历史（已加载 ${history.length} 条）`
                 : '执行历史'}
             </h3>
             {#if taskRunErrors[task.id]}<p class="danger-text">
@@ -1085,7 +1088,7 @@
                     on:click={() => void loadTaskRuns(task)}>重试</button
                   >{/if}
               </p>{/if}
-            {#each taskRuns(task.id) as run}<article class="history-run">
+            {#each history as run}<article class="history-run">
                 <div>
                   <strong
                     >{statusLabel(run.status)}{run.partial
@@ -1198,22 +1201,22 @@
                   ? '尚无执行记录。'
                   : '正在读取执行历史…'}
               </p>{/each}
-            {#if taskRunHasMore[task.id]}<button
-                class="secondary history-load-more"
-                type="button"
-                disabled={taskRunLoading[task.id]}
-                on:click={() => void loadMoreRuns(task)}
-                >{taskRunLoading[task.id]
-                  ? '正在加载…'
-                  : '加载更多执行历史'}</button
-              >{/if}
+            {#if taskRunHasMore[task.id]}<div class="history-load-more">
+                <LoadMore
+                  label="加载更多执行历史"
+                  loading={taskRunLoading[task.id]}
+                  loadingLabel="正在加载执行历史"
+                  shownCount={history.length}
+                  failed={!!taskRunErrors[task.id]}
+                  onClick={() => void loadMoreRuns(task)}
+                />
+              </div>{/if}
           </div>
         </svelte:fragment>
       </ExpandableTable>
       <Pagination
         page={taskPage}
         total={taskPageTotal}
-        pageSize={taskPageSize}
         onPageChange={(page) => (taskPage = page)}
       />
     </section>
@@ -1265,24 +1268,20 @@
               : levelLabel(eventLevel)}事件。
           </EmptyState>
         {/if}
+        {#if eventHasMore || eventError}<div class="event-list-footer">
+            {#if eventError && events.length}<span role="alert"
+                >{eventError}</span
+              >{/if}
+            <LoadMore
+              label={eventError ? '重试加载' : '加载更多事件'}
+              loading={eventLoading}
+              failed={!!eventError}
+              loadingLabel="正在加载事件"
+              shownCount={events.length}
+              onClick={() => void loadEventPage(true)}
+            />
+          </div>{/if}
       </div>
-      {#if eventHasMore || eventLoading || eventError}<div
-          class="event-list-footer"
-        >
-          {#if eventError && events.length}<span role="alert">{eventError}</span
-            >{/if}
-          <button
-            class="secondary"
-            type="button"
-            disabled={eventLoading}
-            on:click={() => void loadEventPage(true)}
-            >{eventLoading
-              ? '正在加载…'
-              : eventError
-                ? '重试加载'
-                : '加载更多事件'}</button
-          >
-        </div>{/if}
     </section>
   </section>
 </section>
@@ -1451,7 +1450,8 @@
   .event-list-footer {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 12px;
     padding: 10px 1.25rem;
     border-top: 1px solid var(--theme-divider);

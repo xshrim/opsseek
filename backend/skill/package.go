@@ -172,6 +172,39 @@ func ParsePackages(filename string, raw []byte) ([]Package, error) {
 			}
 		}
 	}
+	return ParsePackageFiles(files)
+}
+
+// ParsePackageFiles builds validated packages directly from in-memory files.
+// Archive decoding and embedded skill generation share this validation path.
+func ParsePackageFiles(files map[string][]byte) ([]Package, error) {
+	if len(files) == 0 || len(files) > MaxPackageEntries {
+		return nil, invalid("package file count must be between 1 and 4096")
+	}
+	total := 0
+	names := make(map[string]bool, len(files))
+	for name, data := range files {
+		normalized, err := packagePath(name, false)
+		if err != nil || normalized != name {
+			return nil, invalid("invalid package file path: " + name)
+		}
+		key := strings.ToLower(name)
+		if names[key] {
+			return nil, invalid("case-conflicting package file path: " + name)
+		}
+		names[key] = true
+		total += len(data)
+		if len(data) > MaxPackageFileBytes || total > MaxExpandedBytes {
+			return nil, invalid("package file or expanded size limit exceeded")
+		}
+	}
+	for name := range files {
+		for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
+			if _, exists := files[parent]; exists {
+				return nil, invalid("package file is also a parent directory: " + parent)
+			}
+		}
+	}
 	return packagesFromFiles(files)
 }
 

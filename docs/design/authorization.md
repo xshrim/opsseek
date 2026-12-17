@@ -142,7 +142,7 @@ resource_role_bindings(id, subject_type, subject_id, role_id, resource_id)
 4. 判断资源类型、标签、环境和操作风险等条件。
 5. 对敏感操作执行二次校验或审批。
 
-结果可短期缓存到配置的缓存后端（Memory、PostgreSQL 或 Redis），但角色变更必须主动失效缓存。后端必须始终以数据库中的组织归属为事实来源。
+Scope filter 结果支持 Memory、PostgreSQL 和 Redis 缓存，默认使用 PostgreSQL；每次解析先读取 PostgreSQL 的授权 revision，并将 revision 纳入缓存键，因此其他实例发生授权变化后不会命中旧 revision 的结果。缓存读写失败时回源 PostgreSQL 重新计算权限，数据库始终是组织归属和授权事实来源。
 
 ## 5.1 T05 管理边界
 
@@ -152,7 +152,9 @@ resource_role_bindings(id, subject_type, subject_id, role_id, resource_id)
 - 授权人必须同时拥有被授予角色包含的每个权限点，不能把自身没有的权限转授给其他用户或组。
 - 用户组、角色绑定和用户状态变更都写入安全审计；审计记录至少包含操作者、动作、目标、Scope、请求 ID、来源 IP、结果和时间。
 
-授权查询使用 PostgreSQL 中的 `authorization_revision` 单调版本号构造缓存键。任何影响授权的用户、Scope、组、成员、角色或绑定变化都会递增版本号；缓存读取失败时回源 PostgreSQL，绝不复用可能过期的成功结果。
+资源权限和普通范围权限分别缓存。资源权限缓存包含可见范围、直接授权的资源 ID，以及读取和使用权限需要的祖先范围。PostgreSQL 在一条查询中读取当前版本和对应缓存，命中后无需再查资源授权和祖先。资源移动、软删除、恢复或删除会更新授权版本。
+
+授权查询使用 PostgreSQL 中的 `authorization_revision` 单调版本号构造缓存键。影响授权的身份状态、Scope 层级、组状态、成员、角色权限或绑定变化会递增版本号。Memory 使用有界 LRU；PostgreSQL 和 Redis 使用 10 分钟 TTL。缓存未命中或缓存后端故障时回源 PostgreSQL，不复用可能过期的成功结果。
 
 ## 6. 数据隔离
 

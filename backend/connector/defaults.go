@@ -69,7 +69,7 @@ func DefaultRegistry(limits Limits) (*Registry, error) {
 		}},
 	}
 	for _, registration := range registrations {
-		if err := registry.Register(registration.kind, 1, 0, registration.factory); err != nil {
+		if err := registry.Register(registration.kind, registration.factory); err != nil {
 			return nil, err
 		}
 	}

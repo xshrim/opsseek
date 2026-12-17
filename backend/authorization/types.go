@@ -46,9 +46,10 @@ type Subject struct {
 }
 
 type ScopeFilter struct {
-	SubjectID  string
-	Permission Permission
-	ScopeIDs   []string
+	SubjectID   string
+	Permission  Permission
+	ScopeIDs    []string
+	ResourceIDs []string `json:"resource_ids,omitempty"`
 }
 
 type ResourceFilter struct {

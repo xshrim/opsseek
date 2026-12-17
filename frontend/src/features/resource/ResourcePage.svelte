@@ -1,5 +1,56 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import { createResourceDetailsController } from './resourceDetailsController';
+  import {
+    createMcpState,
+    createDockerState,
+    createKubernetesState,
+    createHostState,
+    createPostgreSQLState,
+    createMySQLState,
+    createOracleState,
+    createOceanBaseState,
+    createRedisState,
+    createNacosState,
+    createKafkaState,
+    createRocketMQState,
+    createElasticsearchState,
+    createRabbitMQState,
+    createNATSState,
+    createMinIOState,
+    createRepositoryState,
+    type ResourceDraftTestState
+  } from './resourceDrafts';
+  import {
+    kafkaBody,
+    rocketMQBody,
+    elasticsearchBody,
+    rabbitMQBody,
+    natsBody,
+    minIOBody,
+    redisBody,
+    nacosBody
+  } from './connectorResourceWorkflow';
+  import * as checks from './draftConnection';
+  import * as edit from './resourceEdit';
+  let mcpState = createMcpState();
+  let dockerState = createDockerState();
+  let kubernetesState = createKubernetesState();
+  let hostState = createHostState();
+  let postgresqlState = createPostgreSQLState();
+  let mysqlState = createMySQLState();
+  let oracleState = createOracleState();
+  let oceanBaseState = createOceanBaseState();
+  let redisState = createRedisState();
+  let nacosState = createNacosState();
+  let kafkaState = createKafkaState();
+  let rocketMQState = createRocketMQState();
+  let elasticsearchState = createElasticsearchState();
+  let rabbitMQState = createRabbitMQState();
+  let natsState = createNATSState();
+  let minIOState = createMinIOState();
+  let repositoryState = createRepositoryState();
+
   import { Plus, RefreshCw, Trash2 } from 'lucide-svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import FormField from '../../components/FormField.svelte';
@@ -11,6 +62,7 @@
   import ResourceCatalogList from './ResourceCatalogList.svelte';
   import ResourceCatalogDetails from './ResourceCatalogDetails.svelte';
   import Pagination from '../../components/Pagination.svelte';
+  import { pageSizePreference } from '../../lib/paginationPreferences';
   import ResourceWorkflowPanel from './ResourceWorkflowPanel.svelte';
   import ResourceBasicConfigStep from './ResourceBasicConfigStep.svelte';
   import McpConnectionFields from './McpConnectionFields.svelte';
@@ -21,30 +73,8 @@
   import KubernetesReviewStep from './KubernetesReviewStep.svelte';
   import HostConnectionStep from './HostConnectionStep.svelte';
   import HostReviewStep from './HostReviewStep.svelte';
-  import PostgreSQLConnectionStep from './PostgreSQLConnectionStep.svelte';
-  import PostgreSQLReviewStep from './PostgreSQLReviewStep.svelte';
-  import MySQLConnectionStep from './MySQLConnectionStep.svelte';
-  import MySQLReviewStep from './MySQLReviewStep.svelte';
-  import OracleConnectionStep from './OracleConnectionStep.svelte';
-  import OracleReviewStep from './OracleReviewStep.svelte';
-  import OceanBaseConnectionStep from './OceanBaseConnectionStep.svelte';
-  import OceanBaseReviewStep from './OceanBaseReviewStep.svelte';
-  import RedisConnectionStep from './RedisConnectionStep.svelte';
-  import RedisReviewStep from './RedisReviewStep.svelte';
-  import NacosConnectionStep from './NacosConnectionStep.svelte';
-  import NacosReviewStep from './NacosReviewStep.svelte';
-  import KafkaConnectionStep from './KafkaConnectionStep.svelte';
-  import KafkaReviewStep from './KafkaReviewStep.svelte';
-  import RocketMQConnectionStep from './RocketMQConnectionStep.svelte';
-  import RocketMQReviewStep from './RocketMQReviewStep.svelte';
-  import ElasticsearchConnectionStep from './ElasticsearchConnectionStep.svelte';
-  import ElasticsearchReviewStep from './ElasticsearchReviewStep.svelte';
-  import RabbitMQConnectionStep from './RabbitMQConnectionStep.svelte';
-  import RabbitMQReviewStep from './RabbitMQReviewStep.svelte';
-  import NATSConnectionStep from './NATSConnectionStep.svelte';
-  import NATSReviewStep from './NATSReviewStep.svelte';
-  import MinIOConnectionStep from './MinIOConnectionStep.svelte';
-  import MinIOReviewStep from './MinIOReviewStep.svelte';
+  import DatabaseSteps from './DatabaseSteps.svelte';
+  import ConnectorSteps from './ConnectorSteps.svelte';
   import RepositoryConnectionStep from './RepositoryConnectionStep.svelte';
   import FileUpload from '../../components/FileUpload.svelte';
   import RepositoryBundleGuide from './RepositoryBundleGuide.svelte';
@@ -82,19 +112,6 @@
     kubernetesSecret,
     hostSecret,
     testDraftMCPConnection,
-    testDraftPostgreSQL,
-    testDraftMySQL,
-    testDraftOracle,
-    testDraftOceanBase,
-    testDraftRedis,
-    testDraftTongRDS,
-    testDraftNacos,
-    testDraftKafka,
-    testDraftRocketMQ,
-    testDraftElasticsearch,
-    testDraftRabbitMQ,
-    testDraftNATS,
-    testDraftMinIO,
     testDraftAgentResourceHealth,
     loadMCPSnapshots as loadMCPSnapshotsAction,
     createResourceRecord as createResourceRecordRequest,
@@ -144,7 +161,8 @@
   } from './resourceWorkflow';
   import { parseLabels } from '../../lib/labels';
   import { appURL } from '../../lib/health';
-  import { api, request, uploadWithProgressEvents } from '../../lib/api';
+  import { repositoryBody, uploadBundle } from './repositoryWorkflow';
+  import { api, request } from '../../lib/api';
   import { errorMessage as formatErrorMessage } from '../../lib/errorMessage';
   import type {
     ConnectionCheck,
@@ -204,24 +222,6 @@
     };
   };
 
-  type BundleUploadPayload = {
-    commit_id?: string;
-    default_branch?: string;
-    storage_key?: string;
-    storage_backend?: string;
-    preview?: RepositoryPreviewPayload;
-  };
-
-  type ResourceDraftTestState = {
-    busy?: boolean;
-    status?: string;
-    message?: string;
-    latency?: number;
-    error?: string;
-    signature?: string;
-    result?: MCPSnapshot;
-  };
-
   export let visibleResources: Resource[] = [];
   export let resourceScopeIDs: string[] = [];
   export let workflowOnly = false;
@@ -276,7 +276,6 @@
   export let childSurfaceActive = false;
   let applicationReferences: Record<string, ApplicationReference[]> = {};
   let connectionBusyResourceIds: string[] = [];
-  let autoSummaryTestKey = '';
   let resourceAddMenuOpen = false;
   let handledWorkflowRequestId = '';
   let resourceRefreshBusy = false;
@@ -301,252 +300,12 @@
   let editResourceSensitiveValues: Record<string, string> = {};
   let genericTimeoutSeconds = 60;
   let editingResourceId = '';
-  let editingDockerResourceId = '';
-  let editingKubernetesResourceId = '';
-  let editingHostResourceId = '';
-  let mcpTransport = 'streamable_http';
-  let mcpURL = '';
-  let mcpToken = '';
-  let mcpRequestHeaders = '';
-  let mcpToolAllowlist = '';
-  let mcpTimeoutSeconds = 120;
-  let mcpMaxResponseBytes = 4 * 1024 * 1024;
-  let mcpTLSCA = '';
-  let mcpTLSCert = '';
-  let mcpTLSKey = '';
-  let mcpTLSSkipVerify = false;
-  let mcpDraftTest: ResourceDraftTestState | null = null;
-  let mcpDraftTestBusy = false;
-  let mcpConfigurationAttempted = false;
+
   let resourceTypeSelectionAttempted = false;
   let resourceBasicConfigurationAttempted = false;
-  let dockerAccessMode: DockerAccessMode = 'direct';
-  let dockerDaemonType: 'dockerd' | 'containerd' = 'dockerd';
-  let dockerNamespace = 'k8s.io';
-  let dockerHost = '';
-  let dockerTimeoutSeconds = 10;
-  let dockerCABase64 = '';
-  let dockerCertBase64 = '';
-  let dockerKeyBase64 = '';
-  let dockerSkipTLSVerify = false;
-  let dockerMCPResourceId = '';
-  let dockerAgentConnectionOverride = false;
-  let dockerConfigurationAttempted = false;
-  let dockerCredentialLoading = false;
-  let dockerDraftTestBusy = false;
-  let dockerDraftTest: {
-    status?: string;
-    message?: string;
-    error?: string;
-    latency?: number;
-    toolCount?: number;
-  } | null = null;
-  let kubernetesConnectionMode: KubernetesConnectionMode = 'kubeconfig';
-  let kubernetesServer = '';
-  let kubernetesCABase64 = '';
-  let kubernetesToken = '';
-  let kubernetesCertBase64 = '';
-  let kubernetesKeyBase64 = '';
-  let kubernetesKubeconfig = '';
-  let kubernetesSkipTLSVerify = false;
-  let kubernetesMCPResourceId = '';
-  let kubernetesConnectionOverride = false;
-  let kubernetesConfigurationAttempted = false;
-  let kubernetesCredentialLoading = false;
-  let kubernetesDraftTestBusy = false;
-  let kubernetesDraftTest: ResourceDraftTestState | null = null;
-  let hostAccessMode: HostAccessMode = 'direct';
-  let hostHost = '';
-  let hostPort = 22;
-  let hostUsername = '';
-  let hostAuthMethod: 'password' | 'key' = 'password';
-  let hostPassword = '';
-  let hostPrivateKey = '';
-  let hostPassphrase = '';
-  let hostKnownHosts = '';
-  let hostTimeoutSeconds = 30;
-  let hostMCPResourceId = '';
-  let hostConnectionOverride = false;
-  let hostConfigurationAttempted = false;
-  let hostCredentialLoading = false;
-  let hostDraftTestBusy = false;
-  let hostDraftTest: ResourceDraftTestState | null = null;
-  let postgresqlAccessMode: 'direct' | 'agent' = 'direct';
-  let postgresqlHost = '';
-  let postgresqlPort = 5432;
-  let postgresqlDatabase = '';
-  let postgresqlUsername = '';
-  let postgresqlPassword = '';
-  let postgresqlTimeoutSeconds = 10;
-  let postgresqlMCPResourceId = '';
-  let postgresqlConfigurationAttempted = false;
-  let postgresqlDraftTest: ResourceDraftTestState | null = null;
-  let editingPostgreSQLResourceId = '';
-  let mysqlAccessMode: 'direct' | 'agent' = 'direct';
-  let mysqlHost = '';
-  let mysqlPort = 3306;
-  let mysqlDatabase = '';
-  let mysqlUsername = '';
-  let mysqlPassword = '';
-  let mysqlTimeoutSeconds = 10;
-  let mysqlMCPResourceId = '';
-  let mysqlConfigurationAttempted = false;
-  let mysqlDraftTest: ResourceDraftTestState | null = null;
-  let editingMySQLResourceId = '';
-  let oracleAccessMode: 'direct' | 'agent' = 'direct';
-  let oracleHost = '';
-  let oraclePort = 1521;
-  let oracleServiceName = '';
-  let oracleSID = '';
-  let oracleUsername = '';
-  let oraclePassword = '';
-  let oracleTimeoutSeconds = 10;
-  let oracleTLS = false;
-  let oracleMCPResourceId = '';
-  let oracleConfigurationAttempted = false;
-  let oracleDraftTest: ResourceDraftTestState | null = null;
-  let editingOracleResourceId = '';
-  let oceanBaseAccessMode: 'direct' | 'agent' = 'direct';
-  let oceanBaseMode: 'mysql' | 'oracle' = 'mysql';
-  let oceanBaseHost = '';
-  let oceanBasePort = 2883;
-  let oceanBaseDatabase = '';
-  let oceanBaseServiceName = '';
-  let oceanBaseUsername = '';
-  let oceanBasePassword = '';
-  let oceanBaseTimeoutSeconds = 10;
-  let oceanBaseMCPResourceId = '';
-  let oceanBaseConfigurationAttempted = false;
-  let oceanBaseDraftTest: ResourceDraftTestState | null = null;
-  let editingOceanBaseResourceId = '';
-  let redisAccessMode: 'direct' | 'agent' = 'direct';
-  let redisHost = '';
-  let redisPort = 6379;
-  let redisDatabase = 0;
-  let redisUsername = '';
-  let redisPassword = '';
-  let redisTimeoutSeconds = 10;
-  let redisMCPResourceId = '';
-  let redisConfigurationAttempted = false;
-  let redisDraftTest: ResourceDraftTestState | null = null;
-  let editingRedisResourceId = '';
-  let nacosAccessMode: 'direct' | 'agent' = 'direct';
-  let nacosHost = '';
-  let nacosPort = 8848;
-  let nacosScheme = 'http';
-  let nacosContextPath = '/nacos';
-  let nacosUsername = '';
-  let nacosPassword = '';
-  let nacosAccessToken = '';
-  let nacosTimeoutSeconds = 10;
-  let nacosMCPResourceId = '';
-  let nacosConfigurationAttempted = false;
-  let nacosDraftTest: ResourceDraftTestState | null = null;
-  let editingNacosResourceId = '';
-  let kafkaAccessMode: 'direct' | 'agent' = 'direct';
-  let kafkaBrokers = '';
-  let kafkaTLS = false;
-  let kafkaTLSServerName = '';
-  let kafkaUsername = '';
-  let kafkaPassword = '';
-  let kafkaTimeoutSeconds = 10;
-  let kafkaMCPResourceId = '';
-  let kafkaConfigurationAttempted = false;
-  let kafkaDraftTest: ResourceDraftTestState | null = null;
-  let editingKafkaResourceId = '';
-  let rocketMQAccessMode: 'direct' | 'agent' = 'direct';
-  let rocketMQNameServers = '';
-  let rocketMQBrokerAddress = '';
-  let rocketMQNamespace = '';
-  let rocketMQAccessKey = '';
-  let rocketMQSecretKey = '';
-  let rocketMQTimeoutSeconds = 10;
-  let rocketMQMCPResourceId = '';
-  let rocketMQConfigurationAttempted = false;
-  let rocketMQDraftTest: ResourceDraftTestState | null = null;
-  let editingRocketMQResourceId = '';
-  let elasticsearchAccessMode: 'direct' | 'agent' = 'direct';
-  let elasticsearchURL = '';
-  let elasticsearchUsername = '';
-  let elasticsearchPassword = '';
-  let elasticsearchTLSInsecure = false;
-  let elasticsearchTimeoutSeconds = 10;
-  let elasticsearchMCPResourceId = '';
-  let elasticsearchConfigurationAttempted = false;
-  let elasticsearchDraftTest: ResourceDraftTestState | null = null;
-  let editingElasticsearchResourceId = '';
-  let rabbitMQAccessMode: 'direct' | 'agent' = 'direct';
-  let rabbitMQURL = '';
-  let rabbitMQUsername = '';
-  let rabbitMQPassword = '';
-  let rabbitMQTimeoutSeconds = 10;
-  let rabbitMQTLSInsecure = false;
-  let rabbitMQMCPResourceId = '';
-  let rabbitMQConfigurationAttempted = false;
-  let rabbitMQDraftTest: ResourceDraftTestState | null = null;
-  let editingRabbitMQResourceId = '';
-  let natsAccessMode: 'direct' | 'agent' = 'direct';
-  let natsURL = '';
-  let natsMonitoringURL = '';
-  let natsUsername = '';
-  let natsPassword = '';
-  let natsToken = '';
-  let natsTLSInsecure = false;
-  let natsTimeoutSeconds = 10;
-  let natsMCPResourceId = '';
-  let natsConfigurationAttempted = false;
-  let natsDraftTest: ResourceDraftTestState | null = null;
-  let editingNATSResourceId = '';
-  let minIOAccessMode: 'direct' | 'agent' = 'direct';
-  let minIOEndpoint = '';
-  let minIOAccessKey = '';
-  let minIOSecretKey = '';
-  let minIOSessionToken = '';
-  let minIORegion = '';
-  let minIOSecure = false;
-  let minIOTimeoutSeconds = 10;
-  let minIOMCPResourceId = '';
-  let minIOConfigurationAttempted = false;
-  let minIODraftTest: ResourceDraftTestState | null = null;
-  let editingMinIOResourceId = '';
-  let repositoryURL = '';
-  let repositoryUsername = '';
-  let repositoryPassword = '';
-  let repositoryDefaultBranch = 'main';
-  let repositoryBundleFile: File | null = null;
-  let repositoryBundleUploading = false;
-  let repositoryBundleUploadProgress: number | null = null;
-  let repositoryBundleUploadStatus = '';
-  let repositoryBundleUploaded = false;
-  let repositoryBundleUploadedResourceId = '';
-  let repositoryConfigurationAttempted = false;
-  let editingRepositoryResourceId = '';
-  let repositoryPreviewEntries: Array<{
-    path: string;
-    type: string;
-    size?: number;
-  }> = [];
-  let repositoryPreviewBranches: RepositoryBranchRevision[] = [];
-  let repositoryPreviewDirectories: string[] = [];
+
   const repositoryPreviewController = createRepositoryPreviewController();
-  let repositoryRevisionLoading = false;
-  let repositorySelectedBranch = '';
-  let repositorySelectedCommit = '';
-  let repositoryPreviewVisible = false;
-  let repositoryPreviewBusy = false;
-  let repositoryPreviewMessage = '';
-  let repositoryWorkflowError = '';
-  let repositoryDraftTest: {
-    status?: string;
-    message?: string;
-    error?: string;
-    busy?: boolean;
-    latency?: number;
-  } | null = null;
-  let repositoryActiveResourceId = '';
-  let repositoryExistingResource: Resource | null = null;
-  let repositoryBundleConfigured = false;
-  let repositoryConnectionCheck: ConnectionCheck | null = null;
+
   export let activeMessage = '';
   export let activeMessageTone: 'success' | 'error' = 'success';
   let selectedSchema: ResourceSchema | null = null;
@@ -595,203 +354,53 @@
     .filter((resource) => resource.kind === 'MCP')
     .sort((left, right) => left.name.localeCompare(right.name));
   $: kubernetesMCPs = dockerMCPs;
-  $: repositoryActiveResourceId =
-    repositoryBundleUploadedResourceId || editingRepositoryResourceId;
-  $: repositoryExistingResource =
-    resources.find((item) => item.id === repositoryActiveResourceId) ?? null;
-  $: repositoryBundleConfigured = Boolean(
-    repositoryBundleUploadedResourceId ||
-    repositoryExistingResource?.config?.storage_key
+  $: repositoryState.activeResourceId =
+    repositoryState.bundleUploadedResourceId ||
+    repositoryState.editingResourceId;
+  $: repositoryState.existingResource =
+    resources.find((item) => item.id === repositoryState.activeResourceId) ??
+    null;
+  $: repositoryState.bundleConfigured = Boolean(
+    repositoryState.bundleUploadedResourceId ||
+    repositoryState.existingResource?.config?.storage_key
   );
-  $: repositoryConnectionCheck = repositoryActiveResourceId
-    ? (resourceConnectionChecks[repositoryActiveResourceId] ?? null)
+  $: repositoryState.connectionCheck = repositoryState.activeResourceId
+    ? (resourceConnectionChecks[repositoryState.activeResourceId] ?? null)
     : null;
   $: childSurfaceActive = resourceAddMenuOpen || resourceEditorOpen;
   $: if (!resourceAddMenuOpen || resourceKind !== 'Repository') {
     repositoryPreviewController.cancel();
-    repositoryRevisionLoading = false;
-    repositoryPreviewBusy = false;
+    repositoryState.revisionLoading = false;
+    repositoryState.previewBusy = false;
   }
   $: if (workflowRequest && workflowRequest.id !== handledWorkflowRequestId) {
     handledWorkflowRequestId = workflowRequest.id;
     openRequestedResourceWorkflow(workflowRequest);
   }
-  $: if (
-    !resourceAddMenuOpen ||
-    !(
-      (resourceKind === 'MCP' && resourceAddStep === 3) ||
-      (resourceKind === 'Docker' && resourceAddStep === 3) ||
-      (resourceKind === 'Kubernetes' && resourceAddStep === 3) ||
-      (resourceKind === 'Host' && resourceAddStep === 3) ||
-      (resourceKind === 'PostgreSQL' && resourceAddStep === 3) ||
-      (resourceKind === 'MySQL' && resourceAddStep === 3) ||
-      (resourceKind === 'Oracle' && resourceAddStep === 3) ||
-      (resourceKind === 'OceanBase' && resourceAddStep === 3) ||
-      (isRedisCompatibleKind() && resourceAddStep === 3) ||
-      (resourceKind === 'Kafka' && resourceAddStep === 3) ||
-      (resourceKind === 'RocketMQ' && resourceAddStep === 3) ||
-      (resourceKind === 'Nacos' && resourceAddStep === 3) ||
-      (resourceKind === 'Elasticsearch' && resourceAddStep === 3) ||
-      (resourceKind === 'RabbitMQ' && resourceAddStep === 3) ||
-      (resourceKind === 'NATS' && resourceAddStep === 3) ||
-      (resourceKind === 'MinIO' && resourceAddStep === 3)
-    )
-  )
-    autoSummaryTestKey = '';
-  $: if (
-    resourceAddMenuOpen &&
-    resourceKind !== 'MinIO' &&
-    ((resourceKind === 'MCP' && resourceAddStep === 3) ||
-      (resourceKind === 'Docker' && resourceAddStep === 3) ||
-      (resourceKind === 'Kubernetes' && resourceAddStep === 3) ||
-      (resourceKind === 'Host' && resourceAddStep === 3) ||
-      (resourceKind === 'PostgreSQL' && resourceAddStep === 3) ||
-      (resourceKind === 'MySQL' && resourceAddStep === 3) ||
-      (resourceKind === 'Oracle' && resourceAddStep === 3) ||
-      (resourceKind === 'OceanBase' && resourceAddStep === 3) ||
-      (isRedisCompatibleKind() && resourceAddStep === 3) ||
-      (resourceKind === 'Kafka' && resourceAddStep === 3) ||
-      (resourceKind === 'RocketMQ' && resourceAddStep === 3) ||
-      (resourceKind === 'Nacos' && resourceAddStep === 3) ||
-      (resourceKind === 'Elasticsearch' && resourceAddStep === 3) ||
-      (resourceKind === 'RabbitMQ' && resourceAddStep === 3) ||
-      (resourceKind === 'NATS' && resourceAddStep === 3) ||
-      (resourceKind === 'MinIO' && resourceAddStep === 3))
-  ) {
-    const key = `${resourceKind}:${resourceAddStep}:${
-      resourceKind === 'MCP'
-        ? mcpDraftSignature()
-        : resourceKind === 'Docker'
-          ? JSON.stringify(dockerDraft())
-          : resourceKind === 'Kubernetes'
-            ? JSON.stringify(kubernetesDraft())
-            : resourceKind === 'Host'
-              ? JSON.stringify(hostDraft())
-              : resourceKind === 'PostgreSQL'
-                ? JSON.stringify(postgresqlDraft())
-                : resourceKind === 'MySQL'
-                  ? JSON.stringify({
-                      accessMode: mysqlAccessMode,
-                      host: mysqlHost,
-                      port: mysqlPort,
-                      database: mysqlDatabase,
-                      username: mysqlUsername,
-                      password: mysqlPassword,
-                      timeoutSeconds: mysqlTimeoutSeconds,
-                      mcpServerResourceId: mysqlMCPResourceId
-                    })
-                  : resourceKind === 'Oracle'
-                    ? JSON.stringify({
-                        accessMode: oracleAccessMode,
-                        host: oracleHost,
-                        port: oraclePort,
-                        serviceName: oracleServiceName,
-                        sid: oracleSID,
-                        username: oracleUsername,
-                        password: oraclePassword,
-                        timeoutSeconds: oracleTimeoutSeconds,
-                        tls: oracleTLS,
-                        mcpServerResourceId: oracleMCPResourceId
-                      })
-                    : resourceKind === 'OceanBase'
-                      ? JSON.stringify(oceanBaseDraft())
-                      : isRedisCompatibleKind()
-                        ? JSON.stringify(redisDraft())
-                        : resourceKind === 'Kafka'
-                          ? JSON.stringify({
-                              accessMode: kafkaAccessMode,
-                              brokers: kafkaBrokers,
-                              tls: kafkaTLS,
-                              tlsServerName: kafkaTLSServerName,
-                              username: kafkaUsername,
-                              password: kafkaPassword,
-                              timeoutSeconds: kafkaTimeoutSeconds,
-                              mcpServerResourceId: kafkaMCPResourceId
-                            })
-                          : resourceKind === 'RocketMQ'
-                            ? JSON.stringify(rocketMQDraft())
-                            : resourceKind === 'Elasticsearch'
-                              ? JSON.stringify({
-                                  accessMode: elasticsearchAccessMode,
-                                  url: elasticsearchURL,
-                                  username: elasticsearchUsername,
-                                  password: elasticsearchPassword,
-                                  tlsInsecure: elasticsearchTLSInsecure,
-                                  timeoutSeconds: elasticsearchTimeoutSeconds,
-                                  mcpServerResourceId:
-                                    elasticsearchMCPResourceId
-                                })
-                              : resourceKind === 'RabbitMQ'
-                                ? JSON.stringify({
-                                    accessMode: rabbitMQAccessMode,
-                                    url: rabbitMQURL,
-                                    username: rabbitMQUsername,
-                                    password: rabbitMQPassword,
-                                    timeoutSeconds: rabbitMQTimeoutSeconds,
-                                    tlsInsecure: rabbitMQTLSInsecure,
-                                    mcpServerResourceId: rabbitMQMCPResourceId
-                                  })
-                                : resourceKind === 'NATS'
-                                  ? JSON.stringify({
-                                      accessMode: natsAccessMode,
-                                      url: natsURL,
-                                      monitoringURL: natsMonitoringURL,
-                                      username: natsUsername,
-                                      password: natsPassword,
-                                      token: natsToken,
-                                      tlsInsecure: natsTLSInsecure,
-                                      timeoutSeconds: natsTimeoutSeconds,
-                                      mcpServerResourceId: natsMCPResourceId
-                                    })
-                                  : JSON.stringify(nacosDraft())
-    }`;
-    if (autoSummaryTestKey !== key) {
-      autoSummaryTestKey = key;
-      void (resourceKind === 'MCP'
-        ? testMCPDraftConnection()
-        : resourceKind === 'Docker'
-          ? testDockerDraftConnection()
-          : resourceKind === 'Kubernetes'
-            ? testKubernetesDraftConnection()
-            : resourceKind === 'Host'
-              ? testHostDraftConnection()
-              : resourceKind === 'PostgreSQL'
-                ? testPostgreSQLDraftConnection()
-                : resourceKind === 'MySQL'
-                  ? testMySQLDraftConnection()
-                  : resourceKind === 'Oracle'
-                    ? testOracleDraftConnection()
-                    : resourceKind === 'OceanBase'
-                      ? testOceanBaseDraftConnection()
-                      : isRedisCompatibleKind()
-                        ? testRedisDraftConnection()
-                        : resourceKind === 'Kafka'
-                          ? testKafkaDraftConnection()
-                          : resourceKind === 'RocketMQ'
-                            ? testRocketMQDraftConnection()
-                            : resourceKind === 'Elasticsearch'
-                              ? testElasticsearchDraftConnection()
-                              : resourceKind === 'RabbitMQ'
-                                ? testRabbitMQDraftConnection()
-                                : resourceKind === 'NATS'
-                                  ? testNATSDraftConnection()
-                                  : testNacosDraftConnection());
-    }
+  let reviewGeneration = 0;
+  function currentReview(kind: string) {
+    const generation = reviewGeneration;
+    return () =>
+      generation === reviewGeneration &&
+      resourceAddMenuOpen &&
+      resourceAddStep === 3 &&
+      resourceKind === kind;
   }
-
-  $: if (
-    resourceAddMenuOpen &&
-    resourceKind === 'MinIO' &&
-    resourceAddStep === 3
-  ) {
-    void testMinIODraftConnection();
+  function startReview() {
+    reviewGeneration++;
+    resourceAddStep = 3;
+    void workflow?.check?.();
   }
 
   onMount(() => {
     if (selectedResourceId) void loadResourceDetails(selectedResourceId);
   });
 
-  onDestroy(() => repositoryPreviewController.cancel());
+  onDestroy(() => {
+    reviewGeneration++;
+    resetRepositoryDraft();
+    detailsController.cancel();
+  });
 
   function resourceKindForSelection(category: string, subtype = '') {
     const schema = resourceSchemaForSelection(category, subtype);
@@ -812,9 +421,9 @@
       : '';
     mcpServerReturnContext = null;
     editingResourceId = '';
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = '';
-    editingHostResourceId = '';
+    dockerState.editingResourceId = '';
+    kubernetesState.editingResourceId = '';
+    hostState.editingResourceId = '';
     resetResourceConfig();
     resetDockerDraft();
     resetKubernetesDraft();
@@ -836,25 +445,26 @@
     if (workflowRequest) onWorkflowComplete(workflowRequest.id, resource);
   }
 
+  const detailsController = createResourceDetailsController({
+    selectedId: () => selectedResourceId,
+    relations: loadResourceRelations,
+    applications: api.resourceApplications,
+    onRelations: (details) => {
+      relations = details.relations;
+      topology = details.topology;
+    },
+    onApplications: (id, applications) => {
+      applicationReferences = { ...applicationReferences, [id]: applications };
+    },
+    onError: (error, message) => onError(describeError(error, message))
+  });
+
   async function loadResourceDetails(id: string) {
     selectedResourceId = id;
     connectionCheck = null;
-    try {
-      const details = await loadResourceRelations(id);
-      relations = details.relations;
-      topology = details.topology;
-    } catch (error) {
-      onError(describeError(error, '资源关系加载失败'));
-    }
-    try {
-      applicationReferences = {
-        ...applicationReferences,
-        [id]: await api.resourceApplications(id)
-      };
-    } catch (error) {
-      onError(describeError(error, '资源应用引用加载失败'));
-    }
-    await loadConnectionCheck(id);
+    relations = [];
+    topology = [];
+    await Promise.all([detailsController.load(id), loadConnectionCheck(id)]);
   }
 
   async function loadConnectionCheck(id: string) {
@@ -929,83 +539,68 @@
 
   function syncDockerEditor(resource: Resource) {
     const config = resource.config ?? {};
-    resourceName = resource.name;
-    resourceLabels = Object.entries(resource.labels ?? {})
-      .map(([key, value]) => `${key}=${value}`)
-      .join(', ');
-    editResourceLabels = resourceLabels;
-    dockerAccessMode =
+    dockerState.accessMode =
       String(resource.subtype ?? 'direct').toLowerCase() === 'agent'
         ? 'agent'
         : 'direct';
-    dockerDaemonType =
+    dockerState.daemonType =
       config.daemon_type === 'containerd' ? 'containerd' : 'dockerd';
-    dockerNamespace = String(config.namespace ?? 'k8s.io');
-    dockerHost = String(config.host ?? '');
-    dockerTimeoutSeconds = Number(config.timeout ?? 10);
-    dockerSkipTLSVerify =
+    dockerState.namespace = String(config.namespace ?? 'k8s.io');
+    dockerState.host = String(config.host ?? '');
+    dockerState.timeoutSeconds = Number(config.timeout ?? 10);
+    dockerState.skipTLSVerify =
       config.skip_tls_verify === true ||
       String(config.skip_tls_verify ?? '').toLowerCase() === 'true';
-    dockerMCPResourceId = String(resource.agent_ref ?? '');
-    dockerAgentConnectionOverride = Boolean(config.host);
-    dockerCABase64 = '';
-    dockerCertBase64 = '';
-    dockerKeyBase64 = '';
-    dockerCredentialLoading = false;
+    dockerState.mcpResourceId = String(resource.agent_ref ?? '');
+    dockerState.agentConnectionOverride = Boolean(config.host);
+    dockerState.caBase64 = '';
+    dockerState.certBase64 = '';
+    dockerState.keyBase64 = '';
+    dockerState.credentialLoading = false;
   }
 
   function syncKubernetesEditor(resource: Resource) {
     const config = resource.config ?? {};
-    resourceName = resource.name;
-    resourceLabels = Object.entries(resource.labels ?? {})
-      .map(([key, value]) => `${key}=${value}`)
-      .join(', ');
-    editResourceLabels = resourceLabels;
-    kubernetesConnectionMode =
+    kubernetesState.connectionMode =
       String(
         config.connection_mode ?? (config.server ? 'endpoint' : 'kubeconfig')
       ) === 'endpoint'
         ? 'endpoint'
         : 'kubeconfig';
-    kubernetesServer = String(config.server ?? '');
-    kubernetesCABase64 = '';
-    kubernetesCertBase64 = '';
-    kubernetesKeyBase64 = '';
-    kubernetesSkipTLSVerify = config.skip_tls_verify === true;
-    kubernetesMCPResourceId = String(resource.agent_ref ?? '');
-    kubernetesKubeconfig = '';
-    kubernetesToken = '';
-    kubernetesConnectionOverride =
+    kubernetesState.server = String(config.server ?? '');
+    kubernetesState.caBase64 = '';
+    kubernetesState.certBase64 = '';
+    kubernetesState.keyBase64 = '';
+    kubernetesState.skipTLSVerify = config.skip_tls_verify === true;
+    kubernetesState.mcpResourceId = String(resource.agent_ref ?? '');
+    kubernetesState.kubeconfig = '';
+    kubernetesState.token = '';
+    kubernetesState.connectionOverride =
       Boolean(resource.credential_configured) ||
       Object.keys(config).some((key) => key !== 'connection_mode');
-    kubernetesCredentialLoading = false;
+    kubernetesState.credentialLoading = false;
   }
 
   function syncHostEditor(resource: Resource) {
     const config = resource.config ?? {};
-    resourceName = resource.name;
-    resourceLabels = Object.entries(resource.labels ?? {})
-      .map(([key, value]) => `${key}=${value}`)
-      .join(', ');
-    editResourceLabels = resourceLabels;
-    hostAccessMode =
+    hostState.accessMode =
       String(resource.subtype ?? 'direct').toLowerCase() === 'agent'
         ? 'agent'
         : 'direct';
-    hostHost = String(config.host ?? '');
-    hostPort = Number(config.port ?? 22);
-    hostUsername = String(config.username ?? '');
-    hostAuthMethod =
+    hostState.host = String(config.host ?? '');
+    hostState.port = Number(config.port ?? 22);
+    hostState.username = String(config.username ?? '');
+    hostState.authMethod =
       String(config.auth_method ?? 'password') === 'key' ? 'key' : 'password';
-    hostTimeoutSeconds = Number(config.timeout_seconds ?? 30);
-    hostMCPResourceId = String(resource.agent_ref ?? '');
-    hostConnectionOverride =
+    hostState.timeoutSeconds = Number(config.timeout_seconds ?? 30);
+    hostState.mcpResourceId = String(resource.agent_ref ?? '');
+    hostState.connectionOverride =
       Object.keys(config).length > 0 || Boolean(resource.credential_configured);
-    hostPassword = '';
-    hostPrivateKey = '';
-    hostPassphrase = '';
-    hostKnownHosts = '';
-    hostCredentialLoading = false;
+    hostState.password = '';
+    hostState.privateKey = '';
+    hostState.passphrase = '';
+    hostState.knownHosts = '';
+    hostState.credentialLoading = false;
   }
 
   function syncResourceEditor(resource: Resource) {
@@ -1029,315 +624,137 @@
     genericTimeoutSeconds = Number(resource.config?.timeout_seconds ?? 60);
     if (resource.kind === 'MCP') {
       const config = resource.config ?? {};
-      mcpTransport = mcpTransportForSubtype(
+      mcpState.transport = mcpTransportForSubtype(
         resource.subtype || String(config.subtype ?? '')
       );
-      mcpURL = String(config.url ?? '');
-      mcpToken = '';
-      mcpRequestHeaders = Object.entries(
+      mcpState.url = String(config.url ?? '');
+      mcpState.token = '';
+      mcpState.requestHeaders = Object.entries(
         (config.request_headers ?? {}) as Record<string, unknown>
       )
         .map(([key, value]) => `${key}: ${String(value)}`)
         .join('\n');
-      mcpToolAllowlist = Array.isArray(config.tool_allowlist)
+      mcpState.toolAllowlist = Array.isArray(config.tool_allowlist)
         ? config.tool_allowlist.map(String).join('\n')
         : String(config.tool_allowlist ?? '');
-      mcpTimeoutSeconds = Number(config.timeout_seconds ?? 120);
-      mcpMaxResponseBytes = Number(
+      mcpState.timeoutSeconds = Number(config.timeout_seconds ?? 120);
+      mcpState.maxResponseBytes = Number(
         config.max_response_bytes ?? 4 * 1024 * 1024
       );
-      mcpTLSCA = '';
-      mcpTLSCert = '';
-      mcpTLSKey = '';
-      mcpTLSSkipVerify = false;
-      mcpDraftTest = null;
-      mcpConfigurationAttempted = false;
+      mcpState.tlsCA = '';
+      mcpState.tlsCert = '';
+      mcpState.tlsKey = '';
+      mcpState.tlsSkipVerify = false;
+      mcpState.draftTest = null;
+      mcpState.configurationAttempted = false;
       // Existing MCP secrets are write-only and are not revealed on edit.
     }
   }
 
-  function openMCPWorkflowForEdit(resource: Resource) {
-    onSelectResourceScope(resource.scope_id);
-    selectedScopeId = resource.scope_id;
-    resourceCreateScopeId = resource.scope_id;
+  function openResourceEditor(resource: Resource) {
+    clearResourceWorkflowEditingState();
     selectedResourceId = resource.id;
-    resourceKind = 'MCP';
-    resourceAddCategory = 'MCP';
+    const kind =
+      resource.kind === 'ElasticSearch' ? 'Elasticsearch' : resource.kind;
+    if (!Object.hasOwn(workflows, kind)) {
+      syncResourceEditor(resource);
+      resourceEditorOpen = true;
+      void loadResourceDetails(resource.id);
+      return;
+    }
+    onSelectResourceScope(resource.scope_id);
+    selectedScopeId = resourceCreateScopeId = resource.scope_id;
+    resourceKind = kind;
+    resourceAddCategory = kind === 'Elasticsearch' ? 'ElasticSearch' : kind;
     resourceAddSubtype = resourceSubtypeFor(resource);
-    editingResourceId = resource.id;
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = '';
-    editingRepositoryResourceId = '';
-    editingHostResourceId = '';
     resourceName = resource.name;
     resourceLabels = Object.entries(resource.labels ?? {})
       .map(([key, value]) => `${key}=${value}`)
       .join(', ');
-    syncResourceEditor(resource);
-    mcpDraftTest = null;
-    mcpConfigurationAttempted = false;
     resourceAddStep = 1;
-    resourceTypeSelectionAttempted = false;
-    resourceBasicConfigurationAttempted = false;
+    resourceTypeSelectionAttempted =
+      resourceBasicConfigurationAttempted = false;
     resourceEditorOpen = false;
     resourceAddMenuOpen = true;
-  }
+    switch (kind) {
+      case 'PostgreSQL':
+        postgresqlState = edit.editPostgreSQL(resource);
+        break;
+      case 'MySQL':
+        mysqlState = edit.editMySQL(resource);
+        break;
+      case 'Oracle':
+        oracleState = edit.editOracle(resource);
+        break;
+      case 'OceanBase':
+        oceanBaseState = edit.editOceanBase(resource);
+        break;
+      case 'Kafka':
+        kafkaState = edit.editKafka(resource);
+        break;
+      case 'RocketMQ':
+        rocketMQState = edit.editRocketMQ(resource);
+        break;
+      case 'Elasticsearch':
+        elasticsearchState = edit.editElasticsearch(resource);
+        break;
+      case 'RabbitMQ':
+        rabbitMQState = edit.editRabbitMQ(resource);
+        break;
+      case 'NATS':
+        natsState = edit.editNATS(resource);
+        break;
+      case 'MinIO':
+        minIOState = edit.editMinIO(resource);
+        break;
+      case 'TongRDS':
+      case 'Redis':
+        redisState = edit.editRedis(resource);
+        break;
+      case 'Nacos':
+        nacosState = edit.editNacos(resource);
+        break;
+      case 'Host':
+        hostState = createHostState();
+        hostState.editingResourceId = resource.id;
+        syncHostEditor(resource);
+        break;
+      case 'Docker':
+        dockerState = createDockerState();
+        dockerState.editingResourceId = resource.id;
+        syncDockerEditor(resource);
+        break;
+      case 'Kubernetes':
+        kubernetesState = createKubernetesState();
+        kubernetesState.editingResourceId = resource.id;
+        syncKubernetesEditor(resource);
+        break;
+      case 'MCP':
+        editingResourceId = resource.id;
+        mcpState = createMcpState();
+        syncResourceEditor(resource);
+        break;
+      case 'Repository': {
+        resetRepositoryDraft();
+        repositoryState.editingResourceId = resource.id;
+        repositoryState.url = String(resource.config?.url ?? '');
+        repositoryState.username = '';
+        repositoryState.password = '';
+        repositoryState.defaultBranch = String(
+          resource.config?.default_branch ?? 'main'
+        );
+        const savedRevision = repositoryRevisionFromEndpoint(
+          String(resource.subtype ?? ''),
+          repositoryState.url,
+          String(resource.config?.endpoint ?? '')
+        );
+        repositoryState.selectedBranch =
+          savedRevision.branch || repositoryState.defaultBranch;
+        repositoryState.selectedCommit = savedRevision.commitID;
 
-  function openDockerWorkflowForEdit(resource: Resource) {
-    onSelectResourceScope(resource.scope_id);
-    selectedScopeId = resource.scope_id;
-    resourceCreateScopeId = resource.scope_id;
-    selectedResourceId = resource.id;
-    resourceKind = 'Docker';
-    resourceAddCategory = 'Docker';
-    resourceAddSubtype = resourceSubtypeFor(resource);
-    editingResourceId = '';
-    editingDockerResourceId = resource.id;
-    editingKubernetesResourceId = '';
-    editingHostResourceId = '';
-    editingOceanBaseResourceId = '';
-    syncDockerEditor(resource);
-    resourceAddStep = 1;
-    resourceTypeSelectionAttempted = false;
-    resourceBasicConfigurationAttempted = false;
-    dockerConfigurationAttempted = false;
-    resourceEditorOpen = false;
-    resourceAddMenuOpen = true;
-  }
-
-  function openRepositoryWorkflowForEdit(resource: Resource) {
-    resetRepositoryDraft();
-    onSelectResourceScope(resource.scope_id);
-    selectedScopeId = resource.scope_id;
-    resourceCreateScopeId = resource.scope_id;
-    selectedResourceId = resource.id;
-    resourceKind = 'Repository';
-    resourceAddCategory = 'Repository';
-    resourceAddSubtype = resourceSubtypeFor(resource);
-    editingRepositoryResourceId = resource.id;
-    editingResourceId = '';
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = '';
-    resourceName = resource.name;
-    resourceLabels = Object.entries(resource.labels ?? {})
-      .map(([k, v]) => `${k}=${v}`)
-      .join(', ');
-    repositoryURL = String(resource.config?.url ?? '');
-    repositoryUsername = '';
-    repositoryPassword = '';
-    repositoryDefaultBranch = String(resource.config?.default_branch ?? 'main');
-    const savedRevision = repositoryRevisionFromEndpoint(
-      String(resource.subtype ?? ''),
-      repositoryURL,
-      String(resource.config?.endpoint ?? '')
-    );
-    repositorySelectedBranch = savedRevision.branch || repositoryDefaultBranch;
-    repositorySelectedCommit = savedRevision.commitID;
-    repositoryBundleFile = null;
-    repositoryBundleUploading = false;
-    repositoryBundleUploadProgress = null;
-    repositoryBundleUploadStatus = '';
-    repositoryBundleUploaded = false;
-    repositoryBundleUploadedResourceId = '';
-    repositoryPreviewEntries = [];
-    repositoryPreviewBranches = [];
-    repositoryPreviewDirectories = [];
-    repositoryPreviewVisible = false;
-    repositoryPreviewMessage = '';
-    repositoryPreviewBusy = false;
-    repositoryWorkflowError = '';
-    resourceAddStep = 1;
-    resourceAddMenuOpen = true;
-    resourceEditorOpen = false;
-    if (resourceAddSubtype === 'Bundle') void previewRepository(resource.id);
-  }
-  function openOracleWorkflowForEdit(resource: Resource) {
-    onSelectResourceScope(resource.scope_id);
-    selectedScopeId = resource.scope_id;
-    resourceCreateScopeId = resource.scope_id;
-    selectedResourceId = resource.id;
-    resourceKind = 'Oracle';
-    resourceAddCategory = 'Oracle';
-    resourceAddSubtype = resourceSubtypeFor(resource);
-    editingOracleResourceId = resource.id;
-    resourceName = resource.name;
-    resourceLabels = Object.entries(resource.labels ?? {})
-      .map(([k, v]) => `${k}=${v}`)
-      .join(', ');
-    oracleAccessMode =
-      String(resource.subtype ?? '').toLowerCase() === 'agent'
-        ? 'agent'
-        : 'direct';
-    oracleHost = String(resource.config?.host ?? '');
-    oraclePort = Number(resource.config?.port ?? 1521);
-    oracleServiceName = String(resource.config?.service_name ?? '');
-    oracleSID = String(resource.config?.sid ?? '');
-    oracleTLS = Boolean(resource.config?.tls);
-    oracleTimeoutSeconds = Number(resource.config?.timeout_seconds ?? 10);
-    oracleMCPResourceId = resource.agent_ref ?? '';
-    oracleUsername = '';
-    oraclePassword = '';
-    resourceAddStep = 1;
-    resourceAddMenuOpen = true;
-    resourceEditorOpen = false;
-  }
-  function openOceanBaseWorkflowForEdit(resource: Resource) {
-    onSelectResourceScope(resource.scope_id);
-    selectedScopeId = resource.scope_id;
-    resourceCreateScopeId = resource.scope_id;
-    selectedResourceId = resource.id;
-    resourceKind = 'OceanBase';
-    resourceAddCategory = 'OceanBase';
-    resourceAddSubtype = resourceSubtypeFor(resource);
-    editingOceanBaseResourceId = resource.id;
-    editingResourceId = '';
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = '';
-    editingHostResourceId = '';
-    editingPostgreSQLResourceId = '';
-    editingMySQLResourceId = '';
-    editingOracleResourceId = '';
-    resourceName = resource.name;
-    resourceLabels = Object.entries(resource.labels ?? {})
-      .map(([k, v]) => `${k}=${v}`)
-      .join(', ');
-    oceanBaseAccessMode =
-      String(resource.subtype ?? '').toLowerCase() === 'agent'
-        ? 'agent'
-        : 'direct';
-    oceanBaseMode =
-      String(resource.config?.mode ?? 'mysql').toLowerCase() === 'oracle'
-        ? 'oracle'
-        : 'mysql';
-    oceanBaseHost = String(resource.config?.host ?? '');
-    oceanBasePort = Number(resource.config?.port ?? 2883);
-    oceanBaseDatabase = String(resource.config?.database ?? '');
-    oceanBaseServiceName = String(resource.config?.service_name ?? '');
-    oceanBaseTimeoutSeconds = Number(resource.config?.timeout_seconds ?? 10);
-    oceanBaseMCPResourceId = resource.agent_ref ?? '';
-    oceanBaseUsername = '';
-    oceanBasePassword = '';
-    resourceAddStep = 1;
-    resourceAddMenuOpen = true;
-    resourceEditorOpen = false;
-  }
-  function openResourceEditor(resource: Resource) {
-    clearResourceWorkflowEditingState();
-    if (resource.kind === 'Repository') {
-      openRepositoryWorkflowForEdit(resource);
-      return;
+        break;
+      }
     }
-    if (resource.kind === 'Nacos') {
-      openNacosWorkflowForEdit(resource);
-      return;
-    }
-    if (resource.kind === 'PostgreSQL') {
-      openPostgreSQLWorkflowForEdit(resource);
-      return;
-    }
-    if (resource.kind === 'MySQL') {
-      openMySQLWorkflowForEdit(resource);
-      return;
-    }
-    if (resource.kind === 'Oracle') {
-      openOracleWorkflowForEdit(resource);
-      return;
-    }
-    if (resource.kind === 'OceanBase') {
-      openOceanBaseWorkflowForEdit(resource);
-      return;
-    }
-    if (resource.kind === 'Kafka') {
-      openKafkaWorkflowForEdit(resource);
-      return;
-    }
-    if (resource.kind === 'RocketMQ') {
-      openRocketMQWorkflowForEdit(resource);
-      return;
-    }
-    if (resource.kind === 'Elasticsearch') {
-      openElasticsearchWorkflowForEdit(resource);
-      return;
-    }
-    if (resource.kind === 'RabbitMQ') {
-      openRabbitMQWorkflowForEdit(resource);
-      return;
-    }
-    if (resource.kind === 'NATS') {
-      openNATSWorkflowForEdit(resource);
-      return;
-    }
-    if (resource.kind === 'MinIO') {
-      openMinIOWorkflowForEdit(resource);
-      return;
-    }
-    if (isRedisCompatibleKind(resource.kind)) {
-      openRedisWorkflowForEdit(resource);
-      return;
-    }
-    if (resource.kind === 'MCP') {
-      openMCPWorkflowForEdit(resource);
-      return;
-    }
-    if (resource.kind === 'Docker') {
-      openDockerWorkflowForEdit(resource);
-      return;
-    }
-    if (resource.kind === 'Kubernetes') {
-      openKubernetesWorkflowForEdit(resource);
-      return;
-    }
-    if (resource.kind === 'Host') {
-      openHostWorkflowForEdit(resource);
-      return;
-    }
-    selectedResourceId = resource.id;
-    syncResourceEditor(resource);
-    resourceEditorOpen = true;
-    void loadResourceDetails(resource.id);
-  }
-
-  function openKubernetesWorkflowForEdit(resource: Resource) {
-    onSelectResourceScope(resource.scope_id);
-    selectedScopeId = resource.scope_id;
-    resourceCreateScopeId = resource.scope_id;
-    selectedResourceId = resource.id;
-    resourceKind = 'Kubernetes';
-    resourceAddCategory = 'Kubernetes';
-    resourceAddSubtype = resourceSubtypeFor(resource);
-    editingResourceId = '';
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = resource.id;
-    editingHostResourceId = '';
-    syncKubernetesEditor(resource);
-    resourceAddStep = 1;
-    resourceTypeSelectionAttempted = false;
-    resourceBasicConfigurationAttempted = false;
-    kubernetesConfigurationAttempted = false;
-    resourceAddMenuOpen = true;
-    resourceEditorOpen = false;
-  }
-
-  function openHostWorkflowForEdit(resource: Resource) {
-    onSelectResourceScope(resource.scope_id);
-    selectedScopeId = resource.scope_id;
-    resourceCreateScopeId = resource.scope_id;
-    selectedResourceId = resource.id;
-    resourceKind = 'Host';
-    resourceAddCategory = 'Host';
-    resourceAddSubtype = resourceSubtypeFor(resource);
-    editingResourceId = '';
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = '';
-    editingOceanBaseResourceId = '';
-    editingHostResourceId = resource.id;
-    syncHostEditor(resource);
-    resourceAddStep = 1;
-    resourceTypeSelectionAttempted = false;
-    resourceBasicConfigurationAttempted = false;
-    hostConfigurationAttempted = false;
-    resourceAddMenuOpen = true;
-    resourceEditorOpen = false;
   }
 
   function captureMCPReturnContext(): MCPReturnContext | null {
@@ -1356,41 +773,41 @@
       labels: resourceLabels,
       returnResourceId: selectedResourceId,
       docker: {
-        accessMode: dockerAccessMode,
-        host: dockerHost,
-        timeoutSeconds: dockerTimeoutSeconds,
-        caBase64: dockerCABase64,
-        certBase64: dockerCertBase64,
-        keyBase64: dockerKeyBase64,
-        skipTLSVerify: dockerSkipTLSVerify,
-        mcpServerResourceId: dockerMCPResourceId,
-        connectionOverride: dockerAgentConnectionOverride
+        accessMode: dockerState.accessMode,
+        host: dockerState.host,
+        timeoutSeconds: dockerState.timeoutSeconds,
+        caBase64: dockerState.caBase64,
+        certBase64: dockerState.certBase64,
+        keyBase64: dockerState.keyBase64,
+        skipTLSVerify: dockerState.skipTLSVerify,
+        mcpServerResourceId: dockerState.mcpResourceId,
+        connectionOverride: dockerState.agentConnectionOverride
       },
       kubernetes: {
-        connectionMode: kubernetesConnectionMode,
-        server: kubernetesServer,
-        caBase64: kubernetesCABase64,
-        token: kubernetesToken,
-        certBase64: kubernetesCertBase64,
-        keyBase64: kubernetesKeyBase64,
-        kubeconfig: kubernetesKubeconfig,
-        skipTLSVerify: kubernetesSkipTLSVerify,
-        mcpServerResourceId: kubernetesMCPResourceId,
-        connectionOverride: kubernetesConnectionOverride
+        connectionMode: kubernetesState.connectionMode,
+        server: kubernetesState.server,
+        caBase64: kubernetesState.caBase64,
+        token: kubernetesState.token,
+        certBase64: kubernetesState.certBase64,
+        keyBase64: kubernetesState.keyBase64,
+        kubeconfig: kubernetesState.kubeconfig,
+        skipTLSVerify: kubernetesState.skipTLSVerify,
+        mcpServerResourceId: kubernetesState.mcpResourceId,
+        connectionOverride: kubernetesState.connectionOverride
       },
       host: {
-        accessMode: hostAccessMode,
-        host: hostHost,
-        port: hostPort,
-        username: hostUsername,
-        authMethod: hostAuthMethod,
-        password: hostPassword,
-        privateKey: hostPrivateKey,
-        passphrase: hostPassphrase,
-        knownHosts: hostKnownHosts,
-        timeoutSeconds: hostTimeoutSeconds,
-        mcpServerResourceId: hostMCPResourceId,
-        connectionOverride: hostConnectionOverride
+        accessMode: hostState.accessMode,
+        host: hostState.host,
+        port: hostState.port,
+        username: hostState.username,
+        authMethod: hostState.authMethod,
+        password: hostState.password,
+        privateKey: hostState.privateKey,
+        passphrase: hostState.passphrase,
+        knownHosts: hostState.knownHosts,
+        timeoutSeconds: hostState.timeoutSeconds,
+        mcpServerResourceId: hostState.mcpResourceId,
+        connectionOverride: hostState.connectionOverride
       }
     };
   }
@@ -1406,19 +823,6 @@
     resourceName = '';
     resourceLabels = '';
     resourceAddStep = 1;
-    mcpTransport = 'streamable_http';
-    mcpURL = '';
-    mcpToken = '';
-    mcpRequestHeaders = '';
-    mcpToolAllowlist = '';
-    mcpTimeoutSeconds = 120;
-    mcpMaxResponseBytes = 4 * 1024 * 1024;
-    mcpTLSCA = '';
-    mcpTLSCert = '';
-    mcpTLSKey = '';
-    mcpTLSSkipVerify = false;
-    mcpDraftTest = null;
-    mcpConfigurationAttempted = false;
     resourceTypeSelectionAttempted = false;
     resourceBasicConfigurationAttempted = false;
     resourceEditorOpen = false;
@@ -1439,65 +843,68 @@
     resourceLabels = context.labels;
     selectedResourceId = context.returnResourceId;
     editingResourceId = '';
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = '';
+    dockerState.editingResourceId = '';
+    kubernetesState.editingResourceId = '';
     if (context.kind === 'Docker') {
-      dockerAccessMode = context.docker.accessMode;
-      dockerHost = context.docker.host;
-      dockerTimeoutSeconds = context.docker.timeoutSeconds;
-      dockerCABase64 = context.docker.caBase64;
-      dockerCertBase64 = context.docker.certBase64;
-      dockerKeyBase64 = context.docker.keyBase64;
-      dockerSkipTLSVerify = context.docker.skipTLSVerify;
-      dockerMCPResourceId = serverId || context.docker.mcpServerResourceId;
-      dockerAgentConnectionOverride = context.docker.connectionOverride;
-      dockerConfigurationAttempted = false;
-      dockerCredentialLoading = false;
-      dockerDraftTestBusy = false;
-      dockerDraftTest = null;
+      dockerState.accessMode = context.docker.accessMode;
+      dockerState.host = context.docker.host;
+      dockerState.timeoutSeconds = context.docker.timeoutSeconds;
+      dockerState.caBase64 = context.docker.caBase64;
+      dockerState.certBase64 = context.docker.certBase64;
+      dockerState.keyBase64 = context.docker.keyBase64;
+      dockerState.skipTLSVerify = context.docker.skipTLSVerify;
+      dockerState.mcpResourceId =
+        serverId || context.docker.mcpServerResourceId;
+      dockerState.agentConnectionOverride = context.docker.connectionOverride;
+      dockerState.configurationAttempted = false;
+      dockerState.credentialLoading = false;
+      dockerState.draftTestBusy = false;
+      dockerState.draftTest = null;
     } else if (context.kind === 'Kubernetes') {
-      kubernetesConnectionMode = context.kubernetes.connectionMode;
-      kubernetesServer = context.kubernetes.server;
-      kubernetesCABase64 = context.kubernetes.caBase64;
-      kubernetesToken = context.kubernetes.token;
-      kubernetesCertBase64 = context.kubernetes.certBase64;
-      kubernetesKeyBase64 = context.kubernetes.keyBase64;
-      kubernetesKubeconfig = context.kubernetes.kubeconfig;
-      kubernetesSkipTLSVerify = context.kubernetes.skipTLSVerify;
-      kubernetesMCPResourceId =
+      kubernetesState.connectionMode = context.kubernetes.connectionMode;
+      kubernetesState.server = context.kubernetes.server;
+      kubernetesState.caBase64 = context.kubernetes.caBase64;
+      kubernetesState.token = context.kubernetes.token;
+      kubernetesState.certBase64 = context.kubernetes.certBase64;
+      kubernetesState.keyBase64 = context.kubernetes.keyBase64;
+      kubernetesState.kubeconfig = context.kubernetes.kubeconfig;
+      kubernetesState.skipTLSVerify = context.kubernetes.skipTLSVerify;
+      kubernetesState.mcpResourceId =
         serverId || context.kubernetes.mcpServerResourceId;
-      kubernetesConnectionOverride = context.kubernetes.connectionOverride;
-      kubernetesConfigurationAttempted = false;
-      kubernetesCredentialLoading = false;
-      kubernetesDraftTestBusy = false;
-      kubernetesDraftTest = null;
+      kubernetesState.connectionOverride =
+        context.kubernetes.connectionOverride;
+      kubernetesState.configurationAttempted = false;
+      kubernetesState.credentialLoading = false;
+      kubernetesState.draftTestBusy = false;
+      kubernetesState.draftTest = null;
     } else {
-      hostAccessMode = context.host.accessMode;
-      hostHost = context.host.host;
-      hostPort = context.host.port;
-      hostUsername = context.host.username;
-      hostAuthMethod = context.host.authMethod;
-      hostPassword = context.host.password;
-      hostPrivateKey = context.host.privateKey;
-      hostPassphrase = context.host.passphrase;
-      hostKnownHosts = context.host.knownHosts;
-      hostTimeoutSeconds = context.host.timeoutSeconds;
-      hostMCPResourceId = serverId || context.host.mcpServerResourceId;
-      hostConnectionOverride = context.host.connectionOverride;
-      hostConfigurationAttempted = false;
-      hostCredentialLoading = false;
-      hostDraftTestBusy = false;
-      hostDraftTest = null;
+      hostState.accessMode = context.host.accessMode;
+      hostState.host = context.host.host;
+      hostState.port = context.host.port;
+      hostState.username = context.host.username;
+      hostState.authMethod = context.host.authMethod;
+      hostState.password = context.host.password;
+      hostState.privateKey = context.host.privateKey;
+      hostState.passphrase = context.host.passphrase;
+      hostState.knownHosts = context.host.knownHosts;
+      hostState.timeoutSeconds = context.host.timeoutSeconds;
+      hostState.mcpResourceId = serverId || context.host.mcpServerResourceId;
+      hostState.connectionOverride = context.host.connectionOverride;
+      hostState.configurationAttempted = false;
+      hostState.credentialLoading = false;
+      hostState.draftTestBusy = false;
+      hostState.draftTest = null;
     }
     resourceAddStep = 2;
     resourceTypeSelectionAttempted = false;
     resourceBasicConfigurationAttempted = false;
     resourceEditorOpen = false;
     resourceAddMenuOpen = true;
-    autoSummaryTestKey = '';
   }
 
   function cancelResourceWorkflow() {
+    reviewGeneration++;
+    if (resourceKind === 'Repository') resetRepositoryDraft();
     resourceCreateStatus = 'active';
     if (mcpServerReturnContext && resourceKind === 'MCP') {
       restoreMCPReturnContext();
@@ -1531,204 +938,305 @@
 
   function clearResourceWorkflowEditingState() {
     editingResourceId = '';
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = '';
-    editingHostResourceId = '';
-    editingPostgreSQLResourceId = '';
-    editingMySQLResourceId = '';
-    editingOracleResourceId = '';
-    editingOceanBaseResourceId = '';
-    editingRedisResourceId = '';
-    editingNacosResourceId = '';
-    editingKafkaResourceId = '';
-    editingRocketMQResourceId = '';
-    editingElasticsearchResourceId = '';
-    editingRabbitMQResourceId = '';
-    editingNATSResourceId = '';
-    editingMinIOResourceId = '';
-    editingRepositoryResourceId = '';
+    dockerState.editingResourceId = '';
+    kubernetesState.editingResourceId = '';
+    hostState.editingResourceId = '';
+    postgresqlState.editingResourceId = '';
+    mysqlState.editingResourceId = '';
+    oracleState.editingResourceId = '';
+    oceanBaseState.editingResourceId = '';
+    redisState.editingResourceId = '';
+    nacosState.editingResourceId = '';
+    kafkaState.editingResourceId = '';
+    rocketMQState.editingResourceId = '';
+    elasticsearchState.editingResourceId = '';
+    rabbitMQState.editingResourceId = '';
+    natsState.editingResourceId = '';
+    minIOState.editingResourceId = '';
+    repositoryState.editingResourceId = '';
   }
 
   function resourceWorkflowEditing() {
     return Boolean(
       editingResourceId ||
-      editingDockerResourceId ||
-      editingKubernetesResourceId ||
-      editingHostResourceId ||
-      editingPostgreSQLResourceId ||
-      editingMySQLResourceId ||
-      editingOracleResourceId ||
-      editingOceanBaseResourceId ||
-      editingRedisResourceId ||
-      editingNacosResourceId ||
-      editingKafkaResourceId ||
-      editingRocketMQResourceId ||
-      editingElasticsearchResourceId ||
-      editingRabbitMQResourceId ||
-      editingNATSResourceId ||
-      editingMinIOResourceId ||
-      editingRepositoryResourceId
+      dockerState.editingResourceId ||
+      kubernetesState.editingResourceId ||
+      hostState.editingResourceId ||
+      postgresqlState.editingResourceId ||
+      mysqlState.editingResourceId ||
+      oracleState.editingResourceId ||
+      oceanBaseState.editingResourceId ||
+      redisState.editingResourceId ||
+      nacosState.editingResourceId ||
+      kafkaState.editingResourceId ||
+      rocketMQState.editingResourceId ||
+      elasticsearchState.editingResourceId ||
+      rabbitMQState.editingResourceId ||
+      natsState.editingResourceId ||
+      minIOState.editingResourceId ||
+      repositoryState.editingResourceId
     );
   }
 
-  function resourceWorkflowNeedsReview() {
-    return [
-      'MCP',
-      'Docker',
-      'Kubernetes',
-      'Host',
-      'PostgreSQL',
-      'MySQL',
-      'Oracle',
-      'OceanBase',
-      'Redis',
-      'Nacos',
-      'Kafka',
-      'RocketMQ',
-      'Elasticsearch',
-      'RabbitMQ',
-      'NATS',
-      'MinIO',
-      'Repository'
-    ].includes(resourceKind);
+  type Workflow = {
+    valid: () => boolean;
+    invalid: () => void;
+    check?: () => Promise<void>;
+    submit: () => Promise<void>;
+  };
+
+  function recordWorkflow(
+    state: {
+      editingResourceId: string;
+      draftTest: ResourceDraftTestState | null;
+    },
+    valid: () => boolean,
+    body: () => Record<string, unknown>,
+    invalid: () => void,
+    check: Parameters<typeof checks.runDraftCheck>[0],
+    setTest: (value: ResourceDraftTestState) => void
+  ): Workflow {
+    return {
+      valid,
+      invalid,
+      check: async () => {
+        const kind = resourceKind;
+        const generation = reviewGeneration;
+        const pending = { busy: true };
+        setTest(pending);
+        const result = await checks.runDraftCheck(check, (error) =>
+          describeError(error, kind + ' 连接测试失败')
+        );
+        if (
+          generation === reviewGeneration &&
+          state.draftTest === pending &&
+          resourceKind === kind &&
+          resourceAddStep === 3 &&
+          resourceAddMenuOpen
+        )
+          setTest(result);
+      },
+      submit: () =>
+        runResourceAction(async () => {
+          const kind = resourceKind;
+          const id = state.editingResourceId;
+          const input = {
+            name: resourceName.trim(),
+            labels: parseLabels(resourceLabels),
+            ...body()
+          };
+          const saved = id
+            ? await updateWorkflowResourceRecord(id, input)
+            : await createResourceRecord({
+                scope_id: resourceCreateScopeId,
+                kind,
+                ...input
+              });
+          resources = id
+            ? resources.map((item) => (item.id === saved.id ? saved : item))
+            : [saved, ...resources];
+          selectedResourceId = saved.id;
+          resourceAddMenuOpen = false;
+          resourceAddStep = 1;
+          state.editingResourceId = '';
+          onNotice(`${kind} 资源“${saved.name}”${id ? '已更新' : '已创建'}`);
+        })
+    };
   }
 
+  let workflows: Record<string, Workflow>;
+  $: workflows = {
+    PostgreSQL: recordWorkflow(
+      postgresqlState,
+      postgresqlConfigurationComplete,
+      () =>
+        buildDatabaseResourceBody(
+          postgresqlDraft(),
+          resourceName.trim(),
+          parseLabels(resourceLabels),
+          stageCredential
+        ),
+      () => (postgresqlState.configurationAttempted = true),
+      () => checks.checkPostgreSQL(postgresqlState, testSavedDatabaseResource),
+      (value) => (postgresqlState.draftTest = value)
+    ),
+    MySQL: recordWorkflow(
+      mysqlState,
+      mysqlConfigurationComplete,
+      () =>
+        buildDatabaseResourceBody(
+          mysqlDraft(),
+          resourceName.trim(),
+          parseLabels(resourceLabels),
+          stageCredential
+        ),
+      () => (mysqlState.configurationAttempted = true),
+      () => checks.checkMySQL(mysqlState, testSavedDatabaseResource),
+      (value) => (mysqlState.draftTest = value)
+    ),
+    Oracle: recordWorkflow(
+      oracleState,
+      oracleConfigurationComplete,
+      () =>
+        buildDatabaseResourceBody(
+          oracleDraft(),
+          resourceName.trim(),
+          parseLabels(resourceLabels),
+          stageCredential
+        ),
+      () => (oracleState.configurationAttempted = true),
+      () => checks.checkOracle(oracleState, testSavedDatabaseResource),
+      (value) => (oracleState.draftTest = value)
+    ),
+    OceanBase: recordWorkflow(
+      oceanBaseState,
+      oceanBaseConfigurationComplete,
+      () =>
+        buildDatabaseResourceBody(
+          oceanBaseDraft(),
+          resourceName.trim(),
+          parseLabels(resourceLabels),
+          stageCredential
+        ),
+      () => (oceanBaseState.configurationAttempted = true),
+      () => checks.checkOceanBase(oceanBaseState, testSavedDatabaseResource),
+      (value) => (oceanBaseState.draftTest = value)
+    ),
+    Kafka: recordWorkflow(
+      kafkaState,
+      kafkaConfigurationComplete,
+      () => kafkaBody(kafkaState),
+      () => (kafkaState.configurationAttempted = true),
+      () => checks.checkKafka(kafkaState),
+      (value) => (kafkaState.draftTest = value)
+    ),
+    RocketMQ: recordWorkflow(
+      rocketMQState,
+      rocketMQConfigurationComplete,
+      () => rocketMQBody(rocketMQState),
+      () => (rocketMQState.configurationAttempted = true),
+      () => checks.checkRocketMQ(rocketMQState),
+      (value) => (rocketMQState.draftTest = value)
+    ),
+    Elasticsearch: recordWorkflow(
+      elasticsearchState,
+      elasticsearchConfigurationComplete,
+      () => elasticsearchBody(elasticsearchState),
+      () => (elasticsearchState.configurationAttempted = true),
+      () => checks.checkElasticsearch(elasticsearchState),
+      (value) => (elasticsearchState.draftTest = value)
+    ),
+    RabbitMQ: recordWorkflow(
+      rabbitMQState,
+      rabbitMQConfigurationComplete,
+      () => rabbitMQBody(rabbitMQState),
+      () => (rabbitMQState.configurationAttempted = true),
+      () => checks.checkRabbitMQ(rabbitMQState),
+      (value) => (rabbitMQState.draftTest = value)
+    ),
+    NATS: recordWorkflow(
+      natsState,
+      natsConfigurationComplete,
+      () => natsBody(natsState),
+      () => (natsState.configurationAttempted = true),
+      () => checks.checkNATS(natsState),
+      (value) => (natsState.draftTest = value)
+    ),
+    MinIO: recordWorkflow(
+      minIOState,
+      minIOConfigurationComplete,
+      () => minIOBody(minIOState),
+      () => (minIOState.configurationAttempted = true),
+      () => checks.checkMinIO(minIOState),
+      (value) => (minIOState.draftTest = value)
+    ),
+    Redis: recordWorkflow(
+      redisState,
+      redisConfigurationComplete,
+      () => redisBody(redisState, resourceKind),
+      () => (redisState.configurationAttempted = true),
+      () => checks.checkRedis(redisState, resourceKind),
+      (value) => (redisState.draftTest = value)
+    ),
+    Nacos: recordWorkflow(
+      nacosState,
+      nacosConfigurationComplete,
+      () => nacosBody(nacosState),
+      () => (nacosState.configurationAttempted = true),
+      () => checks.checkNacos(nacosState),
+      (value) => (nacosState.draftTest = value)
+    ),
+    TongRDS: recordWorkflow(
+      redisState,
+      redisConfigurationComplete,
+      () => redisBody(redisState, resourceKind),
+      () => (redisState.configurationAttempted = true),
+      () => checks.checkRedis(redisState, resourceKind),
+      (value) => (redisState.draftTest = value)
+    ),
+    Docker: {
+      check: testDockerDraftConnection,
+      valid: dockerConfigurationComplete,
+      invalid: () => (dockerState.configurationAttempted = true),
+      submit: () =>
+        dockerState.editingResourceId
+          ? updateDockerFromWorkflow()
+          : createDockerFromWorkflow()
+    },
+    Kubernetes: {
+      check: testKubernetesDraftConnection,
+      valid: kubernetesConfigurationComplete,
+      invalid: () => (kubernetesState.configurationAttempted = true),
+      submit: () =>
+        kubernetesState.editingResourceId
+          ? updateKubernetesFromWorkflow()
+          : createKubernetesFromWorkflow()
+    },
+    Host: {
+      check: testHostDraftConnection,
+      valid: hostConfigurationComplete,
+      invalid: () => (hostState.configurationAttempted = true),
+      submit: () =>
+        hostState.editingResourceId
+          ? updateHostFromWorkflow()
+          : createHostFromWorkflow()
+    },
+    MCP: {
+      check: testMCPDraftConnection,
+      valid: mcpConfigurationValid,
+      invalid: () => (mcpState.configurationAttempted = true),
+      submit: () =>
+        editingResourceId ? updateMCPFromWorkflow() : createMCPFromWorkflow()
+    },
+    Repository: {
+      valid: repositoryConfigurationComplete,
+      invalid: () => (repositoryState.configurationAttempted = true),
+      submit: () => runResourceAction(saveRepositoryWorkflow)
+    }
+  };
+  $: workflow = Object.hasOwn(workflows, resourceKind)
+    ? workflows[resourceKind]
+    : undefined;
+  $: configurationComplete = Boolean(
+    resourceAddMenuOpen && resourceAddStep > 1 && workflow?.valid()
+  );
+
   function confirmResourceWorkflow() {
-    if (resourceAddStep === 1) {
-      continueResourceAdd();
+    if (busy) return;
+    if (resourceAddStep === 1) return continueResourceAdd();
+    if (!workflow) return void createSchemaResource();
+    if (!workflow.valid()) {
+      workflow.invalid();
+      resourceAddStep = 2;
       return;
     }
     if (resourceAddStep === 2) {
-      switch (resourceKind) {
-        case 'MCP':
-          onContinueMcpWorkflow();
-          return;
-        case 'Docker':
-          continueDockerAdd();
-          return;
-        case 'Kubernetes':
-          continueKubernetesAdd();
-          return;
-        case 'Host':
-          continueHostAdd();
-          return;
-        case 'PostgreSQL':
-          postgresqlConfigurationAttempted = true;
-          if (postgresqlConfigurationComplete()) {
-            postgresqlConfigurationAttempted = false;
-            resourceAddStep = 3;
-          }
-          return;
-        case 'MySQL':
-          continueMySQLAdd();
-          return;
-        case 'Oracle':
-          continueOracleAdd();
-          return;
-        case 'OceanBase':
-          continueOceanBaseAdd();
-          return;
-        case 'Redis':
-        case 'TongRDS':
-          continueRedisAdd();
-          return;
-        case 'Nacos':
-          continueNacosAdd();
-          return;
-        case 'Kafka':
-          continueKafkaAdd();
-          return;
-        case 'RocketMQ':
-          continueRocketMQAdd();
-          return;
-        case 'Elasticsearch':
-          continueElasticsearchAdd();
-          return;
-        case 'RabbitMQ':
-          continueRabbitMQAdd();
-          return;
-        case 'NATS':
-          continueNATSAdd();
-          return;
-        case 'MinIO':
-          continueMinIOAdd();
-          return;
-        case 'Repository':
-          void continueRepositoryWorkflow();
-          return;
-        default:
-          void createResource();
-          return;
-      }
+      if (resourceKind === 'Repository')
+        return void continueRepositoryWorkflow();
+      startReview();
+      return;
     }
-    switch (resourceKind) {
-      case 'MCP':
-        void (editingResourceId ? updateMCPFromWorkflow() : createResource());
-        return;
-      case 'Docker':
-      case 'Kubernetes':
-        void (editingDockerResourceId
-          ? updateDockerFromWorkflow()
-          : editingKubernetesResourceId
-            ? updateKubernetesFromWorkflow()
-            : resourceKind === 'Kubernetes'
-              ? createKubernetesFromWorkflow()
-              : createDockerFromWorkflow());
-        return;
-      case 'Host':
-        void (editingHostResourceId
-          ? updateHostFromWorkflow()
-          : createHostFromWorkflow());
-        return;
-      case 'PostgreSQL':
-        void runResourceAction(savePostgreSQLWorkflow);
-        return;
-      case 'MySQL':
-        void runResourceAction(saveMySQLWorkflow);
-        return;
-      case 'Oracle':
-        void runResourceAction(saveOracleWorkflow);
-        return;
-      case 'OceanBase':
-        void runResourceAction(saveOceanBaseWorkflow);
-        return;
-      case 'Redis':
-      case 'TongRDS':
-        void runResourceAction(saveRedisWorkflow);
-        return;
-      case 'Nacos':
-        void runResourceAction(saveNacosWorkflow);
-        return;
-      case 'Kafka':
-        void runResourceAction(saveKafkaWorkflow);
-        return;
-      case 'RocketMQ':
-        void runResourceAction(saveRocketMQWorkflow);
-        return;
-      case 'Elasticsearch':
-        void runResourceAction(saveElasticsearchWorkflow);
-        return;
-      case 'RabbitMQ':
-        void runResourceAction(saveRabbitMQWorkflow);
-        return;
-      case 'NATS':
-        void runResourceAction(saveNATSWorkflow);
-        return;
-      case 'MinIO':
-        void runResourceAction(saveMinIOWorkflow);
-        return;
-      case 'Repository':
-        void runResourceAction(saveRepositoryWorkflow);
-        return;
-    }
-  }
-
-  function onContinueMcpWorkflow() {
-    mcpConfigurationAttempted = true;
-    if (mcpConfigurationValid()) {
-      mcpConfigurationAttempted = false;
-      resourceAddStep = 3;
-    }
+    void workflow.submit();
   }
 
   function selectResourceAddCategory(category: string) {
@@ -1740,9 +1248,8 @@
     resourceAddSubtypeOptions = resourceCategoryOptions[category] ?? [];
     resourceKind = resourceKindForSelection(category, firstSubtype);
     if (resourceKind === 'MCP')
-      mcpTransport = mcpTransportForSubtype(firstSubtype);
+      mcpState.transport = mcpTransportForSubtype(firstSubtype);
     resourceAddStep = 1;
-    autoSummaryTestKey = '';
   }
 
   function toggleResourceAddMenu() {
@@ -1754,23 +1261,7 @@
     resourceTypeSelectionAttempted = false;
     resourceBasicConfigurationAttempted = false;
     if (resourceAddMenuOpen) {
-      resetResourceConfig();
-      resetDockerDraft();
-      resetKubernetesDraft();
-      resetHostDraft();
-      resetPostgreSQLDraft();
-      resetMySQLDraft();
-      resetOracleDraft();
-      resetOceanBaseDraft();
-      resetRedisDraft();
-      resetNacosDraft();
-      resetKafkaDraft();
-      resetRocketMQDraft();
-      resetElasticsearchDraft();
-      resetRabbitMQDraft();
-      resetNATSDraft();
-      resetMinIODraft();
-      resetRepositoryDraft();
+      resetDrafts();
       resourceName = '';
       resourceLabels = '';
       resourceAddCategory = resourceCategory === '全部' ? '' : resourceCategory;
@@ -1799,62 +1290,58 @@
     resourceAddSubtype = subtype;
     resourceAddSubtypeOptions = resourceCategoryOptions[category] ?? [];
     resourceKind = schema?.kind ?? '';
-    if (resourceKind === 'MCP') mcpTransport = mcpTransportForSubtype(subtype);
     resourceCategory = category;
     resourceSubtype = subtype;
-    if (resetDraft) {
-      resetResourceConfig();
-      resetDockerDraft();
-      resetKubernetesDraft();
-      resetHostDraft();
-      resetMySQLDraft();
-      resetOracleDraft();
-      resetOceanBaseDraft();
-      resetKafkaDraft();
-      resetRocketMQDraft();
-      resetElasticsearchDraft();
-      resetRabbitMQDraft();
-      resetNATSDraft();
-      resetMinIODraft();
+    if (resetDraft) resetDrafts();
+    const mode = subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
+    switch (resourceKind) {
+      case 'MCP':
+        mcpState.transport = mcpTransportForSubtype(subtype);
+        break;
+      case 'PostgreSQL':
+        postgresqlState.accessMode = mode;
+        break;
+      case 'MySQL':
+        mysqlState.accessMode = mode;
+        break;
+      case 'Oracle':
+        oracleState.accessMode = mode;
+        break;
+      case 'OceanBase':
+        oceanBaseState.accessMode = mode;
+        break;
+      case 'Kafka':
+        kafkaState.accessMode = mode;
+        break;
+      case 'RocketMQ':
+        rocketMQState.accessMode = mode;
+        break;
+      case 'Elasticsearch':
+        elasticsearchState.accessMode = mode;
+        break;
+      case 'RabbitMQ':
+        rabbitMQState.accessMode = mode;
+        break;
+      case 'NATS':
+        natsState.accessMode = mode;
+        break;
+      case 'MinIO':
+        minIOState.accessMode = mode;
+        break;
+      case 'TongRDS':
+      case 'Redis':
+        redisState.accessMode = mode;
+        break;
+      case 'Nacos':
+        nacosState.accessMode = mode;
+        break;
+      case 'Docker':
+        dockerState.accessMode = mode;
+        break;
+      case 'Host':
+        hostState.accessMode = mode;
+        break;
     }
-    if (resourceKind === 'Docker') {
-      dockerAccessMode =
-        subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
-    }
-    if (resourceKind === 'Host') {
-      hostAccessMode =
-        subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
-    }
-    if (resourceKind === 'PostgreSQL')
-      postgresqlAccessMode =
-        subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
-    if (resourceKind === 'MySQL')
-      mysqlAccessMode =
-        subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
-    if (resourceKind === 'Oracle')
-      oracleAccessMode =
-        subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
-    if (resourceKind === 'OceanBase')
-      oceanBaseAccessMode =
-        subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
-    if (resourceKind === 'Kafka')
-      kafkaAccessMode =
-        subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
-    if (resourceKind === 'RocketMQ')
-      rocketMQAccessMode =
-        subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
-    if (resourceKind === 'Elasticsearch')
-      elasticsearchAccessMode =
-        subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
-    if (resourceKind === 'RabbitMQ')
-      rabbitMQAccessMode =
-        subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
-    if (resourceKind === 'NATS')
-      natsAccessMode =
-        subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
-    if (resourceKind === 'MinIO')
-      minIOAccessMode =
-        subtype.trim().toLowerCase() === 'agent' ? 'agent' : 'direct';
     resourceAddStep = 1;
     resourceTypeSelectionAttempted = false;
     resourceBasicConfigurationAttempted = false;
@@ -1862,275 +1349,61 @@
     resourceEditorOpen = false;
   }
 
+  function resetDrafts() {
+    resetResourceConfig();
+    postgresqlState = createPostgreSQLState();
+    mysqlState = createMySQLState();
+    oracleState = createOracleState();
+    oceanBaseState = createOceanBaseState();
+    kafkaState = createKafkaState();
+    rocketMQState = createRocketMQState();
+    elasticsearchState = createElasticsearchState();
+    rabbitMQState = createRabbitMQState();
+    natsState = createNATSState();
+    minIOState = createMinIOState();
+    redisState = createRedisState();
+    nacosState = createNacosState();
+    resetDockerDraft();
+    resetKubernetesDraft();
+    resetHostDraft();
+    resetRepositoryDraft();
+  }
   function resetResourceConfig() {
     resourceConfigValues = {};
     resourceSensitiveValues = {};
     resourceConfig = '{}';
     genericTimeoutSeconds = 60;
-    mcpTransport = 'streamable_http';
-    mcpURL = '';
-    mcpToken = '';
-    mcpRequestHeaders = '';
-    mcpToolAllowlist = '';
-    mcpTimeoutSeconds = 120;
-    mcpMaxResponseBytes = 4 * 1024 * 1024;
-    mcpDraftTest = null;
-    mcpConfigurationAttempted = false;
+    mcpState = createMcpState();
   }
 
   function resetDockerDraft() {
-    dockerAccessMode = 'direct';
-    dockerDaemonType = 'dockerd';
-    dockerNamespace = 'k8s.io';
-    dockerHost = '';
-    dockerTimeoutSeconds = 10;
-    dockerCABase64 = '';
-    dockerCertBase64 = '';
-    dockerKeyBase64 = '';
-    dockerSkipTLSVerify = false;
-    dockerMCPResourceId = '';
-    dockerAgentConnectionOverride = false;
-    dockerConfigurationAttempted = false;
-    dockerCredentialLoading = false;
-    dockerDraftTestBusy = false;
-    dockerDraftTest = null;
-    editingDockerResourceId = '';
+    dockerState = createDockerState();
   }
 
   function resetKubernetesDraft() {
-    kubernetesConnectionMode = 'kubeconfig';
-    kubernetesServer = '';
-    kubernetesCABase64 = '';
-    kubernetesToken = '';
-    kubernetesCertBase64 = '';
-    kubernetesKeyBase64 = '';
-    kubernetesKubeconfig = '';
-    kubernetesSkipTLSVerify = false;
-    kubernetesMCPResourceId = '';
-    kubernetesConnectionOverride = false;
-    kubernetesConfigurationAttempted = false;
-    kubernetesCredentialLoading = false;
-    kubernetesDraftTestBusy = false;
-    kubernetesDraftTest = null;
-    editingKubernetesResourceId = '';
+    kubernetesState = createKubernetesState();
   }
 
   function resetHostDraft() {
-    hostAccessMode = 'direct';
-    hostHost = '';
-    hostPort = 22;
-    hostUsername = '';
-    hostAuthMethod = 'password';
-    hostPassword = '';
-    hostPrivateKey = '';
-    hostPassphrase = '';
-    hostKnownHosts = '';
-    hostTimeoutSeconds = 30;
-    hostMCPResourceId = '';
-    hostConnectionOverride = false;
-    hostConfigurationAttempted = false;
-    hostCredentialLoading = false;
-    hostDraftTestBusy = false;
-    hostDraftTest = null;
-    editingHostResourceId = '';
-  }
-  function resetPostgreSQLDraft() {
-    postgresqlAccessMode = 'direct';
-    postgresqlHost = '';
-    postgresqlPort = 5432;
-    postgresqlDatabase = '';
-    postgresqlUsername = '';
-    postgresqlPassword = '';
-    postgresqlTimeoutSeconds = 10;
-    postgresqlMCPResourceId = '';
-    postgresqlConfigurationAttempted = false;
-    postgresqlDraftTest = null;
-    editingPostgreSQLResourceId = '';
-  }
-  function resetMySQLDraft() {
-    mysqlAccessMode = 'direct';
-    mysqlHost = '';
-    mysqlPort = 3306;
-    mysqlDatabase = '';
-    mysqlUsername = '';
-    mysqlPassword = '';
-    mysqlTimeoutSeconds = 10;
-    mysqlMCPResourceId = '';
-    mysqlConfigurationAttempted = false;
-    mysqlDraftTest = null;
-    editingMySQLResourceId = '';
-  }
-  function resetOracleDraft() {
-    oracleAccessMode = 'direct';
-    oracleHost = '';
-    oraclePort = 1521;
-    oracleServiceName = '';
-    oracleSID = '';
-    oracleUsername = '';
-    oraclePassword = '';
-    oracleTimeoutSeconds = 10;
-    oracleTLS = false;
-    oracleMCPResourceId = '';
-    oracleConfigurationAttempted = false;
-    oracleDraftTest = null;
-    editingOracleResourceId = '';
-  }
-  function resetOceanBaseDraft() {
-    oceanBaseAccessMode = 'direct';
-    oceanBaseMode = 'mysql';
-    oceanBaseHost = '';
-    oceanBasePort = 2883;
-    oceanBaseDatabase = '';
-    oceanBaseServiceName = '';
-    oceanBaseUsername = '';
-    oceanBasePassword = '';
-    oceanBaseTimeoutSeconds = 10;
-    oceanBaseMCPResourceId = '';
-    oceanBaseConfigurationAttempted = false;
-    oceanBaseDraftTest = null;
-    editingOceanBaseResourceId = '';
-  }
-  function resetRedisDraft() {
-    redisAccessMode = 'direct';
-    redisHost = '';
-    redisPort = 6379;
-    redisDatabase = 0;
-    redisUsername = '';
-    redisPassword = '';
-    redisTimeoutSeconds = 10;
-    redisMCPResourceId = '';
-    redisConfigurationAttempted = false;
-    redisDraftTest = null;
-    editingRedisResourceId = '';
-  }
-  function resetNacosDraft() {
-    nacosAccessMode = 'direct';
-    nacosHost = '';
-    nacosPort = 8848;
-    nacosScheme = 'http';
-    nacosContextPath = '/nacos';
-    nacosUsername = '';
-    nacosPassword = '';
-    nacosAccessToken = '';
-    nacosTimeoutSeconds = 10;
-    nacosMCPResourceId = '';
-    nacosConfigurationAttempted = false;
-    nacosDraftTest = null;
-    editingNacosResourceId = '';
-  }
-  function resetKafkaDraft() {
-    kafkaAccessMode = 'direct';
-    kafkaBrokers = '';
-    kafkaTLS = false;
-    kafkaTLSServerName = '';
-    kafkaUsername = '';
-    kafkaPassword = '';
-    kafkaTimeoutSeconds = 10;
-    kafkaMCPResourceId = '';
-    kafkaConfigurationAttempted = false;
-    kafkaDraftTest = null;
-    editingKafkaResourceId = '';
-  }
-  function resetRocketMQDraft() {
-    rocketMQAccessMode = 'direct';
-    rocketMQNameServers = '';
-    rocketMQBrokerAddress = '';
-    rocketMQNamespace = '';
-    rocketMQAccessKey = '';
-    rocketMQSecretKey = '';
-    rocketMQTimeoutSeconds = 10;
-    rocketMQMCPResourceId = '';
-    rocketMQConfigurationAttempted = false;
-    rocketMQDraftTest = null;
-    editingRocketMQResourceId = '';
-  }
-  function resetElasticsearchDraft() {
-    elasticsearchAccessMode = 'direct';
-    elasticsearchURL = '';
-    elasticsearchUsername = '';
-    elasticsearchPassword = '';
-    elasticsearchTLSInsecure = false;
-    elasticsearchTimeoutSeconds = 10;
-    elasticsearchMCPResourceId = '';
-    elasticsearchConfigurationAttempted = false;
-    elasticsearchDraftTest = null;
-    editingElasticsearchResourceId = '';
-  }
-  function resetRabbitMQDraft() {
-    rabbitMQAccessMode = 'direct';
-    rabbitMQURL = '';
-    rabbitMQUsername = '';
-    rabbitMQPassword = '';
-    rabbitMQTimeoutSeconds = 10;
-    rabbitMQTLSInsecure = false;
-    rabbitMQMCPResourceId = '';
-    rabbitMQConfigurationAttempted = false;
-    rabbitMQDraftTest = null;
-    editingRabbitMQResourceId = '';
-  }
-  function resetNATSDraft() {
-    natsAccessMode = 'direct';
-    natsURL = '';
-    natsMonitoringURL = '';
-    natsUsername = '';
-    natsPassword = '';
-    natsToken = '';
-    natsTLSInsecure = false;
-    natsTimeoutSeconds = 10;
-    natsMCPResourceId = '';
-    natsConfigurationAttempted = false;
-    natsDraftTest = null;
-    editingNATSResourceId = '';
-  }
-  function resetMinIODraft() {
-    minIOAccessMode = 'direct';
-    minIOEndpoint = '';
-    minIOAccessKey = '';
-    minIOSecretKey = '';
-    minIOSessionToken = '';
-    minIORegion = '';
-    minIOSecure = false;
-    minIOTimeoutSeconds = 10;
-    minIOMCPResourceId = '';
-    minIOConfigurationAttempted = false;
-    minIODraftTest = null;
-    editingMinIOResourceId = '';
+    hostState = createHostState();
   }
   function resetRepositoryDraft() {
     repositoryPreviewController.cancel();
-    repositoryRevisionLoading = false;
-    repositoryURL = '';
-    repositoryUsername = '';
-    repositoryPassword = '';
-    repositoryDefaultBranch = 'main';
-    repositoryBundleFile = null;
-    repositoryBundleUploading = false;
-    repositoryBundleUploadProgress = null;
-    repositoryBundleUploadStatus = '';
-    repositoryBundleUploaded = false;
-    repositoryBundleUploadedResourceId = '';
-    repositoryConfigurationAttempted = false;
-    editingRepositoryResourceId = '';
-    repositoryPreviewEntries = [];
-    repositoryPreviewBranches = [];
-    repositoryPreviewDirectories = [];
-    repositorySelectedBranch = '';
-    repositorySelectedCommit = '';
-    repositoryPreviewVisible = false;
-    repositoryPreviewBusy = false;
-    repositoryPreviewMessage = '';
-    repositoryDraftTest = null;
-    repositoryWorkflowError = '';
+    repositoryState = createRepositoryState();
   }
 
   function mcpConfigurationValid() {
-    return validateMCPConfiguration(mcpTransport, mcpURL, mcpRequestHeaders);
+    return validateMCPConfiguration(
+      mcpState.transport,
+      mcpState.url,
+      mcpState.requestHeaders
+    );
   }
 
   function mcpHeadersError() {
-    if (!mcpConfigurationAttempted) return '';
+    if (!mcpState.configurationAttempted) return '';
     try {
-      parseMCPHeaders(mcpRequestHeaders);
+      parseMCPHeaders(mcpState.requestHeaders);
       return '';
     } catch (error) {
       return error instanceof Error ? error.message : '请求 Header 格式无效。';
@@ -2139,22 +1412,28 @@
 
   function mcpConfigForSave(): Record<string, unknown> {
     return buildMCPConfig({
-      transport: mcpTransport,
-      url: mcpURL,
-      toolAllowlist: mcpToolAllowlist,
-      timeoutSeconds: mcpTimeoutSeconds,
-      maxResponseBytes: mcpMaxResponseBytes
+      transport: mcpState.transport,
+      url: mcpState.url,
+      toolAllowlist: mcpState.toolAllowlist,
+      timeoutSeconds: mcpState.timeoutSeconds,
+      maxResponseBytes: mcpState.maxResponseBytes
     });
   }
 
   async function createMCPCredential() {
-    const token = mcpToken.trim();
-    const headers = parseMCPHeaders(mcpRequestHeaders);
+    const token = mcpState.token.trim();
+    const headers = parseMCPHeaders(mcpState.requestHeaders);
     const tls = {
-      tls_ca: mcpTLSCA.trim() ? dockerTLSValueForSave(mcpTLSCA) : '',
-      tls_cert: mcpTLSCert.trim() ? dockerTLSValueForSave(mcpTLSCert) : '',
-      tls_key: mcpTLSKey.trim() ? dockerTLSValueForSave(mcpTLSKey) : '',
-      tls_skip_verify: mcpTLSSkipVerify
+      tls_ca: mcpState.tlsCA.trim()
+        ? dockerTLSValueForSave(mcpState.tlsCA)
+        : '',
+      tls_cert: mcpState.tlsCert.trim()
+        ? dockerTLSValueForSave(mcpState.tlsCert)
+        : '',
+      tls_key: mcpState.tlsKey.trim()
+        ? dockerTLSValueForSave(mcpState.tlsKey)
+        : '',
+      tls_skip_verify: mcpState.tlsSkipVerify
     };
     if (
       !selectedScopeId ||
@@ -2170,12 +1449,18 @@
   }
 
   async function saveMCPCredential(existing: Resource) {
-    const headers = parseMCPHeaders(mcpRequestHeaders);
-    return mcpSecret(mcpToken, headers, {
-      tls_ca: mcpTLSCA.trim() ? dockerTLSValueForSave(mcpTLSCA) : '',
-      tls_cert: mcpTLSCert.trim() ? dockerTLSValueForSave(mcpTLSCert) : '',
-      tls_key: mcpTLSKey.trim() ? dockerTLSValueForSave(mcpTLSKey) : '',
-      tls_skip_verify: mcpTLSSkipVerify
+    const headers = parseMCPHeaders(mcpState.requestHeaders);
+    return mcpSecret(mcpState.token, headers, {
+      tls_ca: mcpState.tlsCA.trim()
+        ? dockerTLSValueForSave(mcpState.tlsCA)
+        : '',
+      tls_cert: mcpState.tlsCert.trim()
+        ? dockerTLSValueForSave(mcpState.tlsCert)
+        : '',
+      tls_key: mcpState.tlsKey.trim()
+        ? dockerTLSValueForSave(mcpState.tlsKey)
+        : '',
+      tls_skip_verify: mcpState.tlsSkipVerify
     });
   }
 
@@ -2187,68 +1472,58 @@
     return dockerSecret(dockerCredentialForSave(dockerDraft()));
   }
 
-  function mcpDraftSignature() {
-    return JSON.stringify({
-      transport: mcpTransport,
-      url: mcpURL.trim(),
-      token: mcpToken,
-      headers: mcpRequestHeaders,
-      tools: mcpToolAllowlist,
-      timeout: mcpTimeoutSeconds,
-      max: mcpMaxResponseBytes,
-      tlsCA: mcpTLSCA,
-      tlsCert: mcpTLSCert,
-      tlsKey: mcpTLSKey,
-      tlsSkipVerify: mcpTLSSkipVerify
-    });
-  }
-
   function mcpHeaderCount() {
     try {
-      return Object.keys(parseMCPHeaders(mcpRequestHeaders)).length;
+      return Object.keys(parseMCPHeaders(mcpState.requestHeaders)).length;
     } catch {
       return 0;
     }
   }
 
   async function testMCPDraftConnection() {
-    const signature = mcpDraftSignature();
-    mcpDraftTestBusy = true;
-    mcpDraftTest = { signature };
+    const current = currentReview('MCP');
+    mcpState.draftTestBusy = true;
+    mcpState.draftTest = {};
     try {
       if (!mcpConfigurationValid())
         throw new Error('请填写有效的 Server 地址和请求 Header。');
       const result = await testDraftMCPConnection({
-        transport: mcpTransport,
-        url: mcpURL.trim(),
-        token: mcpToken.trim(),
-        request_headers: parseMCPHeaders(mcpRequestHeaders),
-        tool_allowlist: mcpToolAllowlist
+        transport: mcpState.transport,
+        url: mcpState.url.trim(),
+        token: mcpState.token.trim(),
+        request_headers: parseMCPHeaders(mcpState.requestHeaders),
+        tool_allowlist: mcpState.toolAllowlist
           .split(/[\n,]/)
           .map((item) => item.trim())
           .filter(Boolean),
-        timeout_seconds: Number(mcpTimeoutSeconds),
-        max_response_bytes: Number(mcpMaxResponseBytes),
-        tls_ca: mcpTLSCA.trim() ? dockerTLSValueForSave(mcpTLSCA) : '',
-        tls_cert: mcpTLSCert.trim() ? dockerTLSValueForSave(mcpTLSCert) : '',
-        tls_key: mcpTLSKey.trim() ? dockerTLSValueForSave(mcpTLSKey) : '',
-        tls_skip_verify: mcpTLSSkipVerify
+        timeout_seconds: Number(mcpState.timeoutSeconds),
+        max_response_bytes: Number(mcpState.maxResponseBytes),
+        tls_ca: mcpState.tlsCA.trim()
+          ? dockerTLSValueForSave(mcpState.tlsCA)
+          : '',
+        tls_cert: mcpState.tlsCert.trim()
+          ? dockerTLSValueForSave(mcpState.tlsCert)
+          : '',
+        tls_key: mcpState.tlsKey.trim()
+          ? dockerTLSValueForSave(mcpState.tlsKey)
+          : '',
+        tls_skip_verify: mcpState.tlsSkipVerify
       });
-      mcpDraftTest =
+      if (!current()) return;
+      mcpState.draftTest =
         result.status === 'succeeded'
-          ? { signature, result }
+          ? { result }
           : {
-              signature,
               result,
               error: result.error_message || 'MCP Server 不可用。'
             };
     } catch (error) {
-      mcpDraftTest = {
-        signature,
+      if (!current()) return;
+      mcpState.draftTest = {
         error: describeError(error, 'MCP Server 验证失败')
       };
     } finally {
-      mcpDraftTestBusy = false;
+      if (current()) mcpState.draftTestBusy = false;
     }
   }
 
@@ -2291,19 +1566,19 @@
   }
 
   function dockerDraft() {
-    const tlsSupported = dockerHostSupportsTLS(dockerHost);
+    const tlsSupported = dockerHostSupportsTLS(dockerState.host);
     return {
-      accessMode: dockerAccessMode,
-      daemonType: dockerDaemonType,
-      namespace: dockerNamespace,
-      host: dockerHost,
-      timeoutSeconds: dockerTimeoutSeconds,
-      caBase64: tlsSupported ? dockerCABase64 : '',
-      certBase64: tlsSupported ? dockerCertBase64 : '',
-      keyBase64: tlsSupported ? dockerKeyBase64 : '',
-      skipTLSVerify: tlsSupported && dockerSkipTLSVerify,
-      mcpServerResourceId: dockerMCPResourceId,
-      connectionOverride: dockerAgentConnectionOverride
+      accessMode: dockerState.accessMode,
+      daemonType: dockerState.daemonType,
+      namespace: dockerState.namespace,
+      host: dockerState.host,
+      timeoutSeconds: dockerState.timeoutSeconds,
+      caBase64: tlsSupported ? dockerState.caBase64 : '',
+      certBase64: tlsSupported ? dockerState.certBase64 : '',
+      keyBase64: tlsSupported ? dockerState.keyBase64 : '',
+      skipTLSVerify: tlsSupported && dockerState.skipTLSVerify,
+      mcpServerResourceId: dockerState.mcpResourceId,
+      connectionOverride: dockerState.agentConnectionOverride
     } as const;
   }
 
@@ -2313,7 +1588,7 @@
 
   function kubernetesDraft() {
     const existing = resources.find(
-      (item) => item.id === editingKubernetesResourceId
+      (item) => item.id === kubernetesState.editingResourceId
     );
     const configuredMode = String(
       existing?.config?.connection_mode ??
@@ -2321,84 +1596,85 @@
     );
     return {
       isAgent: kubernetesIsAgent(),
-      connectionOverride: kubernetesConnectionOverride,
-      connectionMode: kubernetesConnectionMode,
-      server: kubernetesServer,
-      caBase64: kubernetesCABase64,
-      token: kubernetesToken,
-      certBase64: kubernetesCertBase64,
-      keyBase64: kubernetesKeyBase64,
-      kubeconfig: kubernetesKubeconfig,
-      skipTLSVerify: kubernetesSkipTLSVerify,
+      connectionOverride: kubernetesState.connectionOverride,
+      connectionMode: kubernetesState.connectionMode,
+      server: kubernetesState.server,
+      caBase64: kubernetesState.caBase64,
+      token: kubernetesState.token,
+      certBase64: kubernetesState.certBase64,
+      keyBase64: kubernetesState.keyBase64,
+      kubeconfig: kubernetesState.kubeconfig,
+      skipTLSVerify: kubernetesState.skipTLSVerify,
       credentialConfigured: Boolean(
         existing?.credential_configured &&
         configuredMode === 'kubeconfig' &&
-        kubernetesConnectionMode === 'kubeconfig'
+        kubernetesState.connectionMode === 'kubeconfig'
       )
     } as const;
   }
   function hostDraft() {
     const existing = resources.find(
-      (item) => item.id === editingHostResourceId
+      (item) => item.id === hostState.editingResourceId
     );
     return {
-      accessMode: hostAccessMode,
-      host: hostHost,
-      port: hostPort,
-      username: hostUsername,
-      authMethod: hostAuthMethod,
-      password: hostPassword,
-      privateKey: hostPrivateKey,
-      passphrase: hostPassphrase,
-      knownHosts: hostKnownHosts,
-      timeoutSeconds: hostTimeoutSeconds,
-      mcpServerResourceId: hostMCPResourceId,
-      connectionOverride: hostConnectionOverride,
+      accessMode: hostState.accessMode,
+      host: hostState.host,
+      port: hostState.port,
+      username: hostState.username,
+      authMethod: hostState.authMethod,
+      password: hostState.password,
+      privateKey: hostState.privateKey,
+      passphrase: hostState.passphrase,
+      knownHosts: hostState.knownHosts,
+      timeoutSeconds: hostState.timeoutSeconds,
+      mcpServerResourceId: hostState.mcpResourceId,
+      connectionOverride: hostState.connectionOverride,
       credentialConfigured: Boolean(
         existing?.credential_configured &&
-        String(existing.config?.auth_method ?? 'password') === hostAuthMethod
+        String(existing.config?.auth_method ?? 'password') ===
+          hostState.authMethod
       )
     } as const;
   }
   function postgresqlDraft(): DatabaseResourceDraft {
     return {
       kind: 'PostgreSQL',
-      accessMode: postgresqlAccessMode,
-      host: postgresqlHost,
-      port: postgresqlPort,
-      database: postgresqlDatabase,
-      username: postgresqlUsername,
-      password: postgresqlPassword,
-      timeoutSeconds: postgresqlTimeoutSeconds,
-      mcpServerResourceId: postgresqlMCPResourceId
+      accessMode: postgresqlState.accessMode,
+      host: postgresqlState.host,
+      port: postgresqlState.port,
+      database: postgresqlState.database,
+      username: postgresqlState.username,
+      password: postgresqlState.password,
+      timeoutSeconds: postgresqlState.timeoutSeconds,
+      mcpServerResourceId: postgresqlState.mcpResourceId
     };
   }
   function mysqlDraft(): DatabaseResourceDraft {
     return {
       kind: 'MySQL',
-      accessMode: mysqlAccessMode,
-      host: mysqlHost,
-      port: mysqlPort,
-      database: mysqlDatabase,
-      username: mysqlUsername,
-      password: mysqlPassword,
-      timeoutSeconds: mysqlTimeoutSeconds,
-      mcpServerResourceId: mysqlMCPResourceId
+      accessMode: mysqlState.accessMode,
+      host: mysqlState.host,
+      port: mysqlState.port,
+      database: mysqlState.database,
+      username: mysqlState.username,
+      password: mysqlState.password,
+      timeoutSeconds: mysqlState.timeoutSeconds,
+      mcpServerResourceId: mysqlState.mcpResourceId
     };
   }
   function oracleDraft(): DatabaseResourceDraft {
     return {
       kind: 'Oracle',
-      accessMode: oracleAccessMode,
-      host: oracleHost,
-      port: oraclePort,
-      serviceName: oracleServiceName,
-      sid: oracleSID,
-      tls: oracleTLS,
-      username: oracleUsername,
-      password: oraclePassword,
-      timeoutSeconds: oracleTimeoutSeconds,
-      mcpServerResourceId: oracleMCPResourceId
+      accessMode: oracleState.accessMode,
+      host: oracleState.host,
+      port: oracleState.port,
+      serviceName: oracleState.serviceName,
+      sid: oracleState.sid,
+      tls: oracleState.tls,
+      username: oracleState.username,
+      password: oracleState.password,
+      timeoutSeconds: oracleState.timeoutSeconds,
+      mcpServerResourceId: oracleState.mcpResourceId
     };
   }
   function hasSavedResourceCredential(resourceId: string) {
@@ -2409,14 +1685,9 @@
   }
   async function testSavedDatabaseResource(resourceId: string) {
     const resource = resources.find((item) => item.id === resourceId);
-    if (!resource) return null;
+    if (!resource) throw new Error('找不到已保存的资源，请刷新列表。');
     const { check } = await testResourceConnector(resource, selectedScopeId);
-    return {
-      status: check.status,
-      message: check.message,
-      latency: check.latency_ms,
-      error: check.status === 'succeeded' ? '' : check.message
-    };
+    return check;
   }
   async function testAgentDraftConnection(
     kind: string,
@@ -2443,45 +1714,14 @@
       return { error: describeError(error, fallback) };
     }
   }
-  function agentTargetConfig(
-    configured: boolean,
-    config: Record<string, unknown>
-  ) {
-    return configured ? config : {};
-  }
   function agentHealthDraftResourceID(kind: string) {
     switch (kind) {
       case 'Host':
-        return editingHostResourceId;
+        return hostState.editingResourceId;
       case 'Docker':
-        return editingDockerResourceId;
+        return dockerState.editingResourceId;
       case 'Kubernetes':
-        return editingKubernetesResourceId;
-      case 'PostgreSQL':
-        return editingPostgreSQLResourceId;
-      case 'MySQL':
-        return editingMySQLResourceId;
-      case 'Oracle':
-        return editingOracleResourceId;
-      case 'OceanBase':
-        return editingOceanBaseResourceId;
-      case 'Redis':
-      case 'TongRDS':
-        return editingRedisResourceId;
-      case 'Nacos':
-        return editingNacosResourceId;
-      case 'Kafka':
-        return editingKafkaResourceId;
-      case 'RocketMQ':
-        return editingRocketMQResourceId;
-      case 'Elasticsearch':
-        return editingElasticsearchResourceId;
-      case 'RabbitMQ':
-        return editingRabbitMQResourceId;
-      case 'NATS':
-        return editingNATSResourceId;
-      case 'MinIO':
-        return editingMinIOResourceId;
+        return kubernetesState.editingResourceId;
       default:
         return '';
     }
@@ -2489,364 +1729,75 @@
   function postgresqlConfigurationComplete() {
     return databaseDraftComplete(
       postgresqlDraft(),
-      hasSavedResourceCredential(editingPostgreSQLResourceId),
-      Boolean(editingPostgreSQLResourceId)
+      hasSavedResourceCredential(postgresqlState.editingResourceId),
+      Boolean(postgresqlState.editingResourceId)
     );
-  }
-  function resetPostgreSQLDraftTest() {
-    postgresqlDraftTest = null;
-  }
-  async function testPostgreSQLDraftConnection() {
-    postgresqlDraftTest = { busy: true };
-    if (postgresqlAccessMode === 'agent') {
-      postgresqlDraftTest = await testAgentDraftConnection(
-        'PostgreSQL',
-        postgresqlMCPResourceId,
-        'PostgreSQL 连接测试失败',
-        agentTargetConfig(Boolean(postgresqlHost.trim()), {
-          host: postgresqlHost.trim(),
-          port: Number(postgresqlPort),
-          database: postgresqlDatabase.trim(),
-          timeout_seconds: Number(postgresqlTimeoutSeconds)
-        }),
-        { username: postgresqlUsername.trim(), password: postgresqlPassword }
-      );
-      return;
-    }
-    try {
-      const saved =
-        editingPostgreSQLResourceId &&
-        !postgresqlUsername.trim() &&
-        !postgresqlPassword
-          ? await testSavedDatabaseResource(editingPostgreSQLResourceId)
-          : null;
-      if (saved) {
-        postgresqlDraftTest = saved;
-        return;
-      }
-      const result = await testDraftPostgreSQL({
-        host: postgresqlHost.trim(),
-        port: Number(postgresqlPort),
-        database: postgresqlDatabase.trim(),
-        username: postgresqlUsername.trim(),
-        password: postgresqlPassword,
-        timeout_seconds: Number(postgresqlTimeoutSeconds)
-      });
-      postgresqlDraftTest = {
-        status: result.status,
-        message: result.message,
-        latency: result.latency_ms,
-        error: result.status === 'succeeded' ? '' : result.message
-      };
-    } catch (error) {
-      postgresqlDraftTest = {
-        error: describeError(error, 'PostgreSQL 连接测试失败')
-      };
-    }
   }
   function mysqlConfigurationComplete() {
     return databaseDraftComplete(
       mysqlDraft(),
-      hasSavedResourceCredential(editingMySQLResourceId),
-      Boolean(editingMySQLResourceId)
+      hasSavedResourceCredential(mysqlState.editingResourceId),
+      Boolean(mysqlState.editingResourceId)
     );
-  }
-  function resetMySQLDraftTest() {
-    mysqlDraftTest = null;
-  }
-  async function testMySQLDraftConnection() {
-    mysqlDraftTest = { busy: true };
-    if (mysqlAccessMode === 'agent') {
-      mysqlDraftTest = await testAgentDraftConnection(
-        'MySQL',
-        mysqlMCPResourceId,
-        'MySQL 连接测试失败',
-        agentTargetConfig(Boolean(mysqlHost.trim()), {
-          host: mysqlHost.trim(),
-          port: Number(mysqlPort),
-          database: mysqlDatabase.trim(),
-          timeout_seconds: Number(mysqlTimeoutSeconds)
-        }),
-        { username: mysqlUsername.trim(), password: mysqlPassword }
-      );
-      return;
-    }
-    try {
-      const saved =
-        editingMySQLResourceId && !mysqlUsername.trim() && !mysqlPassword
-          ? await testSavedDatabaseResource(editingMySQLResourceId)
-          : null;
-      if (saved) {
-        mysqlDraftTest = saved;
-        return;
-      }
-      const result = await testDraftMySQL({
-        host: mysqlHost.trim(),
-        port: Number(mysqlPort),
-        database: mysqlDatabase.trim(),
-        username: mysqlUsername.trim(),
-        password: mysqlPassword,
-        timeout_seconds: Number(mysqlTimeoutSeconds)
-      });
-      mysqlDraftTest = {
-        status: result.status,
-        message: result.message,
-        latency: result.latency_ms,
-        error: result.status === 'succeeded' ? '' : result.message
-      };
-    } catch (error) {
-      mysqlDraftTest = { error: describeError(error, 'MySQL 连接测试失败') };
-    }
   }
   function oracleConfigurationComplete() {
     return databaseDraftComplete(
       oracleDraft(),
-      hasSavedResourceCredential(editingOracleResourceId),
-      Boolean(editingOracleResourceId)
+      hasSavedResourceCredential(oracleState.editingResourceId),
+      Boolean(oracleState.editingResourceId)
     );
-  }
-  function resetOracleDraftTest() {
-    oracleDraftTest = null;
-  }
-  async function testOracleDraftConnection() {
-    oracleDraftTest = { busy: true };
-    if (oracleAccessMode === 'agent') {
-      oracleDraftTest = await testAgentDraftConnection(
-        'Oracle',
-        oracleMCPResourceId,
-        'Oracle 连接测试失败',
-        agentTargetConfig(Boolean(oracleHost.trim()), {
-          host: oracleHost.trim(),
-          port: Number(oraclePort),
-          service_name: oracleServiceName.trim(),
-          sid: oracleSID.trim(),
-          tls: oracleTLS,
-          timeout_seconds: Number(oracleTimeoutSeconds)
-        }),
-        { username: oracleUsername.trim(), password: oraclePassword }
-      );
-      return;
-    }
-    try {
-      const saved =
-        editingOracleResourceId && !oracleUsername.trim() && !oraclePassword
-          ? await testSavedDatabaseResource(editingOracleResourceId)
-          : null;
-      if (saved) {
-        oracleDraftTest = saved;
-        return;
-      }
-      const result = await testDraftOracle({
-        host: oracleHost.trim(),
-        port: Number(oraclePort),
-        service_name: oracleServiceName.trim() || undefined,
-        sid: oracleSID.trim() || undefined,
-        username: oracleUsername.trim(),
-        password: oraclePassword,
-        timeout_seconds: Number(oracleTimeoutSeconds),
-        tls: oracleTLS
-      });
-      oracleDraftTest = {
-        status: result.status,
-        message: result.message,
-        latency: result.latency_ms,
-        error: result.status === 'succeeded' ? '' : result.message
-      };
-    } catch (error) {
-      oracleDraftTest = { error: describeError(error, 'Oracle 连接测试失败') };
-    }
-  }
-  function continueOracleAdd() {
-    oracleConfigurationAttempted = true;
-    if (!oracleConfigurationComplete()) return;
-    oracleConfigurationAttempted = false;
-    autoSummaryTestKey = '';
-    resourceAddStep = 3;
   }
   function oceanBaseDraft(): DatabaseResourceDraft {
     return {
       kind: 'OceanBase',
-      accessMode: oceanBaseAccessMode,
-      mode: oceanBaseMode,
-      host: oceanBaseHost,
-      port: oceanBasePort,
-      database: oceanBaseDatabase,
-      serviceName: oceanBaseServiceName,
-      username: oceanBaseUsername,
-      password: oceanBasePassword,
-      timeoutSeconds: oceanBaseTimeoutSeconds,
-      mcpServerResourceId: oceanBaseMCPResourceId
+      accessMode: oceanBaseState.accessMode,
+      mode: oceanBaseState.mode,
+      host: oceanBaseState.host,
+      port: oceanBaseState.port,
+      database: oceanBaseState.database,
+      serviceName: oceanBaseState.serviceName,
+      username: oceanBaseState.username,
+      password: oceanBaseState.password,
+      timeoutSeconds: oceanBaseState.timeoutSeconds,
+      mcpServerResourceId: oceanBaseState.mcpResourceId
     };
   }
   function oceanBaseConfigurationComplete() {
     return databaseDraftComplete(
       oceanBaseDraft(),
-      hasSavedResourceCredential(editingOceanBaseResourceId),
-      Boolean(editingOceanBaseResourceId)
+      hasSavedResourceCredential(oceanBaseState.editingResourceId),
+      Boolean(oceanBaseState.editingResourceId)
     );
-  }
-  function resetOceanBaseDraftTest() {
-    oceanBaseDraftTest = null;
-  }
-  async function testOceanBaseDraftConnection() {
-    oceanBaseDraftTest = { busy: true };
-    if (oceanBaseAccessMode === 'agent') {
-      oceanBaseDraftTest = await testAgentDraftConnection(
-        'OceanBase',
-        oceanBaseMCPResourceId,
-        'OceanBase 连接测试失败',
-        agentTargetConfig(Boolean(oceanBaseHost.trim()), {
-          host: oceanBaseHost.trim(),
-          port: Number(oceanBasePort),
-          mode: oceanBaseMode,
-          database: oceanBaseDatabase.trim(),
-          service_name: oceanBaseServiceName.trim(),
-          timeout_seconds: Number(oceanBaseTimeoutSeconds)
-        }),
-        { username: oceanBaseUsername.trim(), password: oceanBasePassword }
-      );
-      return;
-    }
-    try {
-      const saved =
-        editingOceanBaseResourceId &&
-        !oceanBaseUsername.trim() &&
-        !oceanBasePassword
-          ? await testSavedDatabaseResource(editingOceanBaseResourceId)
-          : null;
-      if (saved) {
-        oceanBaseDraftTest = saved;
-        return;
-      }
-      const result = await testDraftOceanBase({
-        host: oceanBaseHost.trim(),
-        port: Number(oceanBasePort),
-        mode: oceanBaseMode,
-        database: oceanBaseDatabase.trim() || undefined,
-        service_name: oceanBaseServiceName.trim() || undefined,
-        username: oceanBaseUsername.trim(),
-        password: oceanBasePassword,
-        timeout_seconds: Number(oceanBaseTimeoutSeconds)
-      });
-      oceanBaseDraftTest = {
-        status: result.status,
-        message: result.message,
-        latency: result.latency_ms,
-        error: result.status === 'succeeded' ? '' : result.message
-      };
-    } catch (error) {
-      oceanBaseDraftTest = {
-        error: describeError(error, 'OceanBase 连接测试失败')
-      };
-    }
-  }
-  function continueOceanBaseAdd() {
-    oceanBaseConfigurationAttempted = true;
-    if (!oceanBaseConfigurationComplete()) return;
-    oceanBaseConfigurationAttempted = false;
-    autoSummaryTestKey = '';
-    resourceAddStep = 3;
-  }
-  function redisDraft() {
-    return {
-      accessMode: redisAccessMode,
-      host: redisHost,
-      port: redisPort,
-      database: redisDatabase,
-      username: redisUsername,
-      password: redisPassword,
-      timeoutSeconds: redisTimeoutSeconds,
-      mcpServerResourceId: redisMCPResourceId
-    };
   }
   function isRedisCompatibleKind(kind = resourceKind) {
     return kind === 'Redis' || kind === 'TongRDS';
   }
-  function redisCompatibleResourceLabel() {
-    return resourceKind === 'TongRDS' ? 'TongRDS' : 'Redis';
-  }
-  function resetRedisDraftTest() {
-    redisDraftTest = null;
-  }
   function redisConfigurationComplete() {
-    if (redisAccessMode === 'agent' && !redisMCPResourceId) return false;
-    if (redisAccessMode === 'agent' && !redisHost.trim()) return true;
-    return Boolean(redisHost.trim());
-  }
-  async function testRedisDraftConnection() {
-    redisDraftTest = { busy: true };
-    if (redisAccessMode === 'agent') {
-      redisDraftTest = await testAgentDraftConnection(
-        resourceKind,
-        redisMCPResourceId,
-        `${redisCompatibleResourceLabel()} 连接测试失败`,
-        agentTargetConfig(Boolean(redisHost.trim()), {
-          host: redisHost.trim(),
-          port: Number(redisPort),
-          database: Number(redisDatabase),
-          timeout_seconds: Number(redisTimeoutSeconds)
-        }),
-        { username: redisUsername.trim(), password: redisPassword }
-      );
-      return;
-    }
-    try {
-      const test =
-        resourceKind === 'TongRDS' ? testDraftTongRDS : testDraftRedis;
-      const result = await test({
-        host: redisHost.trim(),
-        port: Number(redisPort),
-        database: Number(redisDatabase),
-        username: redisUsername.trim(),
-        password: redisPassword,
-        timeout_seconds: Number(redisTimeoutSeconds)
-      });
-      redisDraftTest = {
-        status: result.status,
-        message: result.message,
-        latency: result.latency_ms,
-        error: result.status === 'succeeded' ? '' : result.message
-      };
-    } catch (error) {
-      redisDraftTest = {
-        error: describeError(
-          error,
-          `${redisCompatibleResourceLabel()} 连接测试失败`
-        )
-      };
-    }
-  }
-  function nacosDraft() {
-    return {
-      accessMode: nacosAccessMode,
-      host: nacosHost,
-      port: nacosPort,
-      scheme: nacosScheme,
-      contextPath: nacosContextPath,
-      username: nacosUsername,
-      password: nacosPassword,
-      accessToken: nacosAccessToken,
-      timeoutSeconds: nacosTimeoutSeconds,
-      mcpServerResourceId: nacosMCPResourceId
-    };
+    if (redisState.accessMode === 'agent' && !redisState.mcpResourceId)
+      return false;
+    if (redisState.accessMode === 'agent' && !redisState.host.trim())
+      return true;
+    return Boolean(redisState.host.trim());
   }
   function nacosConfigurationComplete() {
-    if (nacosAccessMode === 'agent' && !nacosMCPResourceId) return false;
-    if (nacosAccessMode === 'agent' && !nacosHost.trim()) return true;
-    return Boolean(nacosHost.trim());
+    if (nacosState.accessMode === 'agent' && !nacosState.mcpResourceId)
+      return false;
+    if (nacosState.accessMode === 'agent' && !nacosState.host.trim())
+      return true;
+    return Boolean(nacosState.host.trim());
   }
   function repositoryConfigurationComplete() {
     return resourceAddSubtype === 'Git'
       ? Boolean(
-          repositoryURL.trim() &&
-          repositorySelectedBranch &&
-          repositorySelectedCommit &&
-          repositoryPreviewVisible
+          repositoryState.url.trim() &&
+          repositoryState.selectedBranch &&
+          repositoryState.selectedCommit &&
+          repositoryState.previewVisible
         )
       : Boolean(
-          repositoryBundleConfigured &&
-          repositoryPreviewVisible &&
-          (!repositoryBundleFile || repositoryBundleUploaded)
+          repositoryState.bundleConfigured &&
+          repositoryState.previewVisible &&
+          (!repositoryState.bundleFile || repositoryState.bundleUploaded)
         );
   }
   function applyRepositoryPreview(
@@ -2856,61 +1807,61 @@
     const entries = Array.isArray(data.entries) ? data.entries : [];
     if (directory) {
       const existing = new Set(
-        repositoryPreviewEntries.map((entry) => entry.path)
+        repositoryState.previewEntries.map((entry) => entry.path)
       );
-      repositoryPreviewEntries = [
-        ...repositoryPreviewEntries,
+      repositoryState.previewEntries = [
+        ...repositoryState.previewEntries,
         ...entries.filter(
           (entry: RepositoryPreviewEntry) => !existing.has(entry.path)
         )
       ];
-      repositoryPreviewDirectories = [
-        ...repositoryPreviewDirectories,
+      repositoryState.previewDirectories = [
+        ...repositoryState.previewDirectories,
         directory
       ];
     } else {
-      repositoryPreviewEntries = entries;
-      repositoryPreviewDirectories = [''];
+      repositoryState.previewEntries = entries;
+      repositoryState.previewDirectories = [''];
     }
-    repositoryPreviewBranches = Array.isArray(data.branches)
+    repositoryState.previewBranches = Array.isArray(data.branches)
       ? data.branches
       : [];
-    repositorySelectedBranch = String(data.default_branch ?? '');
-    repositorySelectedCommit = String(data.commit_id ?? '');
-    if (repositorySelectedBranch)
-      repositoryDefaultBranch = repositorySelectedBranch;
-    repositoryPreviewVisible = true;
+    repositoryState.selectedBranch = String(data.default_branch ?? '');
+    repositoryState.selectedCommit = String(data.commit_id ?? '');
+    if (repositoryState.selectedBranch)
+      repositoryState.defaultBranch = repositoryState.selectedBranch;
+    repositoryState.previewVisible = true;
   }
   function invalidateRepositoryPreview() {
     repositoryPreviewController.cancelPreview();
-    repositoryPreviewBusy = false;
-    repositoryPreviewVisible = false;
-    repositoryPreviewMessage = '';
-    repositoryPreviewEntries = [];
-    repositoryPreviewDirectories = [];
-    repositoryDraftTest = null;
+    repositoryState.previewBusy = false;
+    repositoryState.previewVisible = false;
+    repositoryState.previewMessage = '';
+    repositoryState.previewEntries = [];
+    repositoryState.previewDirectories = [];
+    repositoryState.draftTest = null;
   }
 
   function queueRepositoryRevisions() {
     repositoryPreviewController.cancelRevisions();
-    repositoryPreviewBranches = [];
-    const url = repositoryURL.trim();
+    repositoryState.previewBranches = [];
+    const url = repositoryState.url.trim();
     if (!url) {
-      repositoryRevisionLoading = false;
+      repositoryState.revisionLoading = false;
       return;
     }
     const savedResourceID =
-      editingRepositoryResourceId &&
-      repositoryExistingResource?.config?.url === url &&
-      !repositoryUsername.trim() &&
-      !repositoryPassword
-        ? editingRepositoryResourceId
+      repositoryState.editingResourceId &&
+      repositoryState.existingResource?.config?.url === url &&
+      !repositoryState.username.trim() &&
+      !repositoryState.password
+        ? repositoryState.editingResourceId
         : '';
     const body = JSON.stringify({
       subtype: 'Git',
       url,
-      username: repositoryUsername.trim(),
-      password: repositoryPassword
+      username: repositoryState.username.trim(),
+      password: repositoryState.password
     });
     repositoryPreviewController.scheduleRevisions(
       (signal) =>
@@ -2926,28 +1877,28 @@
             }),
       {
         onStart: () => {
-          repositoryRevisionLoading = true;
+          repositoryState.revisionLoading = true;
         },
         onSuccess: (revisions) => {
-          repositoryPreviewBranches = revisions;
+          repositoryState.previewBranches = revisions;
           const branch =
             revisions.find(
-              (item) => item.branch === repositorySelectedBranch
+              (item) => item.branch === repositoryState.selectedBranch
             ) ??
             revisions.find((item) => item.is_default) ??
             revisions[0];
           if (branch) {
-            repositorySelectedBranch = branch.branch;
-            if (!branch.commits.includes(repositorySelectedCommit))
-              repositorySelectedCommit = branch.commits[0] ?? '';
-            repositoryDefaultBranch = branch.branch;
+            repositoryState.selectedBranch = branch.branch;
+            if (!branch.commits.includes(repositoryState.selectedCommit))
+              repositoryState.selectedCommit = branch.commits[0] ?? '';
+            repositoryState.defaultBranch = branch.branch;
           }
         },
         onError: () => {
-          repositoryPreviewBranches = [];
+          repositoryState.previewBranches = [];
         },
         onFinish: () => {
-          repositoryRevisionLoading = false;
+          repositoryState.revisionLoading = false;
         }
       }
     );
@@ -2959,48 +1910,49 @@
   ) {
     return repositoryPreviewController.preview(load, directory, {
       onStart: (path) => {
-        repositoryPreviewBusy = true;
-        repositoryPreviewMessage = '';
+        repositoryState.previewBusy = true;
+        repositoryState.previewMessage = '';
         if (!path) {
-          repositoryPreviewVisible = false;
-          repositoryPreviewEntries = [];
-          repositoryPreviewDirectories = [];
+          repositoryState.previewVisible = false;
+          repositoryState.previewEntries = [];
+          repositoryState.previewDirectories = [];
         }
-        repositoryDraftTest = { busy: true };
+        repositoryState.draftTest = { busy: true };
       },
       onSuccess: (preview, path) => {
         applyRepositoryPreview(preview, path);
-        repositoryDraftTest = {
+        repositoryState.draftTest = {
           status: 'succeeded',
           message: '仓库内容读取通过'
         };
       },
       onError: (error) => {
-        repositoryPreviewMessage = describeError(error, '仓库预览失败');
-        repositoryDraftTest = {
+        repositoryState.previewMessage = describeError(error, '仓库预览失败');
+        repositoryState.draftTest = {
           status: 'failed',
-          error: repositoryPreviewMessage
+          error: repositoryState.previewMessage
         };
       },
       onFinish: () => {
-        repositoryPreviewBusy = false;
+        repositoryState.previewBusy = false;
       }
     });
   }
 
   async function previewRepositoryDraft(
-    branch = repositorySelectedBranch || repositoryDefaultBranch,
-    commitID = repositorySelectedCommit,
+    branch = repositoryState.selectedBranch || repositoryState.defaultBranch,
+    commitID = repositoryState.selectedCommit,
     directory = ''
   ) {
     if (
-      editingRepositoryResourceId &&
-      repositoryExistingResource?.config?.url === repositoryURL.trim() &&
-      !repositoryUsername.trim() &&
-      !repositoryPassword
+      repositoryState.editingResourceId &&
+      repositoryState.existingResource?.config?.url ===
+        repositoryState.url.trim() &&
+      !repositoryState.username.trim() &&
+      !repositoryState.password
     ) {
       await previewRepository(
-        editingRepositoryResourceId,
+        repositoryState.editingResourceId,
         branch,
         commitID,
         directory
@@ -3009,11 +1961,11 @@
     }
     const body = JSON.stringify({
       subtype: resourceAddSubtype,
-      url: repositoryURL.trim(),
+      url: repositoryState.url.trim(),
       branch: branch.trim() || 'main',
       commit_id: commitID,
-      username: repositoryUsername.trim(),
-      password: repositoryPassword,
+      username: repositoryState.username.trim(),
+      password: repositoryState.password,
       directory
     });
     await runRepositoryPreview(
@@ -3026,703 +1978,94 @@
       directory
     );
   }
-  function resetNacosDraftTest() {
-    nacosDraftTest = null;
-  }
-  async function testNacosDraftConnection() {
-    nacosDraftTest = { busy: true };
-    if (nacosAccessMode === 'agent') {
-      nacosDraftTest = await testAgentDraftConnection(
-        'Nacos',
-        nacosMCPResourceId,
-        'Nacos 连接测试失败',
-        agentTargetConfig(Boolean(nacosHost.trim()), {
-          host: nacosHost.trim(),
-          port: Number(nacosPort),
-          scheme: nacosScheme,
-          context_path: nacosContextPath,
-          timeout_seconds: Number(nacosTimeoutSeconds)
-        }),
-        {
-          username: nacosUsername.trim(),
-          password: nacosPassword,
-          access_token: nacosAccessToken
-        }
-      );
-      return;
-    }
-    try {
-      const result = await testDraftNacos({
-        host: nacosHost.trim(),
-        port: Number(nacosPort),
-        scheme: nacosScheme,
-        context_path: nacosContextPath,
-        username: nacosUsername,
-        password: nacosPassword,
-        access_token: nacosAccessToken,
-        timeout_seconds: Number(nacosTimeoutSeconds)
-      });
-      nacosDraftTest = {
-        status: result.status,
-        message: result.message,
-        latency: result.latency_ms,
-        error: result.status === 'succeeded' ? '' : result.message
-      };
-    } catch (error) {
-      nacosDraftTest = { error: describeError(error, 'Nacos 连接测试失败') };
-    }
-  }
   function kafkaConfigurationComplete() {
-    if (kafkaAccessMode === 'agent' && !kafkaMCPResourceId) return false;
-    if (kafkaAccessMode === 'agent' && !kafkaBrokers.trim()) return true;
+    if (kafkaState.accessMode === 'agent' && !kafkaState.mcpResourceId)
+      return false;
+    if (kafkaState.accessMode === 'agent' && !kafkaState.brokers.trim())
+      return true;
     return Boolean(
-      kafkaBrokers
+      kafkaState.brokers
         .split(/[\n,]+/)
         .map((v) => v.trim())
         .filter(Boolean).length
     );
   }
-  function resetKafkaDraftTest() {
-    kafkaDraftTest = null;
-  }
-  async function testKafkaDraftConnection() {
-    kafkaDraftTest = { busy: true };
-    if (kafkaAccessMode === 'agent') {
-      kafkaDraftTest = await testAgentDraftConnection(
-        'Kafka',
-        kafkaMCPResourceId,
-        'Kafka 连接测试失败',
-        agentTargetConfig(Boolean(kafkaBrokers.trim()), {
-          brokers: kafkaBrokers
-            .split(/[\n,]+/)
-            .map((value) => value.trim())
-            .filter(Boolean),
-          tls: kafkaTLS,
-          tls_server_name: kafkaTLSServerName.trim(),
-          timeout_seconds: Number(kafkaTimeoutSeconds)
-        }),
-        { username: kafkaUsername.trim(), password: kafkaPassword }
-      );
-      return;
-    }
-    try {
-      const result = await testDraftKafka({
-        brokers: kafkaBrokers
-          .split(/[\n,]+/)
-          .map((v) => v.trim())
-          .filter(Boolean),
-        username: kafkaUsername.trim(),
-        password: kafkaPassword,
-        tls: kafkaTLS,
-        tls_server_name: kafkaTLSServerName.trim(),
-        timeout_seconds: Number(kafkaTimeoutSeconds)
-      });
-      kafkaDraftTest = {
-        status: result.status,
-        message: result.message,
-        latency: result.latency_ms,
-        error: result.status === 'succeeded' ? '' : result.message
-      };
-    } catch (error) {
-      kafkaDraftTest = { error: describeError(error, 'Kafka 连接测试失败') };
-    }
-  }
-  function rocketMQDraft() {
-    return {
-      accessMode: rocketMQAccessMode,
-      namesrvAddrs: parseRocketMQNameServers(rocketMQNameServers),
-      brokerAddr: rocketMQBrokerAddress.trim(),
-      namespace: rocketMQNamespace.trim(),
-      accessKey: rocketMQAccessKey.trim(),
-      secretKey: rocketMQSecretKey,
-      timeoutSeconds: Number(rocketMQTimeoutSeconds),
-      mcpServerResourceId: rocketMQMCPResourceId
-    };
-  }
   function rocketMQConfigurationComplete() {
-    if (rocketMQAccessMode === 'agent' && !rocketMQMCPResourceId) return false;
-    if (rocketMQAccessMode === 'agent' && !rocketMQNameServers.trim())
+    if (rocketMQState.accessMode === 'agent' && !rocketMQState.mcpResourceId)
+      return false;
+    if (
+      rocketMQState.accessMode === 'agent' &&
+      !rocketMQState.nameServers.trim()
+    )
       return true;
-    return parseRocketMQNameServers(rocketMQNameServers).length > 0;
-  }
-  function resetRocketMQDraftTest() {
-    rocketMQDraftTest = null;
-  }
-  async function testRocketMQDraftConnection() {
-    rocketMQDraftTest = { busy: true };
-    const draft = rocketMQDraft();
-    if (rocketMQAccessMode === 'agent') {
-      rocketMQDraftTest = await testAgentDraftConnection(
-        'RocketMQ',
-        rocketMQMCPResourceId,
-        'RocketMQ 连接测试失败',
-        agentTargetConfig(draft.namesrvAddrs.length > 0, {
-          namesrv_addrs: draft.namesrvAddrs,
-          broker_addr: draft.brokerAddr,
-          namespace: draft.namespace,
-          timeout_seconds: draft.timeoutSeconds
-        }),
-        { access_key: draft.accessKey, secret_key: draft.secretKey }
-      );
-      return;
-    }
-    try {
-      const result = await testDraftRocketMQ({
-        namesrv_addrs: draft.namesrvAddrs,
-        broker_addr: draft.brokerAddr,
-        namespace: draft.namespace,
-        access_key: draft.accessKey,
-        secret_key: draft.secretKey,
-        timeout_seconds: draft.timeoutSeconds
-      });
-      rocketMQDraftTest = {
-        status: result.status,
-        message: result.message,
-        latency: result.latency_ms,
-        error: result.status === 'succeeded' ? '' : result.message
-      };
-    } catch (error) {
-      rocketMQDraftTest = {
-        error: describeError(error, 'RocketMQ 连接测试失败')
-      };
-    }
+    return parseRocketMQNameServers(rocketMQState.nameServers).length > 0;
   }
   function elasticsearchConfigurationComplete() {
-    if (elasticsearchAccessMode === 'agent' && !elasticsearchMCPResourceId)
+    if (
+      elasticsearchState.accessMode === 'agent' &&
+      !elasticsearchState.mcpResourceId
+    )
       return false;
-    if (elasticsearchAccessMode === 'agent' && !elasticsearchURL.trim())
+    if (
+      elasticsearchState.accessMode === 'agent' &&
+      !elasticsearchState.url.trim()
+    )
       return true;
-    return Boolean(elasticsearchURL.trim());
+    return Boolean(elasticsearchState.url.trim());
   }
   function rabbitMQConfigurationComplete() {
-    if (rabbitMQAccessMode === 'agent' && !rabbitMQMCPResourceId) return false;
-    if (rabbitMQAccessMode === 'agent' && !rabbitMQURL.trim()) return true;
-    return Boolean(rabbitMQURL.trim());
+    if (rabbitMQState.accessMode === 'agent' && !rabbitMQState.mcpResourceId)
+      return false;
+    if (rabbitMQState.accessMode === 'agent' && !rabbitMQState.url.trim())
+      return true;
+    return Boolean(rabbitMQState.url.trim());
   }
   function natsConfigurationComplete() {
-    if (natsAccessMode === 'agent' && !natsMCPResourceId) return false;
-    if (natsAccessMode === 'agent' && !natsURL.trim()) return true;
-    return Boolean(natsURL.trim());
+    if (natsState.accessMode === 'agent' && !natsState.mcpResourceId)
+      return false;
+    if (natsState.accessMode === 'agent' && !natsState.url.trim()) return true;
+    return Boolean(natsState.url.trim());
   }
   function minIOConfigurationComplete() {
-    if (minIOAccessMode === 'agent' && !minIOMCPResourceId) return false;
-    if (minIOAccessMode === 'agent' && !minIOEndpoint.trim()) return true;
-    return Boolean(minIOEndpoint.trim());
-  }
-  function resetElasticsearchDraftTest() {
-    elasticsearchDraftTest = null;
-  }
-  async function testElasticsearchDraftConnection() {
-    elasticsearchDraftTest = { busy: true };
-    if (elasticsearchAccessMode === 'agent') {
-      elasticsearchDraftTest = await testAgentDraftConnection(
-        'Elasticsearch',
-        elasticsearchMCPResourceId,
-        'Elasticsearch 连接测试失败',
-        agentTargetConfig(Boolean(elasticsearchURL.trim()), {
-          url: elasticsearchURL.trim(),
-          tls_insecure: elasticsearchTLSInsecure,
-          timeout_seconds: Number(elasticsearchTimeoutSeconds)
-        }),
-        {
-          username: elasticsearchUsername.trim(),
-          password: elasticsearchPassword
-        }
-      );
-      return;
-    }
-    try {
-      const result = await testDraftElasticsearch({
-        url: elasticsearchURL.trim(),
-        username: elasticsearchUsername.trim(),
-        password: elasticsearchPassword,
-        tls_insecure: elasticsearchTLSInsecure,
-        timeout_seconds: Number(elasticsearchTimeoutSeconds)
-      });
-      elasticsearchDraftTest = {
-        status: result.status,
-        message: result.message,
-        latency: result.latency_ms,
-        error: result.status === 'succeeded' ? '' : result.message
-      };
-    } catch (error) {
-      elasticsearchDraftTest = {
-        error: describeError(error, 'Elasticsearch 连接测试失败')
-      };
-    }
-  }
-  function resetRabbitMQDraftTest() {
-    rabbitMQDraftTest = null;
-  }
-  async function testRabbitMQDraftConnection() {
-    rabbitMQDraftTest = { busy: true };
-    if (rabbitMQAccessMode === 'agent') {
-      rabbitMQDraftTest = await testAgentDraftConnection(
-        'RabbitMQ',
-        rabbitMQMCPResourceId,
-        'RabbitMQ 连接测试失败',
-        agentTargetConfig(Boolean(rabbitMQURL.trim()), {
-          url: rabbitMQURL.trim(),
-          tls_insecure: rabbitMQTLSInsecure,
-          timeout_seconds: Number(rabbitMQTimeoutSeconds)
-        }),
-        { username: rabbitMQUsername.trim(), password: rabbitMQPassword }
-      );
-      return;
-    }
-    try {
-      const result = await testDraftRabbitMQ({
-        url: rabbitMQURL.trim(),
-        username: rabbitMQUsername.trim(),
-        password: rabbitMQPassword,
-        tls_insecure: rabbitMQTLSInsecure,
-        timeout_seconds: Number(rabbitMQTimeoutSeconds)
-      });
-      rabbitMQDraftTest = {
-        status: result.status,
-        message: result.message,
-        latency: result.latency_ms,
-        error: result.status === 'succeeded' ? '' : result.message
-      };
-    } catch (error) {
-      rabbitMQDraftTest = {
-        error: describeError(error, 'RabbitMQ 连接测试失败')
-      };
-    }
-  }
-  function resetNATSDraftTest() {
-    natsDraftTest = null;
-  }
-  async function testNATSDraftConnection() {
-    natsDraftTest = { busy: true };
-    if (natsAccessMode === 'agent') {
-      natsDraftTest = await testAgentDraftConnection(
-        'NATS',
-        natsMCPResourceId,
-        'NATS 连接测试失败',
-        agentTargetConfig(Boolean(natsURL.trim()), {
-          url: natsURL.trim(),
-          monitoring_url: natsMonitoringURL.trim(),
-          tls_insecure: natsTLSInsecure,
-          timeout_seconds: Number(natsTimeoutSeconds)
-        }),
-        {
-          username: natsUsername.trim(),
-          password: natsPassword,
-          token: natsToken
-        }
-      );
-      return;
-    }
-    try {
-      const result = await testDraftNATS({
-        url: natsURL.trim(),
-        monitoring_url: natsMonitoringURL.trim(),
-        username: natsUsername.trim(),
-        password: natsPassword,
-        token: natsToken,
-        tls_insecure: natsTLSInsecure,
-        timeout_seconds: Number(natsTimeoutSeconds)
-      });
-      natsDraftTest = {
-        status: result.status,
-        message: result.message,
-        latency: result.latency_ms,
-        error: result.status === 'succeeded' ? '' : result.message
-      };
-    } catch (error) {
-      natsDraftTest = { error: describeError(error, 'NATS 连接测试失败') };
-    }
-  }
-  function resetMinIODraftTest() {
-    minIODraftTest = null;
-  }
-  async function testMinIODraftConnection() {
-    minIODraftTest = { busy: true };
-    if (minIOAccessMode === 'agent') {
-      minIODraftTest = await testAgentDraftConnection(
-        'MinIO',
-        minIOMCPResourceId,
-        'MinIO 连接测试失败',
-        agentTargetConfig(Boolean(minIOEndpoint.trim()), {
-          endpoint: minIOEndpoint.trim(),
-          region: minIORegion.trim(),
-          secure: minIOSecure,
-          timeout_seconds: Number(minIOTimeoutSeconds)
-        }),
-        {
-          access_key: minIOAccessKey.trim(),
-          secret_key: minIOSecretKey,
-          session_token: minIOSessionToken
-        }
-      );
-      return;
-    }
-    try {
-      const result = await testDraftMinIO({
-        endpoint: minIOEndpoint.trim(),
-        access_key: minIOAccessKey.trim(),
-        secret_key: minIOSecretKey,
-        session_token: minIOSessionToken,
-        region: minIORegion.trim(),
-        secure: minIOSecure,
-        timeout_seconds: Number(minIOTimeoutSeconds)
-      });
-      minIODraftTest = {
-        status: result.status,
-        message: result.message,
-        latency: result.latency_ms,
-        error: result.status === 'succeeded' ? '' : result.message
-      };
-    } catch (error) {
-      minIODraftTest = { error: describeError(error, 'MinIO 连接测试失败') };
-    }
-  }
-  function openElasticsearchWorkflowForEdit(resource: Resource) {
-    onSelectResourceScope(resource.scope_id);
-    selectedScopeId = resource.scope_id;
-    resourceCreateScopeId = resource.scope_id;
-    selectedResourceId = resource.id;
-    resourceKind = 'Elasticsearch';
-    resourceAddCategory = 'ElasticSearch';
-    resourceAddSubtype = resourceSubtypeFor(resource);
-    editingElasticsearchResourceId = resource.id;
-    editingResourceId = '';
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = '';
-    editingHostResourceId = '';
-    resourceName = resource.name;
-    resourceLabels = Object.entries(resource.labels ?? {})
-      .map(([k, v]) => `${k}=${v}`)
-      .join(', ');
-    elasticsearchAccessMode =
-      String(resource.subtype ?? '').toLowerCase() === 'agent'
-        ? 'agent'
-        : 'direct';
-    elasticsearchURL = String(resource.config?.url ?? '');
-    elasticsearchTLSInsecure = Boolean(resource.config?.tls_insecure);
-    elasticsearchTimeoutSeconds = Number(
-      resource.config?.timeout_seconds ?? 10
-    );
-    elasticsearchUsername = '';
-    elasticsearchPassword = '';
-    elasticsearchMCPResourceId = resource.agent_ref ?? '';
-    resourceAddStep = 1;
-    resourceAddMenuOpen = true;
-    resourceEditorOpen = false;
-  }
-  function openRabbitMQWorkflowForEdit(resource: Resource) {
-    onSelectResourceScope(resource.scope_id);
-    selectedScopeId = resource.scope_id;
-    resourceCreateScopeId = resource.scope_id;
-    selectedResourceId = resource.id;
-    resourceKind = 'RabbitMQ';
-    resourceAddCategory = 'RabbitMQ';
-    resourceAddSubtype = resourceSubtypeFor(resource);
-    editingRabbitMQResourceId = resource.id;
-    editingResourceId = '';
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = '';
-    editingHostResourceId = '';
-    resourceName = resource.name;
-    resourceLabels = Object.entries(resource.labels ?? {})
-      .map(([k, v]) => `${k}=${v}`)
-      .join(', ');
-    rabbitMQAccessMode =
-      String(resource.subtype ?? '').toLowerCase() === 'agent'
-        ? 'agent'
-        : 'direct';
-    rabbitMQURL = String(resource.config?.url ?? '');
-    rabbitMQTimeoutSeconds = Number(resource.config?.timeout_seconds ?? 10);
-    rabbitMQTLSInsecure = Boolean(resource.config?.tls_insecure);
-    rabbitMQMCPResourceId = resource.agent_ref ?? '';
-    rabbitMQUsername = '';
-    rabbitMQPassword = '';
-    resourceAddStep = 1;
-    resourceAddMenuOpen = true;
-    resourceEditorOpen = false;
-  }
-  function openNATSWorkflowForEdit(resource: Resource) {
-    onSelectResourceScope(resource.scope_id);
-    selectedScopeId = resource.scope_id;
-    resourceCreateScopeId = resource.scope_id;
-    selectedResourceId = resource.id;
-    resourceKind = 'NATS';
-    resourceAddCategory = 'NATS';
-    resourceAddSubtype = resourceSubtypeFor(resource);
-    editingNATSResourceId = resource.id;
-    editingResourceId = '';
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = '';
-    editingHostResourceId = '';
-    resourceName = resource.name;
-    resourceLabels = Object.entries(resource.labels ?? {})
-      .map(([key, value]) => `${key}=${value}`)
-      .join(', ');
-    natsAccessMode =
-      String(resource.subtype ?? '').toLowerCase() === 'agent'
-        ? 'agent'
-        : 'direct';
-    natsURL = String(resource.config?.url ?? '');
-    natsMonitoringURL = String(resource.config?.monitoring_url ?? '');
-    natsTLSInsecure = Boolean(resource.config?.tls_insecure);
-    natsTimeoutSeconds = Number(resource.config?.timeout_seconds ?? 10);
-    natsMCPResourceId = resource.agent_ref ?? '';
-    natsUsername = '';
-    natsPassword = '';
-    natsToken = '';
-    resourceAddStep = 1;
-    resourceAddMenuOpen = true;
-    resourceEditorOpen = false;
-  }
-  function openMinIOWorkflowForEdit(resource: Resource) {
-    onSelectResourceScope(resource.scope_id);
-    selectedScopeId = resource.scope_id;
-    resourceCreateScopeId = resource.scope_id;
-    selectedResourceId = resource.id;
-    resourceKind = 'MinIO';
-    resourceAddCategory = 'MinIO';
-    resourceAddSubtype = resourceSubtypeFor(resource);
-    editingMinIOResourceId = resource.id;
-    editingResourceId = '';
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = '';
-    editingHostResourceId = '';
-    resourceName = resource.name;
-    resourceLabels = Object.entries(resource.labels ?? {})
-      .map(([k, v]) => `${k}=${v}`)
-      .join(', ');
-    minIOAccessMode =
-      String(resource.subtype ?? '').toLowerCase() === 'agent'
-        ? 'agent'
-        : 'direct';
-    minIOEndpoint = String(resource.config?.endpoint ?? '');
-    minIORegion = String(resource.config?.region ?? '');
-    minIOSecure = Boolean(resource.config?.secure);
-    minIOTimeoutSeconds = Number(resource.config?.timeout_seconds ?? 10);
-    minIOMCPResourceId = resource.agent_ref ?? '';
-    minIOAccessKey = '';
-    minIOSecretKey = '';
-    minIOSessionToken = '';
-    resourceAddStep = 1;
-    resourceAddMenuOpen = true;
-    resourceEditorOpen = false;
-  }
-  function openKafkaWorkflowForEdit(resource: Resource) {
-    onSelectResourceScope(resource.scope_id);
-    selectedScopeId = resource.scope_id;
-    resourceCreateScopeId = resource.scope_id;
-    selectedResourceId = resource.id;
-    resourceKind = 'Kafka';
-    resourceAddCategory = 'Kafka';
-    resourceAddSubtype = resourceSubtypeFor(resource);
-    editingKafkaResourceId = resource.id;
-    editingResourceId = '';
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = '';
-    editingHostResourceId = '';
-    resourceName = resource.name;
-    resourceLabels = Object.entries(resource.labels ?? {})
-      .map(([k, v]) => `${k}=${v}`)
-      .join(', ');
-    kafkaAccessMode =
-      String(resource.subtype ?? '').toLowerCase() === 'agent'
-        ? 'agent'
-        : 'direct';
-    kafkaBrokers = Array.isArray(resource.config?.brokers)
-      ? resource.config.brokers.join('\n')
-      : '';
-    kafkaTLS = Boolean(resource.config?.tls);
-    kafkaTLSServerName = String(resource.config?.tls_server_name ?? '');
-    kafkaUsername = '';
-    kafkaPassword = '';
-    kafkaMCPResourceId = resource.agent_ref ?? '';
-    resourceAddStep = 1;
-    resourceAddMenuOpen = true;
-    resourceEditorOpen = false;
-  }
-  function openRocketMQWorkflowForEdit(resource: Resource) {
-    onSelectResourceScope(resource.scope_id);
-    selectedScopeId = resource.scope_id;
-    resourceCreateScopeId = resource.scope_id;
-    selectedResourceId = resource.id;
-    resourceKind = 'RocketMQ';
-    resourceAddCategory = 'RocketMQ';
-    resourceAddSubtype = resourceSubtypeFor(resource);
-    editingRocketMQResourceId = resource.id;
-    editingResourceId = '';
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = '';
-    editingHostResourceId = '';
-    resourceName = resource.name;
-    resourceLabels = Object.entries(resource.labels ?? {})
-      .map(([key, value]) => `${key}=${value}`)
-      .join(', ');
-    rocketMQAccessMode =
-      String(resource.subtype ?? '').toLowerCase() === 'agent'
-        ? 'agent'
-        : 'direct';
-    rocketMQNameServers = Array.isArray(resource.config?.namesrv_addrs)
-      ? resource.config.namesrv_addrs.join(', ')
-      : '';
-    rocketMQBrokerAddress = String(resource.config?.broker_addr ?? '');
-    rocketMQNamespace = String(resource.config?.namespace ?? '');
-    rocketMQTimeoutSeconds = Number(resource.config?.timeout_seconds ?? 10);
-    rocketMQMCPResourceId = resource.agent_ref ?? '';
-    rocketMQAccessKey = '';
-    rocketMQSecretKey = '';
-    resourceAddStep = 1;
-    resourceAddMenuOpen = true;
-    resourceEditorOpen = false;
-  }
-  function syncPostgreSQLEditor(resource: Resource) {
-    resourceName = resource.name;
-    resourceLabels = Object.entries(resource.labels ?? {})
-      .map(([k, v]) => `${k}=${v}`)
-      .join(', ');
-    postgresqlAccessMode =
-      String(resource.subtype ?? '').toLowerCase() === 'agent'
-        ? 'agent'
-        : 'direct';
-    postgresqlHost = String(resource.config?.host ?? '');
-    postgresqlPort = Number(resource.config?.port ?? 5432);
-    postgresqlDatabase = String(resource.config?.database ?? '');
-    postgresqlUsername = '';
-    postgresqlPassword = '';
-    postgresqlMCPResourceId = resource.agent_ref ?? '';
-  }
-  function openMySQLWorkflowForEdit(resource: Resource) {
-    onSelectResourceScope(resource.scope_id);
-    selectedScopeId = resource.scope_id;
-    resourceCreateScopeId = resource.scope_id;
-    selectedResourceId = resource.id;
-    resourceKind = 'MySQL';
-    resourceAddCategory = 'MySQL';
-    resourceAddSubtype = resourceSubtypeFor(resource);
-    editingMySQLResourceId = resource.id;
-    editingResourceId = '';
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = '';
-    editingHostResourceId = '';
-    resourceName = resource.name;
-    resourceLabels = Object.entries(resource.labels ?? {})
-      .map(([k, v]) => `${k}=${v}`)
-      .join(', ');
-    mysqlAccessMode =
-      String(resource.subtype ?? '').toLowerCase() === 'agent'
-        ? 'agent'
-        : 'direct';
-    mysqlHost = String(resource.config?.host ?? '');
-    mysqlPort = Number(resource.config?.port ?? 3306);
-    mysqlDatabase = String(resource.config?.database ?? '');
-    mysqlUsername = '';
-    mysqlPassword = '';
-    mysqlMCPResourceId = resource.agent_ref ?? '';
-    resourceAddStep = 1;
-    resourceAddMenuOpen = true;
-    resourceEditorOpen = false;
-  }
-  function openPostgreSQLWorkflowForEdit(resource: Resource) {
-    onSelectResourceScope(resource.scope_id);
-    selectedScopeId = resource.scope_id;
-    resourceCreateScopeId = resource.scope_id;
-    selectedResourceId = resource.id;
-    resourceKind = 'PostgreSQL';
-    resourceAddCategory = 'PostgreSQL';
-    resourceAddSubtype = resourceSubtypeFor(resource);
-    editingPostgreSQLResourceId = resource.id;
-    editingResourceId = '';
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = '';
-    editingHostResourceId = '';
-    syncPostgreSQLEditor(resource);
-    resourceAddStep = 1;
-    resourceAddMenuOpen = true;
-    resourceEditorOpen = false;
-  }
-  function openRedisWorkflowForEdit(resource: Resource) {
-    onSelectResourceScope(resource.scope_id);
-    selectedScopeId = resource.scope_id;
-    resourceCreateScopeId = resource.scope_id;
-    selectedResourceId = resource.id;
-    resourceKind = resource.kind;
-    resourceAddCategory = resource.kind;
-    resourceAddSubtype = resourceSubtypeFor(resource);
-    editingRedisResourceId = resource.id;
-    editingResourceId = '';
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = '';
-    editingHostResourceId = '';
-    redisAccessMode =
-      String(resource.subtype ?? '').toLowerCase() === 'agent'
-        ? 'agent'
-        : 'direct';
-    redisHost = String(resource.config?.host ?? '');
-    redisPort = Number(resource.config?.port ?? 6379);
-    redisDatabase = Number(resource.config?.database ?? 0);
-    redisUsername = '';
-    redisPassword = '';
-    redisMCPResourceId = resource.agent_ref ?? '';
-    resourceAddStep = 1;
-    resourceAddMenuOpen = true;
-    resourceEditorOpen = false;
-  }
-  function openNacosWorkflowForEdit(resource: Resource) {
-    onSelectResourceScope(resource.scope_id);
-    selectedScopeId = resource.scope_id;
-    resourceCreateScopeId = resource.scope_id;
-    selectedResourceId = resource.id;
-    resourceKind = 'Nacos';
-    resourceAddCategory = 'Nacos';
-    resourceAddSubtype = resourceSubtypeFor(resource);
-    editingNacosResourceId = resource.id;
-    editingResourceId = '';
-    editingDockerResourceId = '';
-    editingKubernetesResourceId = '';
-    editingHostResourceId = '';
-    nacosAccessMode =
-      String(resource.subtype ?? '').toLowerCase() === 'agent'
-        ? 'agent'
-        : 'direct';
-    nacosHost = String(resource.config?.host ?? '');
-    nacosPort = Number(resource.config?.port ?? 8848);
-    nacosScheme = String(resource.config?.scheme ?? 'http');
-    nacosContextPath = String(resource.config?.context_path ?? '/nacos');
-    nacosUsername = '';
-    nacosPassword = '';
-    nacosAccessToken = '';
-    nacosMCPResourceId = resource.agent_ref ?? '';
-    resourceAddStep = 1;
-    resourceAddMenuOpen = true;
-    resourceEditorOpen = false;
+    if (minIOState.accessMode === 'agent' && !minIOState.mcpResourceId)
+      return false;
+    if (minIOState.accessMode === 'agent' && !minIOState.endpoint.trim())
+      return true;
+    return Boolean(minIOState.endpoint.trim());
   }
   function hostConfigurationIssues() {
     const issues: string[] = [];
-    if (hostCredentialLoading) issues.push('正在读取 Host 凭据');
-    if (hostAccessMode === 'agent' && !hostMCPResourceId)
+    if (hostState.credentialLoading) issues.push('正在读取 Host 凭据');
+    if (hostState.accessMode === 'agent' && !hostState.mcpResourceId)
       issues.push('关联 MCP');
-    if (hostAccessMode === 'agent' && !hostConnectionOverride) return issues;
-    if (hostHost.trim() && !hostUsername.trim()) issues.push('SSH 用户');
+    if (hostState.accessMode === 'agent' && !hostState.connectionOverride)
+      return issues;
+    if (hostState.host.trim() && !hostState.username.trim())
+      issues.push('SSH 用户');
     if (
-      hostHost.trim() &&
-      hostAuthMethod === 'password' &&
-      !hostPassword.trim() &&
+      hostState.host.trim() &&
+      hostState.authMethod === 'password' &&
+      !hostState.password.trim() &&
       !hostDraft().credentialConfigured
     )
       issues.push('SSH 密码');
     if (
-      hostHost.trim() &&
-      hostAuthMethod === 'key' &&
-      !hostPrivateKey.trim() &&
+      hostState.host.trim() &&
+      hostState.authMethod === 'key' &&
+      !hostState.privateKey.trim() &&
       !hostDraft().credentialConfigured
     )
       issues.push('SSH 私钥');
-    if (!Number.isFinite(hostPort) || hostPort < 1 || hostPort > 65535)
+    if (
+      !Number.isFinite(hostState.port) ||
+      hostState.port < 1 ||
+      hostState.port > 65535
+    )
       issues.push('SSH 端口');
     if (
-      !Number.isFinite(hostTimeoutSeconds) ||
-      hostTimeoutSeconds < 1 ||
-      hostTimeoutSeconds > 300
+      !Number.isFinite(hostState.timeoutSeconds) ||
+      hostState.timeoutSeconds < 1 ||
+      hostState.timeoutSeconds > 300
     )
       issues.push('超时时间');
     return issues;
@@ -3741,76 +2084,85 @@
   }
   function hostMCPName() {
     return (
-      resources.find((resource) => resource.id === hostMCPResourceId)?.name ??
-      ''
+      resources.find((resource) => resource.id === hostState.mcpResourceId)
+        ?.name ?? ''
     );
   }
   function resetHostDraftTest() {
-    if (!hostDraftTestBusy) hostDraftTest = null;
+    if (!hostState.draftTestBusy) hostState.draftTest = null;
   }
   async function testHostDraftConnection() {
-    hostDraftTestBusy = true;
-    hostDraftTest = { error: '正在测试 Host 连接，请稍候…' };
+    const current = currentReview('Host');
+    hostState.draftTestBusy = true;
+    hostState.draftTest = { error: '正在测试 Host 连接，请稍候…' };
     try {
       if (!hostConfigurationComplete())
         throw new Error(
           `请检查：${hostConfigurationIssues().join('、') || 'Host 配置'}。`
         );
-      if (hostAccessMode === 'agent') {
+      if (hostState.accessMode === 'agent') {
         const draft = hostDraft();
-        hostDraftTest = await testAgentDraftConnection(
+        const result = await testAgentDraftConnection(
           'Host',
-          hostMCPResourceId,
+          hostState.mcpResourceId,
           'Host 连接测试失败',
           hostConfigForSave(draft),
           hostCredentialForSave(draft)
         );
+        if (current()) hostState.draftTest = result;
         return;
       }
       const credential = hostCredentialForSave(hostDraft());
       const result = await api.testDraftHost({
-        host: hostHost.trim(),
-        port: hostPort,
-        username: hostUsername.trim(),
-        auth_method: hostAuthMethod,
+        host: hostState.host.trim(),
+        port: hostState.port,
+        username: hostState.username.trim(),
+        auth_method: hostState.authMethod,
         password: credential.password,
         private_key: credential.private_key,
         passphrase: credential.passphrase,
         known_hosts: credential.known_hosts,
-        timeout_seconds: hostTimeoutSeconds
+        timeout_seconds: hostState.timeoutSeconds
       });
-      hostDraftTest = {
+      if (!current()) return;
+      hostState.draftTest = {
         status: result.status,
         message: result.message,
         latency: result.latency_ms,
         error: result.status === 'succeeded' ? '' : result.message
       };
     } catch (error) {
-      hostDraftTest = { error: describeError(error, 'Host 连接测试失败') };
+      if (!current()) return;
+      hostState.draftTest = {
+        error: describeError(error, 'Host 连接测试失败')
+      };
     } finally {
-      hostDraftTestBusy = false;
+      if (current()) hostState.draftTestBusy = false;
     }
   }
   function kubernetesConfigurationIssues() {
-    if (kubernetesCredentialLoading) return ['正在读取 Kubernetes 凭据'];
-    if (kubernetesIsAgent() && !kubernetesMCPResourceId.trim())
+    if (kubernetesState.credentialLoading) return ['正在读取 Kubernetes 凭据'];
+    if (kubernetesIsAgent() && !kubernetesState.mcpResourceId.trim())
       return ['关联 MCP'];
     if (
       kubernetesIsAgent() &&
       !kubernetesMCPs.some(
         (server) =>
-          server.id === kubernetesMCPResourceId && server.kind === 'MCP'
+          server.id === kubernetesState.mcpResourceId && server.kind === 'MCP'
       )
     )
       return ['活动的 MCP'];
-    if (kubernetesIsAgent() && !kubernetesConnectionOverride) return [];
+    if (kubernetesIsAgent() && !kubernetesState.connectionOverride) return [];
     if (
-      kubernetesConnectionMode === 'kubeconfig' &&
-      !kubernetesKubeconfig.trim() &&
+      kubernetesState.connectionMode === 'kubeconfig' &&
+      !kubernetesState.kubeconfig.trim() &&
       !kubernetesDraft().credentialConfigured
     )
       return ['Kubeconfig'];
-    if (kubernetesConnectionMode === 'endpoint' && !kubernetesServer.trim())
+    if (
+      kubernetesState.connectionMode === 'endpoint' &&
+      !kubernetesState.server.trim()
+    )
       return ['API Server URL'];
     return [];
   }
@@ -3830,21 +2182,23 @@
   }
 
   async function testKubernetesDraftConnection() {
-    kubernetesDraftTestBusy = true;
+    const current = currentReview('Kubernetes');
+    kubernetesState.draftTestBusy = true;
     const draft = kubernetesDraft();
-    kubernetesDraftTest = { error: '正在测试 Kubernetes 连接，请稍候…' };
+    kubernetesState.draftTest = { error: '正在测试 Kubernetes 连接，请稍候…' };
     try {
       if (!kubernetesConfigurationComplete()) {
         throw new Error('请检查 Kubernetes 配置。');
       }
       if (draft.isAgent) {
-        kubernetesDraftTest = await testAgentDraftConnection(
+        const result = await testAgentDraftConnection(
           'Kubernetes',
-          kubernetesMCPResourceId,
+          kubernetesState.mcpResourceId,
           'Kubernetes 连接测试失败',
           kubernetesConfigForSave(draft),
           kubernetesCredentialForSave(draft)
         );
+        if (current()) kubernetesState.draftTest = result;
         return;
       }
       const result = await api.testDraftKubernetes({
@@ -3856,27 +2210,32 @@
         client_key: draft.keyBase64,
         skip_tls_verify: draft.skipTLSVerify
       });
-      kubernetesDraftTest = {
+      if (!current()) return;
+      kubernetesState.draftTest = {
         status: result.status,
         message: result.message,
         latency: result.latency_ms,
         error: result.status === 'succeeded' ? '' : result.message
       };
     } catch (error) {
-      kubernetesDraftTest = {
+      if (!current()) return;
+      kubernetesState.draftTest = {
         error: describeError(error, 'Kubernetes 连接测试失败')
       };
     } finally {
-      kubernetesDraftTestBusy = false;
+      if (current()) kubernetesState.draftTestBusy = false;
     }
   }
 
   function dockerConfigurationComplete() {
-    if (dockerCredentialLoading) return false;
+    if (dockerState.credentialLoading) return false;
     if (!dockerConnectionConfigurationValid(dockerDraft())) return false;
-    if (dockerAccessMode === 'agent' && !dockerAgentConnectionOverride) {
+    if (
+      dockerState.accessMode === 'agent' &&
+      !dockerState.agentConnectionOverride
+    ) {
       const server = resources.find(
-        (resource) => resource.id === dockerMCPResourceId
+        (resource) => resource.id === dockerState.mcpResourceId
       );
       return Boolean(server && server.kind === 'MCP');
     }
@@ -3885,113 +2244,135 @@
 
   function dockerConfigurationIssues() {
     const issues: string[] = [];
-    if (dockerCredentialLoading) issues.push('正在读取 TLS 凭据');
-    if (dockerAccessMode === 'agent' && !dockerAgentConnectionOverride) {
-      if (!dockerMCPResourceId) issues.push('关联 MCP');
+    if (dockerState.credentialLoading) issues.push('正在读取 TLS 凭据');
+    if (
+      dockerState.accessMode === 'agent' &&
+      !dockerState.agentConnectionOverride
+    ) {
+      if (!dockerState.mcpResourceId) issues.push('关联 MCP');
       else if (
         !dockerMCPs.some(
-          (server) => server.id === dockerMCPResourceId && server.kind === 'MCP'
+          (server) =>
+            server.id === dockerState.mcpResourceId && server.kind === 'MCP'
         )
       )
         issues.push('活动的 MCP');
       return issues;
     }
-    if (!dockerHost.trim() || !dockerHostValidForDraft())
+    if (!dockerState.host.trim() || !dockerHostValidForDraft())
       issues.push('Docker Host URL');
-    if (Boolean(dockerCertBase64.trim()) !== Boolean(dockerKeyBase64.trim()))
+    if (
+      Boolean(dockerState.certBase64.trim()) !==
+      Boolean(dockerState.keyBase64.trim())
+    )
       issues.push('客户端证书和私钥');
-    if (dockerCABase64.trim() && !dockerTLSValueValid(dockerCABase64))
+    if (
+      dockerState.caBase64.trim() &&
+      !dockerTLSValueValid(dockerState.caBase64)
+    )
       issues.push('CA 证书 Base64 内容');
-    if (dockerCertBase64.trim() && !dockerTLSValueValid(dockerCertBase64))
+    if (
+      dockerState.certBase64.trim() &&
+      !dockerTLSValueValid(dockerState.certBase64)
+    )
       issues.push('客户端证书 Base64 内容');
-    if (dockerKeyBase64.trim() && !dockerTLSValueValid(dockerKeyBase64))
+    if (
+      dockerState.keyBase64.trim() &&
+      !dockerTLSValueValid(dockerState.keyBase64)
+    )
       issues.push('客户端私钥 Base64 内容');
     if (
-      (dockerCABase64.trim() ||
-        dockerCertBase64.trim() ||
-        dockerKeyBase64.trim() ||
-        dockerSkipTLSVerify) &&
-      !dockerHost.trim()
+      (dockerState.caBase64.trim() ||
+        dockerState.certBase64.trim() ||
+        dockerState.keyBase64.trim() ||
+        dockerState.skipTLSVerify) &&
+      !dockerState.host.trim()
     )
       issues.push('启用 TLS 时填写 Docker Host URL');
     return issues;
   }
 
   function dockerHostValidForDraft() {
-    return dockerHostValid(dockerHost);
+    return dockerHostValid(dockerState.host);
   }
 
   function selectDockerAccessMode(mode: DockerAccessMode) {
-    dockerAccessMode = mode;
+    dockerState.accessMode = mode;
     resourceAddSubtype = mode === 'agent' ? 'Agent' : 'Direct';
     if (mode === 'agent') {
-      dockerAgentConnectionOverride = false;
-      dockerHost = '';
-      dockerCABase64 = '';
-      dockerCertBase64 = '';
-      dockerKeyBase64 = '';
-      dockerSkipTLSVerify = false;
+      dockerState.agentConnectionOverride = false;
+      dockerState.host = '';
+      dockerState.caBase64 = '';
+      dockerState.certBase64 = '';
+      dockerState.keyBase64 = '';
+      dockerState.skipTLSVerify = false;
     } else {
-      dockerMCPResourceId = '';
+      dockerState.mcpResourceId = '';
     }
-    dockerConfigurationAttempted = false;
-    dockerDraftTest = null;
+    dockerState.configurationAttempted = false;
+    dockerState.draftTest = null;
   }
 
   function dockerMCPName() {
     return (
-      resources.find((resource) => resource.id === dockerMCPResourceId)?.name ??
-      ''
+      resources.find((resource) => resource.id === dockerState.mcpResourceId)
+        ?.name ?? ''
     );
   }
 
   function resetDockerDraftTest() {
-    if (!dockerDraftTestBusy) {
-      dockerDraftTest = null;
+    if (!dockerState.draftTestBusy) {
+      dockerState.draftTest = null;
     }
   }
 
   async function testDockerDraftConnection() {
-    dockerDraftTestBusy = true;
-    dockerDraftTest = { error: '正在测试 Docker 连接，请稍候…' };
+    const current = currentReview('Docker');
+    dockerState.draftTestBusy = true;
+    dockerState.draftTest = { error: '正在测试 Docker 连接，请稍候…' };
     try {
       if (!dockerConfigurationComplete()) {
         throw new Error(
           `请检查：${dockerConfigurationIssues().join('、') || 'Docker 配置'}。`
         );
       }
-      if (dockerAccessMode === 'agent') {
+      if (dockerState.accessMode === 'agent') {
         const draft = dockerDraft();
-        dockerDraftTest = await testAgentDraftConnection(
+        const result = await testAgentDraftConnection(
           'Docker',
-          dockerMCPResourceId,
+          dockerState.mcpResourceId,
           'Docker 连接测试失败',
           dockerConfigForSave(draft),
           dockerCredentialForSave(draft)
         );
+        if (current()) dockerState.draftTest = result;
         return;
       }
       const credential = dockerCredentialForSave(dockerDraft());
       const result = await api.testDraftDocker({
-        daemon_type: dockerDaemonType,
-        namespace: dockerNamespace,
-        host: dockerHost.trim(),
-        timeout: dockerTimeoutSeconds,
+        daemon_type: dockerState.daemonType,
+        namespace: dockerState.namespace,
+        host: dockerState.host.trim(),
+        timeout: dockerState.timeoutSeconds,
         tls_ca: credential.tls_ca,
         tls_cert: credential.tls_cert,
         tls_key: credential.tls_key,
-        skip_tls_verify: dockerSkipTLSVerify
+        skip_tls_verify: dockerState.skipTLSVerify
       });
-      dockerDraftTest = {
+      if (!current()) return;
+      dockerState.draftTest = {
         status: result.status,
         message: result.message,
         latency: result.latency_ms,
         error: result.status === 'succeeded' ? '' : result.message
       };
     } catch (error) {
-      dockerDraftTest = { error: describeError(error, 'Docker 连接测试失败') };
+      if (!current()) return;
+      dockerState.draftTest = {
+        error: describeError(error, 'Docker 连接测试失败')
+      };
     } finally {
-      dockerDraftTestBusy = false;
+      if (current()) dockerState.draftTestBusy = false;
     }
   }
 
@@ -4005,92 +2386,6 @@
     if (!editingWorkflow)
       chooseResourceAddSubtype(resourceAddCategory, resourceAddSubtype);
     resourceAddStep = 2;
-  }
-
-  function continueDockerAdd() {
-    dockerConfigurationAttempted = true;
-    if (dockerConfigurationComplete()) {
-      dockerConfigurationAttempted = false;
-      autoSummaryTestKey = '';
-      resourceAddStep = 3;
-    }
-  }
-  function continueKubernetesAdd() {
-    kubernetesConfigurationAttempted = true;
-    if (!kubernetesConfigurationComplete()) return;
-    kubernetesConfigurationAttempted = false;
-    autoSummaryTestKey = '';
-    resourceAddStep = 3;
-  }
-  function continueHostAdd() {
-    hostConfigurationAttempted = true;
-    if (!hostConfigurationComplete()) return;
-    hostConfigurationAttempted = false;
-    autoSummaryTestKey = '';
-    resourceAddStep = 3;
-  }
-  function continueRedisAdd() {
-    redisConfigurationAttempted = true;
-    if (!redisConfigurationComplete()) return;
-    redisConfigurationAttempted = false;
-    autoSummaryTestKey = '';
-    resourceAddStep = 3;
-  }
-  function continueNacosAdd() {
-    nacosConfigurationAttempted = true;
-    if (!nacosConfigurationComplete()) return;
-    nacosConfigurationAttempted = false;
-    autoSummaryTestKey = '';
-    resourceAddStep = 3;
-  }
-  function continueKafkaAdd() {
-    kafkaConfigurationAttempted = true;
-    if (!kafkaConfigurationComplete()) return;
-    kafkaConfigurationAttempted = false;
-    autoSummaryTestKey = '';
-    resourceAddStep = 3;
-  }
-  function continueRocketMQAdd() {
-    rocketMQConfigurationAttempted = true;
-    if (!rocketMQConfigurationComplete()) return;
-    rocketMQConfigurationAttempted = false;
-    autoSummaryTestKey = '';
-    resourceAddStep = 3;
-  }
-  function continueElasticsearchAdd() {
-    elasticsearchConfigurationAttempted = true;
-    if (!elasticsearchConfigurationComplete()) return;
-    elasticsearchConfigurationAttempted = false;
-    autoSummaryTestKey = '';
-    resourceAddStep = 3;
-  }
-  function continueRabbitMQAdd() {
-    rabbitMQConfigurationAttempted = true;
-    if (!rabbitMQConfigurationComplete()) return;
-    rabbitMQConfigurationAttempted = false;
-    autoSummaryTestKey = '';
-    resourceAddStep = 3;
-  }
-  function continueNATSAdd() {
-    natsConfigurationAttempted = true;
-    if (!natsConfigurationComplete()) return;
-    natsConfigurationAttempted = false;
-    autoSummaryTestKey = '';
-    resourceAddStep = 3;
-  }
-  function continueMinIOAdd() {
-    minIOConfigurationAttempted = true;
-    if (!minIOConfigurationComplete()) return;
-    minIOConfigurationAttempted = false;
-    autoSummaryTestKey = '';
-    resourceAddStep = 3;
-  }
-  function continueMySQLAdd() {
-    mysqlConfigurationAttempted = true;
-    if (!mysqlConfigurationComplete()) return;
-    mysqlConfigurationAttempted = false;
-    autoSummaryTestKey = '';
-    resourceAddStep = 3;
   }
 
   async function updateSelectedResource() {
@@ -4148,71 +2443,7 @@
     });
   }
 
-  async function createResource() {
-    if (resourceKind === 'MCP') {
-      await createSpecialResource();
-      return;
-    }
-    if (resourceKind === 'Docker') {
-      await createDockerFromWorkflow();
-      return;
-    }
-    if (resourceKind === 'Kubernetes') {
-      await createKubernetesFromWorkflow();
-      return;
-    }
-    if (resourceKind === 'Host') {
-      await createHostFromWorkflow();
-      return;
-    }
-    if (resourceKind === 'PostgreSQL') {
-      await runResourceAction(savePostgreSQLWorkflow);
-      return;
-    }
-    if (resourceKind === 'MySQL') {
-      await runResourceAction(saveMySQLWorkflow);
-      return;
-    }
-    if (resourceKind === 'Oracle') {
-      await runResourceAction(saveOracleWorkflow);
-      return;
-    }
-    if (resourceKind === 'OceanBase') {
-      await runResourceAction(saveOceanBaseWorkflow);
-      return;
-    }
-    if (isRedisCompatibleKind()) {
-      await runResourceAction(saveRedisWorkflow);
-      return;
-    }
-    if (resourceKind === 'Nacos') {
-      await runResourceAction(saveNacosWorkflow);
-      return;
-    }
-    if (resourceKind === 'Kafka') {
-      await runResourceAction(saveKafkaWorkflow);
-      return;
-    }
-    if (resourceKind === 'RocketMQ') {
-      await runResourceAction(saveRocketMQWorkflow);
-      return;
-    }
-    if (resourceKind === 'Elasticsearch') {
-      await runResourceAction(saveElasticsearchWorkflow);
-      return;
-    }
-    if (resourceKind === 'RabbitMQ') {
-      await runResourceAction(saveRabbitMQWorkflow);
-      return;
-    }
-    if (resourceKind === 'MinIO') {
-      await runResourceAction(saveMinIOWorkflow);
-      return;
-    }
-    if (resourceKind === 'Repository') {
-      await runResourceAction(saveRepositoryWorkflow);
-      return;
-    }
+  async function createSchemaResource() {
     try {
       if (!resourceSchemaConfigurationComplete()) {
         resourceBasicConfigurationAttempted = true;
@@ -4275,7 +2506,7 @@
         throw new Error('请先完成基础配置中的资源类型、资源子类型和资源名称。');
       }
       if (!kubernetesConfigurationComplete()) {
-        kubernetesConfigurationAttempted = true;
+        kubernetesState.configurationAttempted = true;
         throw new Error('请检查 Kubernetes 配置。');
       }
       const draft = kubernetesDraft();
@@ -4287,7 +2518,7 @@
         scope_id: resourceCreateScopeId,
         kind: 'Kubernetes',
         subtype: draft.isAgent ? 'Agent' : 'Direct',
-        agent_ref: draft.isAgent ? kubernetesMCPResourceId : undefined,
+        agent_ref: draft.isAgent ? kubernetesState.mcpResourceId : undefined,
         name: resourceName.trim(),
         labels: parseLabels(resourceLabels),
         config: kubernetesConfigForSave(draft),
@@ -4314,7 +2545,7 @@
       if (!resourceBasicConfigurationComplete())
         throw new Error('请先完成基础配置中的资源类型、资源子类型和资源名称。');
       if (!dockerConfigurationComplete()) {
-        dockerConfigurationAttempted = true;
+        dockerState.configurationAttempted = true;
         throw new Error(
           `请检查：${dockerConfigurationIssues().join('、') || 'Docker 配置'}。`
         );
@@ -4356,7 +2587,7 @@
       if (!resourceBasicConfigurationComplete())
         throw new Error('请先完成基础配置中的资源类型、资源子类型和资源名称。');
       if (!hostConfigurationComplete()) {
-        hostConfigurationAttempted = true;
+        hostState.configurationAttempted = true;
         throw new Error(
           `请检查：${hostConfigurationIssues().join('、') || 'Host 配置'}。`
         );
@@ -4395,7 +2626,7 @@
   async function runResourceAction(operation: () => Promise<void>) {
     busy = true;
     onError('');
-    if (resourceKind === 'Repository') repositoryWorkflowError = '';
+    if (resourceKind === 'Repository') repositoryState.workflowError = '';
     try {
       await operation();
       const saved = resources.find(
@@ -4407,43 +2638,18 @@
     } catch (error) {
       const message = describeError(error, '操作失败');
       if (resourceKind === 'Repository' && resourceAddMenuOpen)
-        repositoryWorkflowError = message;
+        repositoryState.workflowError = message;
       else onError(message);
     } finally {
       busy = false;
     }
   }
 
-  async function createSpecialResource() {
+  async function createMCPFromWorkflow() {
     await runResourceAction(async () => {
-      const returnToConnection =
-        resourceKind === 'MCP' && mcpServerReturnContext !== null;
-      if (!resourceAddCategory || !resourceAddSubtype || !resourceName.trim()) {
-        throw new Error('请先完成基础配置中的资源类型、资源子类型和资源名称。');
-      }
-      if (resourceKind === 'MCP' && !mcpConfigurationValid()) {
-        throw new Error('请填写有效的 MCP Server 地址和配置。');
-      }
-      const config =
-        resourceKind === 'MCP'
-          ? mcpConfigForSave()
-          : buildSchemaConfig(
-              createSchema,
-              resourceConfigValues,
-              resourceConfig
-            );
-      if (
-        resourceKind !== 'MCP' &&
-        resourceSupportsEndpointTimeout(resourceKind)
-      )
-        config.timeout_seconds = genericTimeoutSeconds;
-      const credentialDraft =
-        resourceKind === 'MCP'
-          ? await createMCPCredential()
-          : await createResourceCredential(
-              createSchema,
-              resourceSensitiveValues
-            );
+      const returnToConnection = mcpServerReturnContext !== null;
+      const config = mcpConfigForSave();
+      const credentialDraft = await createMCPCredential();
       const created = await createResourceRecord({
         scope_id: resourceCreateScopeId,
         kind: resourceKind,
@@ -4513,12 +2719,12 @@
 
   async function updateDockerFromWorkflow() {
     const docker = resources.find(
-      (resource) => resource.id === editingDockerResourceId
+      (resource) => resource.id === dockerState.editingResourceId
     );
     if (!docker) return;
     await runResourceAction(async () => {
       if (!dockerConfigurationComplete()) {
-        dockerConfigurationAttempted = true;
+        dockerState.configurationAttempted = true;
         throw new Error(
           `请检查：${dockerConfigurationIssues().join('、') || 'Docker 配置'}。`
         );
@@ -4541,7 +2747,7 @@
         resource.id === updated.id ? updated : resource
       );
       selectedResourceId = updated.id;
-      editingDockerResourceId = '';
+      dockerState.editingResourceId = '';
       resourceAddMenuOpen = false;
       resourceAddStep = 1;
       onNotice(`Docker 资源“${updated.name}”已更新`);
@@ -4550,12 +2756,12 @@
   }
   async function updateKubernetesFromWorkflow() {
     const resource = resources.find(
-      (item) => item.id === editingKubernetesResourceId
+      (item) => item.id === kubernetesState.editingResourceId
     );
     if (!resource) return;
     await runResourceAction(async () => {
       if (!kubernetesConfigurationComplete()) {
-        kubernetesConfigurationAttempted = true;
+        kubernetesState.configurationAttempted = true;
         throw new Error('请检查 Kubernetes 配置。');
       }
       const draft = kubernetesDraft();
@@ -4566,7 +2772,7 @@
       const updated = await updateWorkflowResourceRecord(resource.id, {
         name: resourceName.trim(),
         subtype: draft.isAgent ? 'Agent' : 'Direct',
-        agent_ref: draft.isAgent ? kubernetesMCPResourceId : null,
+        agent_ref: draft.isAgent ? kubernetesState.mcpResourceId : null,
         labels: parseLabels(resourceLabels),
         config: kubernetesConfigForSave(draft),
         credential: credentialDraft
@@ -4575,7 +2781,7 @@
         item.id === updated.id ? updated : item
       );
       selectedResourceId = updated.id;
-      editingKubernetesResourceId = '';
+      kubernetesState.editingResourceId = '';
       resourceAddMenuOpen = false;
       resourceAddStep = 1;
       onNotice(`Kubernetes 资源“${updated.name}”已更新`);
@@ -4585,12 +2791,12 @@
 
   async function updateHostFromWorkflow() {
     const existing = resources.find(
-      (item) => item.id === editingHostResourceId
+      (item) => item.id === hostState.editingResourceId
     );
     if (!existing) return;
     await runResourceAction(async () => {
       if (!hostConfigurationComplete()) {
-        hostConfigurationAttempted = true;
+        hostState.configurationAttempted = true;
         throw new Error(
           `请检查：${hostConfigurationIssues().join('、') || 'Host 配置'}。`
         );
@@ -4613,7 +2819,7 @@
         item.id === updated.id ? updated : item
       );
       selectedResourceId = updated.id;
-      editingHostResourceId = '';
+      hostState.editingResourceId = '';
       resourceAddMenuOpen = false;
       resourceAddStep = 1;
       onNotice(`Host 资源“${updated.name}”已更新`);
@@ -4621,786 +2827,31 @@
     });
   }
 
-  function editingDatabaseResourceID(kind: DatabaseResourceDraft['kind']) {
-    switch (kind) {
-      case 'PostgreSQL':
-        return editingPostgreSQLResourceId;
-      case 'MySQL':
-        return editingMySQLResourceId;
-      case 'Oracle':
-        return editingOracleResourceId;
-      case 'OceanBase':
-        return editingOceanBaseResourceId;
-    }
+  function repositoryMetadata() {
+    return {
+      name: resourceName.trim(),
+      labels: parseLabels(resourceLabels),
+      subtype: resourceAddSubtype
+    };
   }
-
-  function markDatabaseConfigurationAttempted(
-    kind: DatabaseResourceDraft['kind']
-  ) {
-    switch (kind) {
-      case 'PostgreSQL':
-        postgresqlConfigurationAttempted = true;
-        break;
-      case 'MySQL':
-        mysqlConfigurationAttempted = true;
-        break;
-      case 'Oracle':
-        oracleConfigurationAttempted = true;
-        break;
-      case 'OceanBase':
-        oceanBaseConfigurationAttempted = true;
-        break;
-    }
-  }
-
-  function clearEditingDatabaseResource(kind: DatabaseResourceDraft['kind']) {
-    switch (kind) {
-      case 'PostgreSQL':
-        editingPostgreSQLResourceId = '';
-        break;
-      case 'MySQL':
-        editingMySQLResourceId = '';
-        break;
-      case 'Oracle':
-        editingOracleResourceId = '';
-        break;
-      case 'OceanBase':
-        editingOceanBaseResourceId = '';
-        break;
-    }
-  }
-
-  async function saveDatabaseWorkflow(draft: DatabaseResourceDraft) {
-    const editingResourceID = editingDatabaseResourceID(draft.kind);
-    if (
-      !databaseDraftComplete(
-        draft,
-        hasSavedResourceCredential(editingResourceID),
-        Boolean(editingResourceID)
-      )
-    ) {
-      markDatabaseConfigurationAttempted(draft.kind);
-      throw new Error(`请检查 ${draft.kind} 配置。`);
-    }
-
-    const existing = resources.find((item) => item.id === editingResourceID);
-    const body = buildDatabaseResourceBody(
-      draft,
-      resourceName.trim(),
-      parseLabels(resourceLabels),
-      stageCredential
-    );
-    const saved = existing
-      ? await updateWorkflowResourceRecord(existing.id, body)
-      : await createResourceRecord({
-          scope_id: resourceCreateScopeId,
-          kind: draft.kind,
-          ...body
-        });
-
-    resources = existing
-      ? resources.map((item) => (item.id === saved.id ? saved : item))
+  function applyRepositoryResource(saved: Resource) {
+    resources = resources.some((r) => r.id === saved.id)
+      ? resources.map((r) => (r.id === saved.id ? saved : r))
       : [saved, ...resources];
     selectedResourceId = saved.id;
-    resourceAddMenuOpen = false;
-    resourceAddStep = 1;
-    clearEditingDatabaseResource(draft.kind);
-    onNotice(
-      `${draft.kind} 资源“${saved.name}”${existing ? '已更新' : '已创建'}`
-    );
   }
-
-  async function savePostgreSQLWorkflow() {
-    await saveDatabaseWorkflow(postgresqlDraft());
-  }
-
-  async function saveMySQLWorkflow() {
-    await saveDatabaseWorkflow(mysqlDraft());
-  }
-
-  async function saveOracleWorkflow() {
-    await saveDatabaseWorkflow(oracleDraft());
-  }
-
-  async function saveOceanBaseWorkflow() {
-    await saveDatabaseWorkflow(oceanBaseDraft());
-  }
-
-  async function saveKafkaWorkflow() {
-    if (!kafkaConfigurationComplete()) {
-      kafkaConfigurationAttempted = true;
-      throw new Error('请检查 Kafka 配置。');
-    }
-    const existing = resources.find((r) => r.id === editingKafkaResourceId);
-    let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (kafkaUsername.trim() || kafkaPassword) {
-      const secret = JSON.stringify({
-        username: kafkaUsername.trim(),
-        password: kafkaPassword
-      });
-      credentialDraft = stageCredential('Kafka 凭据', secret);
-    }
-    const brokers = kafkaBrokers
-      .split(/[\n,]+/)
-      .map((v) => v.trim())
-      .filter(Boolean);
-    const body: Record<string, unknown> = {
-      name: resourceName.trim(),
-      subtype: kafkaAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref: kafkaAccessMode === 'agent' ? kafkaMCPResourceId : null,
-      labels: parseLabels(resourceLabels),
-      credential: credentialDraft,
-      config:
-        kafkaAccessMode === 'agent' && brokers.length === 0
-          ? {}
-          : {
-              brokers,
-              tls: kafkaTLS,
-              tls_server_name: kafkaTLSServerName.trim(),
-              timeout_seconds: Number(kafkaTimeoutSeconds)
-            }
-    };
-    if (!existing) {
-      const c = await createResourceRecord({
-        scope_id: selectedScopeId,
-        kind: 'Kafka',
-        subtype: body.subtype as string,
-        agent_ref: body.agent_ref as string | null,
-        credential: credentialDraft,
-        name: body.name as string,
-        labels: body.labels as Record<string, string>,
-        config: body.config as Record<string, unknown>
-      });
-      resources = [c, ...resources];
-      selectedResourceId = c.id;
-      onNotice(`Kafka 资源“${c.name}”已创建`);
-    } else {
-      const u = await updateWorkflowResourceRecord(existing.id, body);
-      resources = resources.map((r) => (r.id === u.id ? u : r));
-      selectedResourceId = u.id;
-      onNotice(`Kafka 资源“${u.name}”已更新`);
-    }
-    resourceAddMenuOpen = false;
-    editingKafkaResourceId = '';
-    resourceAddStep = 1;
-  }
-  async function saveRocketMQWorkflow() {
-    if (!rocketMQConfigurationComplete()) {
-      rocketMQConfigurationAttempted = true;
-      throw new Error('请检查 RocketMQ 配置。');
-    }
-    const existing = resources.find(
-      (resource) => resource.id === editingRocketMQResourceId
-    );
-    const draft = rocketMQDraft();
-    let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (draft.accessKey || draft.secretKey) {
-      credentialDraft = stageCredential(
-        'RocketMQ 凭据',
-        JSON.stringify({
-          access_key: draft.accessKey,
-          secret_key: draft.secretKey
-        })
-      );
-    }
-    const config =
-      draft.namesrvAddrs.length === 0 && rocketMQAccessMode === 'agent'
-        ? {}
-        : {
-            namesrv_addrs: draft.namesrvAddrs,
-            broker_addr: draft.brokerAddr,
-            namespace: draft.namespace,
-            timeout_seconds: draft.timeoutSeconds
-          };
-    const body: Record<string, unknown> = {
-      name: resourceName.trim(),
-      subtype: rocketMQAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref: rocketMQAccessMode === 'agent' ? rocketMQMCPResourceId : null,
-      labels: parseLabels(resourceLabels),
-      credential: credentialDraft,
-      config
-    };
-    if (!existing) {
-      const created = await createResourceRecord({
-        scope_id: selectedScopeId,
-        kind: 'RocketMQ',
-        subtype: body.subtype as string,
-        agent_ref: body.agent_ref as string | null,
-        credential: credentialDraft,
-        name: body.name as string,
-        labels: body.labels as Record<string, string>,
-        config
-      });
-      resources = [created, ...resources];
-      selectedResourceId = created.id;
-      onNotice(`RocketMQ 资源“${created.name}”已创建`);
-    } else {
-      const updated = await updateWorkflowResourceRecord(existing.id, body);
-      resources = resources.map((resource) =>
-        resource.id === updated.id ? updated : resource
-      );
-      selectedResourceId = updated.id;
-      onNotice(`RocketMQ 资源“${updated.name}”已更新`);
-    }
-    resourceAddMenuOpen = false;
-    editingRocketMQResourceId = '';
-    resourceAddStep = 1;
-  }
-  async function saveElasticsearchWorkflow() {
-    if (!elasticsearchConfigurationComplete()) {
-      elasticsearchConfigurationAttempted = true;
-      throw new Error('请检查 Elasticsearch 配置。');
-    }
-    const existing = resources.find(
-      (r) => r.id === editingElasticsearchResourceId
-    );
-    let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (elasticsearchUsername.trim() || elasticsearchPassword) {
-      const secret = JSON.stringify({
-        username: elasticsearchUsername.trim(),
-        password: elasticsearchPassword
-      });
-      credentialDraft = stageCredential('Elasticsearch API 凭据', secret);
-    }
-    const body: Record<string, unknown> = {
-      name: resourceName.trim(),
-      subtype: elasticsearchAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref:
-        elasticsearchAccessMode === 'agent' ? elasticsearchMCPResourceId : null,
-      labels: parseLabels(resourceLabels),
-      credential: credentialDraft,
-      config:
-        elasticsearchAccessMode === 'agent' && !elasticsearchURL.trim()
-          ? {}
-          : {
-              url: elasticsearchURL.trim(),
-              tls_insecure: elasticsearchTLSInsecure,
-              timeout_seconds: Number(elasticsearchTimeoutSeconds)
-            }
-    };
-    if (!existing) {
-      const c = await createResourceRecord({
-        scope_id: selectedScopeId,
-        kind: 'Elasticsearch',
-        subtype: body.subtype as string,
-        agent_ref: body.agent_ref as string | null,
-        credential: credentialDraft,
-        name: body.name as string,
-        labels: body.labels as Record<string, string>,
-        config: body.config as Record<string, unknown>
-      });
-      resources = [c, ...resources];
-      selectedResourceId = c.id;
-      onNotice(`Elasticsearch 资源“${c.name}”已创建`);
-    } else {
-      const u = await updateWorkflowResourceRecord(existing.id, body);
-      resources = resources.map((r) => (r.id === u.id ? u : r));
-      selectedResourceId = u.id;
-      onNotice(`Elasticsearch 资源“${u.name}”已更新`);
-    }
-    resourceAddMenuOpen = false;
-    editingElasticsearchResourceId = '';
-    resourceAddStep = 1;
-  }
-  async function saveRabbitMQWorkflow() {
-    if (!rabbitMQConfigurationComplete()) {
-      rabbitMQConfigurationAttempted = true;
-      throw new Error('请检查 RabbitMQ 配置。');
-    }
-    const existing = resources.find((r) => r.id === editingRabbitMQResourceId);
-    let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (rabbitMQUsername.trim() || rabbitMQPassword) {
-      const secret = JSON.stringify({
-        username: rabbitMQUsername.trim(),
-        password: rabbitMQPassword
-      });
-      credentialDraft = stageCredential('RabbitMQ Management API 凭据', secret);
-    }
-    const body: Record<string, unknown> = {
-      name: resourceName.trim(),
-      subtype: rabbitMQAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref: rabbitMQAccessMode === 'agent' ? rabbitMQMCPResourceId : null,
-      labels: parseLabels(resourceLabels),
-      credential: credentialDraft,
-      config:
-        rabbitMQAccessMode === 'agent' && !rabbitMQURL.trim()
-          ? {}
-          : {
-              url: rabbitMQURL.trim(),
-              timeout_seconds: Number(rabbitMQTimeoutSeconds),
-              tls_insecure: rabbitMQTLSInsecure
-            }
-    };
-    if (!existing) {
-      const c = await createResourceRecord({
-        scope_id: selectedScopeId,
-        kind: 'RabbitMQ',
-        subtype: body.subtype as string,
-        agent_ref: body.agent_ref as string | null,
-        credential: credentialDraft,
-        name: body.name as string,
-        labels: body.labels as Record<string, string>,
-        config: body.config as Record<string, unknown>
-      });
-      resources = [c, ...resources];
-      selectedResourceId = c.id;
-      onNotice(`RabbitMQ 资源“${c.name}”已创建`);
-    } else {
-      const u = await updateWorkflowResourceRecord(existing.id, body);
-      resources = resources.map((r) => (r.id === u.id ? u : r));
-      selectedResourceId = u.id;
-      onNotice(`RabbitMQ 资源“${u.name}”已更新`);
-    }
-    resourceAddMenuOpen = false;
-    editingRabbitMQResourceId = '';
-    resourceAddStep = 1;
-  }
-  async function saveNATSWorkflow() {
-    if (!natsConfigurationComplete()) {
-      natsConfigurationAttempted = true;
-      throw new Error('请检查 NATS 配置。');
-    }
-    const existing = resources.find(
-      (resource) => resource.id === editingNATSResourceId
-    );
-    let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (natsUsername.trim() || natsPassword || natsToken) {
-      credentialDraft = stageCredential(
-        'NATS 凭据',
-        JSON.stringify({
-          username: natsUsername.trim(),
-          password: natsPassword,
-          token: natsToken
-        })
-      );
-    }
-    const body: Record<string, unknown> = {
-      name: resourceName.trim(),
-      subtype: natsAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref: natsAccessMode === 'agent' ? natsMCPResourceId : null,
-      labels: parseLabels(resourceLabels),
-      credential: credentialDraft,
-      config:
-        natsAccessMode === 'agent' && !natsURL.trim()
-          ? {}
-          : {
-              url: natsURL.trim(),
-              monitoring_url: natsMonitoringURL.trim(),
-              tls_insecure: natsTLSInsecure,
-              timeout_seconds: Number(natsTimeoutSeconds)
-            }
-    };
-    if (!existing) {
-      const created = await createResourceRecord({
-        scope_id: selectedScopeId,
-        kind: 'NATS',
-        subtype: body.subtype as string,
-        agent_ref: body.agent_ref as string | null,
-        credential: credentialDraft,
-        name: body.name as string,
-        labels: body.labels as Record<string, string>,
-        config: body.config as Record<string, unknown>
-      });
-      resources = [created, ...resources];
-      selectedResourceId = created.id;
-      onNotice(`NATS 资源“${created.name}”已创建`);
-    } else {
-      const updated = await updateWorkflowResourceRecord(existing.id, body);
-      resources = resources.map((resource) =>
-        resource.id === updated.id ? updated : resource
-      );
-      selectedResourceId = updated.id;
-      onNotice(`NATS 资源“${updated.name}”已更新`);
-    }
-    resourceAddMenuOpen = false;
-    editingNATSResourceId = '';
-    resourceAddStep = 1;
-  }
-  async function saveMinIOWorkflow() {
-    if (!minIOConfigurationComplete()) {
-      minIOConfigurationAttempted = true;
-      throw new Error('请检查 MinIO 配置。');
-    }
-    const existing = resources.find((r) => r.id === editingMinIOResourceId);
-    let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (minIOAccessKey.trim() || minIOSecretKey || minIOSessionToken) {
-      const secret = JSON.stringify({
-        access_key: minIOAccessKey.trim(),
-        secret_key: minIOSecretKey,
-        session_token: minIOSessionToken
-      });
-      credentialDraft = stageCredential('MinIO S3 凭据', secret);
-    }
-    const body: Record<string, unknown> = {
-      name: resourceName.trim(),
-      subtype: minIOAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref: minIOAccessMode === 'agent' ? minIOMCPResourceId : null,
-      labels: parseLabels(resourceLabels),
-      credential: credentialDraft,
-      config:
-        minIOAccessMode === 'agent' && !minIOEndpoint.trim()
-          ? {}
-          : {
-              endpoint: minIOEndpoint.trim(),
-              region: minIORegion.trim(),
-              secure: minIOSecure,
-              timeout_seconds: Number(minIOTimeoutSeconds)
-            }
-    };
-    if (!existing) {
-      const created = await createResourceRecord({
-        scope_id: resourceCreateScopeId,
-        kind: 'MinIO',
-        subtype: body.subtype as string,
-        agent_ref: body.agent_ref as string | null,
-        credential: credentialDraft,
-        name: body.name as string,
-        labels: body.labels as Record<string, string>,
-        config: body.config as Record<string, unknown>
-      });
-      resources = [created, ...resources];
-      selectedResourceId = created.id;
-      onNotice(`MinIO 资源“${created.name}”已创建`);
-    } else {
-      const updated = await updateWorkflowResourceRecord(existing.id, body);
-      resources = resources.map((r) => (r.id === updated.id ? updated : r));
-      selectedResourceId = updated.id;
-      onNotice(`MinIO 资源“${updated.name}”已更新`);
-    }
-    resourceAddMenuOpen = false;
-    editingMinIOResourceId = '';
-    resourceAddStep = 1;
-  }
-  async function saveRedisWorkflow() {
-    if (!redisConfigurationComplete()) {
-      redisConfigurationAttempted = true;
-      throw new Error(`请检查 ${redisCompatibleResourceLabel()} 配置。`);
-    }
-    const existing = resources.find((r) => r.id === editingRedisResourceId);
-    let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (redisPassword.trim()) {
-      const secret = JSON.stringify({
-        username: redisUsername.trim(),
-        password: redisPassword
-      });
-      credentialDraft = stageCredential(
-        `${redisCompatibleResourceLabel()} 数据库凭据`,
-        secret
-      );
-    }
-    const body: Record<string, unknown> = {
-      name: resourceName.trim(),
-      subtype: redisAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref: redisAccessMode === 'agent' ? redisMCPResourceId : null,
-      labels: parseLabels(resourceLabels),
-      credential: credentialDraft,
-      config:
-        redisAccessMode === 'agent' && !redisHost.trim()
-          ? {}
-          : {
-              host: redisHost.trim(),
-              port: Number(redisPort),
-              database: Number(redisDatabase),
-              timeout_seconds: Number(redisTimeoutSeconds)
-            }
-    };
-    if (!existing) {
-      const c = await createResourceRecord({
-        scope_id: selectedScopeId,
-        kind: resourceKind,
-        subtype: body.subtype as string,
-        agent_ref: body.agent_ref as string | null,
-        credential: credentialDraft,
-        name: body.name as string,
-        labels: body.labels as Record<string, string>,
-        config: body.config as Record<string, unknown>
-      });
-      resources = [c, ...resources];
-      selectedResourceId = c.id;
-      onNotice(`${redisCompatibleResourceLabel()} 资源“${c.name}”已创建`);
-    } else {
-      const u = await updateWorkflowResourceRecord(existing.id, body);
-      resources = resources.map((r) => (r.id === u.id ? u : r));
-      selectedResourceId = u.id;
-      onNotice(`${redisCompatibleResourceLabel()} 资源“${u.name}”已更新`);
-    }
-    resourceAddMenuOpen = false;
-    editingRedisResourceId = '';
-    resourceAddStep = 1;
-  }
-  async function saveNacosWorkflow() {
-    if (!nacosConfigurationComplete()) {
-      nacosConfigurationAttempted = true;
-      throw new Error('请检查 Nacos 配置。');
-    }
-    const existing = resources.find((r) => r.id === editingNacosResourceId);
-    let credentialDraft: Record<string, unknown> | null | undefined = undefined;
-    if (nacosUsername.trim() || nacosPassword || nacosAccessToken) {
-      const secret = JSON.stringify({
-        username: nacosUsername.trim(),
-        password: nacosPassword,
-        access_token: nacosAccessToken
-      });
-      credentialDraft = stageCredential('Nacos API 凭据', secret);
-    }
-    const body: Record<string, unknown> = {
-      name: resourceName.trim(),
-      subtype: nacosAccessMode === 'agent' ? 'Agent' : 'Direct',
-      agent_ref: nacosAccessMode === 'agent' ? nacosMCPResourceId : null,
-      labels: parseLabels(resourceLabels),
-      credential: credentialDraft,
-      config:
-        nacosAccessMode === 'agent' && !nacosHost.trim()
-          ? {}
-          : {
-              host: nacosHost.trim(),
-              port: Number(nacosPort),
-              scheme: nacosScheme,
-              context_path: nacosContextPath,
-              timeout_seconds: Number(nacosTimeoutSeconds)
-            }
-    };
-    if (!existing) {
-      const c = await createResourceRecord({
-        scope_id: selectedScopeId,
-        kind: 'Nacos',
-        subtype: body.subtype as string,
-        agent_ref: body.agent_ref as string | null,
-        credential: credentialDraft,
-        name: body.name as string,
-        labels: body.labels as Record<string, string>,
-        config: body.config as Record<string, unknown>
-      });
-      resources = [c, ...resources];
-      selectedResourceId = c.id;
-      onNotice(`Nacos 资源“${c.name}”已创建`);
-    } else {
-      const u = await updateWorkflowResourceRecord(existing.id, body);
-      resources = resources.map((r) => (r.id === u.id ? u : r));
-      selectedResourceId = u.id;
-      onNotice(`Nacos 资源“${u.name}”已更新`);
-    }
-    resourceAddMenuOpen = false;
-    editingNacosResourceId = '';
-    resourceAddStep = 1;
-  }
-  function validateRepositoryWorkflow(
-    saveSelection = false,
-    showValidation = true
-  ) {
-    if (showValidation) repositoryConfigurationAttempted = true;
-    if (saveSelection && !repositoryConfigurationComplete())
-      throw new Error('请先完成仓库预览。');
-    if (resourceAddSubtype === 'Git' && !repositoryConfigurationComplete())
-      throw new Error('请检查 Git 配置。');
-    if (
-      resourceAddSubtype === 'Git' &&
-      /^https?:\/\//i.test(repositoryURL.trim())
-    ) {
-      let parsed: URL;
-      try {
-        parsed = new URL(repositoryURL.trim());
-      } catch {
-        throw new Error('Git 仓库 URL 格式无效。');
-      }
-      if (parsed.username || parsed.password)
-        throw new Error('Git 凭据不得写入 URL，请使用凭据字段。');
-    }
-  }
-
-  function repositoryWorkflowInput(
-    saveSelection = false,
-    includeBundleConfig = true
-  ) {
-    const existingID =
-      repositoryBundleUploadedResourceId || editingRepositoryResourceId;
-    const existing = existingID
-      ? resources.find((resource) => resource.id === existingID)
-      : undefined;
-    const config =
-      resourceAddSubtype === 'Git'
-        ? {
-            url: repositoryURL.trim(),
-            default_branch: repositoryDefaultBranch.trim() || 'main',
-            ...(repositorySelectedBranch && repositorySelectedCommit
-              ? {
-                  endpoint:
-                    repositoryURL.trim() +
-                    ' [' +
-                    repositorySelectedBranch +
-                    '·' +
-                    repositorySelectedCommit +
-                    ']'
-                }
-              : {})
-          }
-        : {
-            ...(existing?.config ?? {}),
-            ...(saveSelection &&
-            repositorySelectedBranch &&
-            repositorySelectedCommit
-              ? {
-                  default_branch: repositorySelectedBranch,
-                  endpoint:
-                    existingID +
-                    ' [' +
-                    repositorySelectedBranch +
-                    '·' +
-                    repositorySelectedCommit +
-                    ']'
-                }
-              : {})
-          };
-    const credential =
-      repositoryUsername.trim() || repositoryPassword
-        ? stageCredential(
-            'Git HTTPS 凭据',
-            JSON.stringify({
-              username: repositoryUsername.trim(),
-              password: repositoryPassword
-            })
-          )
-        : undefined;
-    const body: Record<string, unknown> = {
-      name: resourceName.trim(),
-      subtype: resourceAddSubtype,
-      labels: parseLabels(resourceLabels),
-      ...(saveSelection ||
-      resourceAddSubtype === 'Git' ||
-      !existing ||
-      (repositoryBundleFile && includeBundleConfig)
-        ? { config }
-        : {}),
-      ...(credential ? { credential } : {})
-    };
-    return { existing, config, credential, body };
-  }
-
-  async function persistRepositoryWorkflow(
-    saveSelection = false,
-    showValidation = true,
-    announce = true,
-    includeBundleConfig = true
-  ) {
-    validateRepositoryWorkflow(saveSelection, showValidation);
-    const { existing, config, credential, body } = repositoryWorkflowInput(
-      saveSelection,
-      includeBundleConfig
-    );
-    if (!existing) {
-      const created = await createResourceRecord({
-        scope_id: resourceCreateScopeId,
-        kind: 'Repository',
-        subtype: resourceAddSubtype,
-        name: resourceName.trim(),
-        labels: body.labels as Record<string, string>,
-        config,
-        credential
-      });
-      resources = [created, ...resources];
-      selectedResourceId = created.id;
-      if (resourceAddSubtype === 'Bundle')
-        editingRepositoryResourceId = created.id;
-      if (announce) onNotice(`Repository“${created.name}”已创建`);
-      return created;
-    }
-    const updated = await updateWorkflowResourceRecord(existing.id, body);
-    resources = resources.map((resource) =>
-      resource.id === updated.id ? updated : resource
-    );
-    selectedResourceId = updated.id;
-    if (announce) onNotice(`Repository“${updated.name}”已更新`);
-    return updated;
-  }
-
-  function bundleUploadResult(data: {
-    commit_id?: string;
-    default_branch?: string;
-    storage_key?: string;
-    storage_backend?: string;
-  }) {
-    const commitID = String(data.commit_id ?? '');
-    if (!commitID) throw new Error('Bundle 上传成功，但未返回 commit ID。');
-    const branch = String(data.default_branch ?? '');
-    if (!branch) throw new Error('Bundle 上传成功，但未返回默认分支。');
-    const storageKey = String(data.storage_key ?? '');
-    const storageBackend = String(data.storage_backend ?? '');
-    if (!storageKey || !storageBackend)
-      throw new Error('Bundle 上传成功，但未返回存储元数据。');
-    return { branch, commitID, storageKey, storageBackend };
-  }
-
-  function applyBundleUpload(resourceID: string, data: BundleUploadPayload) {
-    const uploaded = bundleUploadResult(data);
-    repositoryBundleUploaded = true;
-    resources = resources.map((resource) =>
-      resource.id === resourceID
-        ? {
-            ...resource,
-            config: {
-              ...resource.config,
-              storage_key: uploaded.storageKey,
-              storage_backend: uploaded.storageBackend,
-              default_branch: uploaded.branch,
-              endpoint: `${resourceID} [${uploaded.branch}·${uploaded.commitID}]`
-            }
-          }
-        : resource
-    );
-    return { ...uploaded, preview: data.preview };
-  }
-
   function updateBundleUploadProgress(progress: number) {
-    repositoryBundleUploadProgress = progress;
-    repositoryBundleUploadStatus = `上传 ${Math.round(progress)}%`;
+    repositoryState.bundleUploadProgress = progress;
+    repositoryState.bundleUploadStatus = `上传 ${Math.round(progress)}%`;
   }
 
   function updateBundleUploadPhase(phase: string) {
-    repositoryBundleUploadStatus =
+    repositoryState.bundleUploadStatus =
       {
         validating: '正在校验 Bundle…',
         merging: '正在合并 Bundle…',
         previewing: '正在生成仓库预览…'
       }[phase] ?? '正在处理 Bundle…';
-  }
-
-  async function uploadRepositoryBundle(resourceID: string) {
-    if (!repositoryBundleFile) throw new Error('请先选择 Bundle 文件。');
-    const body = new FormData();
-    body.append('bundle', repositoryBundleFile);
-    const data = await uploadWithProgressEvents<BundleUploadPayload>(
-      `api/v1/resources/${resourceID}/bundle`,
-      body,
-      updateBundleUploadProgress,
-      updateBundleUploadPhase
-    );
-    return applyBundleUpload(resourceID, data);
-  }
-
-  async function createAndUploadRepositoryBundle(
-    resource: Record<string, unknown>
-  ) {
-    if (!repositoryBundleFile) throw new Error('请先选择 Bundle 文件。');
-    const body = new FormData();
-    body.append('resource', JSON.stringify(resource));
-    body.append('bundle', repositoryBundleFile);
-    const data = await uploadWithProgressEvents<{
-      resource?: Resource;
-      upload?: BundleUploadPayload;
-    }>(
-      'api/v1/repository/bundles',
-      body,
-      updateBundleUploadProgress,
-      updateBundleUploadPhase
-    );
-    if (!data.resource?.id || !data.upload)
-      throw new Error('Bundle 上传成功，但未返回资源信息。');
-    resources = [data.resource, ...resources];
-    const uploaded = applyBundleUpload(data.resource.id, data.upload);
-    selectedResourceId = data.resource.id;
-    editingRepositoryResourceId = data.resource.id;
-    repositoryBundleUploadedResourceId = data.resource.id;
-    return { resource: data.resource, ...uploaded };
   }
 
   async function previewRepository(
@@ -5420,74 +2871,81 @@
   }
 
   async function uploadRepositoryFromWorkflow() {
-    if (!repositoryBundleFile || repositoryBundleUploading) return;
-    repositoryBundleUploading = true;
-    repositoryBundleUploadProgress = 0;
-    repositoryBundleUploadStatus = '准备上传…';
-    repositoryConfigurationAttempted = false;
-    repositoryWorkflowError = '';
+    if (!repositoryState.bundleFile || repositoryState.bundleUploading) return;
+    repositoryState.bundleUploading = true;
+    repositoryState.bundleUploadProgress = 0;
+    repositoryState.bundleUploadStatus = '准备上传…';
+    repositoryState.configurationAttempted = false;
+    repositoryState.workflowError = '';
+    const state = repositoryState;
     let bundleUploaded = false;
     let bundleUploadCompleted = false;
     try {
-      validateRepositoryWorkflow(false, false);
-      const workflow = repositoryWorkflowInput(false);
-      let resourceID: string;
-      let name: string;
-      let uploaded: {
-        branch: string;
-        commitID: string;
-        preview?: RepositoryPreviewPayload;
-      };
-      if (!workflow.existing) {
-        const created = await createAndUploadRepositoryBundle({
-          scope_id: resourceCreateScopeId,
-          kind: 'Repository',
-          subtype: resourceAddSubtype,
-          name: resourceName.trim(),
-          labels: workflow.body.labels,
-          config: workflow.config,
-          ...(workflow.credential ? { credential: workflow.credential } : {})
-        });
-        bundleUploaded = true;
-        resourceID = created.resource.id;
-        name = created.resource.name;
-        uploaded = created;
-      } else {
-        resourceID = workflow.existing.id;
-        name = workflow.existing.name;
-        uploaded = await uploadRepositoryBundle(resourceID);
-        bundleUploaded = true;
-        const saved = await persistRepositoryWorkflow(
-          false,
-          false,
-          false,
-          false
-        );
-        name = saved.name;
-      }
-      repositoryBundleUploadedResourceId = resourceID;
+      const existingID =
+        state.bundleUploadedResourceId || state.editingResourceId;
+      const metadata = repositoryMetadata();
+      const scope_id = resourceCreateScopeId;
+      const uploaded = await uploadBundle(
+        repositoryState.bundleFile,
+        existingID
+          ? { id: existingID }
+          : {
+              create: { scope_id, kind: 'Repository', ...metadata, config: {} }
+            },
+        (progress) => {
+          if (state === repositoryState) updateBundleUploadProgress(progress);
+        },
+        (phase) => {
+          if (state === repositoryState) updateBundleUploadPhase(phase);
+        }
+      );
+      if (state !== repositoryState) return;
+      bundleUploaded = true;
+      const resourceID = uploaded.resource?.id || existingID;
+      state.bundleUploadedResourceId = resourceID;
+      state.editingResourceId = resourceID;
+      state.bundleUploaded = true;
+      const saved =
+        uploaded.resource ??
+        (await updateResourceRecord(resourceID, { ...metadata, scope_id }));
+      if (state !== repositoryState) return;
+      const name = saved.name;
+      applyRepositoryResource({
+        ...saved,
+        config: {
+          ...saved.config,
+          storage_key: uploaded.storageKey,
+          storage_backend: uploaded.storageBackend,
+          default_branch: uploaded.branch,
+          endpoint: `${resourceID} [${uploaded.branch}·${uploaded.commitID}]`
+        }
+      });
+      repositoryState = state;
       if (uploaded.preview) {
         applyRepositoryPreview(uploaded.preview);
-        repositoryDraftTest = {
+        repositoryState.draftTest = {
           status: 'succeeded',
           message: 'Bundle 已校验、合并并生成仓库预览'
         };
       } else {
-        repositoryBundleUploadStatus = '正在预览仓库内容…';
+        repositoryState.bundleUploadStatus = '正在预览仓库内容…';
         await previewRepository(resourceID, uploaded.branch, uploaded.commitID);
       }
-      repositoryBundleUploadStatus = '完成';
+      if (state !== repositoryState || !state.previewVisible) return;
+      repositoryState.bundleUploadStatus = '完成';
       bundleUploadCompleted = true;
       onNotice(`Repository“${name}”Bundle 上传并预览完成`);
     } catch (error) {
-      repositoryWorkflowError = describeError(
+      if (state !== repositoryState) return;
+      repositoryState.workflowError = describeError(
         error,
         bundleUploaded ? 'Bundle 已上传，但资源信息保存失败' : 'Bundle 上传失败'
       );
     } finally {
-      repositoryBundleUploading = false;
-      repositoryBundleUploadProgress = null;
-      if (!bundleUploadCompleted) repositoryBundleUploadStatus = '';
+      state.bundleUploading = false;
+      state.bundleUploadProgress = null;
+      if (!bundleUploadCompleted) state.bundleUploadStatus = '';
+      if (state === repositoryState) repositoryState = state;
     }
   }
 
@@ -5495,16 +2953,17 @@
     event: CustomEvent<{ branch: string; commitID: string }>
   ) {
     const { branch, commitID } = event.detail;
-    if (!branch || !commitID || repositoryPreviewBusy) return;
+    if (!branch || !commitID || repositoryState.previewBusy) return;
     if (resourceAddSubtype === 'Git') {
       invalidateRepositoryPreview();
-      repositorySelectedBranch = branch;
-      repositorySelectedCommit = commitID;
-      repositoryDefaultBranch = branch;
+      repositoryState.selectedBranch = branch;
+      repositoryState.selectedCommit = commitID;
+      repositoryState.defaultBranch = branch;
       return;
     }
     const resourceID =
-      repositoryBundleUploadedResourceId || editingRepositoryResourceId;
+      repositoryState.bundleUploadedResourceId ||
+      repositoryState.editingResourceId;
     if (!resourceID) return;
     await previewRepository(resourceID, branch, commitID);
   }
@@ -5512,50 +2971,72 @@
   async function loadRepositoryDirectory(path: string) {
     if (
       !path ||
-      repositoryPreviewBusy ||
-      repositoryPreviewDirectories.includes(path)
+      repositoryState.previewBusy ||
+      repositoryState.previewDirectories.includes(path)
     )
       return;
     if (resourceAddSubtype === 'Git') {
       await previewRepositoryDraft(
-        repositorySelectedBranch,
-        repositorySelectedCommit,
+        repositoryState.selectedBranch,
+        repositoryState.selectedCommit,
         path
       );
       return;
     }
     const resourceID =
-      repositoryBundleUploadedResourceId || editingRepositoryResourceId;
+      repositoryState.bundleUploadedResourceId ||
+      repositoryState.editingResourceId;
     if (resourceID)
       await previewRepository(
         resourceID,
-        repositorySelectedBranch,
-        repositorySelectedCommit,
+        repositoryState.selectedBranch,
+        repositoryState.selectedCommit,
         path
       );
   }
 
   async function continueRepositoryWorkflow() {
-    repositoryConfigurationAttempted = true;
+    repositoryState.configurationAttempted = true;
     if (!repositoryConfigurationComplete()) return;
-    repositoryConfigurationAttempted = false;
-    repositoryWorkflowError = '';
-    if (!repositoryPreviewVisible) {
-      repositoryWorkflowError =
+    repositoryState.configurationAttempted = false;
+    repositoryState.workflowError = '';
+    if (!repositoryState.previewVisible) {
+      repositoryState.workflowError =
         resourceAddSubtype === 'Git'
           ? '请先点击“预览”并确认仓库内容。'
           : '请先上传 Bundle 并等待预览完成。';
       return;
     }
-    if (repositoryBundleFile && !repositoryBundleUploaded) {
-      repositoryWorkflowError = '请先点击上传按钮完成 Bundle 上传。';
+    if (repositoryState.bundleFile && !repositoryState.bundleUploaded) {
+      repositoryState.workflowError = '请先点击上传按钮完成 Bundle 上传。';
       return;
     }
     resourceAddStep = 3;
   }
 
   async function saveRepositoryWorkflow() {
-    await persistRepositoryWorkflow(true);
+    if (!repositoryConfigurationComplete())
+      throw new Error('请先完成仓库预览。');
+    const id =
+      repositoryState.bundleUploadedResourceId ||
+      repositoryState.editingResourceId;
+    const body = {
+      ...repositoryMetadata(),
+      ...repositoryBody(
+        repositoryState,
+        resourceAddSubtype,
+        resources.find((r) => r.id === id)
+      )
+    };
+    const saved = id
+      ? await updateWorkflowResourceRecord(id, body)
+      : await createResourceRecord({
+          scope_id: resourceCreateScopeId,
+          kind: 'Repository',
+          ...body
+        });
+    applyRepositoryResource(saved);
+    onNotice(`Repository“${saved.name}”${id ? '已更新' : '已创建'}`);
     resourceAddMenuOpen = false;
     resourceAddStep = 1;
     resetRepositoryDraft();
@@ -5754,7 +3235,7 @@
   let selectedCatalogTags: string[] = [];
   let resourceFilterQuery = '';
   let resourcePage = 1;
-  const resourcePageSize = 20;
+  $: resourcePageSize = $pageSizePreference;
   let previousResourceFilterSignature = '';
   let serverResourceItems: Resource[] = [];
   let resourceCatalogTotal = 0;
@@ -5816,7 +3297,7 @@
     resourceScopeIDs.length > 0
       ? resourceScopeIDs
       : ['__no_visible_resource_scope__'];
-  $: resourceRequestSignature = `${resourceListScopeIDs.join(',')}|${resourceCategory}|${resourceSubtype}|${resourcePage}|${resourceFilterQuery}|${JSON.stringify(resourceFieldValues)}`;
+  $: resourceRequestSignature = `${resourceListScopeIDs.join(',')}|${resourceCategory}|${resourceSubtype}|${resourcePage}|${resourcePageSize}|${resourceFilterQuery}|${JSON.stringify(resourceFieldValues)}`;
   let previousResourceRequestSignature = '';
   $: if (
     !workflowOnly &&
@@ -5998,7 +3479,6 @@
         <Pagination
           page={resourcePage}
           total={resourceCatalogTotal}
-          pageSize={resourcePageSize}
           onPageChange={(page) => (resourcePage = page)}
         />
       {/if}
@@ -6029,7 +3509,7 @@
         autoHeight
         backLabel={resourceAddStep > 1 ? '上一步' : ''}
         confirmLabel={resourceAddStep === 1 ||
-        (resourceAddStep === 2 && resourceWorkflowNeedsReview())
+        (resourceAddStep === 2 && workflow)
           ? '下一步'
           : resourceWorkflowEditing()
             ? '保存'
@@ -6038,17 +3518,16 @@
         confirmDisabled={resourceAddStep === 3 && !selectedScopeId}
         {busy}
         message={resourceKind === 'Repository' &&
-        (repositoryWorkflowError || repositoryPreviewMessage)
-          ? repositoryWorkflowError || repositoryPreviewMessage
+        (repositoryState.workflowError || repositoryState.previewMessage)
+          ? repositoryState.workflowError || repositoryState.previewMessage
           : activeMessage}
         messageTone={resourceKind === 'Repository' &&
-        (repositoryWorkflowError || repositoryPreviewMessage)
+        (repositoryState.workflowError || repositoryState.previewMessage)
           ? 'error'
           : activeMessageTone}
         onCancel={cancelResourceWorkflow}
         onBack={() => {
           resourceAddStep -= 1;
-          autoSummaryTestKey = '';
         }}
         onConfirm={confirmResourceWorkflow}
       >
@@ -6067,43 +3546,9 @@
           step={resourceAddStep}
           kind={resourceKind}
           subtype={resourceAddSubtype}
-          editingResource={Boolean(editingResourceId)}
-          editingDocker={Boolean(editingDockerResourceId)}
-          editingKubernetes={Boolean(editingKubernetesResourceId)}
-          editingHost={Boolean(editingHostResourceId)}
-          editingPostgreSQL={Boolean(editingPostgreSQLResourceId)}
-          editingMySQL={Boolean(editingMySQLResourceId)}
-          editingOracle={Boolean(editingOracleResourceId)}
-          editingOceanBase={Boolean(editingOceanBaseResourceId)}
-          editingRedis={Boolean(editingRedisResourceId)}
-          editingNacos={Boolean(editingNacosResourceId)}
-          editingKafka={Boolean(editingKafkaResourceId)}
-          editingRocketMQ={Boolean(editingRocketMQResourceId)}
-          editingElasticsearch={Boolean(editingElasticsearchResourceId)}
-          editingRabbitMQ={Boolean(editingRabbitMQResourceId)}
-          editingNATS={Boolean(editingNATSResourceId)}
-          editingMinIO={Boolean(editingMinIOResourceId)}
-          editingRepository={Boolean(editingRepositoryResourceId)}
+          hasReviewStep={Boolean(workflow)}
+          {configurationComplete}
           basicConfigurationComplete={resourceBasicConfigurationComplete()}
-          mcpConfigurationComplete={mcpConfigurationValid()}
-          dockerConfigurationComplete={dockerConfigurationComplete()}
-          kubernetesConfigurationComplete={kubernetesConfigurationComplete()}
-          hostConfigurationComplete={hostConfigurationComplete()}
-          postgresqlConfigurationComplete={postgresqlConfigurationComplete()}
-          mysqlConfigurationComplete={mysqlConfigurationComplete()}
-          oracleConfigurationComplete={oracleConfigurationComplete()}
-          oceanBaseConfigurationComplete={oceanBaseConfigurationComplete()}
-          redisConfigurationComplete={redisConfigurationComplete()}
-          nacosConfigurationComplete={nacosConfigurationComplete()}
-          kafkaConfigurationComplete={kafkaConfigurationComplete()}
-          rocketMQConfigurationComplete={rocketMQConfigurationComplete()}
-          elasticsearchConfigurationComplete={elasticsearchConfigurationComplete()}
-          rabbitMQConfigurationComplete={rabbitMQConfigurationComplete()}
-          natsConfigurationComplete={natsConfigurationComplete()}
-          minIOConfigurationComplete={minIOConfigurationComplete()}
-          repositoryConfigurationComplete={repositoryConfigurationComplete()}
-          {busy}
-          scopeSelected={Boolean(selectedScopeId)}
           stepTitle={resourceAddStepTitle(
             resourceAddStep,
             resourceKind,
@@ -6115,72 +3560,10 @@
             resourceAddSubtype
           )}
           onSelectStep={(step: number) => {
+            if (step === 3 && resourceAddStep !== 3)
+              return confirmResourceWorkflow();
             resourceAddStep = step;
-            autoSummaryTestKey = '';
           }}
-          onContinueBasic={continueResourceAdd}
-          onContinueMcp={() => {
-            mcpConfigurationAttempted = true;
-            if (mcpConfigurationValid()) {
-              mcpConfigurationAttempted = false;
-              resourceAddStep = 3;
-            }
-          }}
-          onContinueDocker={continueDockerAdd}
-          onContinueKubernetes={continueKubernetesAdd}
-          onContinueHost={continueHostAdd}
-          onContinuePostgreSQL={() => {
-            postgresqlConfigurationAttempted = true;
-            if (postgresqlConfigurationComplete()) {
-              postgresqlConfigurationAttempted = false;
-              resourceAddStep = 3;
-            }
-          }}
-          onContinueMySQL={continueMySQLAdd}
-          onContinueOracle={continueOracleAdd}
-          onContinueOceanBase={continueOceanBaseAdd}
-          onContinueRedis={continueRedisAdd}
-          onContinueNacos={continueNacosAdd}
-          onContinueKafka={continueKafkaAdd}
-          onContinueRocketMQ={continueRocketMQAdd}
-          onContinueElasticsearch={continueElasticsearchAdd}
-          onContinueRabbitMQ={continueRabbitMQAdd}
-          onContinueNATS={continueNATSAdd}
-          onContinueMinIO={continueMinIOAdd}
-          onContinueRepository={() => void continueRepositoryWorkflow()}
-          onSubmitMcp={() =>
-            void (editingResourceId
-              ? updateMCPFromWorkflow()
-              : createResource())}
-          onSubmitDocker={() =>
-            void (editingDockerResourceId
-              ? updateDockerFromWorkflow()
-              : editingKubernetesResourceId
-                ? updateKubernetesFromWorkflow()
-                : resourceKind === 'Kubernetes'
-                  ? createKubernetesFromWorkflow()
-                  : createDockerFromWorkflow())}
-          onSubmitHost={() =>
-            void (editingHostResourceId
-              ? updateHostFromWorkflow()
-              : createHostFromWorkflow())}
-          onSubmitPostgreSQL={() =>
-            void runResourceAction(savePostgreSQLWorkflow)}
-          onSubmitMySQL={() => void runResourceAction(saveMySQLWorkflow)}
-          onSubmitOracle={() => void runResourceAction(saveOracleWorkflow)}
-          onSubmitOceanBase={() =>
-            void runResourceAction(saveOceanBaseWorkflow)}
-          onSubmitRedis={() => void runResourceAction(saveRedisWorkflow)}
-          onSubmitNacos={() => void runResourceAction(saveNacosWorkflow)}
-          onSubmitKafka={() => void runResourceAction(saveKafkaWorkflow)}
-          onSubmitRocketMQ={() => void runResourceAction(saveRocketMQWorkflow)}
-          onSubmitElasticsearch={() =>
-            void runResourceAction(saveElasticsearchWorkflow)}
-          onSubmitRabbitMQ={() => void runResourceAction(saveRabbitMQWorkflow)}
-          onSubmitNATS={() => void runResourceAction(saveNATSWorkflow)}
-          onSubmitMinIO={() => void runResourceAction(saveMinIOWorkflow)}
-          onSubmitRepository={() =>
-            void runResourceAction(saveRepositoryWorkflow)}
         >
           {#if resourceAddStep === 1}
             <ResourceBasicConfigStep
@@ -6204,64 +3587,64 @@
                   subtype
                 );
                 if (resourceKind === 'Kubernetes')
-                  kubernetesConnectionOverride = false;
+                  kubernetesState.connectionOverride = false;
                 if (resourceKind === 'Host')
-                  hostAccessMode =
+                  hostState.accessMode =
                     subtype.trim().toLowerCase() === 'agent'
                       ? 'agent'
                       : 'direct';
                 if (resourceKind === 'PostgreSQL')
-                  postgresqlAccessMode =
+                  postgresqlState.accessMode =
                     subtype.trim().toLowerCase() === 'agent'
                       ? 'agent'
                       : 'direct';
                 if (resourceKind === 'MySQL')
-                  mysqlAccessMode =
+                  mysqlState.accessMode =
                     subtype.trim().toLowerCase() === 'agent'
                       ? 'agent'
                       : 'direct';
                 if (resourceKind === 'Oracle')
-                  oracleAccessMode =
+                  oracleState.accessMode =
                     subtype.trim().toLowerCase() === 'agent'
                       ? 'agent'
                       : 'direct';
                 if (resourceKind === 'OceanBase')
-                  oceanBaseAccessMode =
+                  oceanBaseState.accessMode =
                     subtype.trim().toLowerCase() === 'agent'
                       ? 'agent'
                       : 'direct';
                 if (isRedisCompatibleKind())
-                  redisAccessMode =
+                  redisState.accessMode =
                     subtype.trim().toLowerCase() === 'agent'
                       ? 'agent'
                       : 'direct';
                 if (resourceKind === 'Nacos')
-                  nacosAccessMode =
+                  nacosState.accessMode =
                     subtype.trim().toLowerCase() === 'agent'
                       ? 'agent'
                       : 'direct';
                 if (resourceKind === 'Kafka')
-                  kafkaAccessMode =
+                  kafkaState.accessMode =
                     subtype.trim().toLowerCase() === 'agent'
                       ? 'agent'
                       : 'direct';
                 if (resourceKind === 'RocketMQ')
-                  rocketMQAccessMode =
+                  rocketMQState.accessMode =
                     subtype.trim().toLowerCase() === 'agent'
                       ? 'agent'
                       : 'direct';
                 if (resourceKind === 'Elasticsearch')
-                  elasticsearchAccessMode =
+                  elasticsearchState.accessMode =
                     subtype.trim().toLowerCase() === 'agent'
                       ? 'agent'
                       : 'direct';
                 if (resourceKind === 'RabbitMQ')
-                  rabbitMQAccessMode =
+                  rabbitMQState.accessMode =
                     subtype.trim().toLowerCase() === 'agent'
                       ? 'agent'
                       : 'direct';
                 if (resourceKind === 'MinIO')
-                  minIOAccessMode =
+                  minIOState.accessMode =
                     subtype.trim().toLowerCase() === 'agent'
                       ? 'agent'
                       : 'direct';
@@ -6272,161 +3655,157 @@
             <form
               id="resource-create-form"
               class="stack-form resource-create-form"
-              on:submit|preventDefault={createResource}
+              on:submit|preventDefault={confirmResourceWorkflow}
             >
               <McpConnectionFields
-                bind:url={mcpURL}
-                bind:token={mcpToken}
-                bind:requestHeaders={mcpRequestHeaders}
-                bind:toolAllowlist={mcpToolAllowlist}
-                bind:timeoutSeconds={mcpTimeoutSeconds}
-                bind:maxResponseBytes={mcpMaxResponseBytes}
-                bind:tlsCA={mcpTLSCA}
-                bind:tlsCert={mcpTLSCert}
-                bind:tlsKey={mcpTLSKey}
-                bind:skipTLSVerify={mcpTLSSkipVerify}
-                configurationAttempted={mcpConfigurationAttempted}
+                bind:url={mcpState.url}
+                bind:token={mcpState.token}
+                bind:requestHeaders={mcpState.requestHeaders}
+                bind:toolAllowlist={mcpState.toolAllowlist}
+                bind:timeoutSeconds={mcpState.timeoutSeconds}
+                bind:maxResponseBytes={mcpState.maxResponseBytes}
+                bind:tlsCA={mcpState.tlsCA}
+                bind:tlsCert={mcpState.tlsCert}
+                bind:tlsKey={mcpState.tlsKey}
+                bind:skipTLSVerify={mcpState.tlsSkipVerify}
+                configurationAttempted={mcpState.configurationAttempted}
                 headersError={mcpHeadersError()}
               />
             </form>
           {:else if resourceKind === 'MCP' && resourceAddStep === 3}
             <McpReviewStep
-              transport={mcpTransport}
-              url={mcpURL}
-              tokenConfigured={Boolean(mcpToken.trim())}
+              transport={mcpState.transport}
+              url={mcpState.url}
+              tokenConfigured={Boolean(mcpState.token.trim())}
               headerCount={mcpHeaderCount()}
-              toolAllowlist={mcpToolAllowlist}
-              timeoutSeconds={mcpTimeoutSeconds}
-              maxResponseBytes={mcpMaxResponseBytes}
-              testStatus={mcpDraftTest?.result?.status ?? ''}
-              testError={mcpDraftTest?.error ?? ''}
-              toolCount={mcpDraftTest?.result?.tools.length ?? 0}
-              latency={mcpDraftTest?.result?.latency_ms}
+              toolAllowlist={mcpState.toolAllowlist}
+              timeoutSeconds={mcpState.timeoutSeconds}
+              maxResponseBytes={mcpState.maxResponseBytes}
+              testStatus={mcpState.draftTest?.result?.status ?? ''}
+              testError={mcpState.draftTest?.error ?? ''}
+              toolCount={mcpState.draftTest?.result?.tools.length ?? 0}
+              latency={mcpState.draftTest?.result?.latency_ms}
             />
           {:else if resourceKind === 'Docker' && resourceAddStep === 2}
             <DockerConnectionStep
-              bind:accessMode={dockerAccessMode}
-              bind:daemonType={dockerDaemonType}
-              bind:namespace={dockerNamespace}
-              bind:host={dockerHost}
-              bind:timeoutSeconds={dockerTimeoutSeconds}
-              bind:caBase64={dockerCABase64}
-              bind:certBase64={dockerCertBase64}
-              bind:keyBase64={dockerKeyBase64}
-              bind:skipTLSVerify={dockerSkipTLSVerify}
-              bind:connectionOverride={dockerAgentConnectionOverride}
-              bind:mcpServerResourceId={dockerMCPResourceId}
+              bind:accessMode={dockerState.accessMode}
+              bind:daemonType={dockerState.daemonType}
+              bind:namespace={dockerState.namespace}
+              bind:host={dockerState.host}
+              bind:timeoutSeconds={dockerState.timeoutSeconds}
+              bind:caBase64={dockerState.caBase64}
+              bind:certBase64={dockerState.certBase64}
+              bind:keyBase64={dockerState.keyBase64}
+              bind:skipTLSVerify={dockerState.skipTLSVerify}
+              bind:connectionOverride={dockerState.agentConnectionOverride}
+              bind:mcpServerResourceId={dockerState.mcpResourceId}
               mcpServers={dockerMCPs}
-              allowAddMCP={!editingDockerResourceId}
-              configurationAttempted={dockerConfigurationAttempted}
-              credentialLoading={dockerCredentialLoading}
+              allowAddMCP={!dockerState.editingResourceId}
+              configurationAttempted={dockerState.configurationAttempted}
+              credentialLoading={dockerState.credentialLoading}
               credentialConfigured={Boolean(
-                resources.find((item) => item.id === editingDockerResourceId)
-                  ?.credential_configured
+                resources.find(
+                  (item) => item.id === dockerState.editingResourceId
+                )?.credential_configured
               )}
               onConfigurationChange={resetDockerDraftTest}
               onAddMCP={openMCPWorkflowFromConnection}
             />
           {:else if resourceKind === 'Docker' && resourceAddStep === 3}
             <DockerReviewStep
-              accessMode={dockerAccessMode}
-              connectionOverride={dockerAgentConnectionOverride}
-              host={dockerHost}
-              skipTLSVerify={dockerSkipTLSVerify}
+              accessMode={dockerState.accessMode}
+              connectionOverride={dockerState.agentConnectionOverride}
+              host={dockerState.host}
+              skipTLSVerify={dockerState.skipTLSVerify}
               mcpServerName={dockerMCPName()}
               credentialConfigured={Boolean(
-                dockerCABase64.trim() ||
-                dockerCertBase64.trim() ||
-                dockerKeyBase64.trim()
+                dockerState.caBase64.trim() ||
+                dockerState.certBase64.trim() ||
+                dockerState.keyBase64.trim()
               )}
               scopeSummary={activeScopeSummary()}
               labelsConfigured={Boolean(resourceLabels.trim())}
-              testBusy={dockerDraftTestBusy}
-              testStatus={dockerDraftTest?.status ?? ''}
-              testMessage={dockerDraftTest?.message ?? ''}
-              testError={dockerDraftTest?.error ?? ''}
-              testLatency={dockerDraftTest?.latency}
-              testToolCount={dockerDraftTest?.toolCount ?? 0}
-              onSubmit={() =>
-                void (editingDockerResourceId
-                  ? updateDockerFromWorkflow()
-                  : createDockerFromWorkflow())}
+              testBusy={dockerState.draftTestBusy}
+              testStatus={dockerState.draftTest?.status ?? ''}
+              testMessage={dockerState.draftTest?.message ?? ''}
+              testError={dockerState.draftTest?.error ?? ''}
+              testLatency={dockerState.draftTest?.latency}
+              testToolCount={dockerState.draftTest?.toolCount ?? 0}
+              onSubmit={confirmResourceWorkflow}
             />
           {:else if resourceKind === 'Kubernetes' && resourceAddStep === 2}
             <KubernetesConnectionStep
               isAgent={kubernetesIsAgent()}
-              bind:connectionOverride={kubernetesConnectionOverride}
-              bind:connectionMode={kubernetesConnectionMode}
-              bind:server={kubernetesServer}
-              bind:caBase64={kubernetesCABase64}
-              bind:token={kubernetesToken}
-              bind:certBase64={kubernetesCertBase64}
-              bind:keyBase64={kubernetesKeyBase64}
-              bind:kubeconfig={kubernetesKubeconfig}
-              bind:skipTLSVerify={kubernetesSkipTLSVerify}
-              bind:mcpServerResourceId={kubernetesMCPResourceId}
+              bind:connectionOverride={kubernetesState.connectionOverride}
+              bind:connectionMode={kubernetesState.connectionMode}
+              bind:server={kubernetesState.server}
+              bind:caBase64={kubernetesState.caBase64}
+              bind:token={kubernetesState.token}
+              bind:certBase64={kubernetesState.certBase64}
+              bind:keyBase64={kubernetesState.keyBase64}
+              bind:kubeconfig={kubernetesState.kubeconfig}
+              bind:skipTLSVerify={kubernetesState.skipTLSVerify}
+              bind:mcpServerResourceId={kubernetesState.mcpResourceId}
               mcpServers={kubernetesMCPs}
-              allowAddMCP={!editingKubernetesResourceId}
-              configurationAttempted={kubernetesConfigurationAttempted}
-              credentialLoading={kubernetesCredentialLoading}
+              allowAddMCP={!kubernetesState.editingResourceId}
+              configurationAttempted={kubernetesState.configurationAttempted}
+              credentialLoading={kubernetesState.credentialLoading}
               credentialConfigured={Boolean(
                 resources.find(
-                  (item) => item.id === editingKubernetesResourceId
+                  (item) => item.id === kubernetesState.editingResourceId
                 )?.credential_configured
               )}
-              onConfigurationChange={() => (kubernetesDraftTest = null)}
+              onConfigurationChange={() => (kubernetesState.draftTest = null)}
               onAddMCP={openMCPWorkflowFromConnection}
             />
           {:else if resourceKind === 'Kubernetes' && resourceAddStep === 3}
             <KubernetesReviewStep
               {resourceName}
               isAgent={kubernetesIsAgent()}
-              connectionOverride={kubernetesConnectionOverride}
-              connectionMode={kubernetesConnectionMode}
-              server={kubernetesServer}
+              connectionOverride={kubernetesState.connectionOverride}
+              connectionMode={kubernetesState.connectionMode}
+              server={kubernetesState.server}
               mcpServerName={resources.find(
-                (r) => r.id === kubernetesMCPResourceId
+                (r) => r.id === kubernetesState.mcpResourceId
               )?.name ?? ''}
               credentialConfigured={Boolean(
-                kubernetesKubeconfig.trim() ||
-                kubernetesToken.trim() ||
-                kubernetesCABase64.trim() ||
-                kubernetesCertBase64.trim() ||
-                kubernetesKeyBase64.trim()
+                kubernetesState.kubeconfig.trim() ||
+                kubernetesState.token.trim() ||
+                kubernetesState.caBase64.trim() ||
+                kubernetesState.certBase64.trim() ||
+                kubernetesState.keyBase64.trim()
               )}
               scopeSummary={activeScopeSummary()}
               labelsConfigured={Boolean(resourceLabels.trim())}
-              testBusy={kubernetesDraftTestBusy}
-              testStatus={kubernetesDraftTest?.status ?? ''}
-              testMessage={kubernetesDraftTest?.message ?? ''}
-              testError={kubernetesDraftTest?.error ?? ''}
-              testLatency={kubernetesDraftTest?.latency}
-              onSubmit={() =>
-                void (editingKubernetesResourceId
-                  ? updateKubernetesFromWorkflow()
-                  : createKubernetesFromWorkflow())}
+              testBusy={kubernetesState.draftTestBusy}
+              testStatus={kubernetesState.draftTest?.status ?? ''}
+              testMessage={kubernetesState.draftTest?.message ?? ''}
+              testError={kubernetesState.draftTest?.error ?? ''}
+              testLatency={kubernetesState.draftTest?.latency}
+              onSubmit={confirmResourceWorkflow}
             />
           {:else if resourceKind === 'Host' && resourceAddStep === 2}
             <HostConnectionStep
-              accessMode={hostAccessMode}
-              bind:host={hostHost}
-              bind:port={hostPort}
-              bind:username={hostUsername}
-              bind:authMethod={hostAuthMethod}
-              bind:password={hostPassword}
-              bind:privateKey={hostPrivateKey}
-              bind:passphrase={hostPassphrase}
-              bind:knownHosts={hostKnownHosts}
-              bind:timeoutSeconds={hostTimeoutSeconds}
-              bind:mcpServerResourceId={hostMCPResourceId}
-              bind:connectionOverride={hostConnectionOverride}
+              accessMode={hostState.accessMode}
+              bind:host={hostState.host}
+              bind:port={hostState.port}
+              bind:username={hostState.username}
+              bind:authMethod={hostState.authMethod}
+              bind:password={hostState.password}
+              bind:privateKey={hostState.privateKey}
+              bind:passphrase={hostState.passphrase}
+              bind:knownHosts={hostState.knownHosts}
+              bind:timeoutSeconds={hostState.timeoutSeconds}
+              bind:mcpServerResourceId={hostState.mcpResourceId}
+              bind:connectionOverride={hostState.connectionOverride}
               mcpServers={dockerMCPs}
-              allowAddMCP={!editingHostResourceId}
-              configurationAttempted={hostConfigurationAttempted}
-              credentialLoading={hostCredentialLoading}
+              allowAddMCP={!hostState.editingResourceId}
+              configurationAttempted={hostState.configurationAttempted}
+              credentialLoading={hostState.credentialLoading}
               credentialConfigured={Boolean(
-                resources.find((item) => item.id === editingHostResourceId)
-                  ?.credential_configured
+                resources.find(
+                  (item) => item.id === hostState.editingResourceId
+                )?.credential_configured
               )}
               onConfigurationChange={resetHostDraftTest}
               onAddMCP={openMCPWorkflowFromConnection}
@@ -6434,461 +3813,100 @@
           {:else if resourceKind === 'Host' && resourceAddStep === 3}
             <HostReviewStep
               {resourceName}
-              accessMode={hostAccessMode}
-              connectionOverride={hostConnectionOverride}
-              host={hostHost}
-              authMethod={hostAuthMethod}
+              accessMode={hostState.accessMode}
+              connectionOverride={hostState.connectionOverride}
+              host={hostState.host}
+              authMethod={hostState.authMethod}
               credentialConfigured={Boolean(
-                hostPassword.trim() ||
-                hostPrivateKey.trim() ||
-                hostKnownHosts.trim()
+                hostState.password.trim() ||
+                hostState.privateKey.trim() ||
+                hostState.knownHosts.trim()
               )}
               mcpServerName={hostMCPName()}
               scopeSummary={activeScopeSummary()}
               labelsConfigured={Boolean(resourceLabels.trim())}
-              testBusy={hostDraftTestBusy}
-              testStatus={hostDraftTest?.status ?? ''}
-              testMessage={hostDraftTest?.message ?? ''}
-              testError={hostDraftTest?.error ?? ''}
-              testLatency={hostDraftTest?.latency}
-              onSubmit={() =>
-                void (editingHostResourceId
-                  ? updateHostFromWorkflow()
-                  : createHostFromWorkflow())}
+              testBusy={hostState.draftTestBusy}
+              testStatus={hostState.draftTest?.status ?? ''}
+              testMessage={hostState.draftTest?.message ?? ''}
+              testError={hostState.draftTest?.error ?? ''}
+              testLatency={hostState.draftTest?.latency}
+              onSubmit={confirmResourceWorkflow}
             />
-          {:else if resourceKind === 'PostgreSQL' && resourceAddStep === 2}
-            <PostgreSQLConnectionStep
-              accessMode={postgresqlAccessMode}
-              bind:host={postgresqlHost}
-              bind:port={postgresqlPort}
-              bind:database={postgresqlDatabase}
-              bind:username={postgresqlUsername}
-              bind:password={postgresqlPassword}
-              bind:timeoutSeconds={postgresqlTimeoutSeconds}
-              bind:mcpServerResourceId={postgresqlMCPResourceId}
-              mcpServers={dockerMCPs}
-              configurationAttempted={postgresqlConfigurationAttempted}
-              editing={Boolean(editingPostgreSQLResourceId)}
-              credentialConfigured={hasSavedResourceCredential(
-                editingPostgreSQLResourceId
-              )}
-              onConfigurationChange={resetPostgreSQLDraftTest}
-            />
-          {:else if resourceKind === 'PostgreSQL' && resourceAddStep === 3}
-            <PostgreSQLReviewStep
+          {:else if ['PostgreSQL', 'MySQL', 'Oracle', 'OceanBase'].includes(resourceKind)}
+            <DatabaseSteps
+              {resourceKind}
+              {resourceAddStep}
               {resourceName}
-              accessMode={postgresqlAccessMode}
-              host={postgresqlHost}
-              database={postgresqlDatabase}
-              mcpServerName={resources.find(
-                (r) => r.id === postgresqlMCPResourceId
-              )?.name ?? ''}
-              credentialConfigured={Boolean(
-                postgresqlUsername.trim() && postgresqlPassword
-              ) || hasSavedResourceCredential(editingPostgreSQLResourceId)}
-              testBusy={Boolean(postgresqlDraftTest?.busy)}
-              testStatus={postgresqlDraftTest?.status ?? ''}
-              testMessage={postgresqlDraftTest?.message ?? ''}
-              testError={postgresqlDraftTest?.error ?? ''}
-              testLatency={postgresqlDraftTest?.latency ?? 0}
-              onSubmit={() => void runResourceAction(savePostgreSQLWorkflow)}
+              {resources}
+              {dockerMCPs}
+              {confirmResourceWorkflow}
+              {hasSavedResourceCredential}
+              bind:postgresqlState
+              bind:mysqlState
+              bind:oracleState
+              bind:oceanBaseState
             />
-          {:else if resourceKind === 'MySQL' && resourceAddStep === 2}
-            <MySQLConnectionStep
-              accessMode={mysqlAccessMode}
-              bind:host={mysqlHost}
-              bind:port={mysqlPort}
-              bind:database={mysqlDatabase}
-              bind:username={mysqlUsername}
-              bind:password={mysqlPassword}
-              bind:timeoutSeconds={mysqlTimeoutSeconds}
-              bind:mcpServerResourceId={mysqlMCPResourceId}
-              mcpServers={dockerMCPs}
-              configurationAttempted={mysqlConfigurationAttempted}
-              editing={Boolean(editingMySQLResourceId)}
-              credentialConfigured={hasSavedResourceCredential(
-                editingMySQLResourceId
-              )}
-              onConfigurationChange={resetMySQLDraftTest}
-            />
-          {:else if resourceKind === 'MySQL' && resourceAddStep === 3}
-            <MySQLReviewStep
+          {:else if ['Kafka', 'RocketMQ', 'Elasticsearch', 'RabbitMQ', 'NATS', 'MinIO', 'Redis', 'Nacos', 'TongRDS'].includes(resourceKind)}
+            <ConnectorSteps
+              {resourceKind}
+              {resourceAddStep}
               {resourceName}
-              accessMode={mysqlAccessMode}
-              host={mysqlHost}
-              database={mysqlDatabase}
-              mcpServerName={resources.find((r) => r.id === mysqlMCPResourceId)
-                ?.name ?? ''}
-              credentialConfigured={Boolean(
-                mysqlUsername.trim() && mysqlPassword
-              ) || hasSavedResourceCredential(editingMySQLResourceId)}
-              testBusy={Boolean(mysqlDraftTest?.busy)}
-              testStatus={mysqlDraftTest?.status ?? ''}
-              testMessage={mysqlDraftTest?.message ?? ''}
-              testError={mysqlDraftTest?.error ?? ''}
-              testLatency={Number(mysqlDraftTest?.latency ?? 0)}
-              onSubmit={() => void runResourceAction(saveMySQLWorkflow)}
-            />
-          {:else if resourceKind === 'Oracle' && resourceAddStep === 2}
-            <OracleConnectionStep
-              accessMode={oracleAccessMode}
-              bind:host={oracleHost}
-              bind:port={oraclePort}
-              bind:serviceName={oracleServiceName}
-              bind:sid={oracleSID}
-              bind:username={oracleUsername}
-              bind:password={oraclePassword}
-              bind:timeoutSeconds={oracleTimeoutSeconds}
-              bind:tls={oracleTLS}
-              bind:mcpServerResourceId={oracleMCPResourceId}
-              mcpServers={dockerMCPs}
-              configurationAttempted={oracleConfigurationAttempted}
-              editing={Boolean(editingOracleResourceId)}
-              credentialConfigured={hasSavedResourceCredential(
-                editingOracleResourceId
-              )}
-              onConfigurationChange={resetOracleDraftTest}
-            />
-          {:else if resourceKind === 'Oracle' && resourceAddStep === 3}
-            <OracleReviewStep
-              {resourceName}
-              accessMode={oracleAccessMode}
-              host={oracleHost}
-              serviceName={oracleServiceName}
-              sid={oracleSID}
-              mcpServerName={resources.find((r) => r.id === oracleMCPResourceId)
-                ?.name ?? ''}
-              credentialConfigured={Boolean(
-                oracleUsername.trim() && oraclePassword
-              ) || hasSavedResourceCredential(editingOracleResourceId)}
-              testBusy={Boolean(oracleDraftTest?.busy)}
-              testStatus={oracleDraftTest?.status ?? ''}
-              testMessage={oracleDraftTest?.message ?? ''}
-              testError={oracleDraftTest?.error ?? ''}
-              testLatency={Number(oracleDraftTest?.latency ?? 0)}
-              onSubmit={() => void runResourceAction(saveOracleWorkflow)}
-            />
-          {:else if resourceKind === 'OceanBase' && resourceAddStep === 2}
-            <OceanBaseConnectionStep
-              accessMode={oceanBaseAccessMode}
-              bind:mode={oceanBaseMode}
-              bind:host={oceanBaseHost}
-              bind:port={oceanBasePort}
-              bind:database={oceanBaseDatabase}
-              bind:serviceName={oceanBaseServiceName}
-              bind:username={oceanBaseUsername}
-              bind:password={oceanBasePassword}
-              bind:timeoutSeconds={oceanBaseTimeoutSeconds}
-              bind:mcpServerResourceId={oceanBaseMCPResourceId}
-              mcpServers={dockerMCPs}
-              configurationAttempted={oceanBaseConfigurationAttempted}
-              editing={Boolean(editingOceanBaseResourceId)}
-              credentialConfigured={hasSavedResourceCredential(
-                editingOceanBaseResourceId
-              )}
-              onConfigurationChange={resetOceanBaseDraftTest}
-            />
-          {:else if resourceKind === 'OceanBase' && resourceAddStep === 3}
-            <OceanBaseReviewStep
-              {resourceName}
-              accessMode={oceanBaseAccessMode}
-              mode={oceanBaseMode}
-              host={oceanBaseHost}
-              database={oceanBaseDatabase}
-              serviceName={oceanBaseServiceName}
-              mcpServerName={resources.find(
-                (r) => r.id === oceanBaseMCPResourceId
-              )?.name ?? ''}
-              credentialConfigured={Boolean(
-                oceanBaseUsername.trim() && oceanBasePassword
-              ) || hasSavedResourceCredential(editingOceanBaseResourceId)}
-              testBusy={Boolean(oceanBaseDraftTest?.busy)}
-              testStatus={oceanBaseDraftTest?.status ?? ''}
-              testMessage={oceanBaseDraftTest?.message ?? ''}
-              testError={oceanBaseDraftTest?.error ?? ''}
-              testLatency={Number(oceanBaseDraftTest?.latency ?? 0)}
-              onSubmit={() => void runResourceAction(saveOceanBaseWorkflow)}
-            />
-          {:else if isRedisCompatibleKind() && resourceAddStep === 2}
-            <RedisConnectionStep
-              accessMode={redisAccessMode}
-              bind:host={redisHost}
-              bind:port={redisPort}
-              bind:database={redisDatabase}
-              bind:username={redisUsername}
-              bind:password={redisPassword}
-              bind:timeoutSeconds={redisTimeoutSeconds}
-              bind:mcpServerResourceId={redisMCPResourceId}
-              mcpServers={dockerMCPs}
-              configurationAttempted={redisConfigurationAttempted}
-              resourceLabel={redisCompatibleResourceLabel()}
-              onConfigurationChange={resetRedisDraftTest}
-            />
-          {:else if isRedisCompatibleKind() && resourceAddStep === 3}
-            <RedisReviewStep
-              {resourceName}
-              accessMode={redisAccessMode}
-              host={redisHost}
-              database={redisDatabase}
-              mcpServerName={resources.find((r) => r.id === redisMCPResourceId)
-                ?.name ?? ''}
-              credentialConfigured={Boolean(
-                redisUsername.trim() && redisPassword.trim()
-              )}
-              resourceLabel={redisCompatibleResourceLabel()}
-              testBusy={Boolean(redisDraftTest?.busy)}
-              testStatus={redisDraftTest?.status ?? ''}
-              testMessage={redisDraftTest?.message ?? ''}
-              testError={redisDraftTest?.error ?? ''}
-              testLatency={redisDraftTest?.latency ?? 0}
-              onSubmit={() => void runResourceAction(saveRedisWorkflow)}
-            />
-          {:else if resourceKind === 'Nacos' && resourceAddStep === 2}
-            <NacosConnectionStep
-              accessMode={nacosAccessMode}
-              bind:host={nacosHost}
-              bind:port={nacosPort}
-              bind:scheme={nacosScheme}
-              bind:contextPath={nacosContextPath}
-              bind:username={nacosUsername}
-              bind:password={nacosPassword}
-              bind:accessToken={nacosAccessToken}
-              bind:timeoutSeconds={nacosTimeoutSeconds}
-              bind:mcpServerResourceId={nacosMCPResourceId}
-              mcpServers={dockerMCPs}
-              configurationAttempted={nacosConfigurationAttempted}
-              onConfigurationChange={resetNacosDraftTest}
-            />
-          {:else if resourceKind === 'Nacos' && resourceAddStep === 3}
-            <NacosReviewStep
-              {resourceName}
-              accessMode={nacosAccessMode}
-              host={nacosHost}
-              port={nacosPort}
-              mcpServerName={resources.find((r) => r.id === nacosMCPResourceId)
-                ?.name ?? ''}
-              credentialConfigured={Boolean(
-                nacosUsername.trim() || nacosPassword || nacosAccessToken
-              )}
-              testBusy={Boolean(nacosDraftTest?.busy)}
-              testStatus={nacosDraftTest?.status ?? ''}
-              testMessage={nacosDraftTest?.message ?? ''}
-              testError={nacosDraftTest?.error ?? ''}
-              testLatency={nacosDraftTest?.latency ?? 0}
-              onSubmit={() => void runResourceAction(saveNacosWorkflow)}
-            />
-          {:else if resourceKind === 'Kafka' && resourceAddStep === 2}
-            <KafkaConnectionStep
-              accessMode={kafkaAccessMode}
-              bind:brokers={kafkaBrokers}
-              bind:tls={kafkaTLS}
-              bind:tlsServerName={kafkaTLSServerName}
-              bind:username={kafkaUsername}
-              bind:password={kafkaPassword}
-              bind:timeoutSeconds={kafkaTimeoutSeconds}
-              bind:mcpServerResourceId={kafkaMCPResourceId}
-              mcpServers={dockerMCPs}
-              configurationAttempted={kafkaConfigurationAttempted}
-              onConfigurationChange={resetKafkaDraftTest}
-            />
-          {:else if resourceKind === 'Kafka' && resourceAddStep === 3}
-            <KafkaReviewStep
-              {resourceName}
-              accessMode={kafkaAccessMode}
-              brokers={kafkaBrokers}
-              mcpServerName={resources.find((r) => r.id === kafkaMCPResourceId)
-                ?.name ?? ''}
-              testBusy={Boolean(kafkaDraftTest?.busy)}
-              testStatus={kafkaDraftTest?.status ?? ''}
-              testMessage={kafkaDraftTest?.message ?? ''}
-              testError={kafkaDraftTest?.error ?? ''}
-              testLatency={Number(kafkaDraftTest?.latency ?? 0)}
-            />
-          {:else if resourceKind === 'RocketMQ' && resourceAddStep === 2}
-            <RocketMQConnectionStep
-              accessMode={rocketMQAccessMode}
-              bind:nameServers={rocketMQNameServers}
-              bind:brokerAddress={rocketMQBrokerAddress}
-              bind:namespace={rocketMQNamespace}
-              bind:accessKey={rocketMQAccessKey}
-              bind:secretKey={rocketMQSecretKey}
-              bind:timeoutSeconds={rocketMQTimeoutSeconds}
-              bind:mcpServerResourceId={rocketMQMCPResourceId}
-              mcpServers={dockerMCPs}
-              configurationAttempted={rocketMQConfigurationAttempted}
-              onConfigurationChange={resetRocketMQDraftTest}
-            />
-          {:else if resourceKind === 'RocketMQ' && resourceAddStep === 3}
-            <RocketMQReviewStep
-              {resourceName}
-              accessMode={rocketMQAccessMode}
-              nameServers={parseRocketMQNameServers(rocketMQNameServers).join(
-                ', '
-              )}
-              mcpServerName={resources.find(
-                (r) => r.id === rocketMQMCPResourceId
-              )?.name ?? ''}
-              testBusy={Boolean(rocketMQDraftTest?.busy)}
-              testStatus={rocketMQDraftTest?.status ?? ''}
-              testMessage={rocketMQDraftTest?.message ?? ''}
-              testError={rocketMQDraftTest?.error ?? ''}
-              testLatency={Number(rocketMQDraftTest?.latency ?? 0)}
-            />
-          {:else if resourceKind === 'Elasticsearch' && resourceAddStep === 2}
-            <ElasticsearchConnectionStep
-              accessMode={elasticsearchAccessMode}
-              bind:url={elasticsearchURL}
-              bind:username={elasticsearchUsername}
-              bind:password={elasticsearchPassword}
-              bind:tlsInsecure={elasticsearchTLSInsecure}
-              bind:timeoutSeconds={elasticsearchTimeoutSeconds}
-              bind:mcpServerResourceId={elasticsearchMCPResourceId}
-              mcpServers={dockerMCPs}
-              configurationAttempted={elasticsearchConfigurationAttempted}
-              onConfigurationChange={resetElasticsearchDraftTest}
-            />
-          {:else if resourceKind === 'Elasticsearch' && resourceAddStep === 3}
-            <ElasticsearchReviewStep
-              {resourceName}
-              accessMode={elasticsearchAccessMode}
-              url={elasticsearchURL}
-              mcpServerName={resources.find(
-                (r) => r.id === elasticsearchMCPResourceId
-              )?.name ?? ''}
-              testBusy={Boolean(elasticsearchDraftTest?.busy)}
-              testStatus={elasticsearchDraftTest?.status ?? ''}
-              testMessage={elasticsearchDraftTest?.message ?? ''}
-              testError={elasticsearchDraftTest?.error ?? ''}
-              testLatency={Number(elasticsearchDraftTest?.latency ?? 0)}
-            />
-          {:else if resourceKind === 'RabbitMQ' && resourceAddStep === 2}
-            <RabbitMQConnectionStep
-              accessMode={rabbitMQAccessMode}
-              bind:url={rabbitMQURL}
-              bind:username={rabbitMQUsername}
-              bind:password={rabbitMQPassword}
-              bind:timeoutSeconds={rabbitMQTimeoutSeconds}
-              bind:tlsInsecure={rabbitMQTLSInsecure}
-              bind:mcpServerResourceId={rabbitMQMCPResourceId}
-              mcpServers={dockerMCPs}
-              configurationAttempted={rabbitMQConfigurationAttempted}
-              onConfigurationChange={resetRabbitMQDraftTest}
-            />
-          {:else if resourceKind === 'RabbitMQ' && resourceAddStep === 3}
-            <RabbitMQReviewStep
-              {resourceName}
-              accessMode={rabbitMQAccessMode}
-              url={rabbitMQURL}
-              mcpServerName={resources.find(
-                (r) => r.id === rabbitMQMCPResourceId
-              )?.name ?? ''}
-              testBusy={Boolean(rabbitMQDraftTest?.busy)}
-              testStatus={rabbitMQDraftTest?.status ?? ''}
-              testMessage={rabbitMQDraftTest?.message ?? ''}
-              testError={rabbitMQDraftTest?.error ?? ''}
-              testLatency={Number(rabbitMQDraftTest?.latency ?? 0)}
-            />
-          {:else if resourceKind === 'NATS' && resourceAddStep === 2}
-            <NATSConnectionStep
-              accessMode={natsAccessMode}
-              bind:url={natsURL}
-              bind:monitoringURL={natsMonitoringURL}
-              bind:username={natsUsername}
-              bind:password={natsPassword}
-              bind:token={natsToken}
-              bind:tlsInsecure={natsTLSInsecure}
-              bind:timeoutSeconds={natsTimeoutSeconds}
-              bind:mcpServerResourceId={natsMCPResourceId}
-              mcpServers={dockerMCPs}
-              configurationAttempted={natsConfigurationAttempted}
-              onConfigurationChange={resetNATSDraftTest}
-            />
-          {:else if resourceKind === 'NATS' && resourceAddStep === 3}
-            <NATSReviewStep
-              {resourceName}
-              accessMode={natsAccessMode}
-              url={natsURL}
-              mcpServerName={resources.find(
-                (resource) => resource.id === natsMCPResourceId
-              )?.name ?? ''}
-              testBusy={Boolean(natsDraftTest?.busy)}
-              testStatus={natsDraftTest?.status ?? ''}
-              testMessage={natsDraftTest?.message ?? ''}
-              testError={natsDraftTest?.error ?? ''}
-              testLatency={Number(natsDraftTest?.latency ?? 0)}
-            />
-          {:else if resourceKind === 'MinIO' && resourceAddStep === 2}
-            <MinIOConnectionStep
-              accessMode={minIOAccessMode}
-              bind:endpoint={minIOEndpoint}
-              bind:accessKey={minIOAccessKey}
-              bind:secretKey={minIOSecretKey}
-              bind:sessionToken={minIOSessionToken}
-              bind:region={minIORegion}
-              bind:secure={minIOSecure}
-              bind:timeoutSeconds={minIOTimeoutSeconds}
-              bind:mcpServerResourceId={minIOMCPResourceId}
-              mcpServers={dockerMCPs}
-              configurationAttempted={minIOConfigurationAttempted}
-              onConfigurationChange={resetMinIODraftTest}
-            />
-          {:else if resourceKind === 'MinIO' && resourceAddStep === 3}
-            <MinIOReviewStep
-              {resourceName}
-              accessMode={minIOAccessMode}
-              endpoint={minIOEndpoint}
-              mcpServerName={resources.find((r) => r.id === minIOMCPResourceId)
-                ?.name ?? ''}
-              testBusy={Boolean(minIODraftTest?.busy)}
-              testStatus={minIODraftTest?.status ?? ''}
-              testMessage={minIODraftTest?.message ?? ''}
-              testError={minIODraftTest?.error ?? ''}
-              testLatency={Number(minIODraftTest?.latency ?? 0)}
-              onSubmit={() => void runResourceAction(saveMinIOWorkflow)}
+              {resources}
+              {dockerMCPs}
+              {confirmResourceWorkflow}
+              {hasSavedResourceCredential}
+              bind:kafkaState
+              bind:rocketMQState
+              bind:elasticsearchState
+              bind:rabbitMQState
+              bind:natsState
+              bind:minIOState
+              bind:redisState
+              bind:nacosState
             />
           {:else if resourceKind === 'Repository' && resourceAddStep === 2}
             <RepositoryConnectionStep
               subtype={resourceAddSubtype}
-              bind:url={repositoryURL}
-              bind:username={repositoryUsername}
-              bind:password={repositoryPassword}
+              bind:url={repositoryState.url}
+              bind:username={repositoryState.username}
+              bind:password={repositoryState.password}
               credentialConfigured={Boolean(
-                repositoryExistingResource?.credential_configured
+                repositoryState.existingResource?.credential_configured
               )}
-              editing={Boolean(editingRepositoryResourceId)}
-              bundleConfigured={repositoryBundleConfigured ||
-                repositoryBundleUploaded}
-              bind:defaultBranch={repositoryDefaultBranch}
-              branches={repositoryPreviewBranches}
-              selectedBranch={repositorySelectedBranch}
-              selectedCommit={repositorySelectedCommit}
-              loadingRevisions={repositoryRevisionLoading}
-              previewBusy={repositoryPreviewBusy}
-              configurationAttempted={repositoryConfigurationAttempted}
+              editing={Boolean(repositoryState.editingResourceId)}
+              bundleConfigured={repositoryState.bundleConfigured ||
+                repositoryState.bundleUploaded}
+              bind:defaultBranch={repositoryState.defaultBranch}
+              branches={repositoryState.previewBranches}
+              selectedBranch={repositoryState.selectedBranch}
+              selectedCommit={repositoryState.selectedCommit}
+              loadingRevisions={repositoryState.revisionLoading}
+              previewBusy={repositoryState.previewBusy}
+              configurationAttempted={repositoryState.configurationAttempted}
               on:revisionsneeded={queueRepositoryRevisions}
               on:revisionchange={(event) => {
                 invalidateRepositoryPreview();
-                repositorySelectedBranch = event.detail.branch;
-                repositorySelectedCommit = event.detail.commitID;
-                repositoryDefaultBranch = event.detail.branch;
+                repositoryState.selectedBranch = event.detail.branch;
+                repositoryState.selectedCommit = event.detail.commitID;
+                repositoryState.defaultBranch = event.detail.branch;
               }}
               on:preview={() => void previewRepositoryDraft()}
               on:input={() => {
                 invalidateRepositoryPreview();
-                repositorySelectedBranch = '';
-                repositorySelectedCommit = '';
+                repositoryState.selectedBranch = '';
+                repositoryState.selectedCommit = '';
                 queueRepositoryRevisions();
               }}
             />
             {#if resourceAddSubtype === 'Bundle'}
               <section
                 class="repository-upload-section"
-                class:invalid={repositoryConfigurationAttempted &&
-                  !repositoryBundleConfigured &&
-                  !repositoryBundleUploaded}
-                data-error={repositoryConfigurationAttempted &&
-                !repositoryBundleConfigured &&
-                !repositoryBundleUploaded
+                class:invalid={repositoryState.configurationAttempted &&
+                  !repositoryState.bundleConfigured &&
+                  !repositoryState.bundleUploaded}
+                data-error={repositoryState.configurationAttempted &&
+                !repositoryState.bundleConfigured &&
+                !repositoryState.bundleUploaded
                   ? '请上传 Bundle 文件。'
                   : undefined}
               >
@@ -6898,41 +3916,42 @@
                     ></strong
                   >
                   <span class="repository-upload-note"
-                    >{repositoryBundleUploading ||
-                    repositoryBundleUploadStatus === '完成'
-                      ? repositoryBundleUploadStatus
-                      : repositoryPreviewBusy
+                    >{repositoryState.bundleUploading ||
+                    repositoryState.bundleUploadStatus === '完成'
+                      ? repositoryState.bundleUploadStatus
+                      : repositoryState.previewBusy
                         ? '正在预览仓库内容。'
-                        : repositoryBundleConfigured && !repositoryBundleFile
+                        : repositoryState.bundleConfigured &&
+                            !repositoryState.bundleFile
                           ? '已有 Bundle，可上传新文件替换。'
-                          : repositoryBundleUploaded
+                          : repositoryState.bundleUploaded
                             ? 'Bundle 已上传。'
                             : '选择或拖入 Bundle 文件。'}
                     <RepositoryBundleGuide /></span
                   >
                 </header>
                 <FileUpload
-                  bind:file={repositoryBundleFile}
+                  bind:file={repositoryState.bundleFile}
                   accept=".bundle,application/octet-stream"
                   ariaLabel="选择 Git Bundle 文件"
-                  placeholder={repositoryBundleFile?.name ??
+                  placeholder={repositoryState.bundleFile?.name ??
                     '选择或拖入 Bundle 文件'}
                   showUploadButton
-                  uploading={repositoryBundleUploading}
-                  uploadProgress={repositoryBundleUploadProgress}
-                  uploadStatus={repositoryBundleUploadStatus}
-                  disabled={repositoryPreviewBusy}
+                  uploading={repositoryState.bundleUploading}
+                  uploadProgress={repositoryState.bundleUploadProgress}
+                  uploadStatus={repositoryState.bundleUploadStatus}
+                  disabled={repositoryState.previewBusy}
                   on:upload={() => void uploadRepositoryFromWorkflow()}
                   on:change={() => {
-                    repositoryBundleUploaded = false;
-                    repositoryBundleUploadProgress = null;
-                    repositoryBundleUploadStatus = '';
-                    repositoryPreviewVisible = false;
-                    repositoryPreviewEntries = [];
-                    repositoryPreviewDirectories = [];
-                    repositorySelectedBranch = '';
-                    repositorySelectedCommit = '';
-                    repositoryWorkflowError = '';
+                    repositoryState.bundleUploaded = false;
+                    repositoryState.bundleUploadProgress = null;
+                    repositoryState.bundleUploadStatus = '';
+                    repositoryState.previewVisible = false;
+                    repositoryState.previewEntries = [];
+                    repositoryState.previewDirectories = [];
+                    repositoryState.selectedBranch = '';
+                    repositoryState.selectedCommit = '';
+                    repositoryState.workflowError = '';
                   }}
                 />
               </section>
@@ -6942,31 +3961,32 @@
               subtitle={resourceAddSubtype === 'Bundle'
                 ? '可在右侧选择分支和 commit'
                 : '选择分支和 commit 后将即时更新目录'}
-              entries={repositoryPreviewEntries}
-              loadedDirectories={repositoryPreviewDirectories}
-              branches={repositoryPreviewBranches}
-              bind:selectedBranch={repositorySelectedBranch}
-              bind:selectedCommit={repositorySelectedCommit}
-              revisionEditable={repositoryPreviewVisible}
+              entries={repositoryState.previewEntries}
+              loadedDirectories={repositoryState.previewDirectories}
+              branches={repositoryState.previewBranches}
+              bind:selectedBranch={repositoryState.selectedBranch}
+              bind:selectedCommit={repositoryState.selectedCommit}
+              revisionEditable={repositoryState.previewVisible}
               showRefresh
               refreshLabel="刷新"
               showRevisionSelector={resourceAddSubtype !== 'Git'}
-              showPreviewArea={repositoryPreviewVisible ||
-                repositoryPreviewBusy ||
-                repositoryBundleUploading ||
-                Boolean(repositoryPreviewMessage)}
-              busy={repositoryPreviewBusy || repositoryBundleUploading}
-              busyMessage={repositoryBundleUploading
-                ? repositoryBundleUploadStatus || '正在处理 Bundle…'
+              showPreviewArea={repositoryState.previewVisible ||
+                repositoryState.previewBusy ||
+                repositoryState.bundleUploading ||
+                Boolean(repositoryState.previewMessage)}
+              busy={repositoryState.previewBusy ||
+                repositoryState.bundleUploading}
+              busyMessage={repositoryState.bundleUploading
+                ? repositoryState.bundleUploadStatus || '正在处理 Bundle…'
                 : '正在预览仓库内容…'}
-              failed={Boolean(repositoryPreviewMessage)}
+              failed={Boolean(repositoryState.previewMessage)}
               on:refresh={() =>
                 resourceAddSubtype === 'Git'
                   ? void previewRepositoryDraft()
                   : void previewRepository(
-                      repositoryActiveResourceId,
-                      repositorySelectedBranch,
-                      repositorySelectedCommit
+                      repositoryState.activeResourceId,
+                      repositoryState.selectedBranch,
+                      repositoryState.selectedCommit
                     )}
               on:revisionchange={selectRepositoryRevision}
               on:directoryopen={(event) =>
@@ -6976,39 +3996,40 @@
             <RepositoryReviewStep
               {resourceName}
               subtype={resourceAddSubtype}
-              url={repositoryURL}
-              defaultBranch={repositoryDefaultBranch}
-              commitID={repositorySelectedCommit}
+              url={repositoryState.url}
+              defaultBranch={repositoryState.defaultBranch}
+              commitID={repositoryState.selectedCommit}
               credentialConfigured={Boolean(
-                repositoryUsername.trim() ||
-                repositoryPassword ||
-                repositoryExistingResource?.credential_configured
+                repositoryState.username.trim() ||
+                repositoryState.password ||
+                repositoryState.existingResource?.credential_configured
               )}
               scopeSummary={activeScopeSummary()}
               labelsConfigured={Boolean(
                 Object.keys(parseLabels(resourceLabels)).length
               )}
-              bundleConfigured={repositoryBundleConfigured}
-              storageBackend={repositoryConnectionCheck?.endpoint ?? ''}
+              bundleConfigured={repositoryState.bundleConfigured}
+              storageBackend={repositoryState.connectionCheck?.endpoint ?? ''}
               testBusy={resourceAddSubtype === 'Git'
-                ? Boolean(repositoryDraftTest?.busy)
+                ? Boolean(repositoryState.draftTest?.busy)
                 : connectionBusyResourceIds.includes(
-                    repositoryActiveResourceId
+                    repositoryState.activeResourceId
                   )}
               testStatus={resourceAddSubtype === 'Git'
-                ? (repositoryDraftTest?.status ?? '')
-                : (repositoryConnectionCheck?.status ?? '')}
+                ? (repositoryState.draftTest?.status ?? '')
+                : (repositoryState.connectionCheck?.status ?? '')}
               testMessage={resourceAddSubtype === 'Git'
-                ? (repositoryDraftTest?.message ?? '')
-                : (repositoryConnectionCheck?.message ?? '')}
+                ? (repositoryState.draftTest?.message ?? '')
+                : (repositoryState.connectionCheck?.message ?? '')}
               testError={resourceAddSubtype === 'Git'
-                ? (repositoryDraftTest?.error ?? repositoryPreviewMessage)
-                : repositoryConnectionCheck?.status === 'failed'
-                  ? repositoryConnectionCheck.message
+                ? (repositoryState.draftTest?.error ??
+                  repositoryState.previewMessage)
+                : repositoryState.connectionCheck?.status === 'failed'
+                  ? repositoryState.connectionCheck.message
                   : ''}
               testLatency={resourceAddSubtype === 'Git'
-                ? (repositoryDraftTest?.latency ?? 0)
-                : (repositoryConnectionCheck?.latency_ms ?? 0)}
+                ? (repositoryState.draftTest?.latency ?? 0)
+                : (repositoryState.connectionCheck?.latency_ms ?? 0)}
             />
           {:else if selectedResource?.kind === 'MCP'}
             <div class="mcp-resource-form editor-mcp-form">
@@ -7030,16 +4051,16 @@
                 /></FormField
               >
               <McpConnectionFields
-                bind:url={mcpURL}
-                bind:token={mcpToken}
-                bind:requestHeaders={mcpRequestHeaders}
-                bind:toolAllowlist={mcpToolAllowlist}
-                bind:timeoutSeconds={mcpTimeoutSeconds}
-                bind:maxResponseBytes={mcpMaxResponseBytes}
-                bind:tlsCA={mcpTLSCA}
-                bind:tlsCert={mcpTLSCert}
-                bind:tlsKey={mcpTLSKey}
-                bind:skipTLSVerify={mcpTLSSkipVerify}
+                bind:url={mcpState.url}
+                bind:token={mcpState.token}
+                bind:requestHeaders={mcpState.requestHeaders}
+                bind:toolAllowlist={mcpState.toolAllowlist}
+                bind:timeoutSeconds={mcpState.timeoutSeconds}
+                bind:maxResponseBytes={mcpState.maxResponseBytes}
+                bind:tlsCA={mcpState.tlsCA}
+                bind:tlsCert={mcpState.tlsCert}
+                bind:tlsKey={mcpState.tlsKey}
+                bind:skipTLSVerify={mcpState.tlsSkipVerify}
                 tokenPlaceholder="留空保持原凭据"
               />
             </div>
@@ -7047,7 +4068,7 @@
             <form
               id="resource-create-form"
               class="stack-form resource-create-form"
-              on:submit|preventDefault={createResource}
+              on:submit|preventDefault={confirmResourceWorkflow}
             >
               <ResourceSchemaFields
                 schema={createSchema}
@@ -7097,16 +4118,16 @@
       bind:relationType
       bind:knowledgeSubtype={editKnowledgeSubtype}
       bind:knowledgeMCPResourceID
-      bind:mcpURL
-      bind:mcpToken
-      bind:mcpRequestHeaders
-      bind:mcpToolAllowlist
-      bind:mcpTimeoutSeconds
-      bind:mcpMaxResponseBytes
-      bind:mcpTLSCA
-      bind:mcpTLSCert
-      bind:mcpTLSKey
-      bind:mcpTLSSkipVerify
+      bind:mcpURL={mcpState.url}
+      bind:mcpToken={mcpState.token}
+      bind:mcpRequestHeaders={mcpState.requestHeaders}
+      bind:mcpToolAllowlist={mcpState.toolAllowlist}
+      bind:mcpTimeoutSeconds={mcpState.timeoutSeconds}
+      bind:mcpMaxResponseBytes={mcpState.maxResponseBytes}
+      bind:mcpTLSCA={mcpState.tlsCA}
+      bind:mcpTLSCert={mcpState.tlsCert}
+      bind:mcpTLSKey={mcpState.tlsKey}
+      bind:mcpTLSSkipVerify={mcpState.tlsSkipVerify}
       bind:editResourceName
       bind:editResourceLabels
       editScopeId={editResourceScopeId}

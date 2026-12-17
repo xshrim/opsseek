@@ -118,6 +118,7 @@ func registerOrganizationRoutes(router chi.Router, service organizationService, 
 			router.With(guard(authorization.ProjectManage)).Post("/projects", handler.createProject)
 		})
 	})
+	router.With(guard(authorization.OrganizationRead)).Get("/projects", handler.listProjects)
 	// Keep project handlers as ordinary routes. Mounting a subrouter at
 	// /projects/{projectID} installs a wildcard that prevents the independent
 	// application workspace routes from being registered on the same mux.

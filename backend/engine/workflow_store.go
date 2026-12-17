@@ -40,6 +40,9 @@ type WorkflowRunStore interface {
 	CreateWorkflowRun(context.Context, WorkflowRunInput) (WorkflowRun, error)
 	GetWorkflowRun(context.Context, string) (WorkflowRun, error)
 	ListWorkflowRuns(context.Context, string, int) ([]WorkflowRun, error)
+	ClaimWorkflowRun(context.Context, WorkflowRun) (WorkflowRun, error)
+	RenewWorkflowRun(context.Context, string, int) error
+	CancelWorkflowRun(context.Context, string) (WorkflowRun, error)
 	UpdateWorkflowRun(context.Context, string, WorkflowRunPatch) (WorkflowRun, error)
 }
 
@@ -49,7 +52,8 @@ func NewPostgresWorkflowRunStore(pool *pgxpool.Pool) WorkflowRunStore {
 	return &PostgresWorkflowRunStore{pool: pool}
 }
 
-const workflowRunSelect = `SELECT id::text, workflow_resource_id::text, workflow_version, execution_id, scope_id::text, COALESCE(created_by::text,''), status, current_node_id, attempt, input, state, error_code, error_message, created_at, updated_at, completed_at FROM ai_workflow_runs`
+const workflowRunColumns = `id::text, workflow_resource_id::text, workflow_version, execution_id, scope_id::text, COALESCE(created_by::text,''), status, current_node_id, attempt, input, state, error_code, error_message, created_at, updated_at, completed_at`
+const workflowRunSelect = `SELECT ` + workflowRunColumns + ` FROM ai_workflow_runs`
 
 func (s *PostgresWorkflowRunStore) CreateWorkflowRun(ctx context.Context, input WorkflowRunInput) (WorkflowRun, error) {
 	if s == nil || s.pool == nil {
@@ -123,50 +127,51 @@ func (s *PostgresWorkflowRunStore) ListWorkflowRuns(ctx context.Context, workflo
 	return items, rows.Err()
 }
 
-func (s *PostgresWorkflowRunStore) UpdateWorkflowRun(ctx context.Context, id string, patch WorkflowRunPatch) (WorkflowRun, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return WorkflowRun{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
+// Every successful claim increments attempt. Only that attempt can renew or checkpoint.
+const workflowLease = 30 * time.Second
+
+func scanWorkflowUpdate(row pgx.Row) (WorkflowRun, error) {
 	var run WorkflowRun
-	var input, state []byte
-	if err := tx.QueryRow(ctx, workflowRunSelect+` WHERE id=$1::text FOR UPDATE`, strings.TrimSpace(id)).Scan(&run.ID, &run.WorkflowID, &run.WorkflowVersion, &run.ExecutionID, &run.ScopeID, &run.CreatedBy, &run.Status, &run.CurrentNodeID, &run.Attempt, &input, &state, &run.ErrorCode, &run.ErrorMessage, &run.CreatedAt, &run.UpdatedAt, &run.CompletedAt); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return WorkflowRun{}, ErrWorkflowRunNotFound
-		}
-		return WorkflowRun{}, err
+	err := row.Scan(&run.ID, &run.WorkflowID, &run.WorkflowVersion, &run.ExecutionID, &run.ScopeID, &run.CreatedBy, &run.Status, &run.CurrentNodeID, &run.Attempt, &run.Input, &run.State, &run.ErrorCode, &run.ErrorMessage, &run.CreatedAt, &run.UpdatedAt, &run.CompletedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return WorkflowRun{}, ErrWorkflowRunConflict
 	}
-	updated, err := run.Transition(patch.Status)
-	if err != nil {
-		return WorkflowRun{}, err
-	}
-	if patch.CurrentNodeID != "" {
-		updated.CurrentNodeID = strings.TrimSpace(patch.CurrentNodeID)
-	}
-	if patch.Attempt >= 0 {
-		updated.Attempt = patch.Attempt
-	}
-	if patch.State != nil {
-		state, err = json.Marshal(patch.State)
-		if err != nil {
-			return WorkflowRun{}, err
-		}
-	}
-	completed := updated.Status == WorkflowRunSucceeded || updated.Status == WorkflowRunFailed || updated.Status == WorkflowRunCancelled
-	_, err = tx.Exec(ctx, `UPDATE ai_workflow_runs SET status=$2,current_node_id=$3,attempt=$4,state=$5::jsonb,error_code=$6,error_message=$7,completed_at=CASE WHEN $8 THEN COALESCE(completed_at,now()) ELSE NULL END WHERE id=$1::text`, id, updated.Status, updated.CurrentNodeID, updated.Attempt, stateOrEmpty(state), patch.ErrorCode, patch.ErrorMessage, completed)
-	if err != nil {
-		return WorkflowRun{}, fmt.Errorf("update workflow run: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return WorkflowRun{}, err
-	}
-	return s.GetWorkflowRun(ctx, id)
+	return run, err
 }
 
-func stateOrEmpty(value []byte) []byte {
-	if len(value) == 0 {
-		return []byte(`{}`)
+func (s *PostgresWorkflowRunStore) ClaimWorkflowRun(ctx context.Context, expected WorkflowRun) (WorkflowRun, error) {
+	return scanWorkflowUpdate(s.pool.QueryRow(ctx, `UPDATE ai_workflow_runs
+ SET status='running', attempt=attempt+1, lease_until=clock_timestamp()+$4*interval '1 second'
+ WHERE id=$1 AND attempt=$2 AND status=$3 AND workflow_resource_id=$5 AND workflow_version=$6
+ AND (status IN ('pending','waiting_approval') OR (status='running' AND (lease_until IS NULL OR lease_until<=clock_timestamp())))
+ RETURNING `+workflowRunColumns, expected.ID, expected.Attempt, expected.Status, workflowLease.Seconds(), expected.WorkflowID, expected.WorkflowVersion))
+}
+
+func (s *PostgresWorkflowRunStore) RenewWorkflowRun(ctx context.Context, id string, attempt int) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE ai_workflow_runs SET lease_until=clock_timestamp()+$3*interval '1 second'
+ WHERE id=$1 AND attempt=$2 AND status='running' AND lease_until>clock_timestamp()`, id, attempt, workflowLease.Seconds())
+	if err != nil {
+		return err
 	}
-	return value
+	if tag.RowsAffected() != 1 {
+		return ErrWorkflowRunConflict
+	}
+	return nil
+}
+
+func (s *PostgresWorkflowRunStore) CancelWorkflowRun(ctx context.Context, id string) (WorkflowRun, error) {
+	return scanWorkflowUpdate(s.pool.QueryRow(ctx, `UPDATE ai_workflow_runs SET status='cancelled',lease_until=NULL,completed_at=now()
+ WHERE id=$1 AND status IN ('pending','running','waiting_approval') RETURNING `+workflowRunColumns, id))
+}
+
+func (s *PostgresWorkflowRunStore) UpdateWorkflowRun(ctx context.Context, id string, patch WorkflowRunPatch) (WorkflowRun, error) {
+	if !validWorkflowTransition(WorkflowRunRunning, patch.Status) {
+		return WorkflowRun{}, ErrWorkflowInvalid
+	}
+	return scanWorkflowUpdate(s.pool.QueryRow(ctx, `UPDATE ai_workflow_runs
+ SET status=$2,current_node_id=$3,state=COALESCE($5::jsonb,state),error_code=$6,error_message=$7,
+ completed_at=CASE WHEN $2 IN ('succeeded','failed','cancelled') THEN now() END,
+ lease_until=CASE WHEN $2='running' THEN lease_until END
+ WHERE id=$1 AND attempt=$4 AND status='running' AND lease_until>clock_timestamp()
+ RETURNING `+workflowRunColumns, id, patch.Status, patch.CurrentNodeID, patch.Attempt, patch.State, patch.ErrorCode, patch.ErrorMessage))
 }

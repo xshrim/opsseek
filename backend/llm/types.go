@@ -22,13 +22,9 @@ type ProviderModel struct {
 	MaxOutputTokens     int      `json:"max_output_tokens,omitempty"`
 	Temperature         float64  `json:"temperature,omitempty"`
 	TemperatureMutable  bool     `json:"temperature_mutable,omitempty"`
-	Tags                []string `json:"tags,omitempty"`
-	// Capabilities is retained for old configurations and execution callers.
-	// New catalog payloads use Tags, which is the user-facing fixed capability list.
-	Capabilities []string `json:"capabilities,omitempty"`
-	Enabled      bool     `json:"enabled"`
-	Status       string   `json:"status,omitempty"`
-	Priority     int      `json:"priority,omitempty"`
+	Tags                []string `json:"tags"`
+	Status              string   `json:"status"`
+	Priority            int      `json:"priority,omitempty"`
 }
 
 type ProviderConfig struct {
@@ -38,7 +34,6 @@ type ProviderConfig struct {
 	TimeoutSeconds     int             `json:"timeout_seconds,omitempty"`
 	MaxConcurrency     int             `json:"max_concurrency,omitempty"`
 	RateLimitPerMinute int             `json:"rate_limit_per_minute,omitempty"`
-	Enabled            bool            `json:"enabled"`
 	DefaultModel       string          `json:"default_model,omitempty"`
 	Icon               string          `json:"icon,omitempty"`
 	Models             []ProviderModel `json:"models"`

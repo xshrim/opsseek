@@ -555,7 +555,9 @@
   }
   .sidebar,
   .sidebar.sidebar-compact {
-    position: static;
+    position: sticky;
+    top: 0;
+    z-index: 5;
     width: 100%;
     height: auto;
     min-height: auto;

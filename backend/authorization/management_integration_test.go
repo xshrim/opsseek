@@ -5,7 +5,7 @@ package authorization_test
 import (
 	"context"
 	"errors"
-	"sync"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,28 +15,6 @@ import (
 	"opsseek/backend/organization"
 	"opsseek/backend/resource"
 )
-
-type memoryScopeCache struct {
-	mu     sync.Mutex
-	values map[string]authorization.ScopeFilter
-}
-
-func (c *memoryScopeCache) Get(_ context.Context, key string) (authorization.ScopeFilter, bool, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	value, ok := c.values[key]
-	return value, ok, nil
-}
-
-func (c *memoryScopeCache) Set(_ context.Context, key string, value authorization.ScopeFilter, _ time.Duration) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.values == nil {
-		c.values = make(map[string]authorization.ScopeFilter)
-	}
-	c.values[key] = value
-	return nil
-}
 
 func TestGroupRoleBindingAndEscalationBoundary(t *testing.T) {
 	pool := authorizationIntegrationPool(t)
@@ -60,7 +38,7 @@ func TestGroupRoleBindingAndEscalationBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BootstrapAdmin() error = %v", err)
 	}
-	authorizationService := authorization.NewService(authorization.NewStore(pool, &memoryScopeCache{}))
+	authorizationService := authorization.NewService(authorization.NewStore(pool, authorization.NewMemoryScopeCache()))
 	if err := authorizationService.EnsureBootstrapAdmin(ctx, admin.ID); err != nil {
 		t.Fatalf("EnsureBootstrapAdmin() error = %v", err)
 	}
@@ -194,7 +172,7 @@ func TestResourceRoleRequiresProjectAccessAndInvalidatesCache(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BootstrapAdmin() error = %v", err)
 	}
-	authorizationService := authorization.NewService(authorization.NewStore(pool, &memoryScopeCache{}))
+	authorizationService := authorization.NewService(authorization.NewStore(pool, authorization.NewMemoryScopeCache()))
 	if err := authorizationService.EnsureBootstrapAdmin(ctx, admin.ID); err != nil {
 		t.Fatalf("EnsureBootstrapAdmin() error = %v", err)
 	}
@@ -275,6 +253,16 @@ func TestResourceRoleRequiresProjectAccessAndInvalidatesCache(t *testing.T) {
 	if err != nil || !viewerUse.Allows(platform.Scope.ID, platformResource.ID) || !viewerUse.Allows(project.Scope.ID, managedResource.ID) {
 		t.Fatalf("project viewer resource use filter = %#v, %v", viewerUse, err)
 	}
+	hot := authorization.NewService(authorization.NewStore(pool, authorization.NewPostgresScopeCache(pool)))
+	subject := authorization.Subject{UserID: memberID}
+	if _, err := hot.ResourceFilter(ctx, subject, authorization.ResourceUse); err != nil {
+		t.Fatal(err)
+	}
+	n := pool.Stat().AcquireCount()
+	got, err := hot.ResourceFilter(ctx, subject, authorization.ResourceUse)
+	if err != nil || !got.Allows(project.Scope.ID, managedResource.ID) || pool.Stat().AcquireCount()-n != 1 {
+		t.Fatalf("hot resource filter: %v, error %v, acquisitions %d", got, err, pool.Stat().AcquireCount()-n)
+	}
 	resourceAdminID := findResourceRoleID(t, resourceRoles, "ResourceAdmin")
 	if _, err := management.CreateResourceRoleBinding(ctx, admin.ID, authorization.GrantResourceRoleInput{
 		SubjectType: "user", SubjectID: memberID, RoleID: resourceAdminID, ResourceID: managedResource.ID,
@@ -283,6 +271,13 @@ func TestResourceRoleRequiresProjectAccessAndInvalidatesCache(t *testing.T) {
 	}
 	if err := management.DeleteResourceRoleBinding(ctx, admin.ID, binding.ID, authorizationEvent(admin.ID)); err != nil {
 		t.Fatalf("DeleteResourceRoleBinding() error = %v", err)
+	}
+	revoked, err := hot.ResourceFilter(ctx, subject, authorization.ResourceUse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(got.ResourceIDs, managedResource.ID) || slices.Contains(revoked.ResourceIDs, managedResource.ID) {
+		t.Fatalf("explicit resource grant not invalidated: %v -> %v", got.ResourceIDs, revoked.ResourceIDs)
 	}
 	afterDelete, err := authorizationService.ResourceFilter(ctx, authorization.Subject{UserID: memberID}, authorization.ResourceUpdate)
 	if err != nil || len(afterDelete.ScopeIDs) != 0 || len(afterDelete.ResourceIDs) != 0 {
@@ -312,7 +307,7 @@ func TestRoleGrantHierarchy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BootstrapAdmin() error = %v", err)
 	}
-	authorizationService := authorization.NewService(authorization.NewStore(pool))
+	authorizationService := authorization.NewService(authorization.NewStore(pool, authorization.NewMemoryScopeCache()))
 	if err := authorizationService.EnsureBootstrapAdmin(ctx, platformAdmin.ID); err != nil {
 		t.Fatalf("EnsureBootstrapAdmin() error = %v", err)
 	}
@@ -406,7 +401,7 @@ func TestReadableHierarchyIncludesAllRoleLevels(t *testing.T) {
 	teamBMember := insertUser(t, pool, "readable-team-b-member@example.com")
 	bindRole(t, pool, teamBMember, "TeamViewer", teamB.Scope.ID)
 
-	authorizationService := authorization.NewService(authorization.NewStore(pool))
+	authorizationService := authorization.NewService(authorization.NewStore(pool, authorization.NewMemoryScopeCache()))
 	for _, actorID := range platformActors {
 		filter, filterErr := authorizationService.ScopeFilter(ctx, authorization.Subject{UserID: actorID}, authorization.ResourceRead)
 		if filterErr != nil || !filter.Allows(platform.Scope.ID) || !filter.Allows(teamA.Scope.ID) || !filter.Allows(projectA.Scope.ID) || !filter.Allows(teamB.Scope.ID) || !filter.Allows(projectB.Scope.ID) {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -19,37 +18,58 @@ type store struct {
 
 var _ Store = (*store)(nil)
 
-func NewStore(pool *pgxpool.Pool, caches ...ScopeCache) Store {
-	var cache ScopeCache
-	if len(caches) > 0 {
-		cache = caches[0]
-	}
+func NewStore(pool *pgxpool.Pool, cache ScopeCache) Store {
 	return &store{pool: pool, cache: cache}
 }
 
 func (s *store) ResolveScopes(ctx context.Context, subject Subject, permission Permission) (ScopeFilter, error) {
-	var revision int64
-	if err := s.pool.QueryRow(ctx, "SELECT revision FROM authorization_revision WHERE id = true").Scan(&revision); err != nil {
-		return ScopeFilter{}, fmt.Errorf("read authorization revision: %w", err)
-	}
-	cacheKey := fmt.Sprintf("opsseek:authorization:%d:%s:%s", revision, subject.UserID, permission)
-	if s.cache != nil {
-		if cached, found, err := s.cache.Get(ctx, cacheKey); err == nil && found {
-			return cached, nil
-		}
-	}
-	filter, err := s.resolveScopes(ctx, subject, permission)
-	if err != nil {
-		return ScopeFilter{}, err
-	}
-	if s.cache != nil {
-		_ = s.cache.Set(ctx, cacheKey, filter, 10*time.Minute)
-	}
-	return filter, nil
+	return s.resolveCached(ctx, subject, permission, false)
 }
 
-func (s *store) resolveScopes(ctx context.Context, subject Subject, permission Permission) (ScopeFilter, error) {
-	rows, err := s.pool.Query(ctx, `
+func accessKey(permission Permission, resource bool) Permission {
+	if resource {
+		return "access/" + permission
+	}
+	return permission
+}
+
+func (s *store) resolveCached(ctx context.Context, subject Subject, permission Permission, resource bool) (ScopeFilter, error) {
+	if s.cache == nil {
+		return s.resolveAccess(ctx, subject, permission, resource)
+	}
+	key := accessKey(permission, resource)
+	var revision int64
+	if pg, ok := s.cache.(*PostgresScopeCache); ok {
+		rev, filter, hit, err := pg.GetCurrent(ctx, subject.UserID, key)
+		if err == nil {
+			if hit && filter.SubjectID == subject.UserID && filter.Permission == permission {
+				return filter, nil
+			}
+			revision = rev
+		}
+	}
+	if revision == 0 {
+		if err := s.pool.QueryRow(ctx, "SELECT revision FROM authorization_revision WHERE id=true").Scan(&revision); err != nil {
+			return ScopeFilter{}, err
+		}
+	}
+	cacheKey := fmt.Sprintf("opsseek:authorization:%d:%s:%s", revision, subject.UserID, key)
+	if _, pg := s.cache.(*PostgresScopeCache); !pg {
+		if filter, hit, err := s.cache.Get(ctx, cacheKey); err == nil && hit && filter.SubjectID == subject.UserID && filter.Permission == permission {
+			return filter, nil
+		}
+	}
+	filter, err := s.resolveAccess(ctx, subject, permission, resource)
+	if err == nil {
+		_ = s.cache.Set(ctx, cacheKey, filter, authorizationCacheTTL)
+	}
+	return filter, err
+}
+
+func (s *store) resolveAccess(ctx context.Context, subject Subject, permission Permission, resource bool) (ScopeFilter, error) {
+	var filter ScopeFilter
+	filter.SubjectID, filter.Permission = subject.UserID, permission
+	err := s.pool.QueryRow(ctx, `
 		WITH RECURSIVE active_ancestors(scope_id, ancestor_id, ancestor_status, ancestor_deleted_at) AS (
 			SELECT id, id, status, deleted_at
 			  FROM scopes
@@ -113,52 +133,16 @@ func (s *store) resolveScopes(ctx context.Context, subject Subject, permission P
 			SELECT scope.parent_scope_id
 			  FROM scopes scope
 			  JOIN visible child ON child.scope_id = scope.id
-			 WHERE $2 = 'organization:read' AND scope.parent_scope_id IS NOT NULL
+			 WHERE ($2 = 'organization:read' OR $3) AND scope.parent_scope_id IS NOT NULL
 		)
-		SELECT scope_id::text FROM visible ORDER BY scope_id`, subject.UserID, string(permission))
-	if err != nil {
-		return ScopeFilter{}, fmt.Errorf("resolve authorization scopes: %w", err)
-	}
-	defer rows.Close()
-	filter := ScopeFilter{SubjectID: subject.UserID, Permission: permission, ScopeIDs: make([]string, 0)}
-	for rows.Next() {
-		var scopeID string
-		if err := rows.Scan(&scopeID); err != nil {
-			return ScopeFilter{}, fmt.Errorf("scan authorization scope: %w", err)
-		}
-		filter.ScopeIDs = append(filter.ScopeIDs, scopeID)
-	}
-	if err := rows.Err(); err != nil {
-		return ScopeFilter{}, fmt.Errorf("iterate authorization scopes: %w", err)
-	}
-	return filter, nil
-}
-
-func (s *store) ResolveResourceAccess(ctx context.Context, subject Subject, permission Permission) (ResourceFilter, error) {
-	scopes, err := s.ResolveScopes(ctx, subject, permission)
-	if err != nil {
-		return ResourceFilter{}, err
-	}
-	rows, err := s.pool.Query(ctx, `
-		WITH RECURSIVE scope_chain(scope_id, ancestor_id, status, deleted_at) AS (
-			SELECT id, id, status, deleted_at FROM scopes
-			 UNION ALL
-			SELECT chain.scope_id, parent.id, parent.status, parent.deleted_at
-			  FROM scope_chain chain
-			  JOIN scopes current_scope ON current_scope.id = chain.ancestor_id
-			  JOIN scopes parent ON parent.id = current_scope.parent_scope_id
-		)
-		SELECT DISTINCT binding.resource_id::text
+		SELECT ARRAY(SELECT scope_id::text FROM visible ORDER BY scope_id),
+		       CASE WHEN $4 THEN ARRAY(SELECT DISTINCT binding.resource_id::text
 		  FROM resource_role_bindings binding
 		  JOIN resource_roles role ON role.id = binding.role_id
 		  JOIN resource_role_permissions role_permission ON role_permission.role_id = role.id
 		  JOIN resources resource ON resource.id = binding.resource_id AND resource.deleted_at IS NULL
 		 WHERE role_permission.permission = $2
-		   AND NOT EXISTS (
-			SELECT 1 FROM scope_chain chain
-			 WHERE chain.scope_id = resource.scope_id
-			   AND (chain.status <> 'active' OR chain.deleted_at IS NOT NULL)
-		   )
+		   AND resource.scope_id IN (SELECT scope_id FROM eligible)
 		   AND (
 			(binding.subject_type = 'user' AND binding.subject_id = $1::text
 			 AND EXISTS (SELECT 1 FROM users WHERE id = $1::text AND status = 'active' AND deleted_at IS NULL))
@@ -172,52 +156,16 @@ func (s *store) ResolveResourceAccess(ctx context.Context, subject Subject, perm
 				  AND user_record.status = 'active' AND user_record.deleted_at IS NULL
 			))
 		   )
-		 ORDER BY binding.resource_id::text`, subject.UserID, string(permission))
+		 ORDER BY binding.resource_id::text) ELSE '{}'::text[] END`, subject.UserID, string(permission), resource && (permission == ResourceRead || permission == ResourceUse), resource).Scan(&filter.ScopeIDs, &filter.ResourceIDs)
 	if err != nil {
-		return ResourceFilter{}, fmt.Errorf("resolve resource authorization: %w", err)
-	}
-	defer rows.Close()
-	filter := ResourceFilter{SubjectID: subject.UserID, Permission: permission, ScopeIDs: scopes.ScopeIDs, ResourceIDs: make([]string, 0)}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return ResourceFilter{}, fmt.Errorf("scan resource authorization: %w", err)
-		}
-		filter.ResourceIDs = append(filter.ResourceIDs, id)
-	}
-	if err := rows.Err(); err != nil {
-		return ResourceFilter{}, fmt.Errorf("iterate resource authorization: %w", err)
-	}
-	if permission == ResourceRead || permission == ResourceUse {
-		ancestorRows, ancestorErr := s.pool.Query(ctx, `
-			WITH RECURSIVE ancestors(id) AS (
-				SELECT unnest($1::text[])
-				UNION
-				SELECT scope.parent_scope_id
-				  FROM scopes scope
-				  JOIN ancestors child ON child.id = scope.id
-				 WHERE scope.parent_scope_id IS NOT NULL
-				   AND scope.deleted_at IS NULL
-			)
-			SELECT DISTINCT id::text FROM ancestors ORDER BY id::text`, scopes.ScopeIDs)
-		if ancestorErr != nil {
-			return ResourceFilter{}, fmt.Errorf("resolve resource ancestor scopes: %w", ancestorErr)
-		}
-		defer ancestorRows.Close()
-		ancestorScopeIDs := make([]string, 0, len(scopes.ScopeIDs))
-		for ancestorRows.Next() {
-			var scopeID string
-			if scanErr := ancestorRows.Scan(&scopeID); scanErr != nil {
-				return ResourceFilter{}, fmt.Errorf("scan resource ancestor scope: %w", scanErr)
-			}
-			ancestorScopeIDs = append(ancestorScopeIDs, scopeID)
-		}
-		if scanErr := ancestorRows.Err(); scanErr != nil {
-			return ResourceFilter{}, fmt.Errorf("iterate resource ancestor scopes: %w", scanErr)
-		}
-		filter.ScopeIDs = ancestorScopeIDs
+		return ScopeFilter{}, fmt.Errorf("resolve authorization: %w", err)
 	}
 	return filter, nil
+}
+
+func (s *store) ResolveResourceAccess(ctx context.Context, subject Subject, permission Permission) (ResourceFilter, error) {
+	filter, err := s.resolveCached(ctx, subject, permission, true)
+	return ResourceFilter(filter), err
 }
 
 func (s *store) EnsureBootstrapAdmin(ctx context.Context, userID string) error {
