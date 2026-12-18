@@ -1,0 +1,346 @@
+import type { Resource } from '../../lib/api';
+import * as drafts from './resourceDrafts';
+import * as edit from './resourceEdit';
+import * as checks from './draftConnection';
+import * as connectors from './connectorResourceWorkflow';
+import {
+  buildDatabaseResourceBody,
+  databaseConfigurationComplete,
+  type DatabaseResourceDraft
+} from './databaseResourceWorkflow';
+import {
+  parseRocketMQNameServers,
+  mcpTransportForSubtype
+} from './resourceWorkflow';
+import {
+  createMcpCredential,
+  saveMcpCredential,
+  mcpDraftConfig,
+  mcpDraftConfigurationValid,
+  testMcpDraft
+} from './mcpWorkflow';
+import {
+  testResourceConnector,
+  describeResourceError
+} from './resourceActions';
+import { managedEditors } from './managedEditors';
+import {
+  repositoryBody,
+  repositoryConfigurationError,
+  repositoryDraft
+} from './repositoryWorkflow';
+import type { ManagedConnectionOperations } from './managedConnectionWorkflow';
+
+export type EditorMetadata = {
+  name: string;
+  labels: Record<string, string>;
+  scopeId: string;
+  subtype: string;
+};
+export type EditorInput = { subtype: string; resource?: Resource };
+type AccessState = { accessMode: 'direct' | 'agent'; mcpResourceId: string };
+type Check = Parameters<typeof checks.runDraftCheck>[0];
+
+function connectionState<S extends AccessState>(
+  input: EditorInput,
+  create: () => S,
+  load: (resource: Resource) => S
+) {
+  if (input.resource) return load(input.resource);
+  const state = create();
+  state.accessMode =
+    input.subtype.toLowerCase() === 'agent' ? 'agent' : 'direct';
+  return state;
+}
+
+function checked(check: Check, kind: string) {
+  return () =>
+    checks.runDraftCheck(check, (error) =>
+      describeResourceError(error, kind + ' 连接测试失败')
+    );
+}
+
+function record<
+  K extends string,
+  G extends 'database' | 'connector' | 'mcp' | 'repository',
+  S extends { editingResourceId: string }
+>(
+  kind: K,
+  group: G,
+  state: S,
+  valid: () => boolean,
+  body: (
+    metadata: EditorMetadata
+  ) => Record<string, unknown> | Promise<Record<string, unknown>>,
+  check?: () => Promise<drafts.ResourceDraftTestState>
+) {
+  return {
+    kind,
+    group,
+    state,
+    valid,
+    check,
+    async save(metadata: EditorMetadata, actions: ManagedConnectionOperations) {
+      const { scopeId: scope_id, name, labels } = metadata;
+      const id = state.editingResourceId;
+      const fields = { scope_id, name, labels, ...(await body(metadata)) };
+      return id
+        ? actions.update(id, fields)
+        : actions.create({ kind, ...fields });
+    }
+  };
+}
+
+function database<
+  K extends DatabaseResourceDraft['kind'],
+  S extends AccessState & { editingResourceId: string }
+>(
+  kind: K,
+  create: () => S,
+  load: (resource: Resource) => S,
+  draft: (state: S) => DatabaseResourceDraft,
+  check: (
+    state: S,
+    saved: Parameters<typeof checks.checkMySQL>[1]
+  ) => ReturnType<Check>
+) {
+  return (input: EditorInput) => {
+    const state = connectionState(input, create, load);
+    const existing = input.resource;
+    const saved = async (id: string) => {
+      if (!existing || existing.id !== id)
+        throw new Error('找不到已保存的资源，请刷新列表。');
+      return (await testResourceConnector(existing)).check;
+    };
+    return record(
+      kind,
+      'database',
+      state,
+      () =>
+        databaseConfigurationComplete(
+          draft(state),
+          Boolean(existing?.credential_configured),
+          Boolean(existing)
+        ),
+      ({ name, labels }) =>
+        buildDatabaseResourceBody(
+          draft(state),
+          name,
+          labels,
+          (purpose, secret) => ({ purpose, secret })
+        ),
+      checked(() => check(state, saved), kind)
+    );
+  };
+}
+
+function connector<
+  K extends string,
+  S extends AccessState & { editingResourceId: string }
+>(
+  kind: K,
+  create: () => S,
+  load: (resource: Resource) => S,
+  endpoint: (state: S) => string,
+  body: (state: S, kind: K) => Record<string, unknown>,
+  check: (state: S, kind: K) => ReturnType<Check>,
+  isValid = (value: string) => Boolean(value)
+) {
+  return (input: EditorInput) => {
+    const state = connectionState(input, create, load);
+    return record(
+      kind,
+      'connector',
+      state,
+      () => {
+        const value = endpoint(state).trim();
+        if (state.accessMode === 'agent')
+          return Boolean(state.mcpResourceId && (!value || isValid(value)));
+        return isValid(value);
+      },
+      () => body(state, kind),
+      checked(() => check(state, kind), kind)
+    );
+  };
+}
+
+function redis<K extends 'Redis' | 'TongRDS'>(kind: K) {
+  return connector(
+    kind,
+    drafts.createRedisState,
+    edit.editRedis,
+    (s) => s.host,
+    connectors.redisBody,
+    checks.checkRedis
+  );
+}
+
+function mcp({ subtype, resource }: EditorInput) {
+  const state = {
+    ...drafts.createMcpState(),
+    editingResourceId: resource?.id ?? '',
+    transport: mcpTransportForSubtype(subtype)
+  };
+  if (resource) {
+    const config = resource.config;
+    state.url = String(config.url ?? '');
+    state.requestHeaders = Object.entries(config.request_headers ?? {})
+      .map(([key, value]) => `${key}: ${String(value)}`)
+      .join('\n');
+    state.toolAllowlist = Array.isArray(config.tool_allowlist)
+      ? config.tool_allowlist.map(String).join('\n')
+      : String(config.tool_allowlist ?? '');
+    state.timeoutSeconds = Number(
+      config.timeout_seconds ?? state.timeoutSeconds
+    );
+    state.maxResponseBytes = Number(
+      config.max_response_bytes ?? state.maxResponseBytes
+    );
+  }
+  return record(
+    'MCP',
+    'mcp',
+    state,
+    () => mcpDraftConfigurationValid(state),
+    async (metadata) => {
+      const credential = resource
+        ? await saveMcpCredential(state)
+        : await createMcpCredential(state, Boolean(metadata.scopeId));
+      return {
+        subtype,
+        config: mcpDraftConfig(state),
+        ...(credential ? { credential } : {})
+      };
+    },
+    async () => {
+      const result = await testMcpDraft(state);
+      return {
+        result,
+        error:
+          result.status === 'succeeded'
+            ? ''
+            : result.error_message || 'MCP Server 不可用。'
+      };
+    }
+  );
+}
+
+function repository({ subtype, resource }: EditorInput) {
+  const state = repositoryDraft(resource);
+  return record(
+    'Repository',
+    'repository',
+    state,
+    () => !repositoryConfigurationError(state, subtype),
+    () => ({
+      subtype,
+      ...repositoryBody(state, subtype, state.existingResource ?? undefined)
+    })
+  );
+}
+
+const editors = {
+  PostgreSQL: database(
+    'PostgreSQL',
+    drafts.createPostgreSQLState,
+    edit.editPostgreSQL,
+    (s) => ({ ...s, kind: 'PostgreSQL', mcpServerResourceId: s.mcpResourceId }),
+    checks.checkPostgreSQL
+  ),
+  MySQL: database(
+    'MySQL',
+    drafts.createMySQLState,
+    edit.editMySQL,
+    (s) => ({ ...s, kind: 'MySQL', mcpServerResourceId: s.mcpResourceId }),
+    checks.checkMySQL
+  ),
+  Oracle: database(
+    'Oracle',
+    drafts.createOracleState,
+    edit.editOracle,
+    (s) => ({ ...s, kind: 'Oracle', mcpServerResourceId: s.mcpResourceId }),
+    checks.checkOracle
+  ),
+  OceanBase: database(
+    'OceanBase',
+    drafts.createOceanBaseState,
+    edit.editOceanBase,
+    (s) => ({ ...s, kind: 'OceanBase', mcpServerResourceId: s.mcpResourceId }),
+    checks.checkOceanBase
+  ),
+  Kafka: connector(
+    'Kafka',
+    drafts.createKafkaState,
+    edit.editKafka,
+    (s) => s.brokers,
+    connectors.kafkaBody,
+    checks.checkKafka,
+    (value) => value.split(/[\n,]+/).some((item) => item.trim())
+  ),
+  RocketMQ: connector(
+    'RocketMQ',
+    drafts.createRocketMQState,
+    edit.editRocketMQ,
+    (s) => s.nameServers,
+    connectors.rocketMQBody,
+    checks.checkRocketMQ,
+    (value) => parseRocketMQNameServers(value).length > 0
+  ),
+  Elasticsearch: connector(
+    'Elasticsearch',
+    drafts.createElasticsearchState,
+    edit.editElasticsearch,
+    (s) => s.url,
+    connectors.elasticsearchBody,
+    checks.checkElasticsearch
+  ),
+  RabbitMQ: connector(
+    'RabbitMQ',
+    drafts.createRabbitMQState,
+    edit.editRabbitMQ,
+    (s) => s.url,
+    connectors.rabbitMQBody,
+    checks.checkRabbitMQ
+  ),
+  NATS: connector(
+    'NATS',
+    drafts.createNATSState,
+    edit.editNATS,
+    (s) => s.url,
+    connectors.natsBody,
+    checks.checkNATS
+  ),
+  MinIO: connector(
+    'MinIO',
+    drafts.createMinIOState,
+    edit.editMinIO,
+    (s) => s.endpoint,
+    connectors.minIOBody,
+    checks.checkMinIO
+  ),
+  Nacos: connector(
+    'Nacos',
+    drafts.createNacosState,
+    edit.editNacos,
+    (s) => s.host,
+    connectors.nacosBody,
+    checks.checkNacos
+  ),
+  Redis: redis('Redis'),
+  TongRDS: redis('TongRDS'),
+  MCP: mcp,
+  Repository: repository,
+  ...managedEditors
+};
+
+export type ResourceEditor = ReturnType<(typeof editors)[keyof typeof editors]>;
+export type EditorGroup<G extends ResourceEditor['group']> = Extract<
+  ResourceEditor,
+  { group: G }
+>;
+const registry = new Map<string, (input: EditorInput) => ResourceEditor>(
+  Object.entries(editors)
+);
+export function resourceEditorFor(kind: string) {
+  return registry.get(kind === 'ElasticSearch' ? 'Elasticsearch' : kind);
+}

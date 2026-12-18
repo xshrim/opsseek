@@ -2,6 +2,7 @@ package inspection
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -12,7 +13,7 @@ type timeoutStore struct {
 	saveErr error
 }
 
-func (*timeoutStore) ClaimJob(context.Context, string, time.Duration) (Job, bool, error) {
+func (*timeoutStore) ClaimJob(context.Context, string, string, time.Duration) (Job, bool, error) {
 	return Job{ID: "job", RunID: "run", Attempt: 2, MaxAttempts: 2}, true, nil
 }
 func (*timeoutStore) GetRun(context.Context, string) (Run, Task, []string, error) {
@@ -37,20 +38,9 @@ func (r timeoutRunner) Run(ctx context.Context, run Run, _ Task, _ []string) (Ex
 
 func TestTimeoutPersistsPartialOutputWithLiveSaveContext(t *testing.T) {
 	store := &timeoutStore{}
-	claimed, err := NewWorker(store, timeoutRunner{t}, "worker", time.Minute).RunOnce(context.Background())
+	claimed, err := NewWorker(store, timeoutRunner{t}, "worker", time.Minute).Process(context.Background(), "job")
 	if !claimed || err != nil || store.saveErr != nil || store.saved.ReportMarkdown != "中断前已有输出" {
 		t.Fatalf("claim=%v err=%v saved=%+v", claimed, err, store)
-	}
-}
-
-func TestRunAvailableDrainsClaimsUntilQueueIsEmpty(t *testing.T) {
-	calls := 0
-	err := RunAvailable(context.Background(), func(context.Context) (bool, error) {
-		calls++
-		return calls < 3, nil
-	})
-	if err != nil || calls != 3 {
-		t.Fatalf("err=%v calls=%d, want 3 claims including empty check", err, calls)
 	}
 }
 
@@ -59,7 +49,7 @@ type completedTargetsStore struct {
 	completed ExecutionResult
 }
 
-func (*completedTargetsStore) ClaimJob(context.Context, string, time.Duration) (Job, bool, error) {
+func (*completedTargetsStore) ClaimJob(context.Context, string, string, time.Duration) (Job, bool, error) {
 	return Job{ID: "job", RunID: "run", Attempt: 2, MaxAttempts: 2}, true, nil
 }
 func (*completedTargetsStore) GetRun(context.Context, string) (Run, Task, []string, error) {
@@ -80,12 +70,59 @@ func (r shouldNotRunInspection) Run(context.Context, Run, Task, []string) (Execu
 
 func TestRetryWithAllTargetsSucceededDoesNotRegenerateReport(t *testing.T) {
 	store := &completedTargetsStore{}
-	claimed, err := NewWorker(store, shouldNotRunInspection{t}, "worker", time.Minute).RunOnce(context.Background())
+	claimed, err := NewWorker(store, shouldNotRunInspection{t}, "worker", time.Minute).Process(context.Background(), "job")
 	if !claimed || err != nil {
 		t.Fatalf("claim=%v err=%v", claimed, err)
 	}
 	if store.completed.ReportMarkdown != "" || store.completed.ToolCallCount != 0 {
 		t.Fatalf("retry attempted to replace the persisted report: %+v", store.completed)
+	}
+}
+
+type admissionGate struct {
+	ready   chan struct{}
+	release chan struct{}
+}
+
+func (g admissionGate) AcquireExecution(ctx context.Context) (context.Context, func(), error) {
+	close(g.ready)
+	select {
+	case <-g.release:
+		return ctx, func() {}, nil
+	case <-ctx.Done():
+		return ctx, nil, ctx.Err()
+	}
+}
+
+type claimCountingStore struct {
+	Store
+	claims atomic.Int32
+}
+
+func (s *claimCountingStore) ClaimJob(context.Context, string, string, time.Duration) (Job, bool, error) {
+	s.claims.Add(1)
+	return Job{}, false, nil
+}
+
+func TestInspectionWaitsForEngineAdmissionBeforeClaiming(t *testing.T) {
+	store := &claimCountingStore{}
+	gate := admissionGate{ready: make(chan struct{}), release: make(chan struct{})}
+	worker := NewWorker(store, timeoutRunner{t}, "worker", time.Minute, gate)
+	done := make(chan error, 1)
+	go func() {
+		_, err := worker.Process(context.Background(), "job")
+		done <- err
+	}()
+	<-gate.ready
+	if claims := store.claims.Load(); claims != 0 {
+		t.Fatalf("claimed %d jobs while queued for Engine capacity", claims)
+	}
+	close(gate.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if claims := store.claims.Load(); claims != 1 {
+		t.Fatalf("claims after admission = %d, want 1", claims)
 	}
 }
 

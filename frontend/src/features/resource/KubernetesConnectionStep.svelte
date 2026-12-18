@@ -22,14 +22,12 @@
   export let mcpServers: Resource[] = [];
   export let allowAddMCP = true;
   export let configurationAttempted = false;
-  export let credentialLoading = false;
   export let credentialConfigured = false;
   export let onConfigurationChange: () => void = () => {};
   export let onAddMCP: () => void = () => {};
 
   let selectedFileName = '';
   let fileError = '';
-  let lastMcpServerResourceId = '';
   let kubeconfigFileInput: HTMLInputElement;
 
   function openFilePicker(input: HTMLInputElement) {
@@ -58,19 +56,6 @@
       input.value = '';
     }
   }
-
-  $: if (mcpServerResourceId !== '__add_mcp_server__')
-    lastMcpServerResourceId = mcpServerResourceId;
-
-  function selectMCP(event: CustomEvent<string>) {
-    const value = event.detail;
-    if (value === '__add_mcp_server__') {
-      mcpServerResourceId = lastMcpServerResourceId;
-      onAddMCP();
-      return;
-    }
-    onConfigurationChange();
-  }
 </script>
 
 <div class="docker-connection-form">
@@ -83,7 +68,8 @@
           allowAdd={allowAddMCP}
           invalid={configurationAttempted && !mcpServerResourceId}
           ariaLabel="关联 MCP"
-          on:change={selectMCP}
+          on:change={onConfigurationChange}
+          on:add={onAddMCP}
         />
         <button
           class="agent-advanced-link"
@@ -226,7 +212,4 @@
       />
     {/if}
   {/if}
-  {#if credentialLoading}<small class="docker-field-help"
-      >正在读取已有 Kubernetes 凭据，请稍候…</small
-    >{/if}
 </div>

@@ -29,7 +29,6 @@ type Service struct {
 	store                Store
 	resources            ResourceReader
 	applications         ApplicationReader
-	eventMu              sync.Mutex
 	subMu                sync.Mutex
 	subscribers          map[string]map[chan struct{}]struct{}
 }
@@ -358,11 +357,6 @@ func (s *Service) AskMessage(ctx context.Context, sessionID string, input Append
 	if err := s.validateSessionTargets(ctx, session, true); err != nil {
 		return Message{}, err
 	}
-	if session.Status == StatusSucceeded || session.Status == StatusFailed || session.Status == StatusCancelled {
-		if _, err := s.store.Reopen(ctx, session.ID); err != nil {
-			return Message{}, err
-		}
-	}
 	input.Content = strings.TrimSpace(input.Content)
 	input.SkillID = strings.TrimSpace(input.SkillID)
 	input.SkillVersionID = strings.TrimSpace(input.SkillVersionID)
@@ -432,13 +426,9 @@ func distinctStrings(values []string) []string {
 	return result
 }
 
-// appendEvent is shared by the user-facing Service mutations and the
-// Orchestrator's background Agentic loop. A follow-up message or target can
-// arrive while tools are completing, so all diagnosis timeline writes must
-// use the same lock before obtaining the database event ID.
+// appendEvent publishes a local wake hint after the store commits the event.
+// The store serializes event IDs per session across all replicas.
 func (s *Service) appendEvent(ctx context.Context, sessionID string, input CreateEventInput) error {
-	s.eventMu.Lock()
-	defer s.eventMu.Unlock()
 	_, err := s.store.AppendEvent(ctx, sessionID, input)
 	if err == nil {
 		s.notifyEventSubscribers(sessionID)

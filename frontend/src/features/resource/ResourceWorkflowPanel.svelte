@@ -1,21 +1,21 @@
 <script lang="ts">
+  import {
+    resourceAddStepTitle,
+    resourceAddStepDescription
+  } from './resourceWorkflow';
   export let step = 1;
   export let kind = '';
   export let subtype = '';
   export let basicConfigurationComplete = false;
   export let configurationComplete = false;
   export let hasReviewStep = false;
-  export let stepTitle = '';
-  export let stepDescription = '';
   export let onSelectStep: (step: number) => void = () => {};
-  $: connectionLabel =
-    kind === 'Repository'
-      ? subtype === 'Bundle'
-        ? 'Bundle 上传'
-        : 'Git 配置'
-      : hasReviewStep
-        ? `${kind} 配置`
-        : '配置资源';
+  $: connectionLabel = hasReviewStep
+    ? resourceAddStepTitle(2, kind, subtype)
+    : '配置资源';
+  $: stepTitle =
+    step === 2 ? connectionLabel : resourceAddStepTitle(step, kind, subtype);
+  $: stepDescription = resourceAddStepDescription(step, kind, subtype);
 </script>
 
 <section class="resource-add-workflow">

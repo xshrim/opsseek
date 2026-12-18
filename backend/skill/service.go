@@ -19,6 +19,7 @@ import (
 
 type ResourceReader interface {
 	Get(context.Context, string) (resource.Resource, error)
+	GetMetadataMany(context.Context, []string) ([]resource.Resource, error)
 }
 type Service struct {
 	store     Store

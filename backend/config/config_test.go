@@ -70,8 +70,8 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.StorageS3Provider != "minio" {
 		t.Fatalf("Load() S3 provider = %q, want minio", cfg.StorageS3Provider)
 	}
-	if cfg.NotificationQueueBackend != "postgres" || cfg.NotificationQueuePollInterval != 5*time.Second || cfg.NATSPrefix != "opsseek" {
-		t.Fatalf("Load() notification queue config = %q, %s", cfg.NotificationQueueBackend, cfg.NotificationQueuePollInterval)
+	if cfg.MQBackend != "postgres" || cfg.MQPollInterval != time.Second || cfg.NATSPrefix != "opsseek" {
+		t.Fatalf("Load() notification queue config = %q, %s", cfg.MQBackend, cfg.MQPollInterval)
 	}
 	if !cfg.LogHealthIgnore {
 		t.Fatalf("Load() LogHealthIgnore = false, want true")
@@ -94,8 +94,26 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.DiagnosisCollaboration != 2 || cfg.DiagnosisMaxSubagents != 8 || cfg.DiagnosisSubagentConcurrency != 4 {
 		t.Fatalf("Load() diagnosis collaboration defaults = %d/%d/%d", cfg.DiagnosisCollaboration, cfg.DiagnosisMaxSubagents, cfg.DiagnosisSubagentConcurrency)
 	}
+	if cfg.EngineMaxConcurrency != 16 {
+		t.Fatalf("Load() EngineMaxConcurrency = %d, want 16", cfg.EngineMaxConcurrency)
+	}
 	if cfg.HTTPMaxBodyBytes != 5<<20 || cfg.RepositoryCacheRoot != "/tmp/opsseek-repository-cache" || cfg.RepositoryCacheMaxBytes != 4<<30 || cfg.RepositoryTimeout != 5*time.Minute || cfg.HTTPRateLimitPerMinute != 600 || len(cfg.AllowedOrigins) != 0 {
 		t.Fatalf("Load() returned unexpected HTTP security config: %#v", cfg)
+	}
+}
+
+func TestLoadEngineConcurrencyLimit(t *testing.T) {
+	t.Setenv("OPSK_ENGINE_MAX_CONCURRENCY", "64")
+	cfg, err := Load()
+	if err != nil || cfg.EngineMaxConcurrency != 64 {
+		t.Fatalf("Load() EngineMaxConcurrency = %d, err=%v", cfg.EngineMaxConcurrency, err)
+	}
+	for _, value := range []string{"0", "129", "invalid"} {
+		t.Setenv("OPSK_ENGINE_MAX_CONCURRENCY", value)
+		cfg, err = Load()
+		if err != nil || cfg.EngineMaxConcurrency != 16 {
+			t.Fatalf("invalid engine concurrency %q = %d, err=%v", value, cfg.EngineMaxConcurrency, err)
+		}
 	}
 }
 
@@ -242,7 +260,7 @@ func TestLoadRequiresNATSURLForNATSQueue(t *testing.T) {
 	}
 	t.Setenv("OPSK_NATS_URL", "nats://localhost:4222")
 	cfg, err := Load()
-	if err != nil || cfg.NotificationQueueBackend != "nats" || cfg.NATSURL != "nats://localhost:4222" || cfg.NATSPrefix != "opsseek" {
+	if err != nil || cfg.MQBackend != "nats" || cfg.NATSURL != "nats://localhost:4222" || cfg.NATSPrefix != "opsseek" {
 		t.Fatalf("Load() NATS config = %#v, err=%v", cfg, err)
 	}
 	t.Setenv("OPSK_NATS_PREFIX", "team-a")
@@ -525,5 +543,37 @@ func TestLoadMCPEnhancedSecurityDefaultsOffAndCanBeEnabled(t *testing.T) {
 	cfg, err = Load()
 	if err != nil || !cfg.MCPEnhancedSecurity {
 		t.Fatalf("enabled MCP security=%v err=%v, want enabled", cfg.MCPEnhancedSecurity, err)
+	}
+}
+
+func TestMQBackendHasSameDefaultsAndSelectionInEveryEnvironment(t *testing.T) {
+	for _, environment := range []string{"production", "test"} {
+		for _, backend := range []string{"", "postgres", "memory", "nats"} {
+			t.Run(environment+"/"+backend, func(t *testing.T) {
+				t.Setenv("OPSK_ENVIRONMENT", environment)
+				t.Setenv("OPSK_MQ_BACKEND", backend)
+				if backend == "" {
+					if err := os.Unsetenv("OPSK_MQ_BACKEND"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				t.Setenv("OPSK_NATS_URL", "nats://127.0.0.1:4222")
+				t.Setenv("OPSK_DB_HOST", "database:5432")
+				t.Setenv("OPSK_DB_USER", "opsseek")
+				t.Setenv("OPSK_DB_NAME", "opsseek")
+				t.Setenv("OPSK_DB_PASSWORD", "test-config-only")
+				cfg, err := Load()
+				if err != nil {
+					t.Fatal(err)
+				}
+				expected := backend
+				if expected == "" {
+					expected = "postgres"
+				}
+				if cfg.MQBackend != expected {
+					t.Fatalf("backend=%q want=%q", cfg.MQBackend, expected)
+				}
+			})
+		}
 	}
 }

@@ -635,7 +635,7 @@ test.describe('T07 console', () => {
     });
     await page.goto('./');
     const trigger = page.getByRole('button', {
-      name: 'WORKSPACE',
+      name: '触发一次模拟故障，用于自举诊断测试',
       exact: true
     });
     await trigger.click();

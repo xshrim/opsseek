@@ -25,26 +25,11 @@
   export let mcpServers: Resource[] = [];
   export let allowAddMCP = true;
   export let configurationAttempted = false;
-  export let credentialLoading = false;
   export let credentialConfigured = false;
   export let onConfigurationChange: () => void = () => {};
   export let onAddMCP: () => void = () => {};
 
-  let lastMcpServerResourceId = '';
-
   $: tlsSupported = dockerHostSupportsTLS(host);
-  $: if (mcpServerResourceId !== '__add_mcp_server__')
-    lastMcpServerResourceId = mcpServerResourceId;
-
-  function selectMCP(event: CustomEvent<string>) {
-    const value = event.detail;
-    if (value === '__add_mcp_server__') {
-      mcpServerResourceId = lastMcpServerResourceId;
-      onAddMCP();
-      return;
-    }
-    onConfigurationChange();
-  }
 </script>
 
 {#if accessMode === 'direct' || connectionOverride}
@@ -142,7 +127,8 @@
         allowAdd={allowAddMCP}
         invalid={configurationAttempted && !mcpServerResourceId}
         ariaLabel="关联 MCP"
-        on:change={selectMCP}
+        on:change={onConfigurationChange}
+        on:add={onAddMCP}
       />
       <button
         class="agent-advanced-link"
@@ -186,8 +172,5 @@
       legend="TLS 客户端配置（可选）"
       onChange={onConfigurationChange}
     />
-    {#if credentialLoading}<p class="docker-field-help">
-        正在读取已有 TLS 凭据，请稍候…
-      </p>{/if}
   </form>
 {/if}

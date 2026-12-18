@@ -17,6 +17,7 @@ type WorkflowService struct {
 	Engine    Engine
 	Gateway   *PolicyGateway
 	Retriever KnowledgeRetriever
+	active    sync.Map
 }
 
 func NewWorkflowService(runs WorkflowRunStore, engine Engine, gateway *PolicyGateway, retriever KnowledgeRetriever, events ...EventStore) *WorkflowService {
@@ -32,14 +33,46 @@ func (s *WorkflowService) Execute(ctx context.Context, workflow Workflow, runID 
 	if s == nil || s.Engine == nil {
 		return WorkflowRun{}, fmt.Errorf("workflow Engine is unavailable")
 	}
-	return s.Executor.Execute(ctx, workflow, runID, s.node)
+	return s.executeWithCancellation(ctx, runID, func(ctx context.Context) (WorkflowRun, error) {
+		return s.Executor.Execute(ctx, workflow, runID, s.node)
+	})
 }
 
 func (s *WorkflowService) ExecuteRun(ctx context.Context, workflow Workflow, run WorkflowRun) (WorkflowRun, error) {
 	if s == nil || s.Engine == nil {
 		return WorkflowRun{}, fmt.Errorf("workflow Engine is unavailable")
 	}
-	return s.Executor.executeRun(ctx, workflow, run, s.node)
+	return s.executeWithCancellation(ctx, run.ID, func(ctx context.Context) (WorkflowRun, error) {
+		return s.Executor.executeRun(ctx, workflow, run, s.node)
+	})
+}
+
+func (s *WorkflowService) executeWithCancellation(ctx context.Context, runID string, execute func(context.Context) (WorkflowRun, error)) (WorkflowRun, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	if _, loaded := s.active.LoadOrStore(runID, context.CancelFunc(cancel)); loaded {
+		cancel()
+		return WorkflowRun{}, ErrWorkflowRunConflict
+	}
+	defer func() {
+		s.active.Delete(runID)
+		cancel()
+	}()
+	return execute(runCtx)
+}
+
+func (s *WorkflowService) CancelRun(ctx context.Context, runID string) error {
+	if active, ok := s.active.Load(runID); ok {
+		active.(context.CancelFunc)()
+	}
+	return nil
+}
+
+func (s *WorkflowService) WithAdmission(admission ExecutionAdmission) *WorkflowService {
+	s.Executor.Admission = admission
+	return s
 }
 
 func (s *WorkflowService) node(ctx context.Context, run WorkflowRun, node WorkflowNode) (WorkflowNodeResult, error) {
@@ -219,4 +252,22 @@ func decodeNodeConfig(config map[string]any, target any) error {
 		return fmt.Errorf("workflow node config is invalid: %w", err)
 	}
 	return nil
+}
+
+// SubmitRun leaves execution to the configured task queue. The business record
+// is also the durable publication source if a queue publish is interrupted.
+func (s *WorkflowService) SubmitRun(ctx context.Context, workflow Workflow, run WorkflowRun) (WorkflowRun, error) {
+	if !workflow.Enabled || workflow.ID != run.WorkflowID || workflow.Version != run.WorkflowVersion {
+		return WorkflowRun{}, ErrWorkflowInvalid
+	}
+	if _, err := workflow.Order(); err != nil {
+		return WorkflowRun{}, err
+	}
+	store, ok := s.Executor.Runs.(interface {
+		QueueWorkflowRun(context.Context, WorkflowRun) (WorkflowRun, error)
+	})
+	if !ok {
+		return WorkflowRun{}, fmt.Errorf("workflow queue store is unavailable")
+	}
+	return store.QueueWorkflowRun(ctx, run)
 }

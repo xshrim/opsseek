@@ -11,26 +11,26 @@ import (
 )
 
 type Runtime struct {
-	runner             Runner
-	resolver           ContextResolver
-	expertResolver     ExpertResolver
-	plans              PlanResolver
-	gateway            *PolicyGateway
-	store              EventStore
-	retriever          KnowledgeRetriever
-	active             sync.Map
-	executionSlotsOnce sync.Once
-	executionSlots     chan struct{}
+	runner         Runner
+	resolver       ContextResolver
+	expertResolver ExpertResolver
+	plans          PlanResolver
+	gateway        *PolicyGateway
+	store          EventStore
+	retriever      KnowledgeRetriever
+	active         sync.Map
+	admissionOnce  sync.Once
+	admission      *executionAdmission
+	maxConcurrency int
 }
 
-const maxConcurrentExecutions = 8
+const defaultMaxConcurrentExecutions = 16
 
 const (
 	maxSkillInstructionBytes = 32 << 10
 )
 
 type activeExecution struct{ cancel context.CancelFunc }
-type runtimeExecutionContextKey struct{}
 
 func New(runner Runner) *Runtime { return &Runtime{runner: runner} }
 
@@ -94,6 +94,25 @@ func (r *Runtime) WithKnowledgeRetriever(retriever KnowledgeRetriever) *Runtime 
 	return r
 }
 
+// WithMaxConcurrency sets the per-replica execution-tree limit.
+func (r *Runtime) WithMaxConcurrency(limit int) *Runtime {
+	if limit > 0 {
+		r.maxConcurrency = limit
+	}
+	return r
+}
+
+func (r *Runtime) ensureAdmission() *executionAdmission {
+	r.admissionOnce.Do(func() {
+		limit := r.maxConcurrency
+		if limit <= 0 {
+			limit = defaultMaxConcurrentExecutions
+		}
+		r.admission = newExecutionAdmission(limit)
+	})
+	return r.admission
+}
+
 func (r *Runtime) Name() string { return "Engine" }
 
 func diagnosisSkillSectionTitle(source, name string) string {
@@ -127,20 +146,30 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 	if request.ExecutionID == "" {
 		request.ExecutionID = fmt.Sprintf("exec-%d", time.Now().UnixNano())
 	}
-	_, nestedExecution := parent.Value(runtimeExecutionContextKey{}).(bool)
-	parent = context.WithValue(WithExecutionBudget(parent, request.Budget), runtimeExecutionContextKey{}, true)
-	ctx, cancel := executionContext(parent, request.Budget)
+	permit, nestedExecution := parent.Value(admissionContextKey{}).(admissionPermit)
+	nestedExecution = nestedExecution && permit.runtime == r
+	var release func()
 	if !nestedExecution {
-		r.executionSlotsOnce.Do(func() { r.executionSlots = make(chan struct{}, maxConcurrentExecutions) })
-		select {
-		case r.executionSlots <- struct{}{}:
-			defer func() { <-r.executionSlots }()
-		case <-ctx.Done():
-			err := ctx.Err()
-			cancel()
-			return Result{ExecutionID: request.ExecutionID, Status: StatusCancelled, ErrorCode: "execution_queue_timeout", ErrorMessage: publicError(err)}, err
+		var err error
+		parent, release, err = r.AcquireExecution(parent)
+		if err != nil {
+			code, status := "execution_admission", StatusFailed
+			switch {
+			case errors.Is(err, context.DeadlineExceeded):
+				code, status = "execution_queue_timeout", StatusCancelled
+			case errors.Is(err, context.Canceled):
+				code, status = "cancelled", StatusCancelled
+			case errors.Is(err, ErrExecutionQueueFull):
+				code = "execution_queue_full"
+			case errors.Is(err, ErrAlreadyRunning):
+				code = "execution_conflict"
+			}
+			return Result{ExecutionID: request.ExecutionID, Status: status, ErrorCode: code, ErrorMessage: publicError(err)}, err
 		}
+		defer release()
 	}
+	parent = WithExecutionBudget(parent, request.Budget)
+	ctx, cancel := executionContext(parent, request.Budget)
 	if _, loaded := r.active.LoadOrStore(request.ExecutionID, activeExecution{cancel: cancel}); loaded {
 		cancel()
 		return Result{}, ErrAlreadyRunning

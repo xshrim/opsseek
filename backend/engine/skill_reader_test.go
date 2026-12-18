@@ -29,21 +29,19 @@ func (p hybridSkillPlans) ResolveBuiltinPlanVersion(_ context.Context, _, id, v 
 	}
 	return ExecutionPlan{SourceSkillID: "db", SourceVersionID: v, Name: id, Instruction: p.body}, nil
 }
-func (p hybridSkillPlans) ListBuiltinSkills(context.Context, string, SkillSelectionContext) ([]BuiltinSkillSummary, error) {
-	return []BuiltinSkillSummary{{ID: "database", VersionID: "v2", Description: "数据库方法", ApplicableObjects: "PostgreSQL"}}, nil
-}
-func (p hybridSkillPlans) SelectBuiltinSkills(ctx context.Context, _ string, in SkillSelectionContext) ([]AutomaticSkill, error) {
+func (p hybridSkillPlans) ResolveBuiltinSkills(ctx context.Context, _ string, in SkillSelectionContext) ([]BuiltinSkillSummary, []AutomaticSkill, error) {
+	catalog := []BuiltinSkillSummary{{ID: "database", VersionID: "v2", Description: "数据库方法", ApplicableObjects: "PostgreSQL"}}
 	if f, ok := authorization.ResourceUseFilterFromContext(ctx); ok {
 		for _, id := range in.ResourceIDs {
 			if !f.Allows("scope", id) {
-				return nil, ErrToolDenied
+				return nil, nil, ErrToolDenied
 			}
 		}
 	}
 	if !slices.Contains(in.ResourceIDs, "db-resource") {
-		return nil, nil
+		return catalog, nil, nil
 	}
-	return []AutomaticSkill{{ID: "database", VersionID: "v2"}}, nil
+	return catalog, []AutomaticSkill{{ID: "database", VersionID: "v2"}}, nil
 }
 
 func hybridRequest() Request {
@@ -232,7 +230,7 @@ func TestSkillReaderKeepsResourcePermissionsAndSharedBudget(t *testing.T) {
 				used = maxSkillInstructionBytes - 1
 			}
 			runtime := New(nil).WithPlanResolver(hybridSkillPlans{body: "正文"})
-			catalog, _ := (hybridSkillPlans{}).ListBuiltinSkills(ctx, "scope", SkillSelectionContext{})
+			catalog, _, _ := (hybridSkillPlans{}).ResolveBuiltinSkills(ctx, "scope", SkillSelectionContext{})
 			if err := runtime.attachSkillReader(ctx, &request, catalog, nil, used, func(Event) error { return nil }); err != nil {
 				t.Fatal(err)
 			}

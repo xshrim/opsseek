@@ -179,6 +179,12 @@ func (s *draftStore) UpdateVersion(_ context.Context, skillID, versionID, source
 }
 
 func (s planStore) GetVersion(context.Context, string) (Version, error) { return s.version, nil }
+func (s planStore) GetVersions(_ context.Context, ids []string) ([]Version, error) {
+	if len(ids) == 0 {
+		return []Version{}, nil
+	}
+	return []Version{s.version}, nil
+}
 func (s planStore) FindBuiltin(context.Context, string, string) (Skill, error) {
 	if s.builtin.ID == "" {
 		return Skill{}, ErrNotFound

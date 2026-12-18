@@ -23,7 +23,7 @@ func InheritExecutionBudget(ctx, parent context.Context) context.Context {
 	if budget := executionBudgetFromContext(parent); budget != nil {
 		ctx = context.WithValue(ctx, executionBudgetContextKey{}, budget)
 	}
-	for _, key := range []any{runtimeExecutionContextKey{}, delegatedEvidenceContextKey{}} {
+	for _, key := range []any{admissionContextKey{}, delegatedEvidenceContextKey{}} {
 		if value := parent.Value(key); value != nil {
 			ctx = context.WithValue(ctx, key, value)
 		}

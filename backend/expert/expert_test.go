@@ -26,6 +26,13 @@ func (f fakeExpertCatalog) ListExperts(context.Context, string) ([]Expert, error
 	}
 	return items, nil
 }
+func (f fakeExpertCatalog) GetVisibleExpert(_ context.Context, _, id string) (Expert, error) {
+	item, ok := f.items[id]
+	if !ok {
+		return Expert{}, authorization.ErrForbidden
+	}
+	return item, nil
+}
 
 type validatingExpertCatalog struct {
 	fakeExpertCatalog

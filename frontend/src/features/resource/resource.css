@@ -4,13 +4,6 @@
   min-width: 0;
 }
 
-.resources-layout.workflow-only > :not(.resource-workspace),
-.resources-layout.workflow-only
-  .resource-workspace
-  > :not(.modal-dialog-backdrop) {
-  display: none !important;
-}
-
 /* Feature styles migrated from app.css. */
 .resource-kind-icon {
   display: grid;

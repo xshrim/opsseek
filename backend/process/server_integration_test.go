@@ -56,7 +56,7 @@ func TestRoleCombinationsStartAndStop(t *testing.T) {
 			}
 			cfg.DatabaseURL, cfg.OTLPExporterEndpoint, cfg.Environment = testDSN, "", "test"
 			cfg.StorageBackend = "postgres"
-			cfg.InspectionScheduleInterval, cfg.InspectionWorkerPollInterval, cfg.NotificationQueuePollInterval = 20*time.Millisecond, 20*time.Millisecond, 20*time.Millisecond
+			cfg.InspectionScheduleInterval, cfg.MQPollInterval = 20*time.Millisecond, 20*time.Millisecond
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
@@ -97,7 +97,7 @@ func TestRoleCombinationsStartAndStop(t *testing.T) {
 				t.Fatalf("readiness missing queue snapshots: %+v", details)
 			}
 			modules := details["modules"].(map[string]any)
-			for module, expected := range map[string]bool{"scheduler": cfg.HasRole("scheduler"), "inspection": cfg.HasRole("worker"), "notification": cfg.HasRole("worker"), "queue-monitor": true} {
+			for module, expected := range map[string]bool{"scheduler": cfg.HasRole("scheduler"), "execution-01": cfg.HasRole("worker") || cfg.HasRole("server"), "notification": cfg.HasRole("worker"), "queue-monitor": true} {
 				_, ok := modules[module]
 				if ok != expected {
 					t.Fatalf("module %s: present=%v expected=%v", module, ok, expected)

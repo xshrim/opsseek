@@ -27,7 +27,7 @@ type Store interface {
 	ScheduleDue(context.Context, time.Time) (int, error)
 	CreateScheduledRun(context.Context, Task, time.Time, time.Time, []string) (string, bool, error)
 	CreateManualRun(context.Context, Task, time.Time, []string) (string, error)
-	ClaimJob(context.Context, string, time.Duration) (Job, bool, error)
+	ClaimJob(context.Context, string, string, time.Duration) (Job, bool, error)
 	Heartbeat(context.Context, Job, time.Duration) (bool, error)
 	GetRun(context.Context, string) (Run, Task, []string, error)
 	StartRun(context.Context, Job) error
@@ -48,7 +48,7 @@ type Store interface {
 	ListNotificationRecordsPage(context.Context, string, string, int, *Cursor) ([]NotificationRecord, bool, error)
 	DeleteNotificationRule(context.Context, string, string) error
 	GetAccessibleConfiguredChannel(context.Context, string, string) (encryptedChannel, error)
-	ClaimNotification(context.Context, string, time.Duration) (NotificationJob, bool, error)
+	ClaimNotification(context.Context, string, string, time.Duration) (NotificationJob, bool, error)
 	FinishNotification(context.Context, string, string, error) error
 }
 
@@ -95,21 +95,29 @@ func (s *store) saveTask(ctx context.Context, input Task, actorID string, update
 	if err != nil {
 		return Task{}, err
 	}
+	var nextRunAt *time.Time
+	if input.Status == TaskActive {
+		next, parseErr := nextInspectionRun(input.Cron, time.Now())
+		if parseErr != nil {
+			return Task{}, mapError(parseErr)
+		}
+		nextRunAt = &next
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Task{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var id string
-	query := `INSERT INTO inspection_tasks (scope_id,name,description,cron,status,target_labels,labels,expert_id,expert_version_id,expert_group_id,expert_group_version_id,skill_id,skill_version_id,timeout_seconds,retries,max_tool_calls,max_tokens,created_by,updated_by)
-		VALUES ($1::text,$2,$3,$4,$5,$6::jsonb,$7::jsonb,NULLIF($8,'')::text,NULLIF($9,'')::text,NULLIF($10,'')::text,NULLIF($11,'')::text,NULLIF($12,'')::text,NULLIF($13,'')::text,$14,$15,$16,$17,NULLIF($18,'')::text,NULLIF($18,'')::text) RETURNING id::text,COALESCE(created_by::text,''),COALESCE(updated_by::text,'')`
+	query := `INSERT INTO inspection_tasks (scope_id,name,description,cron,status,target_labels,labels,expert_id,expert_version_id,expert_group_id,expert_group_version_id,skill_id,skill_version_id,timeout_seconds,retries,max_tool_calls,max_tokens,created_by,updated_by,next_run_at)
+		VALUES ($1::text,$2,$3,$4,$5,$6::jsonb,$7::jsonb,NULLIF($8,'')::text,NULLIF($9,'')::text,NULLIF($10,'')::text,NULLIF($11,'')::text,NULLIF($12,'')::text,NULLIF($13,'')::text,$14,$15,$16,$17,NULLIF($18,'')::text,NULLIF($18,'')::text,$19) RETURNING id::text,COALESCE(created_by::text,''),COALESCE(updated_by::text,'')`
 	if update {
-		query = `UPDATE inspection_tasks SET name=$2,description=$3,cron=$4,status=$5,target_labels=$6::jsonb,labels=$7::jsonb,expert_id=NULLIF($8,'')::text,expert_version_id=NULLIF($9,'')::text,expert_group_id=NULLIF($10,'')::text,expert_group_version_id=NULLIF($11,'')::text,skill_id=NULLIF($12,'')::text,skill_version_id=NULLIF($13,'')::text,timeout_seconds=$14,retries=$15,max_tool_calls=$16,max_tokens=$17,updated_by=NULLIF($18,'')::text,updated_at=now() WHERE scope_id=$1::text AND id=$19::text AND deleted_at IS NULL RETURNING id::text,COALESCE(created_by::text,''),COALESCE(updated_by::text,'')`
+		query = `UPDATE inspection_tasks SET name=$2,description=$3,cron=$4,status=$5,target_labels=$6::jsonb,labels=$7::jsonb,expert_id=NULLIF($8,'')::text,expert_version_id=NULLIF($9,'')::text,expert_group_id=NULLIF($10,'')::text,expert_group_version_id=NULLIF($11,'')::text,skill_id=NULLIF($12,'')::text,skill_version_id=NULLIF($13,'')::text,timeout_seconds=$14,retries=$15,max_tool_calls=$16,max_tokens=$17,updated_by=NULLIF($18,'')::text,updated_at=now(),next_run_at=$19 WHERE scope_id=$1::text AND id=$20::text AND deleted_at IS NULL RETURNING id::text,COALESCE(created_by::text,''),COALESCE(updated_by::text,'')`
 	}
 	args := []any{
 		input.ScopeID, input.Name, input.Description, input.Cron, input.Status, targetLabels, labels,
 		input.ExpertID, input.ExpertVersionID, input.ExpertGroupID, input.ExpertGroupVersionID, input.SkillID, input.SkillVersionID,
-		int(input.Timeout.Seconds()), input.Retries, input.MaxToolCalls, input.MaxTokens, actorID}
+		int(input.Timeout.Seconds()), input.Retries, input.MaxToolCalls, input.MaxTokens, actorID, nextRunAt}
 	if update {
 		args = append(args, input.ID)
 	}
@@ -354,24 +362,19 @@ func (s *store) ScheduleDue(ctx context.Context, now time.Time) (created int, ru
 	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, lockID).Scan(&locked); err != nil || !locked {
 		return 0, err
 	}
-	rows, err := tx.Query(ctx, `SELECT `+taskSelectFields+` FROM inspection_tasks WHERE status='active' AND deleted_at IS NULL`)
+	if err := initializeInspectionSchedules(ctx, tx, now.UTC()); err != nil {
+		return 0, err
+	}
+	rows, err := tx.Query(ctx, `SELECT `+taskSelectFields+` FROM inspection_tasks WHERE status='active' AND deleted_at IS NULL AND next_run_at <= $1 ORDER BY next_run_at,id`, now.UTC())
 	if err != nil {
 		return 0, mapError(err)
 	}
-	localNow := now.In(time.Local).Truncate(time.Minute)
 	due := []Task{}
 	for rows.Next() {
 		task, err := scanTask(rows)
 		if err != nil {
 			rows.Close()
 			return created, err
-		}
-		schedule, err := cron.ParseStandard(task.Cron)
-		if err != nil {
-			continue
-		}
-		if next := schedule.Next(localNow.Add(-time.Minute)); !next.Equal(localNow) {
-			continue
 		}
 		due = append(due, task)
 	}
@@ -384,6 +387,13 @@ func (s *store) ScheduleDue(ctx context.Context, now time.Time) (created int, ru
 		return created, err
 	}
 	for _, task := range due {
+		nextRun, err := nextInspectionRun(task.Cron, now)
+		if err != nil {
+			return created, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE inspection_tasks SET next_run_at=$2 WHERE id=$1::text AND status='active'`, task.ID, nextRun); err != nil {
+			return created, mapError(err)
+		}
 		targets, err := s.ResolveTargets(ctx, task)
 		if err != nil {
 			return created, err
@@ -391,13 +401,57 @@ func (s *store) ScheduleDue(ctx context.Context, now time.Time) (created int, ru
 		if len(targets) == 0 {
 			continue
 		}
-		if _, ok, err := s.CreateScheduledRun(ctx, task, localNow.UTC(), localNow.UTC().Add(time.Minute), targets); err != nil {
+		windowStart := now.UTC().Truncate(time.Minute)
+		if _, ok, err := s.CreateScheduledRun(ctx, task, windowStart, windowStart.Add(time.Minute), targets); err != nil {
 			return created, err
 		} else if ok {
 			created++
 		}
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return created, mapError(err)
+	}
 	return created, nil
+}
+
+func initializeInspectionSchedules(ctx context.Context, tx pgx.Tx, now time.Time) error {
+	rows, err := tx.Query(ctx, `SELECT id::text,cron FROM inspection_tasks WHERE status='active' AND deleted_at IS NULL AND next_run_at IS NULL`)
+	if err != nil {
+		return mapError(err)
+	}
+	type scheduleRow struct{ id, expression string }
+	items := []scheduleRow{}
+	for rows.Next() {
+		var item scheduleRow
+		if err := rows.Scan(&item.id, &item.expression); err != nil {
+			rows.Close()
+			return err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, item := range items {
+		next, err := nextInspectionRun(item.expression, now)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE inspection_tasks SET next_run_at=$2 WHERE id=$1::text AND next_run_at IS NULL`, item.id, next); err != nil {
+			return mapError(err)
+		}
+	}
+	return nil
+}
+
+func nextInspectionRun(expression string, after time.Time) (time.Time, error) {
+	schedule, err := cron.ParseStandard(expression)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return schedule.Next(after.In(time.Local)), nil
 }
 
 func (s *store) CreateScheduledRun(ctx context.Context, task Task, start, end time.Time, targets []string) (string, bool, error) {
@@ -463,14 +517,14 @@ func (s *store) createRun(ctx context.Context, task Task, start, end time.Time, 
 	return id, true, nil
 }
 
-func (s *store) ClaimJob(ctx context.Context, owner string, lease time.Duration) (Job, bool, error) {
+func (s *store) ClaimJob(ctx context.Context, id, owner string, lease time.Duration) (Job, bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Job{}, false, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var job Job
-	err = tx.QueryRow(ctx, `WITH next AS (SELECT id FROM inspection_jobs WHERE (status='queued' AND available_at<=now()) OR (status='leased' AND lease_expires_at<now()) ORDER BY available_at,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE inspection_jobs job SET status='leased',attempt=attempt+1,lease_owner=$1,lease_expires_at=now()+$2::interval,heartbeat_at=now(),updated_at=now() FROM next WHERE job.id=next.id RETURNING job.id::text,job.run_id::text,job.lease_owner,job.attempt,job.max_attempts`, owner, lease.String()).Scan(&job.ID, &job.RunID, &job.LeaseOwner, &job.Attempt, &job.MaxAttempts)
+	err = tx.QueryRow(ctx, `WITH next AS (SELECT id FROM inspection_jobs WHERE id=$3 AND ((status='queued' AND available_at<=now()) OR (status='leased' AND lease_expires_at<now())) ORDER BY available_at,id FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE inspection_jobs job SET status='leased',attempt=attempt+1,lease_owner=$1,lease_expires_at=now()+$2::interval,heartbeat_at=now(),updated_at=now() FROM next WHERE job.id=next.id RETURNING job.id::text,job.run_id::text,job.lease_owner,job.attempt,job.max_attempts`, owner, lease.String(), id).Scan(&job.ID, &job.RunID, &job.LeaseOwner, &job.Attempt, &job.MaxAttempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Job{}, false, tx.Commit(ctx)
 	}
@@ -954,7 +1008,7 @@ func (s *store) SetTaskStatus(ctx context.Context, id, scopeID, status string, p
 	return tx.Commit(ctx)
 }
 
-func (s *store) ClaimNotification(ctx context.Context, owner string, lease time.Duration) (NotificationJob, bool, error) {
+func (s *store) ClaimNotification(ctx context.Context, id, owner string, lease time.Duration) (NotificationJob, bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return NotificationJob{}, false, err
@@ -963,12 +1017,12 @@ func (s *store) ClaimNotification(ctx context.Context, owner string, lease time.
 	var item NotificationJob
 	err = tx.QueryRow(ctx, `WITH next AS (
 		SELECT id FROM inspection_run_notifications
-		WHERE (status='queued' AND available_at<=now()) OR (status='leased' AND lease_expires_at<now())
+		WHERE id=$3 AND ((status='queued' AND available_at<=now()) OR (status='leased' AND lease_expires_at<now()))
 		ORDER BY available_at,id FOR UPDATE SKIP LOCKED LIMIT 1
 	) UPDATE inspection_run_notifications job
 	SET status='leased',attempt=attempt+1,lease_owner=$1,lease_expires_at=now()+$2::interval,updated_at=now()
 	FROM next WHERE job.id=next.id
-	RETURNING job.id::text,job.run_id::text,job.scope_id::text,job.channel_id::text,job.subject,job.message,job.body_format,job.attempt,job.max_attempts`, owner, lease.String()).Scan(&item.ID, &item.RunID, &item.ScopeID, &item.ChannelID, &item.Subject, &item.Message, &item.BodyFormat, &item.Attempt, &item.MaxAttempts)
+	RETURNING job.id::text,job.run_id::text,job.scope_id::text,job.channel_id::text,job.subject,job.message,job.body_format,job.attempt,job.max_attempts`, owner, lease.String(), id).Scan(&item.ID, &item.RunID, &item.ScopeID, &item.ChannelID, &item.Subject, &item.Message, &item.BodyFormat, &item.Attempt, &item.MaxAttempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return NotificationJob{}, false, tx.Commit(ctx)
 	}

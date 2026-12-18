@@ -80,7 +80,11 @@ make scheduler-up
 make frontend-up
 ```
 
-默认 `OPSK_MQ_BACKEND=postgres`，巡检和通知作业直接由 PostgreSQL 轮询领取。需要以轻量 NATS JetStream 缩短多 Worker 的唤醒延迟时，设置 `OPSK_MQ_BACKEND=nats`、`OPSK_NATS_URL=nats://opsseek-nats:4222`，再以 `docker compose --profile nats up -d` 启动可选 NATS 服务。NATS 只承载持久化唤醒消息；`inspection_jobs`、`inspection_run_notifications`、租约、重试、幂等和审计仍完全保存在 PostgreSQL，因此 NATS 重启不会丢失待执行业务作业。`OPSK_NATS_PREFIX` 决定 Stream、Subject 和 durable consumer 的命名；内置 Compose 使用 `opsseek`，接入共享外部 NATS 时必须为每个部署设置唯一前缀。Helm 默认从 release fullname 派生该前缀。
+默认 `OPSK_MQ_BACKEND=postgres`，诊断、巡检、Workflow、通知和知识索引统一通过 PostgreSQL 任务队列派发。设置 `OPSK_MQ_BACKEND=nats`、`OPSK_NATS_URL=nats://opsseek-nats:4222` 并通过 `docker compose --profile nats up -d` 启动可选 NATS 服务后，任务引用由 JetStream 持久化并供多个执行副本共享领取。`memory` 后端仅用于单进程，测试也必须遵循显式后端配置。生产和测试未设置该变量时均使用 PostgreSQL，不自动降级。
+
+业务记录、执行租约、消息、重试和结果始终保存在 PostgreSQL。发布器每秒补齐待执行任务，消息采用至少一次投递。`OPSK_MQ_POLL_INTERVAL` 默认 `1s`，控制空队列领取与失败重试循环的间隔。`OPSK_ENGINE_MAX_CONCURRENCY` 默认 `16`，限制每个执行副本同时执行的完整任务树数量，三个各配置为 16 的执行副本合计容量为 48。排队不消耗执行超时。Helm 分别通过 `messageQueue.backend`、`messageQueue.pollInterval` 和 `engine.maxConcurrency` 设置这些值。
+
+`OPSK_NATS_PREFIX` 决定 Stream、Subject 和 durable consumer 的命名，内置 Compose 使用 `opsseek`，接入共享外部 NATS 时为每个部署设置唯一前缀。Helm 默认从 release fullname 派生该前缀。所有副本需连接同一业务数据库和同一消息后端，缓存后端由 `OPSK_CACHE_BACKEND` 独立配置。
 
 `server`、`worker`、`scheduler`、`frontend` 属于 `svc` profile；`app` 为默认服务。服务不使用 `condition`，程序自身负责依赖重试。Compose 文件只引用镜像，不包含 `build`。每个 Go 角色进程均监听健康端口（默认 8080）；后台单角色只暴露健康接口，不开放业务 API/页面，Compose 不向宿主机发布它们的端口。
 
@@ -191,4 +195,4 @@ curl --fail --silent https://ops.example.com/opsseek/health/ready
 
 指标资源带唯一的 `service.instance.id`，多副本应按实例判断存活；队列统计是全库快照，多副本聚合不要重复求和。`last_success` 是最近一次成功轮询时间（包括空队列），不代表最近完成了一次业务巡检。Chart 保持根文件系统只读，并给 `/tmp` 提供临时卷，用于代码库解包等运行操作。
 
-收到 SIGTERM/SIGINT 时取消后台执行、停止领取新任务，HTTP 优雅关闭和后台循环等待分别受 `OPSK_SHUTDOWN_TIMEOUT` 限制；部署终止宽限期需额外留出数据收尾时间。中断巡检仍按原有机制保存已输出报告、完成作业收尾，未完成租约可由其他 Worker 恢复。通知与巡检为独立循环，长任务不会饿死通知；通知执行设定超时，失败按队列机制重试，取消后仍使用独立上下文更新通知租约状态。
+收到 SIGTERM/SIGINT 时停止领取新任务并取消后台执行，HTTP 优雅关闭和后台循环等待分别受 `OPSK_SHUTDOWN_TIMEOUT` 限制，部署终止宽限期需额外留出数据收尾时间。后台循环退出后再关闭消息连接和数据库连接。执行中断使用独立的可恢复原因，不将进程退出当作用户取消，未完成任务在传输与业务租约到期后由其他副本重新领取。通知与知识索引有独立消费者，Agent 长任务不会占用其消费循环。业务状态与租约防止并行执行，但重试可能重复外部操作，工具和外部系统仍需提供幂等保障。

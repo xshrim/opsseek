@@ -1,5 +1,6 @@
 import { uploadWithProgressEvents, type Resource } from '../../lib/api';
-import type { RepositoryState } from './resourceDrafts';
+import { repositoryRevisionFromEndpoint } from './repositoryPreview';
+import { createRepositoryState, type RepositoryState } from './resourceDrafts';
 import type { RepositoryPreviewPayload } from './repositoryPreviewController';
 type BundleUploadPayload = {
   commit_id?: string;
@@ -14,7 +15,7 @@ export function repositoryBody(
   subtype: string,
   existing: Resource | undefined
 ) {
-  const id = state.bundleUploadedResourceId || state.editingResourceId;
+  const id = state.editingResourceId;
   if (id && existing?.id !== id)
     throw new Error('原仓库不在当前资源列表中，请刷新后重试。');
   const { selectedBranch: branch, selectedCommit: commit } = state;
@@ -80,7 +81,8 @@ export async function uploadBundle(
   file: File,
   target: { id: string } | { create: Record<string, unknown> },
   onProgress: (value: number) => void,
-  onPhase: (phase: string) => void
+  onPhase: (phase: string) => void,
+  signal: AbortSignal
 ) {
   const body = new FormData();
   body.append('bundle', file);
@@ -89,7 +91,8 @@ export async function uploadBundle(
       `api/v1/resources/${target.id}/bundle`,
       body,
       onProgress,
-      onPhase
+      onPhase,
+      signal
     );
     return {
       resource: undefined,
@@ -101,7 +104,7 @@ export async function uploadBundle(
   const data = await uploadWithProgressEvents<{
     resource?: Resource;
     upload?: BundleUploadPayload;
-  }>('api/v1/repository/bundles', body, onProgress, onPhase);
+  }>('api/v1/repository/bundles', body, onProgress, onPhase, signal);
   if (!data.resource?.id || !data.upload)
     throw new Error('Bundle 上传成功，但未返回资源信息。');
   return {
@@ -109,4 +112,64 @@ export async function uploadBundle(
     ...bundleUploadResult(data.upload),
     preview: data.upload.preview
   };
+}
+
+export function repositoryDraft(resource?: Resource) {
+  const state = createRepositoryState();
+  if (!resource) return state;
+  state.existingResource = resource;
+  state.editingResourceId = resource.id;
+  state.url = String(resource.config.url ?? '');
+  state.defaultBranch = String(resource.config.default_branch ?? 'main');
+  const revision = repositoryRevisionFromEndpoint(
+    resource.subtype ?? 'Git',
+    state.url,
+    String(resource.config.endpoint ?? '')
+  );
+  state.selectedBranch = revision.branch || state.defaultBranch;
+  state.selectedCommit = revision.commitID;
+  return state;
+}
+
+export function repositoryConfigurationError(
+  state: RepositoryState,
+  subtype: string
+) {
+  if (state.bundleUploading || state.previewBusy || state.revisionLoading)
+    return '请等待仓库内容加载完成。';
+  if (subtype === 'Git') {
+    if (!state.url.trim() || !state.selectedBranch || !state.selectedCommit)
+      return '请填写仓库地址并选择分支和 Commit ID。';
+  } else if (
+    !state.existingResource?.config.storage_key ||
+    (state.bundleFile && !state.bundleUploaded)
+  ) {
+    return '请先上传 Bundle 文件。';
+  }
+  return state.previewVisible ? '' : '请先预览并确认仓库内容。';
+}
+
+export function applyRepositoryPreview(
+  state: RepositoryState,
+  preview: RepositoryPreviewPayload,
+  directory = ''
+) {
+  const entries = preview.entries ?? [];
+  if (directory) {
+    const byPath = new Map(
+      state.previewEntries.map((entry) => [entry.path, entry])
+    );
+    for (const entry of entries) byPath.set(entry.path, entry);
+    state.previewEntries = [...byPath.values()];
+    state.previewDirectories = [...state.previewDirectories, directory];
+    return;
+  }
+  state.previewEntries = entries;
+  state.previewDirectories = [''];
+  state.previewBranches = preview.branches ?? state.previewBranches;
+  state.selectedBranch = preview.default_branch || state.selectedBranch;
+  state.selectedCommit = preview.commit_id || state.selectedCommit;
+  if (state.selectedBranch) state.defaultBranch = state.selectedBranch;
+  state.previewVisible = true;
+  state.draftTest = { status: 'succeeded', message: '仓库内容读取通过' };
 }

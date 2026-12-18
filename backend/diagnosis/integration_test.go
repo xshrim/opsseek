@@ -29,7 +29,6 @@ func TestStorePersistsTraceableEvidenceAndRejectsCrossSessionReference(t *testin
 	provider, err := providers.CreateProvider(ctx, llm.ProviderInput{ScopeID: scopeID, Name: "diagnosis-provider", Status: "active", Config: llm.ProviderConfig{
 		ProviderType: "openai-compatible",
 		BaseURL:      "https://example.com/v1",
-		Enabled:      true,
 		DefaultModel: "diagnostic-model",
 		Models: []llm.ProviderModel{{
 			Name:                "diagnostic-model",
@@ -77,6 +76,23 @@ func TestStorePersistsTraceableEvidenceAndRejectsCrossSessionReference(t *testin
 	if claimedWithoutProvider.ProviderID != "" || claimedWithoutProvider.ModelName != "" {
 		t.Fatalf("ClaimRun(second) provider/model = %q/%q, want empty values", claimedWithoutProvider.ProviderID, claimedWithoutProvider.ModelName)
 	}
+	third, err := store.Start(ctx, diagnosis.StartInput{ScopeID: scopeID, Question: "lease"})
+	if err != nil {
+		t.Fatalf("Start(third): %v", err)
+	}
+	leaseStore, ok := store.(interface {
+		ClaimRunLease(context.Context, string, string, time.Duration) (diagnosis.Session, bool, error)
+	})
+	if !ok {
+		t.Fatal("diagnosis store does not expose run leases")
+	}
+	claimedLease, claimed, err := leaseStore.ClaimRunLease(ctx, third.ID, "integration-test", time.Minute)
+	if err != nil || !claimed {
+		t.Fatalf("ClaimRunLease() claimed=%v err=%v", claimed, err)
+	}
+	if claimedLease.ID != third.ID || claimedLease.SkillSnapshot == nil {
+		t.Fatalf("ClaimRunLease() session = %#v, want session with skill snapshot", claimedLease)
+	}
 	if _, err := store.SaveReport(ctx, diagnosis.Report{SessionID: second.ID, Status: "warning", Conclusion: "unverified", Recommendations: json.RawMessage(`[]`), EvidenceIDs: []string{evidence.ID}}); !diagnosis.IsInvalid(err) {
 		t.Fatalf("cross-session evidence reference error = %v, want invalid", err)
 	}
@@ -103,7 +119,7 @@ func diagnosisIntegrationPool(t *testing.T) *pgxpool.Pool {
 		adminPool.Close()
 		t.Fatalf("parse integration database config: %v", err)
 	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
+	config.ConnConfig.RuntimeParams["search_path"] = schema
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		adminPool.Close()
@@ -121,4 +137,75 @@ func diagnosisIntegrationPool(t *testing.T) *pgxpool.Pool {
 		adminPool.Close()
 	})
 	return pool
+}
+
+// A reply may finish while another API replica appends a question. The next
+// worker must see that question, even when an assistant message was stored later.
+func TestFollowUpIsQueuedAcrossReplicasWithoutOverlappingExecution(t *testing.T) {
+	pool := diagnosisIntegrationPool(t)
+	ctx := context.Background()
+	replica, err := pgxpool.NewWithConfig(ctx, pool.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replica.Close()
+	first, second := diagnosis.NewStore(pool), diagnosis.NewStore(replica)
+	var scopeID string
+	if err := pool.QueryRow(ctx, `SELECT scope_id FROM platforms LIMIT 1`).Scan(&scopeID); err != nil {
+		t.Fatal(err)
+	}
+	session, err := first.Start(ctx, diagnosis.StartInput{ScopeID: scopeID, Question: "first question"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease := first.(diagnosis.RunLeaseStore)
+	if _, ok, err := lease.ClaimRunLease(ctx, session.ID, "first-replica", time.Minute); err != nil || !ok {
+		t.Fatalf("claim %v %v", ok, err)
+	}
+	messages, err := first.Messages(ctx, session.ID, 10)
+	if err != nil || len(messages) != 1 {
+		t.Fatalf("initial messages %v %v", messages, err)
+	}
+	initialRun, err := first.CreateRun(ctx, session.ID, messages[0].ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.AppendMessage(ctx, session.ID, diagnosis.AppendMessageInput{Role: "user", Content: "follow-up during first reply"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.AppendMessage(ctx, session.ID, diagnosis.AppendMessageInput{Role: "assistant", Content: "first answer"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Finish(ctx, session.ID, diagnosis.StatusSucceeded, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.FinishRun(ctx, initialRun.ID, "succeeded"); err != nil {
+		t.Fatal(err)
+	}
+	queued, err := second.Get(ctx, session.ID)
+	if err != nil || queued.Status != diagnosis.StatusQueued {
+		t.Fatalf("follow-up state %v %v", queued, err)
+	}
+	otherLease := second.(diagnosis.RunLeaseStore)
+	if _, ok, err := otherLease.ClaimRunLease(ctx, session.ID, "second-replica", time.Minute); err != nil || !ok {
+		t.Fatalf("next turn claim %v %v", ok, err)
+	}
+	if _, ok, err := lease.ClaimRunLease(ctx, session.ID, "first-replica", time.Minute); err != nil || ok {
+		t.Fatalf("overlapping claim %v %v", ok, err)
+	}
+	if _, err := second.Finish(ctx, session.ID, diagnosis.StatusSucceeded, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	// Terminal append commits both the new message and queued state.
+	question, err := first.AppendMessage(ctx, session.ID, diagnosis.AppendMessageInput{Role: "user", Content: "third question"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := second.Get(ctx, session.ID); err != nil || got.Status != diagnosis.StatusQueued {
+		t.Fatalf("atomic reopen %v %v", got, err)
+	}
+	messages, err = second.Messages(ctx, session.ID, 1)
+	if err != nil || len(messages) != 1 || messages[0].ID != question.ID {
+		t.Fatalf("latest question %v %v", messages, err)
+	}
 }

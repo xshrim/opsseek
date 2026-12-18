@@ -32,7 +32,7 @@ func (o *Orchestrator) resolveDiagnosisProfile(ctx context.Context, session Sess
 			ResolveExpertVersion(context.Context, string, string, string) (engine.Expert, error)
 		})
 		if !ok {
-			o.fail(session.ID, "expert_resolution", errors.New("expert resolver is unavailable"))
+			o.fail(ctx, session.ID, "expert_resolution", errors.New("expert resolver is unavailable"))
 			return diagnosisExecutionProfile{}, false
 		}
 		expert, err := resolver.ResolveExpert(ctx, session.ScopeID, profile.expertID)
@@ -40,7 +40,7 @@ func (o *Orchestrator) resolveDiagnosisProfile(ctx context.Context, session Sess
 			expert, err = resolver.ResolveExpertVersion(ctx, session.ScopeID, profile.expertID, profile.expertVersionID)
 		}
 		if err != nil {
-			o.fail(session.ID, "expert_resolution", err)
+			o.fail(ctx, session.ID, "expert_resolution", err)
 			return diagnosisExecutionProfile{}, false
 		}
 		profile.resolvedExpert = &expert
@@ -52,7 +52,7 @@ func (o *Orchestrator) resolveDiagnosisProfile(ctx context.Context, session Sess
 			ResolveExpertGroupVersion(context.Context, string, string, string) (engine.ExpertGroup, error)
 		})
 		if !ok {
-			o.fail(session.ID, "expert_group_resolution", errors.New("expert group resolver is unavailable"))
+			o.fail(ctx, session.ID, "expert_group_resolution", errors.New("expert group resolver is unavailable"))
 			return diagnosisExecutionProfile{}, false
 		}
 		group, err := resolver.ResolveExpertGroup(ctx, session.ScopeID, profile.expertGroupID)
@@ -60,7 +60,7 @@ func (o *Orchestrator) resolveDiagnosisProfile(ctx context.Context, session Sess
 			group, err = resolver.ResolveExpertGroupVersion(ctx, session.ScopeID, profile.expertGroupID, profile.expertGroupVersionID)
 		}
 		if err != nil {
-			o.fail(session.ID, "expert_group_resolution", err)
+			o.fail(ctx, session.ID, "expert_group_resolution", err)
 			return diagnosisExecutionProfile{}, false
 		}
 		profile.resolvedExpertGroup = &group
@@ -74,7 +74,7 @@ func (o *Orchestrator) resolveDiagnosisProfile(ctx context.Context, session Sess
 			ExpertGroupID: profile.expertGroupID, ExpertGroupVersionID: profile.expertGroupVersionID,
 		})
 		if err != nil {
-			o.fail(session.ID, "execution_snapshot", err)
+			o.fail(ctx, session.ID, "execution_snapshot", err)
 			return diagnosisExecutionProfile{}, false
 		}
 		profile.latestMessage = pinned

@@ -19,9 +19,9 @@ func (r *Runtime) attachSkillReader(authCtx context.Context, request *Request, c
 	if !ok {
 		return fmt.Errorf("versioned built-in skill reader is unavailable")
 	}
-	selector, ok := r.plans.(BuiltinSkillSelector)
+	selector, ok := r.plans.(BuiltinSkillResolver)
 	if !ok {
-		return fmt.Errorf("built-in skill selector is unavailable")
+		return fmt.Errorf("built-in skill resolver is unavailable")
 	}
 	byID := map[string]BuiltinSkillSummary{}
 	versions := map[string]string{}
@@ -95,7 +95,7 @@ func (r *Runtime) attachSkillReader(authCtx context.Context, request *Request, c
 		}
 		ctx = skillAuthorizationContext(ctx, authCtx)
 		input := selection
-		candidates, err := selector.SelectBuiltinSkills(ctx, scopeID, input)
+		_, candidates, err := selector.ResolveBuiltinSkills(ctx, scopeID, input)
 		if err != nil {
 			return ToolResult{}, err
 		}
@@ -109,7 +109,7 @@ func (r *Runtime) attachSkillReader(authCtx context.Context, request *Request, c
 			}
 			input.ResourceIDs, input.ObjectKinds = []string{id}, nil
 			// A discovered relation does not imply resource-use permission.
-			if extra, err := selector.SelectBuiltinSkills(ctx, scopeID, input); err == nil {
+			if _, extra, err := selector.ResolveBuiltinSkills(ctx, scopeID, input); err == nil {
 				candidates = append(candidates, extra...)
 			} else if ctx.Err() != nil {
 				return ToolResult{}, ctx.Err()

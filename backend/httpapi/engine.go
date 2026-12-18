@@ -205,6 +205,14 @@ func writeEngineError(w http.ResponseWriter, r *http.Request, err error) {
 	if message == "" {
 		message = "AI execution failed"
 	}
+	if errors.Is(err, engine.ErrAlreadyRunning) {
+		writeError(w, r, http.StatusConflict, "conflict", message)
+		return
+	}
+	if errors.Is(err, engine.ErrExecutionQueueFull) {
+		writeError(w, r, http.StatusServiceUnavailable, "execution_queue_full", message)
+		return
+	}
 	if errorsIsContext(err) {
 		code := "cancelled"
 		status := http.StatusRequestTimeout

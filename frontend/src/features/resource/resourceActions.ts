@@ -1,3 +1,4 @@
+import { errorMessage } from '../../lib/errorMessage';
 import { api } from '../../lib/api';
 import type {
   ConnectionCheck,
@@ -101,8 +102,7 @@ export function hostSecret(values: Record<string, string>) {
 }
 
 export async function testResourceConnector(
-  resource: Resource,
-  scopeId: string
+  resource: Resource
 ): Promise<{ check: ConnectionCheck; snapshot?: MCPSnapshot }> {
   if (resource.kind === 'MCP') {
     const snapshot = await api.discoverMCP(resource.id);
@@ -142,14 +142,6 @@ export function testDraftMCPConnection(body: {
 }) {
   return api.testDraftMCP(body);
 }
-export function loadMCPSnapshots(resourceId: string) {
-  return api.mcpSnapshots(resourceId);
-}
-
-export function discoverMCPServer(resourceId: string) {
-  return api.discoverMCP(resourceId);
-}
-
 export function testDraftAgentResourceHealth(
   kind: string,
   mcpResourceId: string,
@@ -182,4 +174,11 @@ export function updateResourceRecord(
   if (credential === undefined || credential === '' || credential === null)
     return api.updateResource(resourceId, resource);
   return api.updateResource(resourceId, body);
+}
+
+export function describeResourceError(error: unknown, fallback: string) {
+  return errorMessage(error, fallback, {
+    forbidden: '当前账号没有执行此操作的权限。',
+    unauthorized: '会话已过期，请重新登录。'
+  });
 }

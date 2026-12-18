@@ -39,6 +39,7 @@ type Expert struct {
 type ExpertCatalog interface {
 	GetExpert(context.Context, string) (Expert, error)
 	ListExperts(context.Context, string) ([]Expert, error)
+	GetVisibleExpert(context.Context, string, string) (Expert, error)
 }
 
 type ExpertPage struct {
@@ -364,20 +365,7 @@ func (r ExpertResolver) resolve(ctx context.Context, scopeID, expertID, versionI
 	var item Expert
 	var configSource map[string]any
 	var err error
-	visible, listErr := r.Catalog.ListExperts(ctx, scopeID)
-	if listErr != nil {
-		return engine.Expert{}, listErr
-	}
-	for _, candidate := range visible {
-		if candidate.ID == expertID {
-			item = candidate
-			break
-		}
-	}
-	if item.ID == "" {
-		return engine.Expert{}, authorization.ErrForbidden
-	}
-	item, err = r.Catalog.GetExpert(ctx, item.ID)
+	item, err = r.Catalog.GetVisibleExpert(ctx, scopeID, expertID)
 	if err != nil {
 		return engine.Expert{}, err
 	}

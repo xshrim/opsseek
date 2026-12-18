@@ -122,6 +122,68 @@ func TestWorkflowExecutorStopsAfterNodeFailure(t *testing.T) {
 	}
 }
 
+type workflowAdmissionGate struct {
+	ready   chan struct{}
+	release chan struct{}
+}
+
+func (g workflowAdmissionGate) AcquireExecution(ctx context.Context) (context.Context, func(), error) {
+	close(g.ready)
+	select {
+	case <-g.release:
+		return ctx, func() {}, nil
+	case <-ctx.Done():
+		return ctx, nil, ctx.Err()
+	}
+}
+
+func TestWorkflowWaitsForAdmissionBeforeClaimingRun(t *testing.T) {
+	w := Workflow{ID: "wf", ScopeID: "scope", Name: "workflow", Version: 1, Enabled: true, Nodes: []WorkflowNode{{ID: "a", Type: WorkflowNodeTool, Name: "tool"}}}
+	store := &memoryWorkflowRuns{runs: map[string]WorkflowRun{"run": {ID: "run", WorkflowID: w.ID, WorkflowVersion: w.Version, Status: WorkflowRunPending}}}
+	gate := workflowAdmissionGate{ready: make(chan struct{}), release: make(chan struct{})}
+	executor := WorkflowExecutor{Runs: store, Admission: gate}
+	done := make(chan error, 1)
+	go func() {
+		_, err := executor.Execute(context.Background(), w, "run", func(context.Context, WorkflowRun, WorkflowNode) (WorkflowNodeResult, error) {
+			return WorkflowNodeResult{}, nil
+		})
+		done <- err
+	}()
+	<-gate.ready
+	if got := store.runs["run"].Status; got != WorkflowRunPending {
+		t.Fatalf("workflow status while waiting = %s, want pending", got)
+	}
+	close(gate.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := store.runs["run"].Status; got != WorkflowRunSucceeded {
+		t.Fatalf("workflow status after execution = %s, want succeeded", got)
+	}
+}
+
+func TestWorkflowCancellationReleasesQueuedAdmissionWait(t *testing.T) {
+	w := Workflow{ID: "wf", ScopeID: "scope", Name: "workflow", Version: 1, Enabled: true, Nodes: []WorkflowNode{{ID: "a", Type: WorkflowNodeTool, Name: "tool"}}}
+	store := &memoryWorkflowRuns{runs: map[string]WorkflowRun{"run": {ID: "run", WorkflowID: w.ID, WorkflowVersion: w.Version, Status: WorkflowRunPending}}}
+	gate := workflowAdmissionGate{ready: make(chan struct{}), release: make(chan struct{})}
+	service := NewWorkflowService(store, &workflowServiceEngine{}, nil, nil).WithAdmission(gate)
+	done := make(chan error, 1)
+	go func() {
+		_, err := service.ExecuteRun(context.Background(), w, store.runs["run"])
+		done <- err
+	}()
+	<-gate.ready
+	if err := service.CancelRun(context.Background(), "run"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("queued workflow cancellation = %v, want context canceled", err)
+	}
+	if got := store.runs["run"].Status; got != WorkflowRunPending {
+		t.Fatalf("workflow status after local queue cancellation = %s, want pending", got)
+	}
+}
+
 func (m *memoryWorkflowRuns) ClaimWorkflowRun(_ context.Context, want WorkflowRun) (WorkflowRun, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

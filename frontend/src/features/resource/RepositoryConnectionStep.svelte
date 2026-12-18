@@ -8,13 +8,12 @@
   import type { RepositoryBranchRevision } from './repositoryPreview';
   import { repositoryRevisionGroups } from './repositoryPreview';
 
-  export let subtype = 'Git';
   export let url = '';
   export let username = '';
   export let password = '';
   export let credentialConfigured = false;
   export let editing = false;
-  export let bundleConfigured = false;
+
   export let defaultBranch = 'main';
   export let branches: RepositoryBranchRevision[] = [];
   export let selectedBranch = '';
@@ -28,16 +27,6 @@
     revisionchange: { branch: string; commitID: string };
     preview: void;
   }>();
-  $: issues =
-    subtype === 'Git'
-      ? [
-          !url.trim() ? 'Git 仓库 URL' : '',
-          !selectedBranch || !selectedCommit ? '默认分支和 Commit ID' : ''
-        ].filter(Boolean)
-      : !bundleConfigured
-        ? ['Bundle 文件']
-        : [];
-  $: valid = issues.length === 0;
   $: revisionGroups = repositoryRevisionGroups(
     branches,
     selectedBranch,
@@ -45,86 +34,80 @@
   );
 
   onMount(() => {
-    if (subtype === 'Git' && url.trim()) dispatch('revisionsneeded');
+    if (url.trim()) dispatch('revisionsneeded');
   });
 </script>
 
-{#if subtype === 'Git'}
-  <div class="git-config-row">
+<div class="git-config-row">
+  <FormField
+    className="git-url-field"
+    label="Git 仓库 URL"
+    required
+    invalid={configurationAttempted && !url.trim()}
+    invalidMessage="请填写 Git 仓库 URL。"
+  >
+    <TextInput
+      bind:value={url}
+      type="url"
+      placeholder="https://git.example.com/team/repo.git"
+      on:input={() => dispatch('input')}
+    />
+  </FormField>
+  <FormField label="HTTPS 用户名">
+    <TextInput
+      bind:value={username}
+      autocomplete="username"
+      placeholder={editing && credentialConfigured ? '留空以保留现有凭据' : ''}
+      on:input={() => dispatch('input')}
+    />
+  </FormField>
+  <FormField label="HTTPS 访问令牌">
+    <PasswordInput
+      bind:value={password}
+      autocomplete="new-password"
+      placeholder={editing && credentialConfigured ? '留空以保留现有凭据' : ''}
+      ariaLabel="HTTPS 访问令牌"
+      secretLabel="访问令牌"
+      on:input={() => dispatch('input')}
+    />
+  </FormField>
+  <div class="git-revision-controls">
     <FormField
-      className="git-url-field"
-      label="Git 仓库 URL"
+      label="默认分支"
       required
-      invalid={configurationAttempted && !url.trim()}
-      invalidMessage="请填写 Git 仓库 URL。"
+      invalid={configurationAttempted && (!selectedBranch || !selectedCommit)}
+      invalidMessage="请选择默认分支和 Commit ID。"
     >
-      <TextInput
-        bind:value={url}
-        type="url"
-        placeholder="https://git.example.com/team/repo.git"
-        on:input={() => dispatch('input')}
+      <DropdownSelect
+        groups={revisionGroups}
+        group={selectedBranch || defaultBranch}
+        value={selectedCommit}
+        ariaLabel="选择默认分支和 Commit ID"
+        placeholder={loadingRevisions
+          ? '正在读取版本…'
+          : '填写仓库地址以读取版本'}
+        disabled={loadingRevisions || branches.length === 0}
+        on:groupedchange={(event) =>
+          dispatch('revisionchange', {
+            branch: event.detail.group,
+            commitID: event.detail.value
+          })}
       />
     </FormField>
-    <FormField label="HTTPS 用户名">
-      <TextInput
-        bind:value={username}
-        autocomplete="username"
-        placeholder={editing && credentialConfigured
-          ? '留空以保留现有凭据'
-          : ''}
-        on:input={() => dispatch('input')}
-      />
-    </FormField>
-    <FormField label="HTTPS 访问令牌">
-      <PasswordInput
-        bind:value={password}
-        autocomplete="new-password"
-        placeholder={editing && credentialConfigured
-          ? '留空以保留现有凭据'
-          : ''}
-        ariaLabel="HTTPS 访问令牌"
-        secretLabel="访问令牌"
-        on:input={() => dispatch('input')}
-      />
-    </FormField>
-    <div class="git-revision-controls">
-      <FormField
-        label="默认分支"
-        required
-        invalid={configurationAttempted && (!selectedBranch || !selectedCommit)}
-        invalidMessage="请选择默认分支和 Commit ID。"
-      >
-        <DropdownSelect
-          groups={revisionGroups}
-          group={selectedBranch || defaultBranch}
-          value={selectedCommit}
-          ariaLabel="选择默认分支和 Commit ID"
-          placeholder={loadingRevisions
-            ? '正在读取版本…'
-            : '填写仓库地址以读取版本'}
-          disabled={loadingRevisions || branches.length === 0}
-          on:groupedchange={(event) =>
-            dispatch('revisionchange', {
-              branch: event.detail.group,
-              commitID: event.detail.value
-            })}
-        />
-      </FormField>
-      <button
-        class="secondary repository-preview-button"
-        type="button"
-        disabled={!url.trim() ||
-          !selectedBranch ||
-          !selectedCommit ||
-          loadingRevisions ||
-          previewBusy}
-        on:click={() => dispatch('preview')}
-      >
-        <Eye size={14} aria-hidden="true" />{previewBusy ? '预览中…' : '预览'}
-      </button>
-    </div>
+    <button
+      class="secondary repository-preview-button"
+      type="button"
+      disabled={!url.trim() ||
+        !selectedBranch ||
+        !selectedCommit ||
+        loadingRevisions ||
+        previewBusy}
+      on:click={() => dispatch('preview')}
+    >
+      <Eye size={14} aria-hidden="true" />{previewBusy ? '预览中…' : '预览'}
+    </button>
   </div>
-{/if}
+</div>
 
 <style>
   .git-config-row {

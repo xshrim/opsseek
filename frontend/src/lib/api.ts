@@ -1219,6 +1219,7 @@ export async function uploadWithProgressEvents<T>(
   body: FormData,
   onProgress: (percent: number) => void,
   onPhase: (phase: string) => void,
+  signal?: AbortSignal,
   retry = true
 ): Promise<T> {
   const response = await new Promise<{
@@ -1229,7 +1230,11 @@ export async function uploadWithProgressEvents<T>(
     error?: ApiErrorShape;
     parseFailed: boolean;
   }>((resolve, reject) => {
+    signal?.throwIfAborted();
     const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
+    xhr.onabort = () => reject(new DOMException('上传已取消', 'AbortError'));
+    xhr.onloadend = () => signal?.removeEventListener('abort', abort);
     let offset = 0;
     let remainder = '';
     let result: T | undefined;
@@ -1288,6 +1293,7 @@ export async function uploadWithProgressEvents<T>(
           message: API_UNAVAILABLE_MESSAGE
         })
       );
+    signal?.addEventListener('abort', abort, { once: true });
     xhr.send(body);
   });
 
@@ -1298,6 +1304,7 @@ export async function uploadWithProgressEvents<T>(
         body,
         onProgress,
         onPhase,
+        signal,
         false
       );
     }
@@ -1711,8 +1718,10 @@ export const api = {
       'api/v1/host/connection-tests',
       json(body)
     ),
-  latestResourceConnectionCheck: (id: string) =>
-    request<ConnectionCheck>(`api/v1/resources/${id}/connection-tests/latest`),
+  latestResourceConnectionCheck: (id: string, signal?: AbortSignal) =>
+    request<ConnectionCheck>(`api/v1/resources/${id}/connection-tests/latest`, {
+      signal
+    }),
   testProvider: (
     id: string,
     body: { scope_id: string; model_name: string; stream: boolean }
@@ -2342,9 +2351,10 @@ export const api = {
       'api/v1/mcp-servers/agent-health-tests',
       json(body)
     ),
-  mcpSnapshots: (resourceId: string) =>
+  mcpSnapshots: (resourceId: string, signal?: AbortSignal) =>
     request<MCPSnapshot[]>(
-      `api/v1/mcp-servers/${resourceId}/snapshots?limit=20`
+      `api/v1/mcp-servers/${resourceId}/snapshots?limit=20`,
+      { signal }
     ),
   testDraftMCP: (body: {
     transport: string;

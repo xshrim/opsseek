@@ -4,16 +4,60 @@
   import FormField from '../../components/FormField.svelte';
   import type { Relation, Resource, TopologyNode } from '../../lib/api';
 
+  import { onMount, onDestroy } from 'svelte';
+  import { loadResourceRelations } from './resourceData';
+  import {
+    createResourceRelation,
+    removeResourceRelation,
+    describeResourceError
+  } from './resourceActions';
   export let resource: Resource;
   export let resources: Resource[] = [];
-  export let relations: Relation[] = [];
-  export let topology: TopologyNode[] = [];
-  export let target = '';
-  export let relationType = 'depends_on';
   export let busy = false;
-  export let relationBusy = false;
-  export let onCreate: () => void = () => {};
-  export let onDelete: (relation: Relation) => void = () => {};
+  export let onNotice: (message: string) => void;
+  export let onError: (message: string) => void;
+  let relationBusy = false;
+  let target = '';
+  let relationType = 'depends_on';
+  let relations: Relation[] = [];
+  let topology: TopologyNode[] = [];
+  const controller = new AbortController();
+  onDestroy(() => controller.abort());
+  onMount(() => {
+    void load();
+  });
+  async function load() {
+    relationBusy = true;
+    try {
+      const result = await loadResourceRelations(
+        resource.id,
+        controller.signal
+      );
+      if (!controller.signal.aborted) ({ relations, topology } = result);
+    } catch (error) {
+      if (!controller.signal.aborted)
+        onError(describeResourceError(error, '资源关系加载失败'));
+    } finally {
+      relationBusy = false;
+    }
+  }
+  async function change(relation?: Relation) {
+    if (busy || relationBusy || (!relation && !target)) return;
+    relationBusy = true;
+    try {
+      if (relation) await removeResourceRelation(resource.id, relation);
+      else await createResourceRelation(resource.id, target, relationType);
+      if (controller.signal.aborted) return;
+      if (!relation) target = '';
+      onNotice(relation ? '资源关系已删除' : '资源关系已建立');
+      await load();
+    } catch (error) {
+      if (!controller.signal.aborted)
+        onError(describeResourceError(error, '资源关系更新失败'));
+    } finally {
+      relationBusy = false;
+    }
+  }
   $: targetOptions = resources
     .filter((item) => item.id !== resource.id)
     .map((item) => ({ value: item.id, label: `${item.name} · ${item.kind}` }));
@@ -31,7 +75,7 @@
     <h3>关系与拓扑</h3>
     <span>{relations.length} 条关系 · {topology.length} 个节点</span>
   </div>
-  <form class="relation-form" on:submit|preventDefault={onCreate}>
+  <form class="relation-form" on:submit|preventDefault={() => change()}>
     <FormField label="目标资源" required asLabel={false}
       ><DropdownSelect
         bind:value={target}
@@ -65,7 +109,7 @@
             data-tooltip="删除关系"
             aria-label="删除关系"
             disabled={busy || relationBusy}
-            on:click={() => onDelete(relation)}
+            on:click={() => change(relation)}
             ><X size={14} aria-hidden="true" /></button
           >
         </div>

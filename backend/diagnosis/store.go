@@ -61,7 +61,6 @@ type RunLeaseStore interface {
 	ClaimRunLease(context.Context, string, string, time.Duration) (Session, bool, error)
 	HeartbeatRun(context.Context, string, string, time.Duration) (bool, error)
 	ReleaseRunLease(context.Context, string, string) error
-	RecoverableRuns(context.Context, int) ([]string, error)
 }
 
 func withRunLease(ctx context.Context, owner string) context.Context {
@@ -220,18 +219,37 @@ func (s *store) Messages(ctx context.Context, sessionID string, limit int) ([]Me
 	return items, rows.Err()
 }
 
+// AppendMessage locks the session so a new question becomes visible atomically
+// with its queued status. The current worker keeps its lease through cleanup.
 func (s *store) AppendMessage(ctx context.Context, sessionID string, input AppendMessageInput) (Message, error) {
-	var item Message
 	metadata, err := marshalMessageMetadata(input)
 	if err != nil {
 		return Message{}, fmt.Errorf("encode diagnosis message metadata: %w", err)
 	}
-	err = s.pool.QueryRow(ctx, `INSERT INTO diagnosis_messages (session_id, role, content, metadata) VALUES ($1::text, $2, $3, $4::jsonb) RETURNING id::text, session_id::text, role, content, metadata, created_at`, sessionID, input.Role, input.Content, metadata).Scan(&item.ID, &item.SessionID, &item.Role, &item.Content, &metadata, &item.CreatedAt)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Message{}, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	var id string
+	if err := tx.QueryRow(ctx, `SELECT id FROM diagnosis_sessions WHERE id=$1 FOR UPDATE`, sessionID).Scan(&id); err != nil {
+		return Message{}, mapStoreError(err)
+	}
+	var item Message
+	err = tx.QueryRow(ctx, `INSERT INTO diagnosis_messages(session_id,role,content,metadata) VALUES($1,$2,$3,$4::jsonb) RETURNING id,session_id,role,content,created_at`, sessionID, input.Role, input.Content, metadata).Scan(&item.ID, &item.SessionID, &item.Role, &item.Content, &item.CreatedAt)
 	if err != nil {
 		return Message{}, mapStoreError(err)
 	}
+	if input.Role == "user" {
+		if _, err = tx.Exec(ctx, `UPDATE diagnosis_sessions SET status='queued',error_code='',error_message='',completed_at=NULL,updated_at=now() WHERE id=$1 AND status IN ('succeeded','failed','cancelled')`, sessionID); err != nil {
+			return Message{}, mapStoreError(err)
+		}
+	}
 	if err := json.Unmarshal(metadata, &item); err != nil {
-		return Message{}, fmt.Errorf("decode diagnosis message metadata: %w", err)
+		return Message{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Message{}, err
 	}
 	return item, nil
 }
@@ -328,10 +346,22 @@ func (s *store) AppendEvent(ctx context.Context, sessionID string, input CreateE
 	if err != nil {
 		return Event{}, fmt.Errorf("encode diagnosis event: %w", err)
 	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Event{}, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	var id string
+	if err := tx.QueryRow(ctx, `SELECT id FROM diagnosis_sessions WHERE id=$1 FOR UPDATE`, sessionID).Scan(&id); err != nil {
+		return Event{}, mapStoreError(err)
+	}
 	var item Event
-	err = s.pool.QueryRow(ctx, `INSERT INTO diagnosis_events (session_id, event_type, payload) VALUES ($1::text, $2, $3) RETURNING id, session_id::text, event_type, payload, created_at`, sessionID, input.Type, payload).Scan(&item.ID, &item.SessionID, &item.Type, &item.Payload, &item.CreatedAt)
+	err = tx.QueryRow(ctx, `INSERT INTO diagnosis_events (session_id, event_type, payload) VALUES ($1::text, $2, $3) RETURNING id, session_id::text, event_type, payload, created_at`, sessionID, input.Type, payload).Scan(&item.ID, &item.SessionID, &item.Type, &item.Payload, &item.CreatedAt)
 	if err != nil {
 		return Event{}, mapStoreError(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Event{}, err
 	}
 	return item, nil
 }
@@ -581,18 +611,18 @@ func (s *store) ClaimRunLease(ctx context.Context, sessionID, owner string, leas
 	var item Session
 	err := s.pool.QueryRow(ctx, `WITH candidate AS MATERIALIZED (
 			SELECT id FROM diagnosis_sessions
-			WHERE id=$1::text AND (status='queued' OR (status IN ('planning','collecting','analyzing') AND (lease_expires_at IS NULL OR lease_expires_at < now())))
+			WHERE id=$1::text AND status IN ('queued','planning','collecting','analyzing') AND (lease_expires_at IS NULL OR lease_expires_at<=now())
 			FOR UPDATE
 		), abandoned_runs AS (
 			UPDATE diagnosis_runs SET status='failed',completed_at=now()
 			WHERE session_id IN (SELECT id FROM candidate) AND status='running'
 		)
 		UPDATE diagnosis_sessions
-		SET status='planning', lease_owner=$2, lease_expires_at=now()+$3::interval, updated_at=now()
+		SET started_at=CASE WHEN status='queued' THEN now() ELSE started_at END,status='planning', lease_owner=$2, lease_expires_at=now()+$3::interval, updated_at=now()
 		WHERE id IN (SELECT id FROM candidate)
 		RETURNING `+sessionFields, sessionID, owner, lease.String()).Scan(
 		&item.ID, &item.ScopeID, &item.ApplicationID, &item.ApplicationIDs, &item.ActorUserID, &item.ScopeShared,
-		&item.ProviderID, &item.ModelName, &item.ApplicationContext, &item.Status, &item.Title, &item.ErrorCode,
+		&item.ProviderID, &item.ModelName, &item.ApplicationContext, &item.SkillSnapshot, &item.Status, &item.Title, &item.ErrorCode,
 		&item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.CreatedAt, &item.UpdatedAt,
 		&item.Collaboration)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -606,7 +636,7 @@ func (s *store) ClaimRunLease(ctx context.Context, sessionID, owner string, leas
 
 func (s *store) HeartbeatRun(ctx context.Context, sessionID, owner string, lease time.Duration) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `UPDATE diagnosis_sessions SET lease_expires_at=now()+$3::interval,updated_at=now()
-		WHERE id=$1::text AND lease_owner=$2 AND status IN ('planning','collecting','analyzing') AND lease_expires_at>now()`, sessionID, owner, lease.String())
+		WHERE id=$1::text AND lease_owner=$2 AND lease_expires_at>now()`, sessionID, owner, lease.String())
 	if err != nil {
 		return false, mapStoreError(err)
 	}
@@ -614,50 +644,55 @@ func (s *store) HeartbeatRun(ctx context.Context, sessionID, owner string, lease
 }
 
 func (s *store) ReleaseRunLease(ctx context.Context, sessionID, owner string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE diagnosis_sessions SET lease_expires_at=now(),updated_at=now()
-		WHERE id=$1::text AND lease_owner=$2 AND status IN ('planning','collecting','analyzing')`, sessionID, owner)
+	_, err := s.pool.Exec(ctx, `UPDATE diagnosis_sessions SET lease_owner='',lease_expires_at=NULL,updated_at=now()
+		WHERE id=$1::text AND lease_owner=$2`, sessionID, owner)
 	return mapStoreError(err)
-}
-
-func (s *store) RecoverableRuns(ctx context.Context, limit int) ([]string, error) {
-	if limit < 1 || limit > 500 {
-		limit = 100
-	}
-	rows, err := s.pool.Query(ctx, `SELECT id::text FROM diagnosis_sessions
-		WHERE status='queued' OR (status IN ('planning','collecting','analyzing') AND (lease_expires_at IS NULL OR lease_expires_at<now()))
-		ORDER BY updated_at,id LIMIT $1`, limit)
-	if err != nil {
-		return nil, mapStoreError(err)
-	}
-	defer rows.Close()
-	ids := make([]string, 0)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
 }
 
 func (s *store) Finish(ctx context.Context, sessionID string, status Status, code, message string) (Session, error) {
 	if status != StatusSucceeded && status != StatusFailed && status != StatusCancelled {
 		return Session{}, invalid("a diagnosis can only finish as succeeded, failed, or cancelled")
 	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Session{}, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	var id string
+	if err := tx.QueryRow(ctx, `SELECT id FROM diagnosis_sessions WHERE id=$1 FOR UPDATE`, sessionID).Scan(&id); err != nil {
+		return Session{}, mapStoreError(err)
+	}
 	owner := runLeaseOwner(ctx)
-	query := `UPDATE diagnosis_sessions SET status=$2,error_code=$3,error_message=$4,completed_at=now(),updated_at=now(),lease_owner='',lease_expires_at=NULL WHERE id=$1::text AND status NOT IN ('succeeded','failed','cancelled')`
+	// Finish and concurrent user appends serialize on the same session row.
+	// Queue an unanswered question in this transaction, including when the
+	// previous assistant message was committed after that question.
+	query := `WITH completion AS (
+ SELECT CASE WHEN $2::text IN ('succeeded','failed') AND EXISTS (
+  SELECT 1 FROM diagnosis_runs WHERE session_id=$1 AND status='running'
+  AND question_message_id<>(SELECT id FROM diagnosis_messages WHERE session_id=$1 AND role='user' ORDER BY created_at DESC,id DESC LIMIT 1)
+ ) THEN 'queued' ELSE $2 END AS status
+ ) UPDATE diagnosis_sessions SET status=completion.status,
+ error_code=CASE WHEN completion.status='queued' THEN '' ELSE $3 END,
+ error_message=CASE WHEN completion.status='queued' THEN '' ELSE $4 END,
+ completed_at=CASE WHEN completion.status<>'queued' THEN now() END,updated_at=now()`
+	if owner == "" {
+		query += `,lease_owner='',lease_expires_at=NULL`
+	}
+	query += ` FROM completion WHERE id=$1 AND diagnosis_sessions.status NOT IN ('succeeded','failed','cancelled')`
 	args := []any{sessionID, status, code, message}
 	if owner != "" {
 		query += ` AND lease_owner=$5 AND lease_expires_at>now()`
 		args = append(args, owner)
 	}
-	tag, err := s.pool.Exec(ctx, query, args...)
+	tag, err := tx.Exec(ctx, query, args...)
 	if err != nil {
 		return Session{}, mapStoreError(err)
 	}
 	if tag.RowsAffected() == 0 {
 		return Session{}, ErrConflict
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Session{}, err
 	}
 	return s.Get(ctx, sessionID)
 }
@@ -684,7 +719,7 @@ func (s *store) SetStatus(ctx context.Context, sessionID string, status Status) 
 }
 
 func (s *store) Reopen(ctx context.Context, sessionID string) (Session, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE diagnosis_sessions SET status='queued',error_code='',error_message='',completed_at=NULL,lease_owner='',lease_expires_at=NULL,updated_at=now() WHERE id=$1::text AND status IN ('succeeded','failed','cancelled')`, sessionID)
+	tag, err := s.pool.Exec(ctx, `UPDATE diagnosis_sessions SET status='queued',error_code='',error_message='',completed_at=NULL,updated_at=now() WHERE id=$1::text AND status IN ('succeeded','failed','cancelled')`, sessionID)
 	if err != nil {
 		return Session{}, mapStoreError(err)
 	}
@@ -743,6 +778,9 @@ func scanSession(row rowScanner) (Session, error) {
 }
 
 func mapStoreError(err error) error {
+	if err == nil {
+		return nil
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}

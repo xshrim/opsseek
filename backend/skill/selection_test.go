@@ -21,6 +21,60 @@ func (r selectionResources) Get(_ context.Context, id string) (resource.Resource
 	return r[id], nil
 }
 
+type countingSelectionResources struct {
+	items map[string]resource.Resource
+	reads int
+}
+
+func (r *countingSelectionResources) Get(context.Context, string) (resource.Resource, error) {
+	panic("Get should not be used for skill selection")
+}
+
+func (r *countingSelectionResources) GetMetadataMany(_ context.Context, ids []string) ([]resource.Resource, error) {
+	r.reads++
+	items := make([]resource.Resource, 0, len(ids))
+	for _, id := range ids {
+		if item, ok := r.items[id]; ok {
+			items = append(items, item)
+		}
+	}
+	return items, nil
+}
+
+func TestResolveBuiltinSkillsReusesResolvedObjectSet(t *testing.T) {
+	document := ParsedDocument{FrontMatter: FrontMatter{Description: "database diagnostics", Metadata: map[string]string{"objects": "PostgreSQL", "tags": "诊断,数据库"}}}
+	resources := &countingSelectionResources{items: map[string]resource.Resource{
+		"database": {ID: "database", ScopeID: "scope", Kind: "PostgreSQL"},
+	}}
+	service := NewService(
+		planStore{version: Version{ID: "version", SkillID: "skill", Status: "published", Document: document}},
+		selectionCatalog{items: []Skill{{ID: "skill", Source: "built-in", Status: "active", DefaultVersionID: "version"}}},
+		resources,
+	)
+	catalog, selected, err := service.ResolveBuiltinSkills(context.Background(), "scope", engine.SkillSelectionContext{
+		ResourceIDs: []string{"database"}, Purpose: engine.PurposeDiagnosis, Question: "检查数据库",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resources.reads != 1 {
+		t.Fatalf("resource metadata read %d times", resources.reads)
+	}
+	if len(catalog) != 1 || len(selected) != 1 || selected[0].ID != catalog[0].ID {
+		t.Fatalf("catalog=%+v selected=%+v", catalog, selected)
+	}
+}
+
+func (r selectionResources) GetMetadataMany(_ context.Context, ids []string) ([]resource.Resource, error) {
+	items := make([]resource.Resource, 0, len(ids))
+	for _, id := range ids {
+		if item, ok := r[id]; ok {
+			items = append(items, item)
+		}
+	}
+	return items, nil
+}
+
 func TestAutomaticPoolExcludesUserImportedAndCopiedSkills(t *testing.T) {
 	document := ParsedDocument{FrontMatter: FrontMatter{Metadata: map[string]string{"objects": "PostgreSQL", "tags": "诊断,数据库", "source": "built-in"}}}
 	for _, source := range []string{"user", "imported", "built-in"} {

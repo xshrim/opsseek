@@ -131,6 +131,7 @@ type WorkflowRunStatus string
 
 const (
 	WorkflowRunPending         WorkflowRunStatus = "pending"
+	WorkflowRunQueued          WorkflowRunStatus = "queued"
 	WorkflowRunRunning         WorkflowRunStatus = "running"
 	WorkflowRunWaitingApproval WorkflowRunStatus = "waiting_approval"
 	WorkflowRunSucceeded       WorkflowRunStatus = "succeeded"
@@ -143,12 +144,12 @@ func validWorkflowTransition(from, to WorkflowRunStatus) bool {
 		return true
 	}
 	switch from {
-	case WorkflowRunPending:
-		return to == WorkflowRunRunning || to == WorkflowRunCancelled
+	case WorkflowRunPending, WorkflowRunQueued:
+		return to == WorkflowRunQueued || to == WorkflowRunRunning || to == WorkflowRunCancelled
 	case WorkflowRunRunning:
 		return to == WorkflowRunWaitingApproval || to == WorkflowRunSucceeded || to == WorkflowRunFailed || to == WorkflowRunCancelled
 	case WorkflowRunWaitingApproval:
-		return to == WorkflowRunRunning || to == WorkflowRunFailed || to == WorkflowRunCancelled
+		return to == WorkflowRunQueued || to == WorkflowRunRunning || to == WorkflowRunFailed || to == WorkflowRunCancelled
 	default:
 		return false
 	}

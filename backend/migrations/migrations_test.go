@@ -10,8 +10,8 @@ func TestLoadOrderedMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load() error = %v", err)
 	}
-	if len(items) != 20 {
-		t.Fatalf("load() returned %d migrations, want baseline and nineteen forward migrations", len(items))
+	if len(items) != 22 {
+		t.Fatalf("load() returned %d migrations, want baseline and twenty-one forward migrations", len(items))
 	}
 	if items[0].version != 1 || items[0].name != "initial" {
 		t.Fatalf("loaded migrations = %#v, want initial baseline", items)
@@ -49,10 +49,20 @@ func TestLoadOrderedMigrations(t *testing.T) {
 	if items[11].version != 12 || items[11].name != "inspection_history_cursor" {
 		t.Fatalf("twelfth migration = %#v, want inspection history cursor indexes", items[11])
 	}
-	for index, expected := range []string{"authorization_cache_invalidation", "application_endpoint_freshness", "remove_provider_legacy_fields", "remove_workflow_conditions", "user_page_size_preference", "user_auto_load_more_preference", "workflow_run_lease", "resource_access_revision"} {
+	for index, expected := range []string{"authorization_cache_invalidation", "application_endpoint_freshness", "remove_provider_legacy_fields", "remove_workflow_conditions", "user_page_size_preference", "user_auto_load_more_preference", "workflow_run_lease", "resource_access_revision", "inspection_next_run", "task_queue"} {
 		item := items[index+12]
 		if item.name != expected {
 			t.Fatalf("migration %d = %#v, want %s", item.version, item, expected)
+		}
+	}
+	for _, expected := range []string{"CREATE TABLE task_queue", "PRIMARY KEY (kind, task_id)", "task_queue_available_idx", "'queued'"} {
+		if !strings.Contains(items[21].sql, expected) {
+			t.Errorf("task queue migration missing %q", expected)
+		}
+	}
+	for _, expected := range []string{"ADD COLUMN next_run_at timestamptz", "inspection_tasks_due_idx", "WHERE status = 'active' AND deleted_at IS NULL"} {
+		if !strings.Contains(items[20].sql, expected) {
+			t.Errorf("inspection schedule migration missing %q", expected)
 		}
 	}
 	for _, expected := range []string{

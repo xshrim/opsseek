@@ -26,7 +26,6 @@
   export let mcpServers: Resource[] = [];
   export let allowAddMCP = true;
   export let configurationAttempted = false;
-  export let credentialLoading = false;
   export let credentialConfigured = false;
   export let onConfigurationChange: () => void = () => {};
   export let onAddMCP: () => void = () => {};
@@ -95,13 +94,6 @@
   $: sshMode = Boolean(host.trim());
   $: if (authMethod === 'password') privateKey = '';
   $: if (authMethod === 'key') password = '';
-  function selectMCP(event: CustomEvent<string>) {
-    if (event.detail === '__add_mcp_server__') {
-      mcpServerResourceId = '';
-      onAddMCP();
-    }
-    onConfigurationChange();
-  }
 </script>
 
 {#if accessMode === 'agent'}
@@ -112,7 +104,8 @@
         resources={mcpServers}
         allowAdd={allowAddMCP}
         invalid={configurationAttempted && !mcpServerResourceId}
-        on:change={selectMCP}
+        on:change={onConfigurationChange}
+        on:add={onAddMCP}
       />
       <button
         class="agent-advanced-link"
@@ -348,9 +341,6 @@
     {/if}
     {#if credentialConfigured}<p class="docker-field-help">
         凭据已导入并加密保存；留空会保留现有凭据，重新导入可替换。
-      </p>{/if}
-    {#if credentialLoading}<p class="docker-field-help">
-        正在读取已有 Host 凭据，请稍候…
       </p>{/if}
   </form>
 {/if}

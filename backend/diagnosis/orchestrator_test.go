@@ -24,6 +24,79 @@ func TestDiagnosisRunContextWithoutTimeoutWaitsForCancellation(t *testing.T) {
 	}
 }
 
+type diagnosisAdmissionGate struct {
+	ready   chan struct{}
+	release chan struct{}
+}
+
+func (g diagnosisAdmissionGate) AcquireExecution(ctx context.Context) (context.Context, func(), error) {
+	close(g.ready)
+	select {
+	case <-g.release:
+		return ctx, func() {}, nil
+	case <-ctx.Done():
+		return ctx, nil, ctx.Err()
+	}
+}
+
+type admittedFakeEngine struct {
+	fakeEngine
+	admission engine.ExecutionAdmission
+}
+
+func (e admittedFakeEngine) AcquireExecution(ctx context.Context) (context.Context, func(), error) {
+	return e.admission.AcquireExecution(ctx)
+}
+
+func TestDiagnosisRemainsQueuedUntilEngineAdmission(t *testing.T) {
+	store := newRecordingStore()
+	gate := diagnosisAdmissionGate{ready: make(chan struct{}), release: make(chan struct{})}
+	started := make(chan struct{})
+	runtime := admittedFakeEngine{
+		fakeEngine: fakeEngine{execute: func(context.Context, engine.Request) (engine.Result, error) {
+			close(started)
+			return engine.Result{Output: "已完成检查。"}, nil
+		}},
+		admission: gate,
+	}
+	orchestrator := NewOrchestrator(&Service{store: store}, runtime, time.Second)
+	go func() { _ = orchestrator.Process(context.Background(), store.session.ID) }()
+	<-gate.ready
+	if store.session.Status != StatusQueued {
+		t.Fatalf("diagnosis status while awaiting admission = %s, want queued", store.session.Status)
+	}
+	close(gate.release)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("diagnosis did not start after acquiring Engine admission")
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		if _, pending := orchestrator.pending.Load(store.session.ID); !pending {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("diagnosis orchestration did not finish")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestOrchestratorCancelsQueuedDiagnosisBeforeExecution(t *testing.T) {
+	store := newRecordingStore()
+	orchestrator := NewOrchestrator(&Service{store: store}, fakeEngine{}, time.Second)
+	cancelled := false
+	orchestrator.pending.Store(store.session.ID, context.CancelFunc(func() { cancelled = true }))
+	ctx := authorization.WithResourceFilter(context.Background(), authorization.ResourceFilter{SubjectID: "actor-1", ScopeIDs: []string{"scope-1"}})
+	if err := orchestrator.Cancel(ctx, store.session.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !cancelled || store.session.Status != StatusCancelled || !store.hasEvent("diagnosis.cancelled") {
+		t.Fatalf("cancelled=%v session=%#v events=%#v", cancelled, store.session, store.events)
+	}
+}
+
 func TestOrchestratorStopsRecoveredRunWhenActorPermissionWasRevoked(t *testing.T) {
 	store := newRecordingStore()
 	calls := 0
@@ -1033,6 +1106,17 @@ func (s *recordingStore) Reopen(context.Context, string) (Session, error) {
 	return s.session, nil
 }
 func (s *recordingStore) Finish(_ context.Context, _ string, status Status, code, message string) (Session, error) {
+	if (status == StatusSucceeded || status == StatusFailed) && len(s.runs) > 0 {
+		latestRun := s.runs[len(s.runs)-1]
+		for i := len(s.messages) - 1; i >= 0; i-- {
+			if s.messages[i].Role == "user" {
+				if latestRun.Status == "running" && latestRun.QuestionMessageID != nil && *latestRun.QuestionMessageID != s.messages[i].ID {
+					status, code, message = StatusQueued, "", ""
+				}
+				break
+			}
+		}
+	}
 	s.session.Status, s.session.ErrorCode, s.session.ErrorMessage = status, code, message
 	return s.session, nil
 }
@@ -1049,4 +1133,39 @@ func pointer(value string) *string {
 		return nil
 	}
 	return &value
+}
+
+func TestQueuedDiagnosisCancellationPersistsWithoutLocalWaiter(t *testing.T) {
+	store := newRecordingStore()
+	runtime := fakeEngine{}
+	orchestrator := NewOrchestrator(&Service{store: store}, runtime, time.Second)
+	ctx := authorization.WithResourceFilter(context.Background(), authorization.ResourceFilter{SubjectID: "actor-1", ScopeIDs: []string{"scope-1"}})
+	if err := orchestrator.Cancel(ctx, store.session.ID); err != nil {
+		t.Fatal(err)
+	}
+	if store.session.Status != StatusCancelled {
+		t.Fatalf("session=%#v", store.session)
+	}
+}
+
+func TestFollowUpUsesLatestUserEvenWhenPreviousAnswerWasSavedLater(t *testing.T) {
+	store := newRecordingStore()
+	store.targets = nil
+	store.messages = append(store.messages,
+		Message{ID: "follow-up", Role: "user", Content: "new question"},
+		Message{ID: "old-answer", Role: "assistant", Content: "previous answer"},
+	)
+	orchestrator := NewOrchestrator(&Service{store: store}, fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
+		last := request.Messages[len(request.Messages)-1]
+		if last.Role != "user" || last.Content != "new question" {
+			t.Fatalf("follow-up input = %#v", request.Messages)
+		}
+		return engine.Result{Output: "new answer"}, nil
+	}}, time.Second)
+	if err := orchestrator.Process(context.Background(), store.session.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.runs) != 1 || store.runs[0].QuestionMessageID == nil || *store.runs[0].QuestionMessageID != "follow-up" {
+		t.Fatalf("follow-up run = %#v", store.runs)
+	}
 }

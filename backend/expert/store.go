@@ -64,6 +64,27 @@ func (s *expertCatalog) GetExpert(ctx context.Context, id string) (Expert, error
 	return item, nil
 }
 
+func (s *expertCatalog) GetVisibleExpert(ctx context.Context, scopeID, id string) (Expert, error) {
+	var item Expert
+	var encoded, tags []byte
+	err := s.pool.QueryRow(ctx, `SELECT id::text, scope_id::text, source, name, description, tags, config, status,COALESCE(created_by,''),COALESCE(updated_by,'')
+		FROM experts WHERE id=$1::text AND deleted_at IS NULL AND resource_scope_contains(scope_id,$2::text)`, id, scopeID).
+		Scan(&item.ID, &item.ScopeID, &item.Source, &item.Name, &item.Description, &tags, &encoded, &item.Status, &item.CreatedBy, &item.UpdatedBy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Expert{}, authorization.ErrForbidden
+	}
+	if err != nil {
+		return Expert{}, err
+	}
+	if err := json.Unmarshal(tags, &item.Tags); err != nil {
+		return Expert{}, err
+	}
+	if err := json.Unmarshal(encoded, &item.Config); err != nil {
+		return Expert{}, err
+	}
+	return item, nil
+}
+
 func (s *expertCatalog) ListExperts(ctx context.Context, scopeID string) ([]Expert, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT p.id::text, p.scope_id::text, p.source, p.name, COALESCE(published.config->>'description',p.description), p.tags,

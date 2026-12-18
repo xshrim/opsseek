@@ -166,3 +166,24 @@ func TestInspectionEvidenceUsesInspectionScopeAndSourcePermissions(t *testing.T)
 		}
 	}
 }
+
+func TestEngineAdmissionErrorsUseConflictAndUnavailableResponses(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		err       error
+		status    int
+		errorType string
+	}{
+		{name: "duplicate", err: enginepkg.ErrAlreadyRunning, status: http.StatusConflict, errorType: "conflict"},
+		{name: "queue full", err: enginepkg.ErrExecutionQueueFull, status: http.StatusServiceUnavailable, errorType: "execution_queue_full"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			writeEngineError(response, httptest.NewRequest(http.MethodPost, "/ai-executions", nil), test.err)
+			body := response.Body.String()
+			if response.Code != test.status || !strings.Contains(body, `"type":"`+test.errorType+`"`) || !strings.Contains(body, `"code":"`+errorMessageCodes[test.errorType]+`"`) {
+				t.Fatalf("status=%d body=%s", response.Code, body)
+			}
+		})
+	}
+}

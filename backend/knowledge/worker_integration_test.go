@@ -105,7 +105,7 @@ func TestIndexWorkerResumesAndPublishesGeneration(t *testing.T) {
 	if err != nil || len(result.Chunks) != 0 || len(result.Indexes) != 1 || result.Indexes[0].Status != "pending" {
 		t.Fatalf("unbuilt index result = %+v, %v", result, err)
 	}
-	if claimed, err := worker.RunOnce(ctx); !claimed || err == nil {
+	if claimed, err := worker.Process(ctx, "knowledge-1"); !claimed || err == nil {
 		t.Fatalf("first index attempt = claimed %v, err %v; want a persisted partial attempt", claimed, err)
 	}
 	var nextChunk int
@@ -115,7 +115,7 @@ func TestIndexWorkerResumesAndPublishesGeneration(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE knowledge_index_jobs SET available_at=now() WHERE knowledge_base_id='knowledge-1'`); err != nil {
 		t.Fatal(err)
 	}
-	if claimed, err := worker.RunOnce(ctx); !claimed || err != nil {
+	if claimed, err := worker.Process(ctx, "knowledge-1"); !claimed || err != nil {
 		t.Fatalf("resumed index attempt = claimed %v, err %v", claimed, err)
 	}
 	if len(embedder.batches) != 3 || embedder.batches[2][0] != "Connection timeout\nCheck connection timeout and upstream latency." {

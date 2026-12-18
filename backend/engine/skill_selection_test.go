@@ -53,9 +53,9 @@ type selectingPlans struct {
 	called bool
 }
 
-func (p *selectingPlans) SelectBuiltinSkills(context.Context, string, SkillSelectionContext) ([]AutomaticSkill, error) {
+func (p *selectingPlans) ResolveBuiltinSkills(context.Context, string, SkillSelectionContext) ([]BuiltinSkillSummary, []AutomaticSkill, error) {
 	p.called = true
-	return []AutomaticSkill{{ID: "automatic"}}, nil
+	return nil, []AutomaticSkill{{ID: "automatic"}}, nil
 }
 
 func TestExplicitSkillAndExpertDoNotDisableAutomaticSelection(t *testing.T) {

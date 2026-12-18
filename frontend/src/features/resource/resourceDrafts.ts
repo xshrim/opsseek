@@ -1,4 +1,4 @@
-import type { MCPSnapshot, Resource, ConnectionCheck } from '../../lib/api';
+import type { MCPSnapshot, Resource } from '../../lib/api';
 import type {
   DockerAccessMode,
   KubernetesConnectionMode,
@@ -28,7 +28,6 @@ export type McpState = {
   tlsKey: string;
   tlsSkipVerify: boolean;
   draftTest: ResourceDraftTestState | null;
-  draftTestBusy: boolean;
   configurationAttempted: boolean;
 };
 export function createMcpState(): McpState {
@@ -45,7 +44,6 @@ export function createMcpState(): McpState {
     tlsKey: '',
     tlsSkipVerify: false,
     draftTest: null,
-    draftTestBusy: false,
     configurationAttempted: false
   };
 }
@@ -63,15 +61,7 @@ export type DockerState = {
   mcpResourceId: string;
   agentConnectionOverride: boolean;
   configurationAttempted: boolean;
-  credentialLoading: boolean;
-  draftTestBusy: boolean;
-  draftTest: {
-    status?: string;
-    message?: string;
-    error?: string;
-    latency?: number;
-    toolCount?: number;
-  } | null;
+  draftTest: ResourceDraftTestState | null;
   editingResourceId: string;
 };
 export function createDockerState(): DockerState {
@@ -88,8 +78,6 @@ export function createDockerState(): DockerState {
     mcpResourceId: '',
     agentConnectionOverride: false,
     configurationAttempted: false,
-    credentialLoading: false,
-    draftTestBusy: false,
     draftTest: null,
     editingResourceId: ''
   };
@@ -107,8 +95,6 @@ export type KubernetesState = {
   mcpResourceId: string;
   connectionOverride: boolean;
   configurationAttempted: boolean;
-  credentialLoading: boolean;
-  draftTestBusy: boolean;
   draftTest: ResourceDraftTestState | null;
   editingResourceId: string;
 };
@@ -125,8 +111,6 @@ export function createKubernetesState(): KubernetesState {
     mcpResourceId: '',
     connectionOverride: false,
     configurationAttempted: false,
-    credentialLoading: false,
-    draftTestBusy: false,
     draftTest: null,
     editingResourceId: ''
   };
@@ -146,8 +130,6 @@ export type HostState = {
   mcpResourceId: string;
   connectionOverride: boolean;
   configurationAttempted: boolean;
-  credentialLoading: boolean;
-  draftTestBusy: boolean;
   draftTest: ResourceDraftTestState | null;
   editingResourceId: string;
 };
@@ -166,8 +148,6 @@ export function createHostState(): HostState {
     mcpResourceId: '',
     connectionOverride: false,
     configurationAttempted: false,
-    credentialLoading: false,
-    draftTestBusy: false,
     draftTest: null,
     editingResourceId: ''
   };
@@ -543,7 +523,6 @@ export type RepositoryState = {
   bundleUploadProgress: number | null;
   bundleUploadStatus: string;
   bundleUploaded: boolean;
-  bundleUploadedResourceId: string;
   configurationAttempted: boolean;
   previewEntries: Array<{
     path: string;
@@ -559,17 +538,8 @@ export type RepositoryState = {
   previewBusy: boolean;
   previewMessage: string;
   workflowError: string;
-  draftTest: {
-    status?: string;
-    message?: string;
-    error?: string;
-    busy?: boolean;
-    latency?: number;
-  } | null;
-  activeResourceId: string;
+  draftTest: ResourceDraftTestState | null;
   existingResource: Resource | null;
-  bundleConfigured: boolean;
-  connectionCheck: ConnectionCheck | null;
   editingResourceId: string;
 };
 export function createRepositoryState(): RepositoryState {
@@ -583,7 +553,6 @@ export function createRepositoryState(): RepositoryState {
     bundleUploadProgress: null,
     bundleUploadStatus: '',
     bundleUploaded: false,
-    bundleUploadedResourceId: '',
     configurationAttempted: false,
     previewEntries: [],
     previewBranches: [],
@@ -596,10 +565,7 @@ export function createRepositoryState(): RepositoryState {
     previewMessage: '',
     workflowError: '',
     draftTest: null,
-    activeResourceId: '',
     existingResource: null,
-    bundleConfigured: false,
-    connectionCheck: null,
     editingResourceId: ''
   };
 }

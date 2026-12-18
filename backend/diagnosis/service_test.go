@@ -351,6 +351,9 @@ func (*memoryStore) RemoveTarget(context.Context, string, string) error        {
 func (*memoryStore) Messages(context.Context, string, int) ([]Message, error)  { return nil, nil }
 func (m *memoryStore) AppendMessage(_ context.Context, id string, input AppendMessageInput) (Message, error) {
 	m.appended = input
+	if input.Role == "user" && terminalDiagnosisStatus(m.session.Status) {
+		_, _ = m.Reopen(context.Background(), id)
+	}
 	return Message{ID: "message-1", SessionID: id, Role: input.Role, Content: input.Content, CreatedAt: time.Now()}, nil
 }
 func (*memoryStore) PinMessageSkillVersion(context.Context, string, string, string, string) (Message, error) {
@@ -409,4 +412,16 @@ func (m *memoryStore) Reopen(context.Context, string) (Session, error) {
 }
 func (*memoryStore) Finish(context.Context, string, Status, string, string) (Session, error) {
 	return Session{}, nil
+}
+
+func TestInvalidFollowUpDoesNotReopenSession(t *testing.T) {
+	store := &memoryStore{session: Session{ID: "session-1", ScopeID: "scope-1", ActorUserID: testActor("actor-1"), Status: StatusSucceeded}}
+	service := NewService(store, fakeResources{}, nil)
+	ctx := authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{SubjectID: "actor-1", ScopeIDs: []string{"scope-1"}})
+	if _, err := service.Ask(ctx, "session-1", " "); err == nil {
+		t.Fatal("invalid question accepted")
+	}
+	if store.reopened || store.session.Status != StatusSucceeded {
+		t.Fatal("invalid question queued the old question")
+	}
 }

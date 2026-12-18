@@ -112,33 +112,6 @@ func TestBackgroundFailureRecoveryAndStaleness(t *testing.T) {
 	}
 }
 
-func TestBackgroundConsumerFailureRecovery(t *testing.T) {
-	b := testBackground()
-	fail := true
-	consume := b.consume("inspection", func(context.Context) error {
-		if fail {
-			return errors.New("database unavailable")
-		}
-		return nil
-	})
-	if err := consume(context.Background()); err == nil {
-		t.Fatal("consumer failure was swallowed")
-	}
-	if err := b.check(context.Background()); err == nil {
-		t.Fatal("failed consumer reported ready")
-	}
-	fail = false
-	if err := consume(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.check(context.Background()); err != nil {
-		t.Fatalf("recovered consumer remained unhealthy: %v", err)
-	}
-	if state := b.snapshot()["inspection"]; state.LastError != "" || state.LastSuccess.IsZero() {
-		t.Fatalf("consumer state did not recover: %+v", state)
-	}
-}
-
 func TestBackgroundShutdownDeadline(t *testing.T) {
 	b := testBackground()
 	release := make(chan struct{})
@@ -152,6 +125,36 @@ func TestBackgroundShutdownDeadline(t *testing.T) {
 	// Release the test loop with cancellation so no goroutine survives this test.
 	stopRun()
 	close(release)
+	waitCtx, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	if err := b.wait(waitCtx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBackgroundWorkerCanWaitForAdmissionWithoutOuterTimeout(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b := testBackground()
+	started := make(chan struct{})
+	b.start(ctx, "inspection", time.Millisecond, 0, true, func(ctx context.Context) (bool, error) {
+		if _, deadline := ctx.Deadline(); deadline {
+			t.Error("admission wait inherited an outer execution deadline")
+		}
+		close(started)
+		<-ctx.Done()
+		return false, ctx.Err()
+	})
+	<-started
+	b.mu.Lock()
+	state := b.states["inspection"]
+	state.LastStarted = time.Now().Add(-24 * time.Hour)
+	b.states["inspection"] = state
+	b.mu.Unlock()
+	if err := b.check(context.Background()); err != nil {
+		t.Fatalf("waiting for shared admission must not mark worker overdue: %v", err)
+	}
+	cancel()
 	waitCtx, stop := context.WithTimeout(context.Background(), time.Second)
 	defer stop()
 	if err := b.wait(waitCtx); err != nil {

@@ -22,7 +22,7 @@ type workflowRunHandler struct {
 }
 
 type workflowExecutionService interface {
-	ExecuteRun(context.Context, engine.Workflow, engine.WorkflowRun) (engine.WorkflowRun, error)
+	SubmitRun(context.Context, engine.Workflow, engine.WorkflowRun) (engine.WorkflowRun, error)
 }
 
 type createWorkflowRunRequest struct {
@@ -167,12 +167,12 @@ func (h workflowRunHandler) execute(w http.ResponseWriter, r *http.Request, resu
 		writeError(w, r, http.StatusNotImplemented, "not_configured", "workflow executor is not configured")
 		return
 	}
-	updated, err := h.executor.ExecuteRun(r.Context(), wf, run)
+	updated, err := h.executor.SubmitRun(r.Context(), wf, run)
 	if err != nil {
 		writeWorkflowError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, updated)
+	writeJSON(w, http.StatusAccepted, updated)
 }
 func (h workflowRunHandler) cancel(w http.ResponseWriter, r *http.Request) {
 	run, err := h.runs.GetWorkflowRun(r.Context(), chi.URLParam(r, "runID"))
@@ -181,6 +181,13 @@ func (h workflowRunHandler) cancel(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil {
 		run, err = h.runs.CancelWorkflowRun(r.Context(), run.ID)
+		if err == nil {
+			if canceler, ok := h.executor.(interface {
+				CancelRun(context.Context, string) error
+			}); ok {
+				_ = canceler.CancelRun(r.Context(), run.ID)
+			}
+		}
 	}
 	if err != nil {
 		writeWorkflowError(w, r, err)

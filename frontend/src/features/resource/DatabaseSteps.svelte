@@ -1,11 +1,5 @@
 <script lang="ts">
   import type { Resource } from '../../lib/api';
-  import type {
-    PostgreSQLState,
-    MySQLState,
-    OracleState,
-    OceanBaseState
-  } from './resourceDrafts';
   import { reviewStatus } from './draftConnection';
 
   import PostgreSQLConnectionStep from './PostgreSQLConnectionStep.svelte';
@@ -16,152 +10,142 @@
   import OracleReviewStep from './OracleReviewStep.svelte';
   import OceanBaseConnectionStep from './OceanBaseConnectionStep.svelte';
   import OceanBaseReviewStep from './OceanBaseReviewStep.svelte';
-  export let resourceKind: string;
+  import type { EditorGroup } from './resourceEditorRegistry';
+  export let editor: EditorGroup<'database'>;
   export let resourceAddStep: number;
   export let resourceName: string;
-  export let resources: Resource[];
-  export let dockerMCPs: Resource[];
+  export let mcpServers: Resource[];
+  export let savedCredential: boolean;
   export let confirmResourceWorkflow: () => void;
-  export let hasSavedResourceCredential: (id: string) => boolean;
-  export let postgresqlState: PostgreSQLState;
-  export let mysqlState: MySQLState;
-  export let oracleState: OracleState;
-  export let oceanBaseState: OceanBaseState;
+  $: serverName =
+    mcpServers.find((server) => server.id === editor.state.mcpResourceId)
+      ?.name ?? '';
+  function resetCheck() {
+    editor.state.draftTest = null;
+  }
 </script>
 
-{#if resourceKind === 'PostgreSQL' && resourceAddStep === 2}
+{#if editor.kind === 'PostgreSQL' && resourceAddStep === 2}
   <PostgreSQLConnectionStep
-    accessMode={postgresqlState.accessMode}
-    bind:host={postgresqlState.host}
-    bind:port={postgresqlState.port}
-    bind:database={postgresqlState.database}
-    bind:username={postgresqlState.username}
-    bind:password={postgresqlState.password}
-    bind:timeoutSeconds={postgresqlState.timeoutSeconds}
-    bind:mcpServerResourceId={postgresqlState.mcpResourceId}
-    mcpServers={dockerMCPs}
-    configurationAttempted={postgresqlState.configurationAttempted}
-    editing={Boolean(postgresqlState.editingResourceId)}
-    credentialConfigured={hasSavedResourceCredential(
-      postgresqlState.editingResourceId
-    )}
-    onConfigurationChange={() => (postgresqlState.draftTest = null)}
+    accessMode={editor.state.accessMode}
+    bind:host={editor.state.host}
+    bind:port={editor.state.port}
+    bind:database={editor.state.database}
+    bind:username={editor.state.username}
+    bind:password={editor.state.password}
+    bind:timeoutSeconds={editor.state.timeoutSeconds}
+    bind:mcpServerResourceId={editor.state.mcpResourceId}
+    {mcpServers}
+    configurationAttempted={editor.state.configurationAttempted}
+    editing={Boolean(editor.state.editingResourceId)}
+    credentialConfigured={savedCredential}
+    onConfigurationChange={resetCheck}
   />
-{:else if resourceKind === 'PostgreSQL' && resourceAddStep === 3}
+{:else if editor.kind === 'PostgreSQL' && resourceAddStep === 3}
   <PostgreSQLReviewStep
     {resourceName}
-    accessMode={postgresqlState.accessMode}
-    host={postgresqlState.host}
-    database={postgresqlState.database}
-    mcpServerName={resources.find((r) => r.id === postgresqlState.mcpResourceId)
-      ?.name ?? ''}
+    accessMode={editor.state.accessMode}
+    host={editor.state.host}
+    database={editor.state.database}
+    mcpServerName={serverName}
     credentialConfigured={Boolean(
-      postgresqlState.username.trim() && postgresqlState.password
-    ) || hasSavedResourceCredential(postgresqlState.editingResourceId)}
-    {...reviewStatus(postgresqlState.draftTest)}
+      editor.state.username.trim() && editor.state.password
+    ) || savedCredential}
+    {...reviewStatus(editor.state.draftTest)}
     onSubmit={confirmResourceWorkflow}
   />
-{:else if resourceKind === 'MySQL' && resourceAddStep === 2}
+{:else if editor.kind === 'MySQL' && resourceAddStep === 2}
   <MySQLConnectionStep
-    accessMode={mysqlState.accessMode}
-    bind:host={mysqlState.host}
-    bind:port={mysqlState.port}
-    bind:database={mysqlState.database}
-    bind:username={mysqlState.username}
-    bind:password={mysqlState.password}
-    bind:timeoutSeconds={mysqlState.timeoutSeconds}
-    bind:mcpServerResourceId={mysqlState.mcpResourceId}
-    mcpServers={dockerMCPs}
-    configurationAttempted={mysqlState.configurationAttempted}
-    editing={Boolean(mysqlState.editingResourceId)}
-    credentialConfigured={hasSavedResourceCredential(
-      mysqlState.editingResourceId
-    )}
-    onConfigurationChange={() => (mysqlState.draftTest = null)}
+    accessMode={editor.state.accessMode}
+    bind:host={editor.state.host}
+    bind:port={editor.state.port}
+    bind:database={editor.state.database}
+    bind:username={editor.state.username}
+    bind:password={editor.state.password}
+    bind:timeoutSeconds={editor.state.timeoutSeconds}
+    bind:mcpServerResourceId={editor.state.mcpResourceId}
+    {mcpServers}
+    configurationAttempted={editor.state.configurationAttempted}
+    editing={Boolean(editor.state.editingResourceId)}
+    credentialConfigured={savedCredential}
+    onConfigurationChange={resetCheck}
   />
-{:else if resourceKind === 'MySQL' && resourceAddStep === 3}
+{:else if editor.kind === 'MySQL' && resourceAddStep === 3}
   <MySQLReviewStep
     {resourceName}
-    accessMode={mysqlState.accessMode}
-    host={mysqlState.host}
-    database={mysqlState.database}
-    mcpServerName={resources.find((r) => r.id === mysqlState.mcpResourceId)
-      ?.name ?? ''}
+    accessMode={editor.state.accessMode}
+    host={editor.state.host}
+    database={editor.state.database}
+    mcpServerName={serverName}
     credentialConfigured={Boolean(
-      mysqlState.username.trim() && mysqlState.password
-    ) || hasSavedResourceCredential(mysqlState.editingResourceId)}
-    {...reviewStatus(mysqlState.draftTest)}
+      editor.state.username.trim() && editor.state.password
+    ) || savedCredential}
+    {...reviewStatus(editor.state.draftTest)}
     onSubmit={confirmResourceWorkflow}
   />
-{:else if resourceKind === 'Oracle' && resourceAddStep === 2}
+{:else if editor.kind === 'Oracle' && resourceAddStep === 2}
   <OracleConnectionStep
-    accessMode={oracleState.accessMode}
-    bind:host={oracleState.host}
-    bind:port={oracleState.port}
-    bind:serviceName={oracleState.serviceName}
-    bind:sid={oracleState.sid}
-    bind:username={oracleState.username}
-    bind:password={oracleState.password}
-    bind:timeoutSeconds={oracleState.timeoutSeconds}
-    bind:tls={oracleState.tls}
-    bind:mcpServerResourceId={oracleState.mcpResourceId}
-    mcpServers={dockerMCPs}
-    configurationAttempted={oracleState.configurationAttempted}
-    editing={Boolean(oracleState.editingResourceId)}
-    credentialConfigured={hasSavedResourceCredential(
-      oracleState.editingResourceId
-    )}
-    onConfigurationChange={() => (oracleState.draftTest = null)}
+    accessMode={editor.state.accessMode}
+    bind:host={editor.state.host}
+    bind:port={editor.state.port}
+    bind:serviceName={editor.state.serviceName}
+    bind:sid={editor.state.sid}
+    bind:username={editor.state.username}
+    bind:password={editor.state.password}
+    bind:timeoutSeconds={editor.state.timeoutSeconds}
+    bind:tls={editor.state.tls}
+    bind:mcpServerResourceId={editor.state.mcpResourceId}
+    {mcpServers}
+    configurationAttempted={editor.state.configurationAttempted}
+    editing={Boolean(editor.state.editingResourceId)}
+    credentialConfigured={savedCredential}
+    onConfigurationChange={resetCheck}
   />
-{:else if resourceKind === 'Oracle' && resourceAddStep === 3}
+{:else if editor.kind === 'Oracle' && resourceAddStep === 3}
   <OracleReviewStep
     {resourceName}
-    accessMode={oracleState.accessMode}
-    host={oracleState.host}
-    serviceName={oracleState.serviceName}
-    sid={oracleState.sid}
-    mcpServerName={resources.find((r) => r.id === oracleState.mcpResourceId)
-      ?.name ?? ''}
+    accessMode={editor.state.accessMode}
+    host={editor.state.host}
+    serviceName={editor.state.serviceName}
+    sid={editor.state.sid}
+    mcpServerName={serverName}
     credentialConfigured={Boolean(
-      oracleState.username.trim() && oracleState.password
-    ) || hasSavedResourceCredential(oracleState.editingResourceId)}
-    {...reviewStatus(oracleState.draftTest)}
+      editor.state.username.trim() && editor.state.password
+    ) || savedCredential}
+    {...reviewStatus(editor.state.draftTest)}
     onSubmit={confirmResourceWorkflow}
   />
-{:else if resourceKind === 'OceanBase' && resourceAddStep === 2}
+{:else if editor.kind === 'OceanBase' && resourceAddStep === 2}
   <OceanBaseConnectionStep
-    accessMode={oceanBaseState.accessMode}
-    bind:mode={oceanBaseState.mode}
-    bind:host={oceanBaseState.host}
-    bind:port={oceanBaseState.port}
-    bind:database={oceanBaseState.database}
-    bind:serviceName={oceanBaseState.serviceName}
-    bind:username={oceanBaseState.username}
-    bind:password={oceanBaseState.password}
-    bind:timeoutSeconds={oceanBaseState.timeoutSeconds}
-    bind:mcpServerResourceId={oceanBaseState.mcpResourceId}
-    mcpServers={dockerMCPs}
-    configurationAttempted={oceanBaseState.configurationAttempted}
-    editing={Boolean(oceanBaseState.editingResourceId)}
-    credentialConfigured={hasSavedResourceCredential(
-      oceanBaseState.editingResourceId
-    )}
-    onConfigurationChange={() => (oceanBaseState.draftTest = null)}
+    accessMode={editor.state.accessMode}
+    bind:mode={editor.state.mode}
+    bind:host={editor.state.host}
+    bind:port={editor.state.port}
+    bind:database={editor.state.database}
+    bind:serviceName={editor.state.serviceName}
+    bind:username={editor.state.username}
+    bind:password={editor.state.password}
+    bind:timeoutSeconds={editor.state.timeoutSeconds}
+    bind:mcpServerResourceId={editor.state.mcpResourceId}
+    {mcpServers}
+    configurationAttempted={editor.state.configurationAttempted}
+    editing={Boolean(editor.state.editingResourceId)}
+    credentialConfigured={savedCredential}
+    onConfigurationChange={resetCheck}
   />
-{:else if resourceKind === 'OceanBase' && resourceAddStep === 3}
+{:else if editor.kind === 'OceanBase' && resourceAddStep === 3}
   <OceanBaseReviewStep
     {resourceName}
-    accessMode={oceanBaseState.accessMode}
-    mode={oceanBaseState.mode}
-    host={oceanBaseState.host}
-    database={oceanBaseState.database}
-    serviceName={oceanBaseState.serviceName}
-    mcpServerName={resources.find((r) => r.id === oceanBaseState.mcpResourceId)
-      ?.name ?? ''}
+    accessMode={editor.state.accessMode}
+    mode={editor.state.mode}
+    host={editor.state.host}
+    database={editor.state.database}
+    serviceName={editor.state.serviceName}
+    mcpServerName={serverName}
     credentialConfigured={Boolean(
-      oceanBaseState.username.trim() && oceanBaseState.password
-    ) || hasSavedResourceCredential(oceanBaseState.editingResourceId)}
-    {...reviewStatus(oceanBaseState.draftTest)}
+      editor.state.username.trim() && editor.state.password
+    ) || savedCredential}
+    {...reviewStatus(editor.state.draftTest)}
     onSubmit={confirmResourceWorkflow}
   />
 {/if}

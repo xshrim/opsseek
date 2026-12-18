@@ -8,6 +8,7 @@ import (
 
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
+	"opsseek/backend/resource"
 )
 
 const mcpApplicableObjectPrefix = "mcp·"
@@ -27,8 +28,27 @@ func (s *Service) SelectBuiltinSkills(ctx context.Context, scopeID string, input
 	if err != nil {
 		return nil, err
 	}
+	return s.selectBuiltinSkills(input, items, kinds), nil
+}
+
+func (s *Service) ResolveBuiltinSkills(ctx context.Context, scopeID string, input engine.SkillSelectionContext) ([]engine.BuiltinSkillSummary, []engine.AutomaticSkill, error) {
+	kinds, err := s.selectionObjects(ctx, input)
+	if err != nil {
+		return nil, nil, err
+	}
+	catalog := input.Catalog
+	if catalog == nil {
+		catalog, err = s.listBuiltinSkills(ctx, scopeID, input, kinds)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	return catalog, s.selectBuiltinSkills(input, catalog, kinds), nil
+}
+
+func (s *Service) selectBuiltinSkills(input engine.SkillSelectionContext, items []engine.BuiltinSkillSummary, kinds map[string]bool) []engine.AutomaticSkill {
 	if len(kinds) == 0 {
-		return []engine.AutomaticSkill{}, nil
+		return []engine.AutomaticSkill{}
 	}
 	type candidate struct {
 		skill engine.AutomaticSkill
@@ -62,19 +82,24 @@ func (s *Service) SelectBuiltinSkills(ctx context.Context, scopeID string, input
 	for _, item := range candidates {
 		result = append(result, item.skill)
 	}
-	return result, nil
+	return result
 }
 
 func (s *Service) ListBuiltinSkills(ctx context.Context, scopeID string, input engine.SkillSelectionContext) ([]engine.BuiltinSkillSummary, error) {
-	items, err := s.ListSkills(ctx, scopeID)
-	if err != nil {
-		return nil, err
-	}
 	objects, err := s.selectionObjects(ctx, input)
 	if err != nil {
 		return nil, err
 	}
-	result := []engine.BuiltinSkillSummary{}
+	return s.listBuiltinSkills(ctx, scopeID, input, objects)
+}
+
+func (s *Service) listBuiltinSkills(ctx context.Context, scopeID string, input engine.SkillSelectionContext, objects map[string]bool) ([]engine.BuiltinSkillSummary, error) {
+	items, err := s.ListSkills(ctx, scopeID)
+	if err != nil {
+		return nil, err
+	}
+	versionIDs := make([]string, 0, len(items))
+	versionsBySkill := make(map[string]string, len(items))
 	for _, item := range items {
 		if item.Status != "active" || item.DefaultVersionID == "" {
 			continue
@@ -83,9 +108,26 @@ func (s *Service) ListBuiltinSkills(ctx context.Context, scopeID string, input e
 		if versionID == "" {
 			versionID = item.DefaultVersionID
 		}
-		version, err := s.store.GetVersion(ctx, versionID)
-		if err != nil {
-			return nil, err
+		versionIDs = append(versionIDs, versionID)
+		versionsBySkill[item.ID] = versionID
+	}
+	versions, err := s.store.GetVersions(ctx, distinctSkillIDs(versionIDs))
+	if err != nil {
+		return nil, err
+	}
+	versionsByID := make(map[string]Version, len(versions))
+	for _, version := range versions {
+		versionsByID[version.ID] = version
+	}
+	result := []engine.BuiltinSkillSummary{}
+	for _, item := range items {
+		versionID := versionsBySkill[item.ID]
+		if versionID == "" {
+			continue
+		}
+		version, exists := versionsByID[versionID]
+		if !exists {
+			return nil, ErrNotFound
 		}
 		if version.SkillID != item.ID || version.Status != "published" {
 			return nil, ErrNotFound
@@ -120,10 +162,19 @@ func (s *Service) selectionObjects(ctx context.Context, input engine.SkillSelect
 	if s.resources == nil {
 		return nil, fmt.Errorf("resource reader is unavailable for built-in skill selection")
 	}
+	items, err := s.resources.GetMetadataMany(ctx, input.ResourceIDs)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]resource.Resource, len(items))
+	for _, item := range items {
+		byID[item.ID] = item
+	}
+	agentIDs := []string{}
 	for _, id := range input.ResourceIDs {
-		item, err := s.resources.Get(ctx, id)
-		if err != nil {
-			return nil, err
+		item, exists := byID[id]
+		if !exists {
+			return nil, fmt.Errorf("resource %q is unavailable for skill selection", id)
 		}
 		if err := engine.AuthorizeResourceUse(ctx, engine.ContextResource{ID: item.ID, ScopeID: item.ScopeID}); err != nil {
 			return nil, err
@@ -135,9 +186,24 @@ func (s *Service) selectionObjects(ctx context.Context, input engine.SkillSelect
 		if item.AgentRef == nil || strings.TrimSpace(*item.AgentRef) == "" {
 			continue
 		}
-		server, err := s.resources.Get(ctx, strings.TrimSpace(*item.AgentRef))
-		if err != nil {
-			return nil, err
+		agentIDs = append(agentIDs, strings.TrimSpace(*item.AgentRef))
+	}
+	agentIDs = distinctSkillIDs(agentIDs)
+	if len(agentIDs) == 0 {
+		return objects, nil
+	}
+	servers, err := s.resources.GetMetadataMany(ctx, agentIDs)
+	if err != nil {
+		return nil, err
+	}
+	serverByID := make(map[string]resource.Resource, len(servers))
+	for _, server := range servers {
+		serverByID[server.ID] = server
+	}
+	for _, id := range agentIDs {
+		server, exists := serverByID[id]
+		if !exists {
+			return nil, fmt.Errorf("agent resource %q is unavailable for skill selection", id)
 		}
 		if err := engine.AuthorizeResourceUse(ctx, engine.ContextResource{ID: server.ID, ScopeID: server.ScopeID}); err != nil {
 			return nil, err
@@ -147,6 +213,19 @@ func (s *Service) selectionObjects(ctx context.Context, input engine.SkillSelect
 		}
 	}
 	return objects, nil
+}
+
+func distinctSkillIDs(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		if _, exists := seen[value]; exists {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	return result
 }
 
 func hasExactMCPObject(objects string, available map[string]bool) bool {

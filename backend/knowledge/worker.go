@@ -27,11 +27,11 @@ type indexJob struct {
 	MaxAttempts     int
 }
 
-func (w IndexWorker) RunOnce(ctx context.Context) (bool, error) {
+func (w IndexWorker) Process(ctx context.Context, id string) (bool, error) {
 	if w.Retriever.Pool == nil || w.Retriever.Resources == nil || w.Retriever.Embedder == nil || w.Owner == "" {
 		return false, errors.New("knowledge index worker is not configured")
 	}
-	job, claimed, err := w.claim(ctx)
+	job, claimed, err := w.claim(ctx, id)
 	if err != nil {
 		if claimed {
 			return true, errors.Join(err, w.fail(ctx, job, err))
@@ -48,7 +48,7 @@ func (w IndexWorker) RunOnce(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-func (w IndexWorker) claim(ctx context.Context) (indexJob, bool, error) {
+func (w IndexWorker) claim(ctx context.Context, id string) (indexJob, bool, error) {
 	lease := w.leaseDuration()
 	if _, err := w.Retriever.Pool.Exec(ctx, `UPDATE knowledge_index_jobs SET status='failed',lease_owner='',lease_expires_at=NULL,
 		error_message='worker lease expired after retry limit',updated_at=now()
@@ -63,14 +63,14 @@ func (w IndexWorker) claim(ctx context.Context) (indexJob, bool, error) {
 	var job indexJob
 	err := w.Retriever.Pool.QueryRow(ctx, `WITH candidate AS (
 		SELECT knowledge_base_id FROM knowledge_index_jobs
-		WHERE ((status='queued' AND available_at<=now()) OR (status='leased' AND lease_expires_at<now()))
+		WHERE knowledge_base_id=$3 AND ((status='queued' AND available_at<=now()) OR (status='leased' AND lease_expires_at<now()))
 		  AND attempt<max_attempts
 		ORDER BY available_at,updated_at FOR UPDATE SKIP LOCKED LIMIT 1
 	)
 	UPDATE knowledge_index_jobs j SET status='leased',attempt=j.attempt+1,lease_owner=$1,
 		generation_id=COALESCE(j.generation_id,gen_random_uuid()),lease_expires_at=now()+make_interval(secs=>$2::double precision/1000),updated_at=now()
 	FROM candidate WHERE j.knowledge_base_id=candidate.knowledge_base_id
-		RETURNING j.knowledge_base_id,j.source_hash,j.generation_id::text,j.next_chunk,j.attempt,j.max_attempts`, w.Owner, lease.Milliseconds()).Scan(
+		RETURNING j.knowledge_base_id,j.source_hash,j.generation_id::text,j.next_chunk,j.attempt,j.max_attempts`, w.Owner, lease.Milliseconds(), id).Scan(
 		&job.KnowledgeBaseID, &job.SourceHash, &job.GenerationID, &job.NextChunk, &job.Attempt, &job.MaxAttempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return indexJob{}, false, nil

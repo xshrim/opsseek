@@ -32,6 +32,42 @@ func (s *expertCatalog) ListExpertGroups(ctx context.Context, scopeID string) ([
 	return items, rows.Err()
 }
 
+func (s *expertCatalog) GetVisibleExpertGroup(ctx context.Context, scopeID, id string) (ExpertGroup, error) {
+	var item ExpertGroup
+	var tags, config []byte
+	err := s.pool.QueryRow(ctx, `SELECT id::text,scope_id::text,source,name,description,tags,config,status,COALESCE(created_by,''),COALESCE(updated_by,'')
+		FROM expert_groups WHERE id=$1::text AND deleted_at IS NULL AND resource_scope_contains(scope_id,$2::text)`, id, scopeID).
+		Scan(&item.ID, &item.ScopeID, &item.Source, &item.Name, &item.Description, &tags, &config, &item.Status, &item.CreatedBy, &item.UpdatedBy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ExpertGroup{}, authorization.ErrForbidden
+	}
+	if err != nil {
+		return ExpertGroup{}, err
+	}
+	if err := json.Unmarshal(tags, &item.Tags); err != nil {
+		return ExpertGroup{}, err
+	}
+	if err := json.Unmarshal(config, &item.Config); err != nil {
+		return ExpertGroup{}, err
+	}
+	return item, nil
+}
+
+func (s *expertCatalog) ResolveExpertGroupVersion(ctx context.Context, groupID, versionID string) (ExpertGroupVersion, error) {
+	query := expertGroupVersionSelect + ` WHERE group_id=$1::text AND deleted_at IS NULL AND status='published'`
+	if versionID != "" {
+		query += ` AND id=$2::text`
+	} else {
+		query += ` ORDER BY version DESC LIMIT 1`
+	}
+	version, err := scanExpertGroupVersion(s.pool.QueryRow(ctx, query, groupID, versionID))
+	if err != nil {
+		return ExpertGroupVersion{}, err
+	}
+	version.Members, err = getExpertGroupMembers(ctx, s.pool, version.ID)
+	return version, err
+}
+
 func (s *expertCatalog) ListExpertGroupsPage(ctx context.Context, scopeID, query string, page, pageSize int) (ExpertGroupPage, error) {
 	paged := page != 0 || pageSize != 0
 	if paged && (page < 1 || pageSize < 1 || pageSize > 200) {

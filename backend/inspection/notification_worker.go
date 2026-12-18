@@ -27,11 +27,11 @@ func NewNotificationWorker(store Store, cipher secret.Cipher, sender Notificatio
 	return &NotificationWorker{store: store, cipher: cipher, sender: sender, owner: owner, lease: lease}
 }
 
-func (w *NotificationWorker) RunOnce(ctx context.Context) (bool, error) {
+func (w *NotificationWorker) Process(ctx context.Context, id string) (bool, error) {
 	if w == nil || w.store == nil || w.cipher == nil || w.sender == nil {
 		return false, fmt.Errorf("inspection notification worker dependencies are unavailable")
 	}
-	job, claimed, err := w.store.ClaimNotification(ctx, w.owner, w.lease)
+	job, claimed, err := w.store.ClaimNotification(ctx, id, w.owner, w.lease)
 	if err != nil || !claimed {
 		return claimed, err
 	}

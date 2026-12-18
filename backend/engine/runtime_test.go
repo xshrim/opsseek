@@ -61,7 +61,7 @@ func TestRuntimeSharesExecutionBudgetsWithNestedRuns(t *testing.T) {
 		budget.addToolCall()
 		budget.addTokens(17)
 		return Result{Status: StatusSucceeded}, nil
-	}})
+	}}).WithMaxConcurrency(1)
 	if _, err := runtime.Execute(context.Background(), Request{ExecutionID: "root-budget", ScopeID: "scope-1", Task: "root"}); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestRuntimeSharesExecutionBudgetsWithNestedRuns(t *testing.T) {
 }
 
 func TestRuntimeBoundsConcurrentExecutionsAndHonorsQueueCancellation(t *testing.T) {
-	started := make(chan struct{}, maxConcurrentExecutions)
+	started := make(chan struct{}, defaultMaxConcurrentExecutions)
 	release := make(chan struct{})
 	runtime := New(fakeRunner{run: func(ctx context.Context, _ Request) (Result, error) {
 		started <- struct{}{}
@@ -88,10 +88,10 @@ func TestRuntimeBoundsConcurrentExecutionsAndHonorsQueueCancellation(t *testing.
 			return Result{Status: StatusCancelled}, ctx.Err()
 		}
 	}})
-	for i := 0; i < maxConcurrentExecutions; i++ {
+	for i := 0; i < defaultMaxConcurrentExecutions; i++ {
 		go func() { _, _ = runtime.Execute(context.Background(), Request{ScopeID: "scope", Task: "wait"}) }()
 	}
-	for i := 0; i < maxConcurrentExecutions; i++ {
+	for i := 0; i < defaultMaxConcurrentExecutions; i++ {
 		select {
 		case <-started:
 		case <-time.After(time.Second):

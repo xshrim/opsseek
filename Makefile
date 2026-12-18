@@ -280,7 +280,7 @@ backend-embedded-test: webui-assets ## Test embedded Web UI and HTTP API.
 	cd backend && go test -tags=embed_webui ./webui ./httpapi
 
 backend-integration-test: ## Run PostgreSQL-backed integration tests.
-	set -a; source .env; set +a; cd backend && go test -tags=integration ./migrations ./organization ./identity ./authorization ./resource ./connector ./diagnosis ./inspection ./process
+	set -a; source .env; set +a; cd backend && go test -tags=integration ./migrations ./engine ./organization ./identity ./authorization ./resource ./connector ./diagnosis ./inspection ./process
 
 # MCP artifacts
 mcp-build: docker-mcp-build host-mcp-build kubernetes-mcp-build nats-mcp-build ## Build all MCP binaries.

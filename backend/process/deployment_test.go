@@ -27,7 +27,7 @@ func TestComposeRolesAndSharedEnvironment(t *testing.T) {
 		if svc.Environment["OPSK_SERVICE_ROLES"] != role || svc.Environment["OPSK_LISTEN_PORT"] != "8080" {
 			t.Errorf("%s roles or internal port incorrect", name)
 		}
-		for _, key := range []string{"OPSK_INSPECTION_SCHEDULE_INTERVAL", "OPSK_INSPECTION_WORKER_POLL_INTERVAL", "OPSK_INSPECTION_LEASE_DURATION", "OPSK_NOTIFICATION_QUEUE_POLL_INTERVAL", "OPSK_SHUTDOWN_TIMEOUT"} {
+		for _, key := range []string{"OPSK_INSPECTION_SCHEDULE_INTERVAL", "OPSK_INSPECTION_LEASE_DURATION", "OPSK_MQ_POLL_INTERVAL", "OPSK_SHUTDOWN_TIMEOUT"} {
 			if !strings.Contains(svc.Environment[key], "${"+key) {
 				t.Errorf("%s does not forward %s", name, key)
 			}

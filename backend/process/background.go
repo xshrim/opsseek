@@ -45,7 +45,13 @@ func newBackground(logger *slog.Logger) *background {
 func (b *background) start(ctx context.Context, name string, interval, timeout time.Duration, drain bool, work func(context.Context) (bool, error)) {
 	b.mu.Lock()
 	b.states[name] = loopState{Running: true, LastCompleted: time.Now()}
-	b.limits[name] = interval*3 + timeout
+	if timeout > 0 {
+		b.limits[name] = interval*3 + timeout
+	} else {
+		// Workers that manage their own execution timeout may wait indefinitely
+		// for local execution capacity while remaining healthy and cancellable.
+		b.limits[name] = 0
+	}
 	b.mu.Unlock()
 	b.wg.Add(1)
 	go func() {
@@ -64,7 +70,13 @@ func (b *background) start(ctx context.Context, name string, interval, timeout t
 			state.Busy, state.LastStarted = true, started
 			b.states[name] = state
 			b.mu.Unlock()
-			runCtx, cancel := context.WithTimeout(ctx, timeout)
+			var runCtx context.Context
+			var cancel context.CancelFunc
+			if timeout > 0 {
+				runCtx, cancel = context.WithTimeout(ctx, timeout)
+			} else {
+				runCtx, cancel = context.WithCancel(ctx)
+			}
 			claimed, err := work(runCtx)
 			if err == nil && runCtx.Err() != nil {
 				err = runCtx.Err()
@@ -105,44 +117,6 @@ func (b *background) start(ctx context.Context, name string, interval, timeout t
 			}
 		}
 	}()
-}
-
-// consume records a callback-driven worker in the same readiness model as
-// polling loops. Consumers are healthy while idle; a handler failure remains
-// visible until a later callback succeeds.
-func (b *background) consume(name string, work func(context.Context) error) func(context.Context) error {
-	b.mu.Lock()
-	b.states[name] = loopState{Running: true, LastCompleted: time.Now(), LastSuccess: time.Now()}
-	b.limits[name] = 0
-	b.mu.Unlock()
-	return func(ctx context.Context) error {
-		started := time.Now()
-		b.mu.Lock()
-		state := b.states[name]
-		state.Busy, state.LastStarted = true, started
-		b.states[name] = state
-		b.mu.Unlock()
-
-		err := work(ctx)
-		b.mu.Lock()
-		state = b.states[name]
-		state.Busy, state.LastCompleted, state.Failed = false, time.Now(), err != nil
-		if err == nil {
-			state.LastSuccess = state.LastCompleted
-			state.LastError = ""
-		} else {
-			state.LastError = backgroundError(err)
-		}
-		b.states[name] = state
-		b.mu.Unlock()
-
-		if err != nil {
-			b.logger.Error("background consumer failed", "module", name, "error", err)
-			observability.RecordError(ctx, name, "background")
-			observability.RecordTask(ctx, name, "failure", time.Since(started))
-		}
-		return err
-	}
 }
 
 func backgroundError(err error) string {

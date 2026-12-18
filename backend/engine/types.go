@@ -46,7 +46,7 @@ const (
 var (
 	ErrRunnerUnavailable = errors.New("Engine runner is unavailable")
 	ErrInvalidRequest    = errors.New("Engine request is invalid")
-	ErrAlreadyRunning    = errors.New("Engine execution is already running")
+	ErrAlreadyRunning    = errors.New("Engine execution is already queued or running")
 )
 
 type ValidationError struct{ Message string }
@@ -132,8 +132,8 @@ type SkillSelectionContext struct {
 	Catalog     []BuiltinSkillSummary
 }
 
-type BuiltinSkillSelector interface {
-	SelectBuiltinSkills(context.Context, string, SkillSelectionContext) ([]AutomaticSkill, error)
+type BuiltinSkillResolver interface {
+	ResolveBuiltinSkills(context.Context, string, SkillSelectionContext) ([]BuiltinSkillSummary, []AutomaticSkill, error)
 }
 
 type BuiltinSkillSummary struct {
@@ -144,12 +144,6 @@ type BuiltinSkillSummary struct {
 	Description       string `json:"description"`
 	ApplicableObjects string `json:"applicable_objects"`
 	Tags              string `json:"tags"`
-}
-
-// The catalog advertises visible built-ins plus user skills that are explicitly
-// bound to an MCP instance in the current context.
-type BuiltinSkillCatalog interface {
-	ListBuiltinSkills(context.Context, string, SkillSelectionContext) ([]BuiltinSkillSummary, error)
 }
 
 // AutomaticSkill is a server-owned diagnostic routing decision. It is never
@@ -491,6 +485,12 @@ type Engine interface {
 	Execute(context.Context, Request) (Result, error)
 	Stream(context.Context, Request) (<-chan Event, error)
 	Cancel(context.Context, string) error
+}
+
+// ExecutionAdmission reserves one local slot for a complete execution tree.
+// Nested calls using the returned context reuse the same runtime permit.
+type ExecutionAdmission interface {
+	AcquireExecution(context.Context) (context.Context, func(), error)
 }
 
 // ModelBuildResult is the provider-independent model handle consumed by the

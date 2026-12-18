@@ -37,6 +37,7 @@ import (
 	"opsseek/backend/secret"
 	"opsseek/backend/skill"
 	skillbuiltin "opsseek/backend/skill/builtin"
+	"opsseek/backend/taskqueue"
 	repositorytool "opsseek/backend/tool/repository"
 	"opsseek/backend/version"
 	"opsseek/backend/webui"
@@ -108,30 +109,24 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 		checks = append(checks, health.Check{Name: "redis", Run: func(checkCtx context.Context) error { return redisClient.Ping(checkCtx).Err() }})
 	}
 	loops := newBackground(logger)
+	inspectionStore := inspection.NewStore(pool)
+	queue, err := openTaskQueue(cfg, pool)
+	if err != nil {
+		return fmt.Errorf("configure task queue: %w", err)
+	}
 	defer func() {
 		stop()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 		defer cancel()
 		runErr = errors.Join(runErr, loops.wait(shutdownCtx))
+		queue.Close()
 	}()
-	inspectionStore := inspection.NewStore(pool)
-	var natsDispatcher *inspection.NATSDispatcher
-	if cfg.NotificationQueueBackend == "nats" && (cfg.HasRole("scheduler") || cfg.HasRole("worker")) {
-		natsDispatcher, err = inspection.NewNATSDispatcher(cfg.NATSURL, cfg.NATSPrefix)
-		if err != nil {
-			return errors.Join(errors.New("configure NATS JetStream dispatcher"), err)
-		}
-		defer natsDispatcher.Close()
-		checks = append(checks, health.Check{Name: "nats", Run: natsDispatcher.Healthy})
-	}
+	checks = append(checks, health.Check{Name: "task-queue", Run: queue.Healthy})
+	sources := taskSources()
+	loops.start(ctx, "task-publisher", time.Second, 10*time.Second, false, func(c context.Context) (bool, error) { return publishTasks(c, pool, queue, sources) })
 	if cfg.HasRole("scheduler") {
 		loops.start(ctx, "scheduler", cfg.InspectionScheduleInterval, time.Minute, false, func(c context.Context) (bool, error) {
 			count, err := inspectionStore.ScheduleDue(c, time.Now())
-			if err == nil && count > 0 && natsDispatcher != nil {
-				if err := natsDispatcher.WakeInspection(c); err != nil {
-					return false, err
-				}
-			}
 			if count > 0 {
 				logger.Info("scheduled inspection runs", "count", count)
 			}
@@ -243,47 +238,57 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 		return engine.ModelBuildResult{Client: client, ProviderID: resolved.Provider.ID, ModelName: resolved.Model.Name, Capabilities: resolved.Model.Tags, ContextWindowTokens: resolved.Model.ContextWindowTokens, MaxOutputTokens: resolved.Model.MaxOutputTokens, Temperature: resolved.Model.Temperature}, nil
 	}
 	engineRuntime := engine.NewWithContextAndStore(engine.NewAgentRunner(modelBuilder), contextTooling.Resolver, contextTooling.Gateway, aiStore).
+		WithMaxConcurrency(cfg.EngineMaxConcurrency).
 		WithExpertResolver(expertResolver).
 		WithPlanResolver(skillService).
 		WithKnowledgeRetriever(workflowRetriever)
+	diagnosisService := diagnosis.NewOrchestrator(diagnosis.NewService(diagnosis.NewStore(pool), resourceService, applicationService).WithDefaultCollaboration(cfg.DiagnosisCollaboration), engineRuntime, 0).
+		WithAuthorization(authorizationService).
+		WithSubagentLimits(cfg.DiagnosisMaxSubagents, cfg.DiagnosisSubagentConcurrency)
+	workflowService := engine.NewWorkflowService(workflowRunStore, engineRuntime, contextTooling.Gateway, workflowRetriever, aiStore).WithAdmission(engineRuntime)
+	host, _ := os.Hostname()
+	owner := fmt.Sprintf("%s:%s:%d:%d", serviceName, host, os.Getpid(), time.Now().UnixNano())
+	kinds := []string{"diagnosis", "workflow"}
+	worker := inspection.NewWorker(inspectionStore, inspectionRunner{engine: engineRuntime, resources: resourceService, applications: applicationService, access: authorizationService}, owner, cfg.InspectionLeaseDuration, engineRuntime)
 	if cfg.HasRole("worker") {
-		host, _ := os.Hostname()
-		owner := fmt.Sprintf("%s:%s:%d:%d", serviceName, host, os.Getpid(), time.Now().UnixNano())
-		worker := inspection.NewWorker(inspectionStore, inspectionRunner{engine: engineRuntime, resources: resourceService, applications: applicationService, access: authorizationService}, owner, cfg.InspectionLeaseDuration)
+		kinds = append(kinds, "inspection")
 		notifier := inspection.NewNotificationWorker(inspectionStore, credentialEncryptor, inspection.NotifySender{}, owner+":notification", cfg.InspectionLeaseDuration)
-		indexWorker := knowledge.IndexWorker{Retriever: workflowRetriever, Owner: owner + ":knowledge-index", LeaseDuration: cfg.InspectionLeaseDuration}
-		loops.start(ctx, "knowledge-index", 2*time.Second, 10*time.Minute, true, indexWorker.RunOnce)
-		if natsDispatcher == nil {
-			loops.start(ctx, "inspection", cfg.InspectionWorkerPollInterval, time.Hour+30*time.Second, true, worker.RunOnce)
-			loops.start(ctx, "notification", cfg.NotificationQueuePollInterval, min(30*time.Second, cfg.InspectionLeaseDuration/2), true, notifier.RunOnce)
-		} else {
-			if err := natsDispatcher.Consume(ctx,
-				loops.consume("inspection", func(c context.Context) error {
-					err := inspection.RunAvailable(c, worker.RunOnce)
-					if err == nil {
-						_ = natsDispatcher.WakeNotification(c)
-					}
-					return err
-				}),
-				loops.consume("notification", func(c context.Context) error { return inspection.RunAvailable(c, notifier.RunOnce) }),
-			); err != nil {
-				return errors.Join(errors.New("start NATS workers"), err)
-			}
-			loops.start(ctx, "queue-wakeup", natsWakeInterval(cfg.InspectionLeaseDuration), 30*time.Second, false, func(c context.Context) (bool, error) {
-				return false, natsDispatcher.WakeAll(c)
+		loops.start(ctx, "notification", cfg.MQPollInterval, 0, true, func(c context.Context) (bool, error) {
+			return dispatchOnce(c, queue, []string{"notification"}, nil, func(c context.Context, t taskqueue.Task) error {
+				c, stop := context.WithTimeout(c, min(30*time.Second, cfg.InspectionLeaseDuration/2))
+				defer stop()
+				_, err := notifier.Process(c, t.ID)
+				return err
 			})
-		}
+		})
+		indexWorker := knowledge.IndexWorker{Retriever: workflowRetriever, Owner: owner + ":knowledge-index", LeaseDuration: cfg.InspectionLeaseDuration}
+		loops.start(ctx, "knowledge-index", 2*time.Second, 0, true, func(c context.Context) (bool, error) {
+			return dispatchOnce(c, queue, []string{"knowledge"}, nil, func(c context.Context, t taskqueue.Task) error {
+				c, stop := context.WithTimeout(c, 10*time.Minute)
+				defer stop()
+				_, err := indexWorker.Process(c, t.ID)
+				return err
+			})
+		})
 	}
+	startExecutionConsumers(ctx, loops, queue, engineRuntime, cfg.EngineMaxConcurrency, cfg.MQPollInterval, kinds, func(c context.Context, t taskqueue.Task) error {
+		switch t.Kind {
+		case "diagnosis":
+			return diagnosisService.Process(c, t.ID)
+		case "inspection":
+			_, err := worker.Process(c, t.ID)
+			return err
+		case "workflow":
+			return executeQueuedWorkflow(c, t.ID, workflowRunStore, workflowService, resourceService, authorizationService)
+		default:
+			return fmt.Errorf("unsupported execution kind %q", t.Kind)
+		}
+	})
 	if !cfg.HasRole("server") {
 		handler := httpapi.NewRouter(logger, healthService, build, httpapi.Options{BasePath: cfg.BasePath, LogHealthIgnore: cfg.LogHealthIgnore}, nil, nil)
 		return serve(ctx, logger, cfg, handler)
 	}
 	engineCatalog := engine.NewCatalogService(engine.NewCatalogStore(pool))
-	diagnosisService := diagnosis.NewOrchestrator(diagnosis.NewService(diagnosis.NewStore(pool), resourceService, applicationService).WithDefaultCollaboration(cfg.DiagnosisCollaboration), engineRuntime, 0).
-		WithAuthorization(authorizationService).
-		WithSubagentLimits(cfg.DiagnosisMaxSubagents, cfg.DiagnosisSubagentConcurrency)
-	diagnosisService.StartRecoveryWorker(ctx)
-	workflowService := engine.NewWorkflowService(workflowRunStore, engineRuntime, contextTooling.Gateway, workflowRetriever, aiStore)
 
 	handler := httpapi.NewRouter(logger, healthService, build, httpapi.Options{
 		BasePath:                 cfg.BasePath,
@@ -321,10 +326,6 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 		LogHealthIgnore:          cfg.LogHealthIgnore,
 	}, organizationService, webUI)
 	return serve(ctx, logger, cfg, handler)
-}
-
-func natsWakeInterval(lease time.Duration) time.Duration {
-	return max(15*time.Second, min(30*time.Second, lease/2))
 }
 
 func serve(ctx context.Context, logger *slog.Logger, cfg config.Config, handler http.Handler) error {

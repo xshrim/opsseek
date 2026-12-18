@@ -60,6 +60,10 @@ capabilities:
   value: {{ .Values.repositoryTimeout | quote }}
 - name: OPSK_OTEL_ENDPOINT
   value: {{ .Values.otelExporterEndpoint | quote }}
+- name: OPSK_ENGINE_MAX_CONCURRENCY
+  value: {{ .Values.engine.maxConcurrency | quote }}
+- name: OPSK_MQ_POLL_INTERVAL
+  value: {{ .Values.messageQueue.pollInterval | quote }}
 - name: OPSK_MQ_BACKEND
   value: {{ .Values.messageQueue.backend | quote }}
 {{- if eq .Values.messageQueue.backend "nats" }}

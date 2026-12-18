@@ -33,19 +33,9 @@ func (r ExpertResolver) resolveGroup(ctx context.Context, scopeID, groupID, vers
 	if !allowsScope(ctx, scopeID) {
 		return engine.ExpertGroup{}, authorization.ErrForbidden
 	}
-	visible, err := groups.ListExpertGroups(ctx, scopeID)
+	item, err := groups.GetVisibleExpertGroup(ctx, scopeID, groupID)
 	if err != nil {
 		return engine.ExpertGroup{}, err
-	}
-	var item ExpertGroup
-	for _, candidate := range visible {
-		if candidate.ID == groupID {
-			item = candidate
-			break
-		}
-	}
-	if item.ID == "" {
-		return engine.ExpertGroup{}, authorization.ErrForbidden
 	}
 	if item.Status != "active" || item.Source == "" {
 		return engine.ExpertGroup{}, invalid("Expert group is not active")
@@ -56,18 +46,12 @@ func (r ExpertResolver) resolveGroup(ctx context.Context, scopeID, groupID, vers
 			return engine.ExpertGroup{}, authorization.ErrForbidden
 		}
 	}
-	versions, err := groups.ListExpertGroupVersions(ctx, item.ID)
+	published, err := groups.ResolveExpertGroupVersion(ctx, item.ID, versionID)
 	if err != nil {
-		return engine.ExpertGroup{}, err
-	}
-	var published *ExpertGroupVersion
-	for index := range versions {
-		if versions[index].Status == "published" && (versionID == "" || versions[index].ID == versionID) && (published == nil || versions[index].Version > published.Version) {
-			published = &versions[index]
+		if err == ErrNotFound {
+			return engine.ExpertGroup{}, invalid("Expert group has no published version")
 		}
-	}
-	if published == nil {
-		return engine.ExpertGroup{}, invalid("Expert group has no published version")
+		return engine.ExpertGroup{}, err
 	}
 	config, err := parseExpertGroupConfig(published.Config)
 	if err != nil {
@@ -152,6 +136,8 @@ type ExpertGroupPatch struct {
 }
 
 type ExpertGroupCatalog interface {
+	GetVisibleExpertGroup(context.Context, string, string) (ExpertGroup, error)
+	ResolveExpertGroupVersion(context.Context, string, string) (ExpertGroupVersion, error)
 	ListExpertGroups(context.Context, string) ([]ExpertGroup, error)
 	GetExpertGroup(context.Context, string) (ExpertGroup, error)
 	CreateExpertGroup(context.Context, ExpertGroupInput) (ExpertGroup, error)

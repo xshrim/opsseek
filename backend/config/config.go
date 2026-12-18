@@ -28,56 +28,56 @@ const (
 var basePathPattern = regexp.MustCompile(`^/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)(?:/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$`)
 
 type Config struct {
-	ServiceRoles                  []string
-	DiagnosisCollaboration        int
-	DiagnosisMaxSubagents         int
-	DiagnosisSubagentConcurrency  int
-	BasePath                      string
-	Environment                   string
-	LogFormat                     string
-	LogHealthIgnore               bool
-	ListenPort                    int
-	TrustedProxies                []netip.Prefix
-	DatabaseURL                   string
-	RedisURL                      string
-	CacheBackend                  string
-	ShutdownTimeout               time.Duration
-	DependencyTimeout             time.Duration
-	ReadHeaderTimeout             time.Duration
-	ReadTimeout                   time.Duration
-	WriteTimeout                  time.Duration
-	IdleTimeout                   time.Duration
-	AllowedOrigins                []string
-	HTTPMaxBodyBytes              int64
-	HTTPRateLimitPerMinute        int
-	CookieSecure                  bool
-	OTLPExporterEndpoint          string
-	SessionAccessTTL              time.Duration
-	SessionRefreshTTL             time.Duration
-	ConnectorTimeout              time.Duration
-	ConnectorMaxConcurrency       int
-	ConnectorMaxResponseBytes     int64
-	InspectionScheduleInterval    time.Duration
-	InspectionWorkerPollInterval  time.Duration
-	InspectionLeaseDuration       time.Duration
-	NotificationQueueBackend      string
-	NotificationQueuePollInterval time.Duration
-	NATSURL                       string
-	NATSPrefix                    string
-	MCPEnhancedSecurity           bool
-	StorageBackend                string
-	RepositoryLocalRoot           string
-	StorageS3Endpoint             string
-	StorageS3Bucket               string
-	StorageS3Prefix               string
-	StorageS3AccessKey            string
-	StorageS3SecretKey            string
-	StorageS3UseSSL               bool
-	StorageS3Provider             string
-	RepositoryMaxBundleBytes      int64
-	RepositoryCacheRoot           string
-	RepositoryCacheMaxBytes       int64
-	RepositoryTimeout             time.Duration
+	ServiceRoles                 []string
+	DiagnosisCollaboration       int
+	DiagnosisMaxSubagents        int
+	DiagnosisSubagentConcurrency int
+	EngineMaxConcurrency         int
+	BasePath                     string
+	Environment                  string
+	LogFormat                    string
+	LogHealthIgnore              bool
+	ListenPort                   int
+	TrustedProxies               []netip.Prefix
+	DatabaseURL                  string
+	RedisURL                     string
+	CacheBackend                 string
+	ShutdownTimeout              time.Duration
+	DependencyTimeout            time.Duration
+	ReadHeaderTimeout            time.Duration
+	ReadTimeout                  time.Duration
+	WriteTimeout                 time.Duration
+	IdleTimeout                  time.Duration
+	AllowedOrigins               []string
+	HTTPMaxBodyBytes             int64
+	HTTPRateLimitPerMinute       int
+	CookieSecure                 bool
+	OTLPExporterEndpoint         string
+	SessionAccessTTL             time.Duration
+	SessionRefreshTTL            time.Duration
+	ConnectorTimeout             time.Duration
+	ConnectorMaxConcurrency      int
+	ConnectorMaxResponseBytes    int64
+	InspectionScheduleInterval   time.Duration
+	InspectionLeaseDuration      time.Duration
+	MQBackend                    string
+	MQPollInterval               time.Duration
+	NATSURL                      string
+	NATSPrefix                   string
+	MCPEnhancedSecurity          bool
+	StorageBackend               string
+	RepositoryLocalRoot          string
+	StorageS3Endpoint            string
+	StorageS3Bucket              string
+	StorageS3Prefix              string
+	StorageS3AccessKey           string
+	StorageS3SecretKey           string
+	StorageS3UseSSL              bool
+	StorageS3Provider            string
+	RepositoryMaxBundleBytes     int64
+	RepositoryCacheRoot          string
+	RepositoryCacheMaxBytes      int64
+	RepositoryTimeout            time.Duration
 }
 
 func Load() (Config, error) {
@@ -85,12 +85,13 @@ func Load() (Config, error) {
 		DiagnosisCollaboration:       safeIntFromEnv("OPSK_DIAGNOSIS_COLLABORATION", 2, 1, 5),
 		DiagnosisMaxSubagents:        safeIntFromEnv("OPSK_DIAGNOSIS_MAX_SUBAGENTS", 8, 1, 128),
 		DiagnosisSubagentConcurrency: safeIntFromEnv("OPSK_DIAGNOSIS_SUBAGENT_CONCURRENCY", 4, 1, 16),
+		EngineMaxConcurrency:         safeIntFromEnv("OPSK_ENGINE_MAX_CONCURRENCY", 16, 1, 128),
 		BasePath:                     envOrDefault("OPSK_BASE_PATH", defaultBasePath),
 		Environment:                  envOrDefault("OPSK_ENVIRONMENT", "development"),
 		LogFormat:                    envOrDefault("OPSK_LOG_FORMAT", defaultLogFormat),
 		RedisURL:                     strings.TrimSpace(os.Getenv("OPSK_REDIS_URL")),
 		CacheBackend:                 envOrDefault("OPSK_CACHE_BACKEND", "postgres"),
-		NotificationQueueBackend:     envOrDefault("OPSK_MQ_BACKEND", "postgres"),
+		MQBackend:                    envOrDefault("OPSK_MQ_BACKEND", "postgres"),
 		NATSURL:                      strings.TrimSpace(os.Getenv("OPSK_NATS_URL")),
 		NATSPrefix:                   envOrDefault("OPSK_NATS_PREFIX", "opsseek"),
 		ReadHeaderTimeout:            5 * time.Second,
@@ -169,13 +170,11 @@ func Load() (Config, error) {
 	if cfg.InspectionScheduleInterval, err = durationFromEnv("OPSK_INSPECTION_SCHEDULE_INTERVAL", 15*time.Second); err != nil {
 		return Config{}, err
 	}
-	if cfg.InspectionWorkerPollInterval, err = durationFromEnv("OPSK_INSPECTION_WORKER_POLL_INTERVAL", 2*time.Second); err != nil {
-		return Config{}, err
-	}
+
 	if cfg.InspectionLeaseDuration, err = durationFromEnv("OPSK_INSPECTION_LEASE_DURATION", 45*time.Second); err != nil {
 		return Config{}, err
 	}
-	if cfg.NotificationQueuePollInterval, err = durationFromEnv("OPSK_NOTIFICATION_QUEUE_POLL_INTERVAL", 5*time.Second); err != nil {
+	if cfg.MQPollInterval, err = durationFromEnv("OPSK_MQ_POLL_INTERVAL", time.Second); err != nil {
 		return Config{}, err
 	}
 	if cfg.MCPEnhancedSecurity, err = boolFromEnv("OPSK_MCP_ENHANCED_SECURITY", false); err != nil {
@@ -193,13 +192,13 @@ func Load() (Config, error) {
 	if cfg.CacheBackend != "memory" && cfg.CacheBackend != "postgres" && cfg.CacheBackend != "redis" {
 		return Config{}, errors.New("OPSK_CACHE_BACKEND must be memory, postgres or redis")
 	}
-	if cfg.NotificationQueueBackend != "postgres" && cfg.NotificationQueueBackend != "nats" {
-		return Config{}, errors.New("OPSK_MQ_BACKEND must be postgres or nats")
+	if cfg.MQBackend != "memory" && cfg.MQBackend != "postgres" && cfg.MQBackend != "nats" {
+		return Config{}, errors.New("OPSK_MQ_BACKEND must be memory, postgres or nats")
 	}
-	if cfg.NotificationQueueBackend == "nats" && cfg.NATSURL == "" {
+	if cfg.MQBackend == "nats" && cfg.NATSURL == "" {
 		return Config{}, errors.New("OPSK_NATS_URL must not be empty when OPSK_MQ_BACKEND=nats")
 	}
-	if cfg.NotificationQueueBackend == "nats" && !natsPrefixPattern.MatchString(cfg.NATSPrefix) {
+	if cfg.MQBackend == "nats" && !natsPrefixPattern.MatchString(cfg.NATSPrefix) {
 		return Config{}, errors.New("OPSK_NATS_PREFIX must contain 1-63 lowercase letters, numbers, or internal hyphens")
 	}
 	if cfg.StorageBackend != "local" && cfg.StorageBackend != "postgres" && cfg.StorageBackend != "s3" {

@@ -17,6 +17,7 @@ import (
 type Store interface {
 	Import(context.Context, string, string, string, []packageImport) ([]Version, error)
 	GetVersion(context.Context, string) (Version, error)
+	GetVersions(context.Context, []string) ([]Version, error)
 	ListVersions(context.Context, string) ([]Version, error)
 	ReadFile(context.Context, string, string) (PackageFile, error)
 	UpdateVersion(context.Context, string, string, string, string, Package) (Version, error)
@@ -425,6 +426,26 @@ func getVersion(ctx context.Context, q versionQuery, id string) (Version, error)
 }
 func (s *store) GetVersion(ctx context.Context, id string) (Version, error) {
 	return getVersion(ctx, s.pool, id)
+}
+
+func (s *store) GetVersions(ctx context.Context, ids []string) ([]Version, error) {
+	if len(ids) == 0 {
+		return []Version{}, nil
+	}
+	rows, err := s.pool.Query(ctx, versionSelect+` WHERE v.id=ANY($1::text[]) AND v.deleted_at IS NULL`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list skill versions: %w", err)
+	}
+	defer rows.Close()
+	items := make([]Version, 0, len(ids))
+	for rows.Next() {
+		item, err := scanVersion(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
 }
 func listVersions(ctx context.Context, q versionQuery, id string) ([]Version, error) {
 	rows, err := q.Query(ctx, versionSelect+` WHERE v.skill_id=$1::text AND v.deleted_at IS NULL ORDER BY v.version DESC`, id)

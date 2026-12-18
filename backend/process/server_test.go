@@ -2,7 +2,6 @@ package process
 
 import (
 	"testing"
-	"time"
 )
 
 func TestAccessURL(t *testing.T) {
@@ -23,20 +22,5 @@ func TestAccessURL(t *testing.T) {
 				t.Fatalf("accessURL(%q, %q) = %q, want %q", test.listen, test.basePath, got, test.want)
 			}
 		})
-	}
-}
-
-func TestNATSWakeInterval(t *testing.T) {
-	for _, test := range []struct {
-		lease time.Duration
-		want  time.Duration
-	}{
-		{lease: 10 * time.Second, want: 15 * time.Second},
-		{lease: 45 * time.Second, want: 22500 * time.Millisecond},
-		{lease: 2 * time.Minute, want: 30 * time.Second},
-	} {
-		if got := natsWakeInterval(test.lease); got != test.want {
-			t.Fatalf("natsWakeInterval(%s) = %s, want %s", test.lease, got, test.want)
-		}
 	}
 }

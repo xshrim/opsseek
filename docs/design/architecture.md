@@ -87,7 +87,7 @@ flowchart LR
 | 本地部署 | Docker Compose | 已实现 | `make up` 默认启动全角色 App 与 PostgreSQL；数据库、默认 PostgreSQL 授权缓存和 Bundle 存储共用该实例 |
 | 生产部署 | Server/App、Worker、Scheduler 镜像，Kubernetes、Helm、Ingress | Chart 已实现，T15，待干净集群验收 | 同一程序多角色；默认全角色单体，可拆分扩容；所有角色迁移 |
 
-任务模型以 PostgreSQL Job 表和 `FOR UPDATE SKIP LOCKED` 为权威，确保缓存或消息传输故障不会造成任务丢失。`OPSK_MQ_BACKEND=nats` 可选用 NATS JetStream 传递 Worker 唤醒消息；它不承载作业状态，重复或遗漏消息由 PostgreSQL 领取与定时唤醒补偿。`OPSK_NATS_PREFIX` 隔离不同部署的 Stream、Subject 和 durable consumer，避免共享 NATS 时相互争用唤醒消息。规模确实超过该边界后，再评估 Temporal，不将其作为当前预设依赖。
+业务状态、租约、重试和审计保存在 PostgreSQL。统一的 `taskqueue.Queue` 承载诊断、巡检、Workflow、通知和知识索引的任务引用，由 `OPSK_MQ_BACKEND=memory|postgres|nats` 选择实际后端，生产与测试均默认 `postgres`。PostgreSQL 和 NATS 支持多副本共享领取，Memory 面向单进程。执行副本先取得本地 Engine 槽位再领取任务，完整执行树共用一个槽位，每副本默认 16 个。业务记录发布器定期补齐未发布任务，消息至少一次投递，由业务状态和租约保护执行。`OPSK_NATS_PREFIX` 隔离不同部署的 Stream、Subject 和 durable consumer。详细流程见 [Engine 多副本执行调度](llm-domains.md#engine-多副本执行调度)。
 
 平台自身的缓存、任务、检索、文档、时序、向量和二进制存储均遵循 [PostgreSQL First 规约](../standards/postgresql-first.md)。默认业务部署使用 App 与 PostgreSQL；仅运行基础依赖时使用 `make db-up`。Jaeger、OpenTelemetry Collector、Prometheus、Loki 和 Grafana 位于独立 `obs` profile，通过 `make obs-up` 启动。
 

@@ -16,8 +16,13 @@ storageS3Provider: minio
 repositoryCacheRoot: /tmp/opsseek-repository-cache
 repositoryCacheMaxSize: 4GiB
 repositoryTimeout: 5m
+engine:
+  # Maximum concurrent execution trees per replica.
+  maxConcurrency: 16
 messageQueue:
+  # memory supports one process. postgres and nats support shared delivery.
   backend: postgres
+  pollInterval: 1s
 nats:
   enabled: false
   image: nats:2.11-alpine

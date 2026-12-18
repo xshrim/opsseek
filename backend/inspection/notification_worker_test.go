@@ -17,7 +17,7 @@ type cancelledNotificationStore struct {
 	finishContextErr, deliveryErr error
 }
 
-func (*cancelledNotificationStore) ClaimNotification(context.Context, string, time.Duration) (NotificationJob, bool, error) {
+func (*cancelledNotificationStore) ClaimNotification(context.Context, string, string, time.Duration) (NotificationJob, bool, error) {
 	return NotificationJob{ID: "notification", RunID: "run"}, true, nil
 }
 
@@ -39,7 +39,7 @@ func TestCancelledNotificationStillFinishesLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := NewNotificationWorker(store, cipher, NotifySender{}, "worker", time.Minute).RunOnce(ctx)
+	claimed, err := NewNotificationWorker(store, cipher, NotifySender{}, "worker", time.Minute).Process(ctx, "job")
 	if !claimed || err != nil || !store.finished || store.finishContextErr != nil || !errors.Is(store.deliveryErr, context.Canceled) {
 		t.Fatalf("claim=%v err=%v store=%+v", claimed, err, store)
 	}

@@ -34,7 +34,6 @@
   export let resourceIcon: (kind: string) => string;
   export let mcpServerEndpointFor: (resource: Resource) => string = () => '';
   export let onSelect: (resource: Resource) => void = () => {};
-  export let onLoadSnapshot: (resourceId: string) => void = () => {};
   export let onTestConnection: (resource: Resource) => void = () => {};
   export let onEdit: (resource: Resource) => void = () => {};
   export let onDelete: (resource: Resource) => void = () => {};
@@ -99,10 +98,7 @@
   rowClass={(resource) =>
     `resource-catalog-row ${selectedResourceId === resource.id ? 'selected' : ''} ${resource.kind === 'MCP' ? 'mcp-resource-row' : ''} ${resource.kind === 'Docker' ? 'docker-resource-row' : ''}`}
   emptyText="没有匹配的资源。"
-  onRowToggle={(resource) => {
-    onSelect(resource);
-    if (resource.kind === 'MCP') onLoadSnapshot(resource.id);
-  }}
+  onRowToggle={onSelect}
 >
   <svelte:fragment slot="cell" let:row let:column>
     {@const resource = row as Resource}

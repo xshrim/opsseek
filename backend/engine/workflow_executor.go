@@ -19,8 +19,9 @@ type WorkflowNodeResult struct {
 type WorkflowNodeExecutor func(context.Context, WorkflowRun, WorkflowNode) (WorkflowNodeResult, error)
 
 type WorkflowExecutor struct {
-	Runs   WorkflowRunStore
-	Events EventStore
+	Runs      WorkflowRunStore
+	Events    EventStore
+	Admission ExecutionAdmission
 }
 
 func (e WorkflowExecutor) Execute(ctx context.Context, workflow Workflow, runID string, execute WorkflowNodeExecutor) (WorkflowRun, error) {
@@ -43,6 +44,14 @@ func (e WorkflowExecutor) executeRun(ctx context.Context, workflow Workflow, exp
 	}
 	if expected.WorkflowID != workflow.ID || expected.WorkflowVersion != workflow.Version {
 		return WorkflowRun{}, ErrWorkflowInvalid
+	}
+	if e.Admission != nil {
+		var release func()
+		ctx, release, err = e.Admission.AcquireExecution(ctx)
+		if err != nil {
+			return WorkflowRun{}, err
+		}
+		defer release()
 	}
 	run, err := e.Runs.ClaimWorkflowRun(ctx, expected)
 	if err != nil {
@@ -174,6 +183,9 @@ func (e WorkflowExecutor) executeRun(ctx context.Context, workflow Workflow, exp
 		case <-ctx.Done():
 		}
 		if ctx.Err() != nil {
+			if errors.Is(context.Cause(ctx), ErrWorkerStopped) {
+				return run, context.Cause(ctx)
+			}
 			item.err = context.Cause(ctx)
 		}
 		if item.err != nil {

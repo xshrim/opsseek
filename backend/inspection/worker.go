@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"opsseek/backend/engine"
 )
 
 // Runner turns a frozen task snapshot into a report. It receives only the
@@ -15,31 +17,52 @@ type Runner interface {
 }
 
 type Worker struct {
-	store  Store
-	runner Runner
-	owner  string
-	lease  time.Duration
+	store     Store
+	runner    Runner
+	owner     string
+	lease     time.Duration
+	admission engine.ExecutionAdmission
 }
 
-func NewWorker(store Store, runner Runner, owner string, lease time.Duration) *Worker {
+func NewWorker(store Store, runner Runner, owner string, lease time.Duration, admission ...engine.ExecutionAdmission) *Worker {
 	if lease <= 0 {
 		lease = 45 * time.Second
 	}
-	return &Worker{store: store, runner: runner, owner: owner, lease: lease}
+	var scheduler engine.ExecutionAdmission
+	if len(admission) > 0 {
+		scheduler = admission[0]
+	}
+	return &Worker{store: store, runner: runner, owner: owner, lease: lease, admission: scheduler}
 }
 
-// RunOnce claims one durable run. The worker saves generated content before it
+// Process claims the exact durable run identified by a queue delivery. The worker saves generated content before it
 // reports an execution error, preserving partial evidence for failed runs.
-func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
+func (w *Worker) Process(ctx context.Context, id string) (bool, error) {
 	if w == nil || w.store == nil || w.runner == nil {
 		return false, errors.New("inspection worker dependencies are unavailable")
 	}
-	job, claimed, err := w.store.ClaimJob(ctx, w.owner, w.lease)
+	permitCtx := ctx
+	release := func() {}
+	if admission := w.admission; admission != nil {
+		var err error
+		permitCtx, release, err = admission.AcquireExecution(ctx)
+		if err != nil {
+			if errors.Is(err, engine.ErrExecutionQueueFull) {
+				return false, nil
+			}
+			return false, err
+		}
+	}
+	defer release()
+	job, claimed, err := w.store.ClaimJob(permitCtx, id, w.owner, w.lease)
 	if err != nil || !claimed {
 		return claimed, err
 	}
-	result, runErr := w.run(ctx, job)
-	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	result, runErr := w.run(permitCtx, job)
+	if errors.Is(context.Cause(permitCtx), engine.ErrWorkerStopped) {
+		return true, engine.ErrWorkerStopped
+	}
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(permitCtx), 10*time.Second)
 	defer cancel()
 	return true, w.store.CompleteRun(finishCtx, job, result, runErr)
 }

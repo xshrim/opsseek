@@ -8,7 +8,10 @@ import type {
   TopologyNode
 } from '../../lib/api';
 
-export async function loadResourceRelations(resourceId: string, signal?: AbortSignal): Promise<{
+export async function loadResourceRelations(
+  resourceId: string,
+  signal?: AbortSignal
+): Promise<{
   relations: Relation[];
   topology: TopologyNode[];
 }> {
@@ -19,49 +22,43 @@ export async function loadResourceRelations(resourceId: string, signal?: AbortSi
   return { relations, topology: topology.items };
 }
 
-export async function loadResourceConnectionCheck(
-  resource: Resource
-): Promise<ConnectionCheck | null> {
-  if (!resourceHasConnector(resource)) return null;
-  if (resource.kind === 'MCP') {
-    const [snapshot] = await api.mcpSnapshots(resource.id);
-    if (!snapshot) return null;
-    return {
-      id: snapshot.id,
-      resource_id: resource.id,
-      status: snapshot.status === 'succeeded' ? 'succeeded' : 'failed',
-      message:
-        snapshot.error_message ||
-        (snapshot.status === 'succeeded'
-          ? 'MCP Server 连接正常'
-          : 'MCP Server 连接失败'),
-      latency_ms: snapshot.latency_ms ?? 0,
-      capabilities: [],
-      checked_at: snapshot.created_at
-    };
-  }
-  if (
-    String(resource.subtype ?? '').toLowerCase() === 'agent' &&
-    resource.agent_ref
-  ) {
-    const [snapshot] = await api.mcpSnapshots(resource.agent_ref);
-    if (!snapshot) return null;
-    return {
-      id: `mcp-agent-${resource.id}`,
-      resource_id: resource.id,
-      status: snapshot.status === 'succeeded' ? 'succeeded' : 'failed',
-      message:
-        snapshot.error_message ||
-        (snapshot.status === 'succeeded' ? 'MCP 连接正常' : 'MCP 连接失败'),
-      latency_ms: snapshot.latency_ms ?? 0,
-      capabilities: [],
-      checked_at: snapshot.created_at
-    };
+export async function loadResourceConnection(
+  resource: Resource,
+  signal: AbortSignal
+): Promise<{ check: ConnectionCheck | null; snapshots?: MCPSnapshot[] }> {
+  if (!resourceHasConnector(resource)) return { check: null };
+  const isServer = resource.kind === 'MCP';
+  const mcpId = isServer
+    ? resource.id
+    : resource.subtype?.toLowerCase() === 'agent'
+      ? resource.agent_ref
+      : undefined;
+  if (mcpId) {
+    const snapshots = await api.mcpSnapshots(mcpId, signal);
+    const [snapshot] = snapshots;
+    const label = isServer ? 'MCP Server' : 'MCP';
+    const check: ConnectionCheck | null = snapshot
+      ? {
+          id: isServer ? snapshot.id : `mcp-agent-${resource.id}`,
+          resource_id: resource.id,
+          status: snapshot.status === 'succeeded' ? 'succeeded' : 'failed',
+          message:
+            snapshot.error_message ||
+            `${label} 连接${snapshot.status === 'succeeded' ? '正常' : '失败'}`,
+          latency_ms: snapshot.latency_ms ?? 0,
+          capabilities: [],
+          checked_at: snapshot.created_at
+        }
+      : null;
+    return isServer ? { check, snapshots } : { check };
   }
   try {
-    return await api.latestResourceConnectionCheck(resource.id);
+    return {
+      check: await api.latestResourceConnectionCheck(resource.id, signal)
+    };
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return null;
+    if (error instanceof ApiError && error.status === 404)
+      return { check: null };
     throw error;
   }
 }

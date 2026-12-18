@@ -69,6 +69,7 @@ var errorMessageCodes = map[string]string{
 	"timeout":                    "E0043",
 	"unsupported":                "E0044",
 	"unknown_error":              "E0045",
+	"execution_queue_full":       "E0046",
 }
 
 type requestLoggerContextKey struct{}

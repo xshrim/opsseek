@@ -24,71 +24,73 @@ export function relativeConnectionTime(value: string, now = Date.now()) {
   return `${Math.floor(elapsed / year)} 年前`;
 }
 
+function category(
+  domain: string,
+  tag: string,
+  icon: string,
+  subtypes = ['Direct', 'Agent']
+) {
+  return { domain, tag, icon, subtypes };
+}
+const categories: Record<string, ReturnType<typeof category>> = {
+  Artifact: category('物料仓', '制品库', 'iconify:simple-icons:artifacthub', [
+    'Generic',
+    'Docker',
+    'Helm'
+  ]),
+  Repository: category('物料仓', '代码库', 'iconify:simple-icons:git', [
+    'Git',
+    'Bundle'
+  ]),
+  KnowledgeBase: category('物料仓', '知识库', 'lucide:BookOpen'),
+  Host: category('运行时', '运行时', 'lucide:Server'),
+  Docker: category('运行时', '运行时', 'iconify:simple-icons:docker'),
+  Kubernetes: category('运行时', '运行时', 'iconify:simple-icons:kubernetes'),
+  Nacos: category('微服务', '注册配置', 'lucide:Infinity'),
+  Nginx: category('微服务', '前端代理', 'iconify:simple-icons:nginx'),
+  TongHttpServer: category(
+    '微服务',
+    '前端代理',
+    'iconify:brand:circle-letter-t'
+  ),
+  PostgreSQL: category('数据库', '关系库', 'iconify:simple-icons:postgresql'),
+  Oracle: category('数据库', '关系库', 'iconify:brand:oracle'),
+  MySQL: category('数据库', '关系库', 'iconify:simple-icons:mysql'),
+  OceanBase: category('数据库', '关系库', 'iconify:brand:oceanbase'),
+  MongoDB: category('数据库', '文档库', 'iconify:simple-icons:mongodb'),
+  Redis: category('数据库', '键值库', 'iconify:simple-icons:redis'),
+  TongRDS: category('数据库', '键值库', 'iconify:brand:circle-letter-r'),
+  Kafka: category('微服务', '消息队列', 'iconify:simple-icons:apache-kafka'),
+  RocketMQ: category('微服务', '消息队列', 'iconify:simple-icons:apache'),
+  RabbitMQ: category('微服务', '消息队列', 'iconify:simple-icons:rabbitmq'),
+  NATS: category('微服务', '消息队列', 'iconify:simple-icons:natsdotio'),
+  ElasticSearch: category(
+    '数据库',
+    '检索库',
+    'iconify:simple-icons:elasticsearch'
+  ),
+  MinIO: category('存储池', '对象存储', 'iconify:simple-icons:minio'),
+  MCP: category(
+    '大模型',
+    '模型工具',
+    'iconify:simple-icons:modelcontextprotocol',
+    ['StreamHTTP', 'SSE']
+  ),
+  Prometheus: category('可观测', '指标度量', 'iconify:simple-icons:prometheus'),
+  Loki: category('可观测', '日志检索', 'iconify:brand:loki'),
+  Tempo: category('可观测', '链路追踪', 'iconify:brand:tempo'),
+  Jaeger: category('可观测', '链路追踪', 'iconify:simple-icons:jaeger'),
+  Skywalking: category('可观测', '链路追踪', 'iconify:simple-icons:apache'),
+  Alertmanager: category('可观测', '事件管理', 'lucide:Siren')
+};
+const entries = Object.entries(categories);
 export const resourceCategoryOptions: Record<string, string[]> = {
   全部: [],
-  Artifact: ['Generic', 'Docker', 'Helm'],
-  Repository: ['Git', 'Bundle'],
-  KnowledgeBase: ['Direct', 'Agent'],
-  Host: ['Direct', 'Agent'],
-  Docker: ['Direct', 'Agent'],
-  Kubernetes: ['Direct', 'Agent'],
-  Nacos: ['Direct', 'Agent'],
-  Nginx: ['Direct', 'Agent'],
-  TongHttpServer: ['Direct', 'Agent'],
-  PostgreSQL: ['Direct', 'Agent'],
-  Oracle: ['Direct', 'Agent'],
-  MySQL: ['Direct', 'Agent'],
-  OceanBase: ['Direct', 'Agent'],
-  MongoDB: ['Direct', 'Agent'],
-  Redis: ['Direct', 'Agent'],
-  TongRDS: ['Direct', 'Agent'],
-  Kafka: ['Direct', 'Agent'],
-  RocketMQ: ['Direct', 'Agent'],
-  RabbitMQ: ['Direct', 'Agent'],
-  NATS: ['Direct', 'Agent'],
-  ElasticSearch: ['Direct', 'Agent'],
-  MinIO: ['Direct', 'Agent'],
-  MCP: ['StreamHTTP', 'SSE'],
-  Prometheus: ['Direct', 'Agent'],
-  Loki: ['Direct', 'Agent'],
-  Tempo: ['Direct', 'Agent'],
-  Jaeger: ['Direct', 'Agent'],
-  Skywalking: ['Direct', 'Agent'],
-  Alertmanager: ['Direct', 'Agent']
+  ...Object.fromEntries(entries.map(([key, value]) => [key, value.subtypes]))
 };
-
-export const resourceCatalogDomains: Record<string, string> = {
-  Artifact: '物料仓',
-  Repository: '物料仓',
-  KnowledgeBase: '物料仓',
-  Host: '运行时',
-  Docker: '运行时',
-  Kubernetes: '运行时',
-  Nacos: '微服务',
-  Nginx: '微服务',
-  TongHttpServer: '微服务',
-  PostgreSQL: '数据库',
-  MySQL: '数据库',
-  Oracle: '数据库',
-  OceanBase: '数据库',
-  MongoDB: '数据库',
-  Redis: '数据库',
-  Kafka: '微服务',
-  RocketMQ: '微服务',
-  RabbitMQ: '微服务',
-  NATS: '微服务',
-  TongRDS: '数据库',
-  ElasticSearch: '数据库',
-  MinIO: '存储池',
-  MCP: '大模型',
-  Prometheus: '可观测',
-  Loki: '可观测',
-  Tempo: '可观测',
-  Jaeger: '可观测',
-  Skywalking: '可观测',
-  Alertmanager: '可观测'
-};
-
+export const resourceCatalogDomains = Object.fromEntries(
+  entries.map(([key, value]) => [key, value.domain])
+);
 export const resourceCatalogDomainOrder = [
   '运行时',
   '大模型',
@@ -99,49 +101,19 @@ export const resourceCatalogDomainOrder = [
   '可观测'
 ];
 
-export const resourceCatalogTags: Record<string, string[]> = {
-  Artifact: ['制品库'],
-  Repository: ['代码库'],
-  KnowledgeBase: ['知识库'],
-  Host: ['运行时'],
-  Docker: ['运行时'],
-  Kubernetes: ['运行时'],
-  Nacos: ['注册配置'],
-  Nginx: ['前端代理'],
-  TongHttpServer: ['前端代理'],
-  PostgreSQL: ['关系库'],
-  Oracle: ['关系库'],
-  MySQL: ['关系库'],
-  OceanBase: ['关系库'],
-  MongoDB: ['文档库'],
-  TongRDS: ['键值库'],
-  Redis: ['键值库'],
-  Kafka: ['消息队列'],
-  RocketMQ: ['消息队列'],
-  RabbitMQ: ['消息队列'],
-  NATS: ['消息队列'],
-  ElasticSearch: ['检索库'],
-  Elasticsearch: ['检索库'],
-  MinIO: ['对象存储'],
-  MCP: ['模型工具'],
-  Prometheus: ['指标度量'],
-  Loki: ['日志检索'],
-  Tempo: ['链路追踪'],
-  Jaeger: ['链路追踪'],
-  Skywalking: ['链路追踪'],
-  Alertmanager: ['事件管理']
-};
-
-export function resourceCatalogTagsFor(resource: ResourceShape | string) {
-  const kind = typeof resource === 'string' ? resource : resource.kind;
-  const category = resourceCategoryFor(
+function categoryDefinition(resource: ResourceShape | string) {
+  const key = resourceCategoryFor(
     typeof resource === 'string' ? { kind: resource } : resource
   );
-  return resourceCatalogTags[kind] ?? resourceCatalogTags[category] ?? [];
+  return Object.hasOwn(categories, key) ? categories[key] : undefined;
+}
+export function resourceCatalogTagsFor(resource: ResourceShape | string) {
+  const tag = categoryDefinition(resource)?.tag;
+  return tag ? [tag] : [];
 }
 
 export const resourceCatalogTagOptions = [
-  ...new Set(Object.values(resourceCatalogTags).flat())
+  ...new Set(Object.values(categories).map((value) => value.tag))
 ];
 
 export function resourceCatalogTagClass(tag: string) {
@@ -174,13 +146,7 @@ type ResourceShape = {
 };
 
 export function resourceDomainFor(resource: ResourceShape | string) {
-  const kind = typeof resource === 'string' ? resource : resource.kind;
-  const category = resourceCategoryFor(
-    typeof resource === 'string' ? { kind: resource } : resource
-  );
-  return (
-    resourceCatalogDomains[kind] ?? resourceCatalogDomains[category] ?? '其他类'
-  );
+  return categoryDefinition(resource)?.domain ?? '其他类';
 }
 
 export function connectorCapabilityName(capability: ConnectorCapability) {
@@ -204,76 +170,11 @@ export function resourceCategoryFor(resource: ResourceShape) {
 }
 
 export function resourceSubtypeFor(resource: ResourceShape) {
-  const fallback: Record<string, string> = {
-    Artifact: 'Generic',
-    Kubernetes: 'Direct',
-    Nacos: 'Direct',
-    Nginx: 'Direct',
-    TongHttpServer: 'Direct',
-    MongoDB: 'Direct',
-    ElasticSearch: 'Direct',
-    Host: 'Direct',
-    Docker: 'Direct',
-    Redis: 'Direct',
-    Kafka: 'Direct',
-    RocketMQ: 'Direct',
-    Elasticsearch: 'Direct',
-    RabbitMQ: 'Direct',
-    NATS: 'Direct',
-    MinIO: 'Direct',
-    TongRDS: 'Direct',
-    OceanBase: 'Direct',
-    Oracle: 'Direct',
-    MySQL: 'Direct',
-    PostgreSQL: 'Direct',
-    Repository: 'Git',
-    MCP: 'StreamHTTP',
-    Prometheus: 'Direct',
-    Loki: 'Direct',
-    Tempo: 'Direct',
-    Jaeger: 'Direct',
-    Skywalking: 'Direct',
-    Alertmanager: 'Direct'
-  };
-  const explicit = String(resource.subtype || resource.config?.subtype || '');
-  if (
-    [
-      'Host',
-      'KnowledgeBase',
-      'Docker',
-      'Kubernetes',
-      'Nacos',
-      'Nginx',
-      'TongHttpServer',
-      'MongoDB',
-      'Redis',
-      'TongRDS',
-      'Kafka',
-      'RocketMQ',
-      'RabbitMQ',
-      'NATS',
-      'Elasticsearch',
-      'ElasticSearch',
-      'OceanBase',
-      'Oracle',
-      'MySQL',
-      'PostgreSQL',
-      'MinIO',
-      'Prometheus',
-      'Loki',
-      'Tempo',
-      'Jaeger',
-      'Skywalking',
-      'Alertmanager'
-    ].includes(resource.kind)
-  )
-    return explicit || 'Direct';
-  return String(
-    explicit ||
-      resource.config?.provider ||
-      fallback[resource.kind] ||
-      resource.kind
-  );
+  const explicit = resource.subtype || resource.config?.subtype;
+  if (explicit) return String(explicit);
+  const first = categoryDefinition(resource)?.subtypes[0];
+  if (first === 'Direct') return first;
+  return String(resource.config?.provider || first || resource.kind);
 }
 
 export function resourceSubtypeOptionsFor(resource: Resource) {
@@ -283,40 +184,7 @@ export function resourceSubtypeOptionsFor(resource: Resource) {
 }
 
 export function resourceCategoryIcon(category: string) {
-  const icons: Record<string, string> = {
-    全部: 'lucide:Circle',
-    Artifact: 'iconify:simple-icons:artifacthub',
-    Repository: 'iconify:simple-icons:git',
-    KnowledgeBase: 'lucide:BookOpen',
-    Nacos: 'lucide:Infinity',
-    Host: 'lucide:Server',
-    Docker: 'iconify:simple-icons:docker',
-    Kubernetes: 'iconify:simple-icons:kubernetes',
-    Redis: 'iconify:simple-icons:redis',
-    TongRDS: 'iconify:brand:circle-letter-r',
-    Kafka: 'iconify:simple-icons:apache-kafka',
-    RocketMQ: 'iconify:simple-icons:apache',
-    RabbitMQ: 'iconify:simple-icons:rabbitmq',
-    NATS: 'iconify:simple-icons:natsdotio',
-    Elasticsearch: 'iconify:simple-icons:elasticsearch',
-    ElasticSearch: 'iconify:simple-icons:elasticsearch',
-    MongoDB: 'iconify:simple-icons:mongodb',
-    OceanBase: 'iconify:brand:oceanbase',
-    Oracle: 'iconify:brand:oracle',
-    MySQL: 'iconify:simple-icons:mysql',
-    PostgreSQL: 'iconify:simple-icons:postgresql',
-    MinIO: 'iconify:simple-icons:minio',
-    MCP: 'iconify:simple-icons:modelcontextprotocol',
-    Prometheus: 'iconify:simple-icons:prometheus',
-    Loki: 'iconify:brand:loki',
-    Tempo: 'iconify:brand:tempo',
-    Jaeger: 'iconify:simple-icons:jaeger',
-    Skywalking: 'iconify:simple-icons:apache',
-    Alertmanager: 'lucide:Siren',
-    Nginx: 'iconify:simple-icons:nginx',
-    TongHttpServer: 'iconify:brand:circle-letter-t'
-  };
-  return icons[category] ?? 'lucide:Circle';
+  return categoryDefinition(category)?.icon ?? 'lucide:Circle';
 }
 
 export function resourceSchemaForSelection(
@@ -331,7 +199,6 @@ export function resourceSchemaForSelection(
         resourceSubtypeFor(schema) === subtype
     ) ??
     schemas.find((schema) => resourceCategoryFor(schema) === category) ??
-    schemas[0] ??
     null
   );
 }

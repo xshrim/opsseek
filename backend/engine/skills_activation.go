@@ -39,24 +39,17 @@ func (r *Runtime) skillCandidates(ctx context.Context, request *Request, sink Ev
 	if request.SkillSelection != nil {
 		request.SkillSelection.ResourceIDs = request.Context.ResourceIDs
 	}
-	if provider, ok := r.plans.(BuiltinSkillCatalog); ok && request.SkillSelection != nil {
+	if request.SkillSelection != nil {
+		resolver, ok := r.plans.(BuiltinSkillResolver)
+		if !ok {
+			return nil, nil, errors.New("built-in skill resolver is unavailable")
+		}
 		var err error
-		catalog, err = provider.ListBuiltinSkills(ctx, request.ScopeID, *request.SkillSelection)
+		catalog, request.AutomaticSkills, err = resolver.ResolveBuiltinSkills(ctx, request.ScopeID, *request.SkillSelection)
 		if err != nil {
 			return nil, nil, err
 		}
 		request.SkillSelection.Catalog = catalog
-	}
-	if request.SkillSelection != nil {
-		selector, ok := r.plans.(BuiltinSkillSelector)
-		if !ok {
-			return nil, nil, errors.New("built-in skill selector is unavailable")
-		}
-		selected, err := selector.SelectBuiltinSkills(ctx, request.ScopeID, *request.SkillSelection)
-		if err != nil {
-			return nil, nil, err
-		}
-		request.AutomaticSkills = selected
 	}
 
 	candidates := make([]skillCandidate, 0, len(request.AutomaticSkills)+1)

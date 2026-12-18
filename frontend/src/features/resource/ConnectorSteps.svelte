@@ -1,15 +1,5 @@
 <script lang="ts">
   import type { Resource } from '../../lib/api';
-  import type {
-    KafkaState,
-    RocketMQState,
-    ElasticsearchState,
-    RabbitMQState,
-    NATSState,
-    MinIOState,
-    RedisState,
-    NacosState
-  } from './resourceDrafts';
   import { reviewStatus } from './draftConnection';
   import { parseRocketMQNameServers } from './resourceWorkflow';
   import KafkaConnectionStep from './KafkaConnectionStep.svelte';
@@ -28,226 +18,213 @@
   import RedisReviewStep from './RedisReviewStep.svelte';
   import NacosConnectionStep from './NacosConnectionStep.svelte';
   import NacosReviewStep from './NacosReviewStep.svelte';
-  export let resourceKind: string;
+  import type { EditorGroup } from './resourceEditorRegistry';
+  export let editor: EditorGroup<'connector'>;
   export let resourceAddStep: number;
   export let resourceName: string;
-  export let resources: Resource[];
-  export let dockerMCPs: Resource[];
+  export let mcpServers: Resource[];
+  export let savedCredential: boolean;
   export let confirmResourceWorkflow: () => void;
-  export let hasSavedResourceCredential: (id: string) => boolean;
-  export let kafkaState: KafkaState;
-  export let rocketMQState: RocketMQState;
-  export let elasticsearchState: ElasticsearchState;
-  export let rabbitMQState: RabbitMQState;
-  export let natsState: NATSState;
-  export let minIOState: MinIOState;
-  export let redisState: RedisState;
-  export let nacosState: NacosState;
+  $: serverName =
+    mcpServers.find((server) => server.id === editor.state.mcpResourceId)
+      ?.name ?? '';
+  function resetCheck() {
+    editor.state.draftTest = null;
+  }
 </script>
 
-{#if (resourceKind === 'Redis' || resourceKind === 'TongRDS') && resourceAddStep === 2}
+{#if (editor.kind === 'Redis' || editor.kind === 'TongRDS') && resourceAddStep === 2}
   <RedisConnectionStep
-    accessMode={redisState.accessMode}
-    bind:host={redisState.host}
-    bind:port={redisState.port}
-    bind:database={redisState.database}
-    bind:username={redisState.username}
-    bind:password={redisState.password}
-    bind:timeoutSeconds={redisState.timeoutSeconds}
-    bind:mcpServerResourceId={redisState.mcpResourceId}
-    mcpServers={dockerMCPs}
-    configurationAttempted={redisState.configurationAttempted}
-    resourceLabel={resourceKind}
-    onConfigurationChange={() => (redisState.draftTest = null)}
+    accessMode={editor.state.accessMode}
+    bind:host={editor.state.host}
+    bind:port={editor.state.port}
+    bind:database={editor.state.database}
+    bind:username={editor.state.username}
+    bind:password={editor.state.password}
+    bind:timeoutSeconds={editor.state.timeoutSeconds}
+    bind:mcpServerResourceId={editor.state.mcpResourceId}
+    {mcpServers}
+    configurationAttempted={editor.state.configurationAttempted}
+    resourceLabel={editor.kind}
+    onConfigurationChange={resetCheck}
   />
-{:else if (resourceKind === 'Redis' || resourceKind === 'TongRDS') && resourceAddStep === 3}
+{:else if (editor.kind === 'Redis' || editor.kind === 'TongRDS') && resourceAddStep === 3}
   <RedisReviewStep
     {resourceName}
-    accessMode={redisState.accessMode}
-    host={redisState.host}
-    database={redisState.database}
-    mcpServerName={resources.find((r) => r.id === redisState.mcpResourceId)
-      ?.name ?? ''}
+    accessMode={editor.state.accessMode}
+    host={editor.state.host}
+    database={editor.state.database}
+    mcpServerName={serverName}
     credentialConfigured={Boolean(
-      redisState.password.trim() ||
-      hasSavedResourceCredential(redisState.editingResourceId)
+      editor.state.password.trim() || savedCredential
     )}
-    resourceLabel={resourceKind}
-    {...reviewStatus(redisState.draftTest)}
+    resourceLabel={editor.kind}
+    {...reviewStatus(editor.state.draftTest)}
     onSubmit={confirmResourceWorkflow}
   />
-{:else if resourceKind === 'Nacos' && resourceAddStep === 2}
+{:else if editor.kind === 'Nacos' && resourceAddStep === 2}
   <NacosConnectionStep
-    accessMode={nacosState.accessMode}
-    bind:host={nacosState.host}
-    bind:port={nacosState.port}
-    bind:scheme={nacosState.scheme}
-    bind:contextPath={nacosState.contextPath}
-    bind:username={nacosState.username}
-    bind:password={nacosState.password}
-    bind:accessToken={nacosState.accessToken}
-    bind:timeoutSeconds={nacosState.timeoutSeconds}
-    bind:mcpServerResourceId={nacosState.mcpResourceId}
-    mcpServers={dockerMCPs}
-    configurationAttempted={nacosState.configurationAttempted}
-    onConfigurationChange={() => (nacosState.draftTest = null)}
+    accessMode={editor.state.accessMode}
+    bind:host={editor.state.host}
+    bind:port={editor.state.port}
+    bind:scheme={editor.state.scheme}
+    bind:contextPath={editor.state.contextPath}
+    bind:username={editor.state.username}
+    bind:password={editor.state.password}
+    bind:accessToken={editor.state.accessToken}
+    bind:timeoutSeconds={editor.state.timeoutSeconds}
+    bind:mcpServerResourceId={editor.state.mcpResourceId}
+    {mcpServers}
+    configurationAttempted={editor.state.configurationAttempted}
+    onConfigurationChange={resetCheck}
   />
-{:else if resourceKind === 'Nacos' && resourceAddStep === 3}
+{:else if editor.kind === 'Nacos' && resourceAddStep === 3}
   <NacosReviewStep
     {resourceName}
-    accessMode={nacosState.accessMode}
-    host={nacosState.host}
-    port={nacosState.port}
-    mcpServerName={resources.find((r) => r.id === nacosState.mcpResourceId)
-      ?.name ?? ''}
+    accessMode={editor.state.accessMode}
+    host={editor.state.host}
+    port={editor.state.port}
+    mcpServerName={serverName}
     credentialConfigured={Boolean(
-      nacosState.username.trim() ||
-      nacosState.password ||
-      nacosState.accessToken ||
-      hasSavedResourceCredential(nacosState.editingResourceId)
+      editor.state.username.trim() ||
+      editor.state.password ||
+      editor.state.accessToken ||
+      savedCredential
     )}
-    {...reviewStatus(nacosState.draftTest)}
+    {...reviewStatus(editor.state.draftTest)}
     onSubmit={confirmResourceWorkflow}
   />
-{:else if resourceKind === 'Kafka' && resourceAddStep === 2}
+{:else if editor.kind === 'Kafka' && resourceAddStep === 2}
   <KafkaConnectionStep
-    accessMode={kafkaState.accessMode}
-    bind:brokers={kafkaState.brokers}
-    bind:tls={kafkaState.tls}
-    bind:tlsServerName={kafkaState.tlsServerName}
-    bind:username={kafkaState.username}
-    bind:password={kafkaState.password}
-    bind:timeoutSeconds={kafkaState.timeoutSeconds}
-    bind:mcpServerResourceId={kafkaState.mcpResourceId}
-    mcpServers={dockerMCPs}
-    configurationAttempted={kafkaState.configurationAttempted}
-    onConfigurationChange={() => (kafkaState.draftTest = null)}
+    accessMode={editor.state.accessMode}
+    bind:brokers={editor.state.brokers}
+    bind:tls={editor.state.tls}
+    bind:tlsServerName={editor.state.tlsServerName}
+    bind:username={editor.state.username}
+    bind:password={editor.state.password}
+    bind:timeoutSeconds={editor.state.timeoutSeconds}
+    bind:mcpServerResourceId={editor.state.mcpResourceId}
+    {mcpServers}
+    configurationAttempted={editor.state.configurationAttempted}
+    onConfigurationChange={resetCheck}
   />
-{:else if resourceKind === 'Kafka' && resourceAddStep === 3}
+{:else if editor.kind === 'Kafka' && resourceAddStep === 3}
   <KafkaReviewStep
     {resourceName}
-    accessMode={kafkaState.accessMode}
-    brokers={kafkaState.brokers}
-    mcpServerName={resources.find((r) => r.id === kafkaState.mcpResourceId)
-      ?.name ?? ''}
-    {...reviewStatus(kafkaState.draftTest)}
+    accessMode={editor.state.accessMode}
+    brokers={editor.state.brokers}
+    mcpServerName={serverName}
+    {...reviewStatus(editor.state.draftTest)}
   />
-{:else if resourceKind === 'RocketMQ' && resourceAddStep === 2}
+{:else if editor.kind === 'RocketMQ' && resourceAddStep === 2}
   <RocketMQConnectionStep
-    accessMode={rocketMQState.accessMode}
-    bind:nameServers={rocketMQState.nameServers}
-    bind:brokerAddress={rocketMQState.brokerAddress}
-    bind:namespace={rocketMQState.namespace}
-    bind:accessKey={rocketMQState.accessKey}
-    bind:secretKey={rocketMQState.secretKey}
-    bind:timeoutSeconds={rocketMQState.timeoutSeconds}
-    bind:mcpServerResourceId={rocketMQState.mcpResourceId}
-    mcpServers={dockerMCPs}
-    configurationAttempted={rocketMQState.configurationAttempted}
-    onConfigurationChange={() => (rocketMQState.draftTest = null)}
+    accessMode={editor.state.accessMode}
+    bind:nameServers={editor.state.nameServers}
+    bind:brokerAddress={editor.state.brokerAddress}
+    bind:namespace={editor.state.namespace}
+    bind:accessKey={editor.state.accessKey}
+    bind:secretKey={editor.state.secretKey}
+    bind:timeoutSeconds={editor.state.timeoutSeconds}
+    bind:mcpServerResourceId={editor.state.mcpResourceId}
+    {mcpServers}
+    configurationAttempted={editor.state.configurationAttempted}
+    onConfigurationChange={resetCheck}
   />
-{:else if resourceKind === 'RocketMQ' && resourceAddStep === 3}
+{:else if editor.kind === 'RocketMQ' && resourceAddStep === 3}
   <RocketMQReviewStep
     {resourceName}
-    accessMode={rocketMQState.accessMode}
-    nameServers={parseRocketMQNameServers(rocketMQState.nameServers).join(', ')}
-    mcpServerName={resources.find((r) => r.id === rocketMQState.mcpResourceId)
-      ?.name ?? ''}
-    {...reviewStatus(rocketMQState.draftTest)}
+    accessMode={editor.state.accessMode}
+    nameServers={parseRocketMQNameServers(editor.state.nameServers).join(', ')}
+    mcpServerName={serverName}
+    {...reviewStatus(editor.state.draftTest)}
   />
-{:else if resourceKind === 'Elasticsearch' && resourceAddStep === 2}
+{:else if editor.kind === 'Elasticsearch' && resourceAddStep === 2}
   <ElasticsearchConnectionStep
-    accessMode={elasticsearchState.accessMode}
-    bind:url={elasticsearchState.url}
-    bind:username={elasticsearchState.username}
-    bind:password={elasticsearchState.password}
-    bind:tlsInsecure={elasticsearchState.tlsInsecure}
-    bind:timeoutSeconds={elasticsearchState.timeoutSeconds}
-    bind:mcpServerResourceId={elasticsearchState.mcpResourceId}
-    mcpServers={dockerMCPs}
-    configurationAttempted={elasticsearchState.configurationAttempted}
-    onConfigurationChange={() => (elasticsearchState.draftTest = null)}
+    accessMode={editor.state.accessMode}
+    bind:url={editor.state.url}
+    bind:username={editor.state.username}
+    bind:password={editor.state.password}
+    bind:tlsInsecure={editor.state.tlsInsecure}
+    bind:timeoutSeconds={editor.state.timeoutSeconds}
+    bind:mcpServerResourceId={editor.state.mcpResourceId}
+    {mcpServers}
+    configurationAttempted={editor.state.configurationAttempted}
+    onConfigurationChange={resetCheck}
   />
-{:else if resourceKind === 'Elasticsearch' && resourceAddStep === 3}
+{:else if editor.kind === 'Elasticsearch' && resourceAddStep === 3}
   <ElasticsearchReviewStep
     {resourceName}
-    accessMode={elasticsearchState.accessMode}
-    url={elasticsearchState.url}
-    mcpServerName={resources.find(
-      (r) => r.id === elasticsearchState.mcpResourceId
-    )?.name ?? ''}
-    {...reviewStatus(elasticsearchState.draftTest)}
+    accessMode={editor.state.accessMode}
+    url={editor.state.url}
+    mcpServerName={serverName}
+    {...reviewStatus(editor.state.draftTest)}
   />
-{:else if resourceKind === 'RabbitMQ' && resourceAddStep === 2}
+{:else if editor.kind === 'RabbitMQ' && resourceAddStep === 2}
   <RabbitMQConnectionStep
-    accessMode={rabbitMQState.accessMode}
-    bind:url={rabbitMQState.url}
-    bind:username={rabbitMQState.username}
-    bind:password={rabbitMQState.password}
-    bind:timeoutSeconds={rabbitMQState.timeoutSeconds}
-    bind:tlsInsecure={rabbitMQState.tlsInsecure}
-    bind:mcpServerResourceId={rabbitMQState.mcpResourceId}
-    mcpServers={dockerMCPs}
-    configurationAttempted={rabbitMQState.configurationAttempted}
-    onConfigurationChange={() => (rabbitMQState.draftTest = null)}
+    accessMode={editor.state.accessMode}
+    bind:url={editor.state.url}
+    bind:username={editor.state.username}
+    bind:password={editor.state.password}
+    bind:timeoutSeconds={editor.state.timeoutSeconds}
+    bind:tlsInsecure={editor.state.tlsInsecure}
+    bind:mcpServerResourceId={editor.state.mcpResourceId}
+    {mcpServers}
+    configurationAttempted={editor.state.configurationAttempted}
+    onConfigurationChange={resetCheck}
   />
-{:else if resourceKind === 'RabbitMQ' && resourceAddStep === 3}
+{:else if editor.kind === 'RabbitMQ' && resourceAddStep === 3}
   <RabbitMQReviewStep
     {resourceName}
-    accessMode={rabbitMQState.accessMode}
-    url={rabbitMQState.url}
-    mcpServerName={resources.find((r) => r.id === rabbitMQState.mcpResourceId)
-      ?.name ?? ''}
-    {...reviewStatus(rabbitMQState.draftTest)}
+    accessMode={editor.state.accessMode}
+    url={editor.state.url}
+    mcpServerName={serverName}
+    {...reviewStatus(editor.state.draftTest)}
   />
-{:else if resourceKind === 'NATS' && resourceAddStep === 2}
+{:else if editor.kind === 'NATS' && resourceAddStep === 2}
   <NATSConnectionStep
-    accessMode={natsState.accessMode}
-    bind:url={natsState.url}
-    bind:monitoringURL={natsState.monitoringURL}
-    bind:username={natsState.username}
-    bind:password={natsState.password}
-    bind:token={natsState.token}
-    bind:tlsInsecure={natsState.tlsInsecure}
-    bind:timeoutSeconds={natsState.timeoutSeconds}
-    bind:mcpServerResourceId={natsState.mcpResourceId}
-    mcpServers={dockerMCPs}
-    configurationAttempted={natsState.configurationAttempted}
-    onConfigurationChange={() => (natsState.draftTest = null)}
+    accessMode={editor.state.accessMode}
+    bind:url={editor.state.url}
+    bind:monitoringURL={editor.state.monitoringURL}
+    bind:username={editor.state.username}
+    bind:password={editor.state.password}
+    bind:token={editor.state.token}
+    bind:tlsInsecure={editor.state.tlsInsecure}
+    bind:timeoutSeconds={editor.state.timeoutSeconds}
+    bind:mcpServerResourceId={editor.state.mcpResourceId}
+    {mcpServers}
+    configurationAttempted={editor.state.configurationAttempted}
+    onConfigurationChange={resetCheck}
   />
-{:else if resourceKind === 'NATS' && resourceAddStep === 3}
+{:else if editor.kind === 'NATS' && resourceAddStep === 3}
   <NATSReviewStep
     {resourceName}
-    accessMode={natsState.accessMode}
-    url={natsState.url}
-    mcpServerName={resources.find(
-      (resource) => resource.id === natsState.mcpResourceId
-    )?.name ?? ''}
-    {...reviewStatus(natsState.draftTest)}
+    accessMode={editor.state.accessMode}
+    url={editor.state.url}
+    mcpServerName={serverName}
+    {...reviewStatus(editor.state.draftTest)}
   />
-{:else if resourceKind === 'MinIO' && resourceAddStep === 2}
+{:else if editor.kind === 'MinIO' && resourceAddStep === 2}
   <MinIOConnectionStep
-    accessMode={minIOState.accessMode}
-    bind:endpoint={minIOState.endpoint}
-    bind:accessKey={minIOState.accessKey}
-    bind:secretKey={minIOState.secretKey}
-    bind:sessionToken={minIOState.sessionToken}
-    bind:region={minIOState.region}
-    bind:secure={minIOState.secure}
-    bind:timeoutSeconds={minIOState.timeoutSeconds}
-    bind:mcpServerResourceId={minIOState.mcpResourceId}
-    mcpServers={dockerMCPs}
-    configurationAttempted={minIOState.configurationAttempted}
-    onConfigurationChange={() => (minIOState.draftTest = null)}
+    accessMode={editor.state.accessMode}
+    bind:endpoint={editor.state.endpoint}
+    bind:accessKey={editor.state.accessKey}
+    bind:secretKey={editor.state.secretKey}
+    bind:sessionToken={editor.state.sessionToken}
+    bind:region={editor.state.region}
+    bind:secure={editor.state.secure}
+    bind:timeoutSeconds={editor.state.timeoutSeconds}
+    bind:mcpServerResourceId={editor.state.mcpResourceId}
+    {mcpServers}
+    configurationAttempted={editor.state.configurationAttempted}
+    onConfigurationChange={resetCheck}
   />
-{:else if resourceKind === 'MinIO' && resourceAddStep === 3}
+{:else if editor.kind === 'MinIO' && resourceAddStep === 3}
   <MinIOReviewStep
     {resourceName}
-    accessMode={minIOState.accessMode}
-    endpoint={minIOState.endpoint}
-    mcpServerName={resources.find((r) => r.id === minIOState.mcpResourceId)
-      ?.name ?? ''}
-    {...reviewStatus(minIOState.draftTest)}
+    accessMode={editor.state.accessMode}
+    endpoint={editor.state.endpoint}
+    mcpServerName={serverName}
+    {...reviewStatus(editor.state.draftTest)}
     onSubmit={confirmResourceWorkflow}
   />
 {/if}

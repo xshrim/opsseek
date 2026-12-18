@@ -9,34 +9,10 @@ export function parseRocketMQNameServers(input: string): string[] {
 
 export function resourceAddStepTitle(step: number, kind: string, subtype = '') {
   if (step === 1) return '基础配置';
-  if (kind === 'MCP') return ['MCP 配置', '总结核验'][step - 2] ?? 'MCP 配置';
-  if (kind === 'Docker')
-    return ['Docker 配置', '总结核验'][step - 2] ?? 'Docker 配置';
-  if (kind === 'Kubernetes')
-    return ['Kubernetes 配置', '总结核验'][step - 2] ?? 'Kubernetes 配置';
-  if (kind === 'Host')
-    return ['Host 配置', '总结核验'][step - 2] ?? 'Host 配置';
-  if (kind === 'PostgreSQL')
-    return ['PostgreSQL 配置', '总结核验'][step - 2] ?? 'PostgreSQL 配置';
-  if (kind === 'Oracle')
-    return ['Oracle 配置', '总结核验'][step - 2] ?? 'Oracle 配置';
-  if (kind === 'OceanBase')
-    return ['OceanBase 配置', '总结核验'][step - 2] ?? 'OceanBase 配置';
-  if (kind === 'Redis' || kind === 'TongRDS')
-    return [`${kind} 配置`, '总结核验'][step - 2] ?? `${kind} 配置`;
-  if (kind === 'RabbitMQ')
-    return ['RabbitMQ 配置', '总结核验'][step - 2] ?? 'RabbitMQ 配置';
-  if (kind === 'RocketMQ')
-    return ['RocketMQ 配置', '总结核验'][step - 2] ?? 'RocketMQ 配置';
-  if (kind === 'MinIO')
-    return ['MinIO 配置', '总结核验'][step - 2] ?? 'MinIO 配置';
+  if (step === 3) return '总结核验';
   if (kind === 'Repository')
-    return (
-      [subtype === 'Bundle' ? 'Bundle 上传' : 'Git 配置', '总结核验'][
-        step - 2
-      ] ?? (subtype === 'Bundle' ? 'Bundle 上传' : 'Git 配置')
-    );
-  return '配置资源';
+    return subtype === 'Bundle' ? 'Bundle 上传' : 'Git 配置';
+  return kind ? `${kind} 配置` : '配置资源';
 }
 export function resourceAddStepDescription(
   step: number,
@@ -44,58 +20,30 @@ export function resourceAddStepDescription(
   subtype = ''
 ) {
   if (step === 1) return '配置资源类型、名称、归属和标签。';
-  if (kind === 'MCP')
-    return step === 2
-      ? '配置 MCP Server 的连接参数和工具范围。'
-      : '确认配置并核验 MCP Server 连接。';
-  if (kind === 'Docker')
-    return step === 2
-      ? '配置容器引擎的连接方式和 TLS 凭据。'
-      : '确认配置并核验 Docker 连接。';
-  if (kind === 'Kubernetes')
-    return step === 2
-      ? '配置 Kubernetes API 的连接方式和访问凭据。'
-      : '确认配置并核验 Kubernetes 连接。';
-  if (kind === 'Host')
-    return step === 2
-      ? '配置 Linux 主机的本机或 SSH 接入方式。'
-      : '确认配置并核验 Host 连接。';
-  if (kind === 'Repository')
-    return step === 2
-      ? subtype === 'Bundle'
-        ? '上传 Git Bundle 并在预览中选择分支与 commit。'
-        : '配置远程仓库并预览所选分支与 commit。'
-      : '确认代码仓库配置和连接核验结果。';
-  if (kind === 'PostgreSQL')
-    return step === 2
-      ? '配置 PostgreSQL 数据库连接方式和凭据。'
-      : '确认配置并核验 PostgreSQL 连接。';
-  if (kind === 'Oracle')
-    return step === 2
-      ? '配置 Oracle 数据库连接方式和凭据。'
-      : '确认配置并核验 Oracle 连接。';
-  if (kind === 'OceanBase')
-    return step === 2
-      ? '配置 OceanBase MySQL 或 Oracle 模式的连接方式和凭据。'
-      : '确认配置并核验 OceanBase 连接。';
-  if (kind === 'Redis' || kind === 'TongRDS')
-    return step === 2
-      ? `配置 ${kind} 的连接方式和凭据。`
-      : `确认配置并核验 ${kind} 连接。`;
-  if (kind === 'RabbitMQ')
-    return step === 2
-      ? '配置 RabbitMQ Management API 连接方式和凭据。'
-      : '确认配置并核验 RabbitMQ 连接。';
-  if (kind === 'RocketMQ')
-    return step === 2
-      ? '配置 RocketMQ NameServer、可选 Broker 与访问凭据。'
-      : '确认配置并核验 RocketMQ 连接。';
-  if (kind === 'MinIO')
-    return step === 2
-      ? '配置 MinIO S3 API 连接方式和凭据。'
-      : '确认配置并核验 MinIO 连接。';
-  return '配置资源连接参数并确认设置。';
+  if (kind === 'Repository') {
+    if (step === 3) return '确认代码仓库配置和连接核验结果。';
+    return subtype === 'Bundle'
+      ? '上传 Git Bundle 并在预览中选择分支与 commit。'
+      : '配置远程仓库并预览所选分支与 commit。';
+  }
+  if (step === 3)
+    return `确认配置并核验 ${kind === 'MCP' ? 'MCP Server' : kind} 连接。`;
+  return connectionDescriptions[kind] ?? '配置资源连接参数并确认设置。';
 }
+const connectionDescriptions: Record<string, string> = {
+  MCP: '配置 MCP Server 的连接参数和工具范围。',
+  Docker: '配置容器引擎的连接方式和 TLS 凭据。',
+  Kubernetes: '配置 Kubernetes API 的连接方式和访问凭据。',
+  Host: '配置 Linux 主机的本机或 SSH 接入方式。',
+  PostgreSQL: '配置 PostgreSQL 数据库连接方式和凭据。',
+  Oracle: '配置 Oracle 数据库连接方式和凭据。',
+  OceanBase: '配置 OceanBase MySQL 或 Oracle 模式的连接方式和凭据。',
+  Redis: '配置 Redis 的连接方式和凭据。',
+  TongRDS: '配置 TongRDS 的连接方式和凭据。',
+  RabbitMQ: '配置 RabbitMQ Management API 连接方式和凭据。',
+  RocketMQ: '配置 RocketMQ NameServer、可选 Broker 与访问凭据。',
+  MinIO: '配置 MinIO S3 API 连接方式和凭据。'
+};
 
 export type DockerAccessMode = 'direct' | 'agent';
 export type HostAccessMode = 'direct' | 'agent';

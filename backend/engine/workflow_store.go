@@ -48,7 +48,7 @@ type WorkflowRunStore interface {
 
 type PostgresWorkflowRunStore struct{ pool *pgxpool.Pool }
 
-func NewPostgresWorkflowRunStore(pool *pgxpool.Pool) WorkflowRunStore {
+func NewPostgresWorkflowRunStore(pool *pgxpool.Pool) *PostgresWorkflowRunStore {
 	return &PostgresWorkflowRunStore{pool: pool}
 }
 
@@ -143,7 +143,7 @@ func (s *PostgresWorkflowRunStore) ClaimWorkflowRun(ctx context.Context, expecte
 	return scanWorkflowUpdate(s.pool.QueryRow(ctx, `UPDATE ai_workflow_runs
  SET status='running', attempt=attempt+1, lease_until=clock_timestamp()+$4*interval '1 second'
  WHERE id=$1 AND attempt=$2 AND status=$3 AND workflow_resource_id=$5 AND workflow_version=$6
- AND (status IN ('pending','waiting_approval') OR (status='running' AND (lease_until IS NULL OR lease_until<=clock_timestamp())))
+ AND (status IN ('pending','queued','waiting_approval') OR (status='running' AND (lease_until IS NULL OR lease_until<=clock_timestamp())))
  RETURNING `+workflowRunColumns, expected.ID, expected.Attempt, expected.Status, workflowLease.Seconds(), expected.WorkflowID, expected.WorkflowVersion))
 }
 
@@ -161,7 +161,7 @@ func (s *PostgresWorkflowRunStore) RenewWorkflowRun(ctx context.Context, id stri
 
 func (s *PostgresWorkflowRunStore) CancelWorkflowRun(ctx context.Context, id string) (WorkflowRun, error) {
 	return scanWorkflowUpdate(s.pool.QueryRow(ctx, `UPDATE ai_workflow_runs SET status='cancelled',lease_until=NULL,completed_at=now()
- WHERE id=$1 AND status IN ('pending','running','waiting_approval') RETURNING `+workflowRunColumns, id))
+ WHERE id=$1 AND status IN ('pending','queued','running','waiting_approval') RETURNING `+workflowRunColumns, id))
 }
 
 func (s *PostgresWorkflowRunStore) UpdateWorkflowRun(ctx context.Context, id string, patch WorkflowRunPatch) (WorkflowRun, error) {
@@ -174,4 +174,20 @@ func (s *PostgresWorkflowRunStore) UpdateWorkflowRun(ctx context.Context, id str
  lease_until=CASE WHEN $2='running' THEN lease_until END
  WHERE id=$1 AND attempt=$4 AND status='running' AND lease_until>clock_timestamp()
  RETURNING `+workflowRunColumns, id, patch.Status, patch.CurrentNodeID, patch.Attempt, patch.State, patch.ErrorCode, patch.ErrorMessage))
+}
+
+// QueueWorkflowRun records an explicit start/resume. Approving a node persists
+// that decision before publication, so a crash cannot lose the approval.
+func (s *PostgresWorkflowRunStore) QueueWorkflowRun(ctx context.Context, expected WorkflowRun) (WorkflowRun, error) {
+	return scanWorkflowUpdate(s.pool.QueryRow(ctx, `UPDATE ai_workflow_runs
+ SET status='queued', state=CASE WHEN status='waiting_approval' THEN
+ jsonb_set(state,'{completed_nodes}',COALESCE(state->'completed_nodes','{}'::jsonb)||jsonb_build_object(current_node_id,true)) ELSE state END
+ WHERE id=$1 AND attempt=$2 AND status=$3 AND status IN ('pending','waiting_approval')
+ RETURNING `+workflowRunColumns, expected.ID, expected.Attempt, expected.Status))
+}
+
+func (s *PostgresWorkflowRunStore) FailQueuedWorkflowRun(ctx context.Context, run WorkflowRun, message string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE ai_workflow_runs SET status='failed',error_code='execution_precondition',error_message=$3,completed_at=now(),lease_until=NULL
+ WHERE id=$1 AND attempt=$2 AND (status='queued' OR (status='running' AND (lease_until IS NULL OR lease_until<=clock_timestamp())))`, run.ID, run.Attempt, message)
+	return err
 }

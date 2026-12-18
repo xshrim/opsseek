@@ -9,7 +9,7 @@
   export let invalid = false;
   export let allowAdd = true;
   export let ariaLabel = '关联 MCP';
-  const dispatch = createEventDispatcher<{ change: string; value: string }>();
+  const dispatch = createEventDispatcher<{ change: string; add: void }>();
 
   $: options = [
     { value: '', label: '请选择活动的 MCP' },
@@ -23,13 +23,13 @@
 
 <FormField label="关联 MCP" required {invalid}>
   <DropdownSelect
-    bind:value
+    {value}
     {options}
     {ariaLabel}
     {invalid}
     on:change={(event) => {
+      if (event.detail === '__add_mcp_server__') return dispatch('add');
       value = String(event.detail);
-      dispatch('value', value);
       dispatch('change', value);
     }}
   />
