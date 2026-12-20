@@ -153,11 +153,10 @@ func (s *store) FinishCausalChain(ctx context.Context, id, owner string, chain *
 	}
 	eventType := "causal_chain.failed"
 	if chain != nil {
-		nodes, _ := json.Marshal(chain.Nodes)
-		links, _ := json.Marshal(chain.Links)
+		chain.normalizeSlices()
 		if err = tx.QueryRow(ctx, `INSERT INTO diagnosis_causal_chains(session_id,run_id,version,status,summary,nodes,links)
  SELECT $1,$2,coalesce(max(version),0)+1,$3,$4,$5,$6 FROM diagnosis_causal_chains WHERE session_id=$1
- RETURNING id::text,version,created_at`, sessionID, id, chain.Status, chain.Summary, nodes, links).
+ RETURNING id::text,version,created_at`, sessionID, id, chain.Status, chain.Summary, chain.Nodes, chain.Links).
 			Scan(&chain.ID, &chain.Version, &chain.CreatedAt); err != nil {
 			return mapStoreError(err)
 		}

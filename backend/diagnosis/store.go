@@ -738,7 +738,8 @@ func (s *store) EvidencePage(ctx context.Context, sessionID string, limit int, b
 	}
 	more := len(items) > limit
 	if more {
-		items = items[:limit]
+		// listEvidencePage returns chronological order. The extra row is the oldest.
+		items = items[1:]
 	}
 	var next *pagination.Position
 	if more && len(items) > 0 {
@@ -817,8 +818,7 @@ func (s *store) SaveCausalChain(ctx context.Context, input CausalChain) (CausalC
 	if err := s.validateCausalChain(ctx, input); err != nil {
 		return CausalChain{}, err
 	}
-	nodes, _ := json.Marshal(input.Nodes)
-	links, _ := json.Marshal(input.Links)
+	input.normalizeSlices()
 	var item CausalChain
 	if input.RunID != currentRun(ctx).ID {
 		return CausalChain{}, ErrConflict
@@ -828,7 +828,7 @@ func (s *store) SaveCausalChain(ctx context.Context, input CausalChain) (CausalC
 		return CausalChain{}, err
 	}
 	defer tx.Rollback(context.WithoutCancel(ctx))
-	err = tx.QueryRow(ctx, `WITH retired AS (UPDATE diagnosis_causal_chains SET status = 'superseded' WHERE session_id = $1::text AND status = 'active') INSERT INTO diagnosis_causal_chains (session_id, run_id, version, status, summary, nodes, links) SELECT $1::text, $2::text, COALESCE(MAX(version), 0) + 1, $3, $4, $5, $6 FROM diagnosis_causal_chains WHERE session_id = $1::text RETURNING id::text, session_id::text, run_id::text, version, status, summary, nodes, links, created_at`, input.SessionID, input.RunID, input.Status, input.Summary, nodes, links).Scan(&item.ID, &item.SessionID, &item.RunID, &item.Version, &item.Status, &item.Summary, &item.Nodes, &item.Links, &item.CreatedAt)
+	err = tx.QueryRow(ctx, `WITH retired AS (UPDATE diagnosis_causal_chains SET status = 'superseded' WHERE session_id = $1::text AND status = 'active') INSERT INTO diagnosis_causal_chains (session_id, run_id, version, status, summary, nodes, links) SELECT $1::text, $2::text, COALESCE(MAX(version), 0) + 1, $3, $4, $5, $6 FROM diagnosis_causal_chains WHERE session_id = $1::text RETURNING id::text, session_id::text, run_id::text, version, status, summary, nodes, links, created_at`, input.SessionID, input.RunID, input.Status, input.Summary, input.Nodes, input.Links).Scan(&item.ID, &item.SessionID, &item.RunID, &item.Version, &item.Status, &item.Summary, &item.Nodes, &item.Links, &item.CreatedAt)
 	if err != nil {
 		return CausalChain{}, mapStoreError(err)
 	}
@@ -919,9 +919,12 @@ func (s *store) Report(ctx context.Context, sessionID string) (Report, error) {
 }
 
 func (s *store) HeartbeatRun(ctx context.Context, sessionID, owner string, lease time.Duration) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE diagnosis_sessions SET lease_expires_at=now()+$3::interval,updated_at=now()
-		WHERE id=$1::text AND lease_owner=$2 AND lease_expires_at>now()
-		AND EXISTS(SELECT 1 FROM diagnosis_runs WHERE session_id=$1 AND status='running')`, sessionID, owner, lease.String())
+	// A queued follow-up must wait until the previous owner releases its post-processing lease.
+	tag, err := s.pool.Exec(ctx, `UPDATE diagnosis_sessions SET lease_expires_at=clock_timestamp()+$3::interval,updated_at=now()
+		WHERE id=$1 AND lease_owner=$2 AND lease_owner<>'' AND lease_expires_at>clock_timestamp()
+		AND status NOT IN ('cancelled','failed')
+		AND (SELECT status FROM diagnosis_runs WHERE session_id=$1 AND status<>'queued' ORDER BY sequence DESC LIMIT 1)
+		 IN ('running','succeeded')`, sessionID, owner, lease.String())
 	if err != nil {
 		return false, mapStoreError(err)
 	}

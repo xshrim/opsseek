@@ -160,6 +160,15 @@ type CausalChain struct {
 	CreatedAt time.Time    `json:"created_at"`
 }
 
+func (chain *CausalChain) normalizeSlices() {
+	if chain.Nodes == nil {
+		chain.Nodes = []CausalNode{}
+	}
+	if chain.Links == nil {
+		chain.Links = []CausalLink{}
+	}
+}
+
 type Report struct {
 	RunID           string          `json:"run_id"`
 	ID              string          `json:"id"`

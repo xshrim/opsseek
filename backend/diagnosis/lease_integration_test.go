@@ -237,7 +237,7 @@ func TestCausalChainJobCanBeReclaimedAfterReportCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := NewStore(pool)
-	session, err := s.Start(ctx, StartInput{ScopeID: scope, Question: "chain recovery"})
+	session, err := s.Start(ctx, StartInput{ScopeID: scope, Question: "chain recovery", ScopeShared: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestSnapshotBoundsEvidenceAndSupportsCursorHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := NewStore(pool)
-	session, err := s.Start(ctx, StartInput{ScopeID: scope, Question: "many evidence records"})
+	session, err := s.Start(ctx, StartInput{ScopeID: scope, Question: "many evidence records", ScopeShared: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,12 +297,15 @@ func TestSnapshotBoundsEvidenceAndSupportsCursorHistory(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("claim run: %v %v", ok, err)
 	}
+	var ids []string
 	for range 53 {
-		if _, err = s.SaveEvidence(claimed.executionContext(ctx, "evidence-owner"), session.ID, CreateEvidenceInput{
+		saved, err := s.SaveEvidence(claimed.executionContext(ctx, "evidence-owner"), session.ID, CreateEvidenceInput{
 			RunID: claimed.activeRun.ID, CollectedAt: time.Now(), Capability: "metrics", Summary: []byte(`{"value":1}`), Content: []byte(`{"value":1}`),
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatal(err)
 		}
+		ids = append(ids, saved.ID)
 	}
 	snapshot, err := s.Snapshot(ctx, session.ID, 0)
 	if err != nil || len(snapshot.Evidence) != 50 || snapshot.EvidenceNext == nil {
@@ -315,5 +318,10 @@ func TestSnapshotBoundsEvidenceAndSupportsCursorHistory(t *testing.T) {
 	items, more, next, err := s.EvidencePage(ctx, session.ID, 50, &position)
 	if err != nil || len(items) != 3 || more || next != nil {
 		t.Fatalf("evidence continuation items=%d more=%v next=%v err=%v", len(items), more, next, err)
+	}
+	for i, item := range append(items, snapshot.Evidence...) {
+		if item.ID != ids[i] {
+			t.Fatalf("evidence %d: got %s, want %s", i, item.ID, ids[i])
+		}
 	}
 }
