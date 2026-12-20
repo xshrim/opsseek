@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"opsseek/backend/authorization"
 	enginepkg "opsseek/backend/engine"
+	"opsseek/backend/pagination"
 )
 
 type fakeExecutionAccess struct {
@@ -125,7 +126,7 @@ func (inspectionEvidenceStore) CanReadInspectionEvidence(_ context.Context, _ st
 	return filter.Allows("scope-1"), nil
 }
 
-func (inspectionEvidenceStore) ListExecutionEvidence(ctx context.Context, executionID, _ string, _, _ int) ([]enginepkg.StoredEvidence, error) {
+func (inspectionEvidenceStore) ListExecutionEvidence(ctx context.Context, executionID, _ string, _ *pagination.Position, _ int) ([]enginepkg.StoredEvidence, error) {
 	filter, ok := authorization.ResourceReadFilterFromContext(ctx)
 	if !ok || !filter.Allows("scope-2", "source") {
 		return nil, authorization.ErrForbidden

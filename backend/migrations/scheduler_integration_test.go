@@ -31,7 +31,10 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC().Truncate(time.Minute)
+	var now time.Time
+	if err := pool.QueryRow(ctx, `SELECT next_run_at FROM inspection_tasks WHERE status='active'`).Scan(&now); err != nil {
+		t.Fatal(err)
+	}
 	var scheduled [2]int
 	var errs [2]error
 	var wg sync.WaitGroup
@@ -53,6 +56,10 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 	if n, err := second.ScheduleDue(ctx, now); err != nil || n != 0 {
 		t.Fatalf("same scheduling window repeated: %d %v", n, err)
 	}
+	var jobID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM inspection_jobs`).Scan(&jobID); err != nil {
+		t.Fatal(err)
+	}
 	var jobs [2]inspection.Job
 	var claimed [2]bool
 	start = make(chan struct{})
@@ -61,7 +68,7 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			jobs[i], claimed[i], errs[i] = store.ClaimJob(ctx, fmt.Sprintf("worker-%d", i), time.Minute)
+			jobs[i], claimed[i], errs[i] = store.ClaimJob(ctx, jobID, fmt.Sprintf("worker-%d", i), time.Minute)
 		}()
 	}
 	close(start)
@@ -85,21 +92,22 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE inspection_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1::text`, job.ID); err != nil {
 		t.Fatal(err)
 	}
-	recovered, ok, err := second.ClaimJob(ctx, "replacement", time.Minute)
+	recovered, ok, err := second.ClaimJob(ctx, job.ID, "replacement", time.Minute)
 	if err != nil || !ok || recovered.ID != job.ID || recovered.Attempt != 2 {
 		t.Fatalf("expired lease not recovered: %+v %v %v", recovered, ok, err)
 	}
 	if err := first.CompleteRun(ctx, job, inspection.ExecutionResult{}, nil); err == nil {
 		t.Fatal("old lease owner completed a reclaimed job")
 	}
-	runs, err := first.ListRuns(ctx, scope, 10)
+	runs, _, err := first.ListRunsPage(ctx, scope, "", 10, nil)
 	if err != nil || len(runs) != 1 {
 		t.Fatalf("run count: %d %v", len(runs), err)
 	}
 	if err := pool.QueryRow(ctx, `INSERT INTO notification_channels(scope_id,name,kind,webhook_url) VALUES($1::text,'role-test','webhook','https://example.test') RETURNING id::text`, scope).Scan(&channel); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO inspection_run_notifications(run_id,scope_id,channel_id) VALUES($1::text,$2::text,$3::text)`, job.RunID, scope, channel); err != nil {
+	var notificationID string
+	if err := pool.QueryRow(ctx, `INSERT INTO inspection_run_notifications(run_id,scope_id,channel_id) VALUES($1::text,$2::text,$3::text) RETURNING id`, job.RunID, scope, channel).Scan(&notificationID); err != nil {
 		t.Fatal(err)
 	}
 	start = make(chan struct{})
@@ -108,7 +116,7 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_, claimed[i], errs[i] = store.ClaimNotification(ctx, fmt.Sprintf("notifier-%d", i), time.Minute)
+			_, claimed[i], errs[i] = store.ClaimNotification(ctx, notificationID, fmt.Sprintf("notifier-%d", i), time.Minute)
 		}()
 	}
 	close(start)

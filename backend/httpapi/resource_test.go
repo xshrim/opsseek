@@ -96,7 +96,7 @@ func TestDeleteResourcesPassesAllIDs(t *testing.T) {
 	}
 }
 
-func TestListResourcesSupportsOptionalPaginationAndFieldSearch(t *testing.T) {
+func TestListResourcesDefaultsToFirstPageAndSupportsFieldSearch(t *testing.T) {
 	service := &stubResourceService{}
 	handler := resourceHandler{resources: service}
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/resources?page=2&page_size=25&q=cache&kind=Redis&subtype=Direct&scope_id=scope-1&search_label=team%3Dplatform&search_name=cache&label_env=prod", nil)
@@ -121,6 +121,11 @@ func TestListResourcesSupportsOptionalPaginationAndFieldSearch(t *testing.T) {
 	request = httptest.NewRequest(http.MethodGet, "/api/v1/resources?q=cache", nil)
 	response = httptest.NewRecorder()
 	handler.listResources(response, request)
+	if response.Code != http.StatusOK || service.lastPagination.Page != 1 || service.lastPagination.PageSize != 50 {
+		t.Fatalf("default page: %+v", service.lastPagination)
+	}
+	response = httptest.NewRecorder()
+	handler.listContextResources(response, httptest.NewRequest(http.MethodGet, "/api/v1/resources/context", nil))
 	if response.Code != http.StatusOK || service.lastPagination.Page != 0 || service.lastPagination.PageSize != 0 {
 		t.Fatalf("unpaged list status=%d pagination=%+v", response.Code, service.lastPagination)
 	}

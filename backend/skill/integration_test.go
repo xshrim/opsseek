@@ -64,7 +64,7 @@ func skillTestPool(t *testing.T) (*pgxpool.Pool, context.Context) {
 	return pool, ctx
 }
 
-func TestSkillPublisherSnapshot(t *testing.T) {
+func TestSkillPublicationHistory(t *testing.T) {
 	pool, ctx := skillTestPool(t)
 	var scope, publisher string
 	if err := pool.QueryRow(ctx, "SELECT id::text FROM scopes WHERE scope_type='platform'").Scan(&scope); err != nil {
@@ -84,19 +84,19 @@ func TestSkillPublisherSnapshot(t *testing.T) {
 		t.Fatal("accepted an invalid publisher")
 	}
 	unchanged, err := service.GetVersion(ctx, v.ID)
-	if err != nil || unchanged.Status != "draft" || unchanged.ReleaseNote != "" || unchanged.PublishedByName != "" {
+	if err != nil || unchanged.Status != "draft" || unchanged.ReleaseNote != "" || unchanged.PublishedBy != nil {
 		t.Fatalf("failed publication changed version: %+v %v", unchanged, err)
 	}
 	published, err := service.Publish(ctx, publisher, v.SkillID, v.ID, "首次发布")
-	if err != nil || published.PublishedBy == nil || *published.PublishedBy != publisher || published.PublishedByName != "发布者甲" {
+	if err != nil || published.PublishedBy == nil || *published.PublishedBy != publisher || published.PublishedAt == nil {
 		t.Fatalf("publisher: %+v %v", published, err)
 	}
 	if _, err = pool.Exec(ctx, `UPDATE users SET name='新名称' WHERE id=$1::text`, publisher); err != nil {
 		t.Fatal(err)
 	}
 	history, err := service.ListVersions(ctx, v.SkillID)
-	if err != nil || len(history) != 1 || history[0].PublishedByName != "发布者甲" || history[0].ReleaseNote != "首次发布" {
-		t.Fatalf("publisher snapshot: %+v %v", history, err)
+	if err != nil || len(history) != 1 || history[0].PublishedBy == nil || *history[0].PublishedBy != publisher || history[0].ReleaseNote != "首次发布" {
+		t.Fatalf("publication history: %+v %v", history, err)
 	}
 	if _, err = service.SetDefault(ctx, "", scope, v.SkillID, v.ID); err != nil {
 		t.Fatal(err)
@@ -105,8 +105,8 @@ func TestSkillPublisherSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	retained, err := service.GetVersion(ctx, v.ID)
-	if err != nil || retained.PublishedBy != nil || retained.PublishedByName != "发布者甲" {
-		t.Fatalf("publisher snapshot after user deletion: %+v %v", retained, err)
+	if err != nil || retained.PublishedBy != nil || retained.ReleaseNote != "首次发布" {
+		t.Fatalf("publication history after user deletion: %+v %v", retained, err)
 	}
 	name, exported, err := service.Export(ctx, v.ID)
 	if err != nil {

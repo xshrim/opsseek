@@ -104,7 +104,10 @@ export function diagnosisEvidenceTimeline(
     value.replace(/\s+/g, ' ').trim() || '本次诊断';
   const beginTurn = (event: DiagnosisEvent) => {
     if (currentTurn) return currentTurn;
-    const message = userMessages[userMessageCursor++];
+    const run = snapshot.runs.find((item) => item.id === event.payload?.run_id);
+    const message = run
+      ? userMessages.find((item) => item.id === run.question_message_id)
+      : userMessages[userMessageCursor++];
     currentTurn = {
       id: `chain-${event.id}`,
       kind: 'turn',
@@ -134,8 +137,6 @@ export function diagnosisEvidenceTimeline(
         currentTurn = null;
         activeExecutionStarted = false;
       }
-      if (!currentTurn) beginTurn(event);
-    } else if (event.type === 'plan.created') {
       if (!currentTurn) beginTurn(event);
     }
     if (event.type === 'execution.started') {
@@ -836,43 +837,18 @@ export function diagnosisLiveTimeline(
 /** Build the execution trace belonging to one persisted assistant answer. */
 export function diagnosisAssistantTimeline(
   snapshot: DiagnosisSnapshot | null,
-  assistantIndex: number
+  answerID: string
 ): DiagnosisLiveTimelineItem[] {
-  if (!snapshot || assistantIndex < 0) return [];
-  const events = sortedDiagnosisEvents(snapshot);
-  const starts = events
-    .map((event, index) => (event.type === 'execution.started' ? index : -1))
-    .filter((index) => index >= 0);
-  // Edited questions can hide an older assistant message from the visible
-  // conversation while its execution remains in the event history. Match the
-  // answer to the run through its preceding user question.
-  const assistant = snapshot.messages.filter(
-    (message) => message.role === 'assistant'
-  )[assistantIndex];
-  const answerPosition = assistant
-    ? snapshot.messages.findIndex((message) => message.id === assistant.id)
-    : -1;
-  const question = snapshot.messages
-    .slice(0, answerPosition)
-    .reverse()
-    .find((message) => message.role === 'user');
-  const runs = [...snapshot.runs].sort(
-    (left, right) => left.sequence - right.sequence
-  );
-  let runIndex = assistantIndex;
-  const matchingRun = runs.findIndex(
-    (run) =>
-      String(run.question_message_id ?? '') === String(question?.id ?? '')
-  );
-  if (matchingRun >= 0) runIndex = matchingRun;
-  const start = starts[runIndex];
-  if (start === undefined) return [];
-  const end = starts[runIndex + 1] ?? events.length;
+  if (!snapshot) return [];
+  const run = snapshot.runs.find((item) => item.answer_message_id === answerID);
+  if (!run) return [];
   return diagnosisLiveTimeline({
     ...snapshot,
-    session: { ...snapshot.session, status: 'succeeded' },
-    events: events
-      .slice(start, end)
-      .filter((event) => event.type !== 'message.created')
+    events: (snapshot.events ?? []).filter(
+      (event) =>
+        event.payload?.run_id === run.id &&
+        event.payload.attempt === run.attempt &&
+        event.type !== 'message.created'
+    )
   });
 }

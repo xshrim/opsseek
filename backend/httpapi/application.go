@@ -3,8 +3,9 @@ package httpapi
 import (
 	"context"
 	"errors"
-	"github.com/go-chi/chi/v5"
 	"net/http"
+
+	"github.com/go-chi/chi/v5"
 	"opsseek/backend/application"
 	"opsseek/backend/authorization"
 )
@@ -12,7 +13,7 @@ import (
 type applicationService interface {
 	Create(context.Context, application.CreateInput) (application.Application, error)
 	GetInProject(context.Context, string, string) (application.Application, error)
-	List(context.Context, string) ([]application.Application, error)
+	ListPage(context.Context, string, int, int) ([]application.Application, int64, error)
 	UpdateInProject(context.Context, string, string, application.UpdateInput) (application.Application, error)
 	DeleteInProject(context.Context, string, string) error
 	CreateInstanceInProject(context.Context, string, string, application.CreateInstanceInput) (application.Instance, error)
@@ -28,6 +29,9 @@ type diagnosticApplicationCandidateService interface {
 }
 type applicationTopologyAnnotationService interface {
 	CreateTopologyAnnotation(context.Context, string, application.TopologyAnnotationInput) (application.TopologyNode, error)
+}
+type applicationEndpointService interface {
+	WorkspaceEndpoints(context.Context, string) ([]application.WorkspaceEndpoint, error)
 }
 type applicationTopologyResourceService interface {
 	SetTopologyPosition(context.Context, string, string, application.TopologyPositionInput) error
@@ -109,6 +113,9 @@ func registerApplicationRoutes(router chi.Router, service applicationService, ap
 		return requirePermission(p)
 	}
 	router.With(guard(authorization.OrganizationRead)).Get("/projects/{projectID}/workspace", h.workspace)
+	if _, ok := service.(applicationEndpointService); ok {
+		router.With(guard(authorization.OrganizationRead)).Get("/projects/{projectID}/workspace/endpoints", h.workspaceEndpoints)
+	}
 	router.With(guard(authorization.OrganizationRead)).Get("/projects/{projectID}/topology", h.topology)
 	if _, ok := service.(applicationTopologyAnnotationService); ok {
 		router.With(guard(authorization.ProjectManage)).Post("/projects/{projectID}/topology/annotations", h.createTopologyAnnotation)
@@ -146,7 +153,7 @@ func (h applicationHandler) diagnosticCandidates(w http.ResponseWriter, r *http.
 		writeApplicationError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeJSON(w, http.StatusOK, collection(items))
 }
 func (h applicationHandler) setTopologyPosition(w http.ResponseWriter, r *http.Request) {
 	service, ok := h.service.(applicationTopologyResourceService)
@@ -171,6 +178,20 @@ func (h applicationHandler) workspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
+}
+
+func (h applicationHandler) workspaceEndpoints(w http.ResponseWriter, r *http.Request) {
+	service, ok := h.service.(applicationEndpointService)
+	if !ok {
+		writeApplicationError(w, r, application.ErrNotFound)
+		return
+	}
+	items, err := service.WorkspaceEndpoints(r.Context(), chi.URLParam(r, "projectID"))
+	if err != nil {
+		writeApplicationError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, collection(items))
 }
 func (h applicationHandler) topology(w http.ResponseWriter, r *http.Request) {
 	v, e := h.service.Topology(r.Context(), chi.URLParam(r, "projectID"))
@@ -267,12 +288,16 @@ func (h applicationHandler) deleteTopologyEdge(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNoContent)
 }
 func (h applicationHandler) list(w http.ResponseWriter, r *http.Request) {
-	v, e := h.service.List(r.Context(), chi.URLParam(r, "projectID"))
+	req, ok := parsePageRequest(w, r)
+	if !ok {
+		return
+	}
+	v, total, e := h.service.ListPage(r.Context(), chi.URLParam(r, "projectID"), req.Page, req.PageSize)
 	if e != nil {
 		writeApplicationError(w, r, e)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": v})
+	writeJSON(w, http.StatusOK, pageResponse(v, total, req))
 }
 func (h applicationHandler) create(w http.ResponseWriter, r *http.Request) {
 	var b createApplicationRequest
@@ -313,7 +338,7 @@ func (h applicationHandler) createBatch(w http.ResponseWriter, r *http.Request) 
 		writeApplicationError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"items": created})
+	writeJSON(w, http.StatusCreated, collection(created))
 }
 func (h applicationHandler) get(w http.ResponseWriter, r *http.Request) {
 	v, e := h.service.GetInProject(r.Context(), chi.URLParam(r, "projectID"), chi.URLParam(r, "applicationID"))

@@ -252,25 +252,6 @@ func (s *store) RevokeAllSessions(ctx context.Context, userID string, now time.T
 	return nil
 }
 
-func (s *store) ListUsers(ctx context.Context) ([]User, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT id::text, COALESCE(email, ''), COALESCE(phone, ''), name, status, created_at, updated_at,COALESCE(created_by,''),COALESCE(updated_by,'')
-		  FROM users WHERE deleted_at IS NULL ORDER BY created_at, id`)
-	if err != nil {
-		return nil, fmt.Errorf("list users: %w", err)
-	}
-	defer rows.Close()
-	users := make([]User, 0)
-	for rows.Next() {
-		var user User
-		if err := rows.Scan(&user.ID, &user.Email, &user.Phone, &user.Name, &user.Status, &user.CreatedAt, &user.UpdatedAt, &user.CreatedBy, &user.UpdatedBy); err != nil {
-			return nil, fmt.Errorf("scan user: %w", err)
-		}
-		users = append(users, user)
-	}
-	return users, rows.Err()
-}
-
 func (s *store) CreateUser(ctx context.Context, id, email, phone, name, passwordHash string) (User, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

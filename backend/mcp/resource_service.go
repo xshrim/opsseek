@@ -17,6 +17,7 @@ import (
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
+	"opsseek/backend/pagination"
 	"opsseek/backend/resource"
 	"opsseek/backend/toolcatalog"
 )
@@ -153,14 +154,14 @@ func (s *Service) Discover(ctx context.Context, resourceID string) (Snapshot, er
 	return s.store.Save(ctx, item)
 }
 
-func (s *Service) ListSnapshots(ctx context.Context, resourceID string, limit int) ([]Snapshot, error) {
+func (s *Service) ListSnapshots(ctx context.Context, resourceID string, limit int, before *pagination.Position) ([]Snapshot, error) {
 	if s == nil || s.resources == nil || s.store == nil {
 		return nil, errors.New("MCP service dependencies are unavailable")
 	}
 	if _, _, err := s.server(ctx, resourceID); err != nil {
 		return nil, err
 	}
-	return s.store.List(ctx, resourceID, limit)
+	return s.store.List(ctx, resourceID, limit, before)
 }
 
 // Call requires current resource scope and filter access before network I/O.

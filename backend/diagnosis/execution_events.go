@@ -19,9 +19,6 @@ type executionEventCoordinator struct {
 	onSkillEvent func(engine.Event) error
 
 	mu                       sync.Mutex
-	assistantPersisted       bool
-	assistantPersistErr      error
-	assistantText            string
 	assistantTurnText        map[int]string
 	toolDecisionTurns        map[int]bool
 	pendingAssistantComplete *engine.Event
@@ -63,16 +60,17 @@ func (c *executionEventCoordinator) Handle(ctx context.Context, event engine.Eve
 		// progress event. Treat that iteration as process narration too.
 		c.markToolDecision(event.Payload)
 	case "assistant.completed":
-		return c.persistCompletionEvent(ctx, event)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.pendingAssistantComplete = &event
+		return nil
 	case "execution.completed", "execution.failed", "execution.cancelled":
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if !c.assistantPersisted {
-			c.pendingTerminalEvents = append(c.pendingTerminalEvents, event)
-			return nil
-		}
+		c.pendingTerminalEvents = append(c.pendingTerminalEvents, event)
+		return nil
 	}
-	return c.appendEvent(context.Background(), event)
+	return c.appendEvent(ctx, event)
 }
 
 func (c *executionEventCoordinator) markToolDecision(payload map[string]any) {
@@ -81,135 +79,35 @@ func (c *executionEventCoordinator) markToolDecision(payload map[string]any) {
 	c.mu.Unlock()
 }
 
-func (c *executionEventCoordinator) persistCompletionEvent(ctx context.Context, event engine.Event) error {
+// Stage the canonical answer and all terminal markers for a single commit.
+func (c *executionEventCoordinator) result(fallback string, partial bool) Completion {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.assistantPersisted {
-		return nil
-	}
-	text, _ := event.Payload["text"].(string)
-	canonical := c.partialAnswerTextLocked()
-	if !c.requireProof && event.Payload["evidence_validated"] != true && strings.TrimSpace(canonical) != "" {
-		text = canonical
-	}
-	if c.assistantPersistErr == nil {
-		if strings.TrimSpace(text) == "" {
-			copy := event
-			c.pendingAssistantComplete = &copy
-			return nil
-		}
-		c.assistantText = safeText(text, 0)
-		_, c.assistantPersistErr = c.orchestrator.store.AppendMessage(context.WithoutCancel(ctx), c.sessionID, AppendMessageInput{
-			Role: "assistant", Content: c.assistantText,
-		})
-		if c.assistantPersistErr == nil {
-			c.assistantPersisted = true
-			c.pendingAssistantComplete = nil
-		}
-	}
-	if c.assistantPersistErr != nil {
-		return c.assistantPersistErr
-	}
-	payload := event.Payload
-	if text != "" {
+	payload := map[string]any{}
+	if event := c.pendingAssistantComplete; event != nil {
 		payload = cloneEventPayload(event.Payload)
-		payload["text"] = text
-	}
-	return c.appendEvent(context.Background(), engine.Event{Type: event.Type, Payload: payload})
-}
-
-func (c *executionEventCoordinator) PersistPartial(fallback string) string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.assistantPersisted || c.assistantPersistErr != nil {
-		return ""
-	}
-	text := strings.TrimSpace(c.partialAnswerTextLocked())
-	if text == "" {
-		text = strings.TrimSpace(fallback)
-	}
-	if text == "" {
-		return ""
-	}
-	c.assistantText = safeText(text, 0)
-	_, c.assistantPersistErr = c.orchestrator.store.AppendMessage(context.Background(), c.sessionID, AppendMessageInput{
-		Role: "assistant", Content: c.assistantText,
-	})
-	if c.assistantPersistErr != nil {
-		return ""
-	}
-	c.assistantPersisted = true
-	c.pendingAssistantComplete = nil
-	return c.assistantText
-}
-
-func (c *executionEventCoordinator) PersistFinal(output string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.assistantPersisted {
-		return nil
-	}
-	if c.assistantPersistErr != nil {
-		return c.assistantPersistErr
-	}
-	c.assistantText = safeText(output, 0)
-	_, c.assistantPersistErr = c.orchestrator.store.AppendMessage(context.Background(), c.sessionID, AppendMessageInput{
-		Role: "assistant", Content: c.assistantText,
-	})
-	if c.assistantPersistErr == nil {
-		c.assistantPersisted = true
-	}
-	return c.assistantPersistErr
-}
-
-func (c *executionEventCoordinator) EmitPartial(fallback string) {
-	if text := c.PersistPartial(fallback); text != "" {
-		_ = c.orchestrator.appendEvent(context.Background(), c.sessionID, CreateEventInput{
-			Type: "assistant.partial", Payload: map[string]any{"text": text},
-		})
-	}
-}
-
-func (c *executionEventCoordinator) FlushPendingTerminalEvents() {
-	c.mu.Lock()
-	events := append([]engine.Event(nil), c.pendingTerminalEvents...)
-	c.pendingTerminalEvents = nil
-	c.mu.Unlock()
-	for _, event := range events {
-		_ = c.appendEvent(context.Background(), event)
-	}
-}
-
-func (c *executionEventCoordinator) AssistantState() (persistErr error, persisted bool, text string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.assistantPersistErr, c.assistantPersisted, c.assistantText
-}
-
-func (c *executionEventCoordinator) Finalize(output string) error {
-	if err := c.PersistFinal(output); err != nil {
-		return err
-	}
-
-	c.mu.Lock()
-	pendingAssistant := c.pendingAssistantComplete
-	c.pendingAssistantComplete = nil
-	pendingTerminal := append([]engine.Event(nil), c.pendingTerminalEvents...)
-	c.pendingTerminalEvents = nil
-	c.mu.Unlock()
-	if pendingAssistant != nil {
-		payload := cloneEventPayload(pendingAssistant.Payload)
-		payload["text"] = safeText(output, 0)
-		if err := c.appendEvent(context.Background(), engine.Event{Type: "assistant.completed", Payload: payload}); err != nil {
-			return err
+		if text, _ := payload["text"].(string); strings.TrimSpace(text) != "" {
+			fallback = text
 		}
 	}
-	for _, event := range pendingTerminal {
-		if err := c.appendEvent(context.Background(), event); err != nil {
-			return err
+	if !c.requireProof && payload["evidence_validated"] != true {
+		if text := c.partialAnswerTextLocked(); strings.TrimSpace(text) != "" {
+			fallback = text
 		}
 	}
-	return nil
+	out := Completion{Answer: safeText(fallback, 0)}
+	if strings.TrimSpace(out.Answer) != "" {
+		kind := "assistant.completed"
+		if partial {
+			kind = "assistant.partial"
+		}
+		payload["text"] = out.Answer
+		out.Events = append(out.Events, CreateEventInput{Type: kind, Payload: payload})
+	}
+	for _, event := range c.pendingTerminalEvents {
+		out.Events = append(out.Events, CreateEventInput{Type: event.Type, Payload: event.Payload})
+	}
+	return out
 }
 
 func (c *executionEventCoordinator) partialAnswerTextLocked() string {

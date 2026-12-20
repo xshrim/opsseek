@@ -27,54 +27,6 @@ type kubernetesWorkloadService interface {
 type applicationCandidateDiscoveryService interface {
 	DiscoverApplicationCandidates(context.Context, connector.ApplicationCandidateRequest) (connector.ApplicationCandidateDiscovery, error)
 }
-type dockerDraftConnectorService interface {
-	TestDockerDraft(context.Context, connector.DockerDraftInput) (connector.DockerDraftCheck, error)
-}
-type kubernetesDraftConnectorService interface {
-	TestKubernetesDraft(context.Context, connector.KubernetesDraftInput) (connector.KubernetesDraftCheck, error)
-}
-type hostDraftConnectorService interface {
-	TestHostDraft(context.Context, connector.HostDraftInput) (connector.HostDraftCheck, error)
-}
-type postgresqlDraftConnectorService interface {
-	TestPostgreSQLDraft(context.Context, connector.PostgreSQLDraftInput) (connector.PostgreSQLDraftCheck, error)
-}
-type redisDraftConnectorService interface {
-	TestRedisDraft(context.Context, connector.RedisDraftInput) (connector.RedisDraftCheck, error)
-}
-type tongRDSDraftConnectorService interface {
-	TestTongRDSDraft(context.Context, connector.TongRDSDraftInput) (connector.TongRDSDraftCheck, error)
-}
-type nacosDraftConnectorService interface {
-	TestNacosDraft(context.Context, connector.NacosDraftInput) (connector.NacosDraftCheck, error)
-}
-type mysqlDraftConnectorService interface {
-	TestMySQLDraft(context.Context, connector.MySQLDraftInput) (connector.MySQLDraftCheck, error)
-}
-type oracleDraftConnectorService interface {
-	TestOracleDraft(context.Context, connector.OracleDraftInput) (connector.OracleDraftCheck, error)
-}
-type oceanBaseDraftConnectorService interface {
-	TestOceanBaseDraft(context.Context, connector.OceanBaseDraftInput) (connector.OceanBaseDraftCheck, error)
-}
-type rabbitMQDraftConnectorService interface {
-	TestRabbitMQDraft(context.Context, connector.RabbitMQDraftInput) (connector.RabbitMQDraftCheck, error)
-}
-type natsDraftConnectorService interface {
-	TestNATSDraft(context.Context, connector.NATSDraftInput) (connector.NATSDraftCheck, error)
-}
-type kafkaDraftConnectorService interface {
-	TestKafkaDraft(context.Context, connector.KafkaDraftInput) (connector.KafkaDraftCheck, error)
-}
-type rocketMQDraftConnectorService interface {
-	TestRocketMQDraft(context.Context, connector.RocketMQDraftInput) (connector.RocketMQDraftCheck, error)
-}
-type elasticsearchDraftConnectorService interface {
-	TestElasticsearchDraft(context.Context, connector.ElasticsearchDraftInput) (connector.ElasticsearchDraftCheck, error)
-}
-type minIODraftConnectorService interface {
-	TestMinIODraft(context.Context, connector.MinIODraftInput) (connector.MinIODraftCheck, error)
-}
 type connectorHandler struct {
 	service connectorService
 	auditor audit.Logger
@@ -98,7 +50,7 @@ func registerConnectorRoutes(router chi.Router, service connectorService, audito
 				writeConnectorError(w, r, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			writeJSON(w, http.StatusOK, collection(items))
 		})
 		router.With(guard(authorization.ResourceUse)).Get("/resources/{resourceID}/kubernetes/namespaces", func(w http.ResponseWriter, r *http.Request) {
 			items, err := workloads.ListKubernetesNamespaces(r.Context(), chi.URLParam(r, "resourceID"), r.URL.Query().Get("context"))
@@ -106,7 +58,7 @@ func registerConnectorRoutes(router chi.Router, service connectorService, audito
 				writeConnectorError(w, r, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			writeJSON(w, http.StatusOK, collection(items))
 		})
 		router.With(guard(authorization.ResourceUse)).Get("/resources/{resourceID}/kubernetes/workloads", func(w http.ResponseWriter, r *http.Request) {
 			namespace := r.URL.Query().Get("namespace")
@@ -141,231 +93,48 @@ func registerConnectorRoutes(router chi.Router, service connectorService, audito
 		})
 	}
 	router.With(guard(authorization.ResourceUse)).Post("/resources/{resourceID}/connection-tests", handler.test)
-	if draft, ok := service.(dockerDraftConnectorService); ok {
-		router.With(guard(authorization.ResourceUpdate)).Post("/docker/connection-tests", func(w http.ResponseWriter, r *http.Request) {
-			var body connector.DockerDraftInput
-			if !decodeRequest(w, r, &body) {
-				return
-			}
-			check, err := draft.TestDockerDraft(r.Context(), body)
-			if err != nil {
-				writeConnectorError(w, r, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, check)
-		})
+
+	drafts := map[string]http.HandlerFunc{
+		"docker":        draftTest(connector.TestDockerDraft),
+		"kubernetes":    draftTest(connector.TestKubernetesDraft),
+		"host":          draftTest(connector.TestHostDraft),
+		"postgresql":    draftTest(connector.TestPostgreSQLDraft),
+		"redis":         draftTest(connector.TestRedisDraft),
+		"tongrds":       draftTest(connector.TestTongRDSDraft),
+		"nacos":         draftTest(connector.TestNacosDraft),
+		"mysql":         draftTest(connector.TestMySQLDraft),
+		"oracle":        draftTest(connector.TestOracleDraft),
+		"oceanbase":     draftTest(connector.TestOceanBaseDraft),
+		"rabbitmq":      draftTest(connector.TestRabbitMQDraft),
+		"nats":          draftTest(connector.TestNATSDraft),
+		"kafka":         draftTest(connector.TestKafkaDraft),
+		"rocketmq":      draftTest(connector.TestRocketMQDraft),
+		"elasticsearch": draftTest(connector.TestElasticsearchDraft),
+		"minio":         draftTest(connector.TestMinIODraft),
 	}
-	if draft, ok := service.(kubernetesDraftConnectorService); ok {
-		router.With(guard(authorization.ResourceUpdate)).Post("/kubernetes/connection-tests", func(w http.ResponseWriter, r *http.Request) {
-			var body connector.KubernetesDraftInput
-			if !decodeRequest(w, r, &body) {
-				return
-			}
-			check, err := draft.TestKubernetesDraft(r.Context(), body)
-			if err != nil {
-				writeConnectorError(w, r, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, check)
-		})
-	}
-	if draft, ok := service.(hostDraftConnectorService); ok {
-		router.With(guard(authorization.ResourceUpdate)).Post("/host/connection-tests", func(w http.ResponseWriter, r *http.Request) {
-			var body connector.HostDraftInput
-			if !decodeRequest(w, r, &body) {
-				return
-			}
-			check, err := draft.TestHostDraft(r.Context(), body)
-			if err != nil {
-				writeConnectorError(w, r, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, check)
-		})
-	}
-	if draft, ok := service.(postgresqlDraftConnectorService); ok {
-		router.With(guard(authorization.ResourceUpdate)).Post("/postgresql/connection-tests", func(w http.ResponseWriter, r *http.Request) {
-			var body connector.PostgreSQLDraftInput
-			if !decodeRequest(w, r, &body) {
-				return
-			}
-			check, err := draft.TestPostgreSQLDraft(r.Context(), body)
-			if err != nil {
-				writeConnectorError(w, r, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, check)
-		})
-	}
-	if draft, ok := service.(redisDraftConnectorService); ok {
-		router.With(guard(authorization.ResourceUpdate)).Post("/redis/connection-tests", func(w http.ResponseWriter, r *http.Request) {
-			var body connector.RedisDraftInput
-			if !decodeRequest(w, r, &body) {
-				return
-			}
-			check, err := draft.TestRedisDraft(r.Context(), body)
-			if err != nil {
-				writeConnectorError(w, r, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, check)
-		})
-	}
-	if draft, ok := service.(tongRDSDraftConnectorService); ok {
-		router.With(guard(authorization.ResourceUpdate)).Post("/tongrds/connection-tests", func(w http.ResponseWriter, r *http.Request) {
-			var body connector.TongRDSDraftInput
-			if !decodeRequest(w, r, &body) {
-				return
-			}
-			check, err := draft.TestTongRDSDraft(r.Context(), body)
-			if err != nil {
-				writeConnectorError(w, r, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, check)
-		})
-	}
-	if draft, ok := service.(nacosDraftConnectorService); ok {
-		router.With(guard(authorization.ResourceUpdate)).Post("/nacos/connection-tests", func(w http.ResponseWriter, r *http.Request) {
-			var body connector.NacosDraftInput
-			if !decodeRequest(w, r, &body) {
-				return
-			}
-			check, err := draft.TestNacosDraft(r.Context(), body)
-			if err != nil {
-				writeConnectorError(w, r, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, check)
-		})
-	}
-	if draft, ok := service.(mysqlDraftConnectorService); ok {
-		router.With(guard(authorization.ResourceUpdate)).Post("/mysql/connection-tests", func(w http.ResponseWriter, r *http.Request) {
-			var body connector.MySQLDraftInput
-			if !decodeRequest(w, r, &body) {
-				return
-			}
-			check, err := draft.TestMySQLDraft(r.Context(), body)
-			if err != nil {
-				writeConnectorError(w, r, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, check)
-		})
-	}
-	if draft, ok := service.(oracleDraftConnectorService); ok {
-		router.With(guard(authorization.ResourceUpdate)).Post("/oracle/connection-tests", func(w http.ResponseWriter, r *http.Request) {
-			var body connector.OracleDraftInput
-			if !decodeRequest(w, r, &body) {
-				return
-			}
-			check, err := draft.TestOracleDraft(r.Context(), body)
-			if err != nil {
-				writeConnectorError(w, r, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, check)
-		})
-	}
-	if draft, ok := service.(oceanBaseDraftConnectorService); ok {
-		router.With(guard(authorization.ResourceUpdate)).Post("/oceanbase/connection-tests", func(w http.ResponseWriter, r *http.Request) {
-			var body connector.OceanBaseDraftInput
-			if !decodeRequest(w, r, &body) {
-				return
-			}
-			check, err := draft.TestOceanBaseDraft(r.Context(), body)
-			if err != nil {
-				writeConnectorError(w, r, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, check)
-		})
-	}
-	if draft, ok := service.(rabbitMQDraftConnectorService); ok {
-		router.With(guard(authorization.ResourceUpdate)).Post("/rabbitmq/connection-tests", func(w http.ResponseWriter, r *http.Request) {
-			var body connector.RabbitMQDraftInput
-			if !decodeRequest(w, r, &body) {
-				return
-			}
-			check, err := draft.TestRabbitMQDraft(r.Context(), body)
-			if err != nil {
-				writeConnectorError(w, r, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, check)
-		})
-	}
-	if draft, ok := service.(natsDraftConnectorService); ok {
-		router.With(guard(authorization.ResourceUpdate)).Post("/nats/connection-tests", func(w http.ResponseWriter, r *http.Request) {
-			var body connector.NATSDraftInput
-			if !decodeRequest(w, r, &body) {
-				return
-			}
-			check, err := draft.TestNATSDraft(r.Context(), body)
-			if err != nil {
-				writeConnectorError(w, r, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, check)
-		})
-	}
-	if draft, ok := service.(kafkaDraftConnectorService); ok {
-		router.With(guard(authorization.ResourceUpdate)).Post("/kafka/connection-tests", func(w http.ResponseWriter, r *http.Request) {
-			var body connector.KafkaDraftInput
-			if !decodeRequest(w, r, &body) {
-				return
-			}
-			check, err := draft.TestKafkaDraft(r.Context(), body)
-			if err != nil {
-				writeConnectorError(w, r, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, check)
-		})
-	}
-	if draft, ok := service.(rocketMQDraftConnectorService); ok {
-		router.With(guard(authorization.ResourceUpdate)).Post("/rocketmq/connection-tests", func(w http.ResponseWriter, r *http.Request) {
-			var body connector.RocketMQDraftInput
-			if !decodeRequest(w, r, &body) {
-				return
-			}
-			check, err := draft.TestRocketMQDraft(r.Context(), body)
-			if err != nil {
-				writeConnectorError(w, r, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, check)
-		})
-	}
-	if draft, ok := service.(elasticsearchDraftConnectorService); ok {
-		router.With(guard(authorization.ResourceUpdate)).Post("/elasticsearch/connection-tests", func(w http.ResponseWriter, r *http.Request) {
-			var body connector.ElasticsearchDraftInput
-			if !decodeRequest(w, r, &body) {
-				return
-			}
-			check, err := draft.TestElasticsearchDraft(r.Context(), body)
-			if err != nil {
-				writeConnectorError(w, r, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, check)
-		})
-	}
-	if draft, ok := service.(minIODraftConnectorService); ok {
-		router.With(guard(authorization.ResourceUpdate)).Post("/minio/connection-tests", func(w http.ResponseWriter, r *http.Request) {
-			var body connector.MinIODraftInput
-			if !decodeRequest(w, r, &body) {
-				return
-			}
-			check, err := draft.TestMinIODraft(r.Context(), body)
-			if err != nil {
-				writeConnectorError(w, r, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, check)
-		})
-	}
+	router.With(guard(authorization.ResourceUpdate)).Post("/connection-tests/draft", func(w http.ResponseWriter, r *http.Request) {
+		kinds := r.URL.Query()["kind"]
+		if len(kinds) != 1 || drafts[kinds[0]] == nil {
+			writeError(w, r, http.StatusBadRequest, "invalid_request", "A single supported draft kind is required")
+			return
+		}
+		drafts[kinds[0]](w, r)
+	})
 	router.With(guard(authorization.ResourceRead)).Get("/resources/{resourceID}/connection-tests/latest", handler.latest)
+}
+
+func draftTest[T any](test func(context.Context, T) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var input *T
+		if !decodeRequest(w, r, &input) {
+			return
+		}
+		if input == nil {
+			writeError(w, r, http.StatusBadRequest, "invalid_request", "Draft configuration is required")
+			return
+		}
+		writeJSON(w, http.StatusOK, connector.CheckDraft(r.Context(), *input, test))
+	}
 }
 
 func (h connectorHandler) test(writer http.ResponseWriter, request *http.Request) {

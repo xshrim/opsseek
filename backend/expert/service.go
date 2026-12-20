@@ -10,6 +10,7 @@ import (
 
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
+	"opsseek/backend/pagination"
 )
 
 type ExpertResolver struct {
@@ -42,12 +43,7 @@ type ExpertCatalog interface {
 	GetVisibleExpert(context.Context, string, string) (Expert, error)
 }
 
-type ExpertPage struct {
-	Items    []Expert `json:"items"`
-	Page     int      `json:"page"`
-	PageSize int      `json:"page_size"`
-	Total    int64    `json:"total"`
-}
+type ExpertPage = pagination.PageEnvelope[Expert]
 
 type PagedExpertCatalog interface {
 	ListExpertsPage(context.Context, string, string, int, int) (ExpertPage, error)

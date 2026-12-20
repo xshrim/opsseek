@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,12 +15,14 @@ import (
 	"opsseek/backend/audit"
 	"opsseek/backend/authorization"
 	"opsseek/backend/diagnosis"
+	"opsseek/backend/pagination"
 )
 
 type diagnosisService interface {
+	EvidenceDetail(context.Context, string, string) (diagnosis.Evidence, error)
 	Start(context.Context, diagnosis.StartInput) (diagnosis.Session, error)
-	Get(context.Context, string) (diagnosis.Snapshot, error)
-	List(context.Context, string, int) ([]diagnosis.Session, error)
+	Get(context.Context, string, int) (diagnosis.Snapshot, error)
+	List(context.Context, string, int, *pagination.Position) ([]diagnosis.Session, error)
 	AddTarget(context.Context, string, string) (diagnosis.Target, error)
 	Ask(context.Context, string, string) (diagnosis.Message, error)
 	EventsAfter(context.Context, string, int64, int) ([]diagnosis.Event, error)
@@ -29,8 +32,28 @@ type diagnosisEventNotifier interface {
 	SubscribeEvents(context.Context, string) (<-chan struct{}, func())
 }
 
+type diagnosisRunEventReader interface {
+	EventsAfterRun(context.Context, string, string, int, int64, int) ([]diagnosis.Event, error)
+}
+
+type diagnosisEvidenceHistory interface {
+	EvidenceHistory(context.Context, string, int, *pagination.Position) (pagination.Result[diagnosis.Evidence], error)
+}
+
 type diagnosisMessageAsker interface {
 	AskMessage(context.Context, string, diagnosis.AppendMessageInput) (diagnosis.Message, error)
+}
+
+type diagnosisQueuedMessageEditor interface {
+	UpdateQueuedMessage(context.Context, string, string, string) (diagnosis.Message, error)
+}
+
+type diagnosisQueuedMessageDeleter interface {
+	DeleteQueuedMessage(context.Context, string, string) error
+}
+
+type diagnosisQueuedMessageGuider interface {
+	GuideQueuedMessage(context.Context, string, string) error
 }
 
 type diagnosisTargetRemover interface {
@@ -99,6 +122,10 @@ type askDiagnosisRequest struct {
 	Attachments          []diagnosis.Attachment `json:"attachments,omitempty"`
 }
 
+type updateDiagnosisQueuedMessageRequest struct {
+	Content string `json:"content"`
+}
+
 func registerDiagnosisRoutes(router chi.Router, service diagnosisService, auditor audit.Logger, requirePermission func(authorization.Permission) func(http.Handler) http.Handler, authorizationServices ...authorizationService) {
 	if service == nil {
 		return
@@ -118,9 +145,14 @@ func registerDiagnosisRoutes(router chi.Router, service diagnosisService, audito
 	router.With(guard(authorization.DiagnosisRead)).Get("/diagnosis-sessions", h.list)
 	router.Route("/diagnosis-sessions/{sessionID}", func(router chi.Router) {
 		router.With(guard(authorization.DiagnosisRead)).Get("/", h.get)
+		router.With(guard(authorization.DiagnosisRead)).Get("/evidence", h.evidenceHistory)
+		router.With(guard(authorization.DiagnosisRead)).Get("/evidence/{evidenceID}", h.evidenceDetail)
 		router.With(guard(authorization.DiagnosisStart)).Post("/targets", h.addTarget)
 		router.With(guard(authorization.DiagnosisStart)).Delete("/targets/{resourceID}", h.removeTarget)
 		router.With(guard(authorization.DiagnosisStart)).Post("/messages", h.ask)
+		router.With(guard(authorization.DiagnosisStart)).Patch("/messages/{messageID}", h.updateQueuedMessage)
+		router.With(guard(authorization.DiagnosisStart)).Delete("/messages/{messageID}", h.deleteQueuedMessage)
+		router.With(guard(authorization.DiagnosisStart)).Post("/messages/{messageID}/guide", h.guideQueuedMessage)
 		router.With(guard(authorization.DiagnosisStart)).Post("/cancel", h.cancel)
 		router.With(guard(authorization.DiagnosisStart)).Delete("/", h.delete)
 		router.With(guard(authorization.DiagnosisStart)).Patch("/sharing", h.setSharing)
@@ -216,21 +248,31 @@ func (h diagnosisHandler) start(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h diagnosisHandler) list(w http.ResponseWriter, r *http.Request) {
-	limit, err := positiveLimit(r.URL.Query().Get("limit"), 50, 100)
-	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "invalid_request", err.Error())
+	limit, before, ok := historyRequest(w, r)
+	if !ok {
 		return
 	}
-	items, err := h.service.List(r.Context(), r.URL.Query().Get("scope_id"), limit)
+	items, err := h.service.List(r.Context(), r.URL.Query().Get("scope_id"), limit+1, before)
 	if err != nil {
 		writeDiagnosisError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeHistory(w, r, items, limit, func(item diagnosis.Session) pagination.Position {
+		return pagination.Position{CreatedAt: item.CreatedAt, ID: item.ID}
+	})
 }
 
 func (h diagnosisHandler) get(w http.ResponseWriter, r *http.Request) {
-	item, err := h.service.Get(r.Context(), chi.URLParam(r, "sessionID"))
+	var before int
+	if value := r.URL.Query().Get("before_sequence"); value != "" {
+		n, err := strconv.ParseInt(value, 10, 32)
+		if err != nil || n < 1 {
+			writeError(w, r, http.StatusBadRequest, "invalid_request", "invalid before_sequence")
+			return
+		}
+		before = int(n)
+	}
+	item, err := h.service.Get(r.Context(), chi.URLParam(r, "sessionID"), before)
 	if err != nil {
 		writeDiagnosisError(w, r, err)
 		return
@@ -272,7 +314,7 @@ func (h diagnosisHandler) ask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.SkillID != "" || body.ExpertID != "" || body.ExpertGroupID != "" {
-		snapshot, err := h.service.Get(r.Context(), chi.URLParam(r, "sessionID"))
+		snapshot, err := h.service.Get(r.Context(), chi.URLParam(r, "sessionID"), 0)
 		if err != nil {
 			writeDiagnosisError(w, r, err)
 			return
@@ -299,15 +341,90 @@ func (h diagnosisHandler) ask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, item)
 }
 
+func (h diagnosisHandler) updateQueuedMessage(w http.ResponseWriter, r *http.Request) {
+	editor, ok := h.service.(diagnosisQueuedMessageEditor)
+	if !ok {
+		writeError(w, r, http.StatusNotImplemented, "queued_message_edit_unavailable", "Queued diagnosis message editing is unavailable")
+		return
+	}
+	var body updateDiagnosisQueuedMessageRequest
+	if !decodeRequest(w, r, &body) {
+		return
+	}
+	item, err := editor.UpdateQueuedMessage(r.Context(), chi.URLParam(r, "sessionID"), chi.URLParam(r, "messageID"), body.Content)
+	if err != nil {
+		writeDiagnosisError(w, r, err)
+		return
+	}
+	h.record(r, "diagnosis.message.update", "diagnosis_session", chi.URLParam(r, "sessionID"), "")
+	writeJSON(w, http.StatusOK, item)
+}
+
+func (h diagnosisHandler) deleteQueuedMessage(w http.ResponseWriter, r *http.Request) {
+	deleter, ok := h.service.(diagnosisQueuedMessageDeleter)
+	if !ok {
+		writeError(w, r, http.StatusNotImplemented, "queued_message_delete_unavailable", "Queued diagnosis message deletion is unavailable")
+		return
+	}
+	if err := deleter.DeleteQueuedMessage(r.Context(), chi.URLParam(r, "sessionID"), chi.URLParam(r, "messageID")); err != nil {
+		writeDiagnosisError(w, r, err)
+		return
+	}
+	h.record(r, "diagnosis.message.delete", "diagnosis_session", chi.URLParam(r, "sessionID"), "")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h diagnosisHandler) guideQueuedMessage(w http.ResponseWriter, r *http.Request) {
+	guider, ok := h.service.(diagnosisQueuedMessageGuider)
+	if !ok {
+		writeError(w, r, http.StatusNotImplemented, "queued_message_guide_unavailable", "Queued diagnosis message guidance is unavailable")
+		return
+	}
+	if err := guider.GuideQueuedMessage(r.Context(), chi.URLParam(r, "sessionID"), chi.URLParam(r, "messageID")); err != nil {
+		writeDiagnosisError(w, r, err)
+		return
+	}
+	h.record(r, "diagnosis.message.guide", "diagnosis_session", chi.URLParam(r, "sessionID"), "")
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h diagnosisHandler) events(w http.ResponseWriter, r *http.Request) {
 	after, err := eventCursor(r)
 	if err != nil {
 		writeError(w, r, http.StatusBadRequest, "invalid_request", err.Error())
 		return
 	}
+	const batchSize = 200
+	sessionID := chi.URLParam(r, "sessionID")
+	runID := strings.TrimSpace(r.URL.Query().Get("run_id"))
+	attemptValue := strings.TrimSpace(r.URL.Query().Get("attempt"))
+	attempt := 0
+	if runID != "" || attemptValue != "" {
+		parsed, parseErr := strconv.Atoi(attemptValue)
+		if runID == "" || parseErr != nil || parsed < 1 || parsed > 100 {
+			writeError(w, r, http.StatusBadRequest, "invalid_request", "run_id and a valid attempt are required together")
+			return
+		}
+		attempt = parsed
+	}
+	readEvents := func(ctx context.Context, cursor int64) ([]diagnosis.Event, error) {
+		if runID != "" {
+			if reader, ok := h.service.(diagnosisRunEventReader); ok {
+				return reader.EventsAfterRun(ctx, sessionID, runID, attempt, cursor, batchSize)
+			}
+		}
+		return h.service.EventsAfter(ctx, sessionID, cursor, batchSize)
+	}
+	var wake <-chan struct{}
+	unsubscribe := func() {}
+	if notifier, ok := h.service.(diagnosisEventNotifier); ok {
+		wake, unsubscribe = notifier.SubscribeEvents(r.Context(), sessionID)
+	}
+	defer unsubscribe()
 	// An authorization-aware service call validates the session before the
 	// stream headers are committed, allowing normal JSON errors on rejection.
-	if _, err := h.service.EventsAfter(r.Context(), chi.URLParam(r, "sessionID"), after, 1); err != nil {
+	events, err := readEvents(r.Context(), after)
+	if err != nil {
 		writeDiagnosisError(w, r, err)
 		return
 	}
@@ -316,43 +433,47 @@ func (h diagnosisHandler) events(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 	controller := http.NewResponseController(w)
-	var wake <-chan struct{}
-	unsubscribe := func() {}
-	if notifier, ok := h.service.(diagnosisEventNotifier); ok {
-		wake, unsubscribe = notifier.SubscribeEvents(r.Context(), chi.URLParam(r, "sessionID"))
-	}
-	defer unsubscribe()
+	const activeInterval = 300 * time.Millisecond
+	interval := activeInterval
 	for {
-		events, err := h.service.EventsAfter(r.Context(), chi.URLParam(r, "sessionID"), after, 200)
-		if err != nil {
-			return
-		}
 		for _, event := range events {
 			if err := writeSSEEvent(w, controller, event); err != nil {
 				return
 			}
 			after = event.ID
-			// A diagnosis execution may emit execution.completed before its
-			// report is persisted. Keep the stream open through that
-			// post-processing window, then close after the durable report or
-			// diagnosis terminal marker so clients do not leak an EventSource.
 			if terminalDiagnosisEvent(event) {
 				return
 			}
 		}
-		select {
-		case <-r.Context().Done():
+		if len(events) < batchSize {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-wake:
+				interval = activeInterval
+			case <-time.After(interval):
+				if len(events) == 0 {
+					interval = min(interval*2, 2*time.Second)
+				} else {
+					interval = activeInterval
+				}
+			}
+		}
+		events, err = readEvents(r.Context(), after)
+		if err != nil {
 			return
-		case <-wake:
-			// An event was appended. Fetch it immediately using the cursor above.
-		case <-time.After(300 * time.Millisecond):
 		}
 	}
 }
 
 func terminalDiagnosisEvent(event diagnosis.Event) bool {
 	switch event.Type {
-	case "report.ready", "diagnosis.failed", "diagnosis.cancelled":
+	case "report.ready":
+		var data struct {
+			Pending bool `json:"chain_pending"`
+		}
+		return json.Unmarshal(event.Payload, &data) != nil || !data.Pending
+	case "causal_chain.ready", "causal_chain.failed", "diagnosis.succeeded", "diagnosis.failed", "diagnosis.cancelled":
 		return true
 	default:
 		return false
@@ -384,17 +505,6 @@ func eventCursor(r *http.Request) (int64, error) {
 	return parsed, nil
 }
 
-func positiveLimit(raw string, fallback, maximum int) (int, error) {
-	if strings.TrimSpace(raw) == "" {
-		return fallback, nil
-	}
-	value, err := strconv.Atoi(raw)
-	if err != nil || value < 1 || value > maximum {
-		return 0, fmt.Errorf("limit must be between 1 and %d", maximum)
-	}
-	return value, nil
-}
-
 func writeDiagnosisError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, diagnosis.ErrNotFound):
@@ -417,4 +527,40 @@ func (h diagnosisHandler) record(r *http.Request, action, targetType, targetID, 
 		return
 	}
 	_ = h.auditor.Record(r.Context(), audit.Event{ActorUserID: currentUser(r).ID, Action: action, TargetType: targetType, TargetID: targetID, ScopeID: scopeID, RequestID: middleware.GetReqID(r.Context()), ClientIP: requestClientIP(r), Details: map[string]any{}})
+}
+
+func (h diagnosisHandler) evidenceDetail(w http.ResponseWriter, r *http.Request) {
+	item, err := h.service.EvidenceDetail(r.Context(), chi.URLParam(r, "sessionID"), chi.URLParam(r, "evidenceID"))
+	if err != nil {
+		writeDiagnosisError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+func (h diagnosisHandler) evidenceHistory(w http.ResponseWriter, r *http.Request) {
+	service, ok := h.service.(diagnosisEvidenceHistory)
+	if !ok {
+		writeError(w, r, http.StatusNotImplemented, "evidence_history_unavailable", "Diagnosis evidence history is unavailable")
+		return
+	}
+	request, ok := parseCursorRequest(w, r)
+	if !ok {
+		return
+	}
+	var before *pagination.Position
+	if request.Cursor != "" {
+		position, err := pagination.DecodeCursor[pagination.Position](request.Cursor)
+		if err != nil || position.CreatedAt.IsZero() || strings.TrimSpace(position.ID) == "" {
+			writeError(w, r, http.StatusBadRequest, "invalid_request", "cursor is invalid")
+			return
+		}
+		before = &position
+	}
+	result, err := service.EvidenceHistory(r.Context(), chi.URLParam(r, "sessionID"), request.Limit, before)
+	if err != nil {
+		writeDiagnosisError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }

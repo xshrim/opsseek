@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
+	"opsseek/backend/pagination"
 )
 
 func registerEngineEventRoutes(router chi.Router, store engine.EventStore, access engine.ExecutionAccessStore, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
@@ -77,12 +77,18 @@ func (h engineEvidenceHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	query := r.URL.Query()
 	id := query.Get("id")
-	offset, _ := strconv.Atoi(query.Get("offset"))
-	limit := 50
-	if id != "" {
-		limit, offset = 1, 0
+	limit, after, ok := historyRequest(w, r)
+	if !ok {
+		return
 	}
-	items, err := h.store.ListExecutionEvidence(r.Context(), executionID, id, max(0, offset), limit)
+	if id != "" {
+		if after != nil {
+			writeError(w, r, http.StatusBadRequest, "invalid_request", "id cannot be combined with cursor")
+			return
+		}
+		limit = 1
+	}
+	items, err := h.store.ListExecutionEvidence(r.Context(), executionID, id, after, limit+1)
 	if errors.Is(err, authorization.ErrForbidden) {
 		writeError(w, r, http.StatusForbidden, "forbidden", "You do not have permission to read this evidence")
 		return
@@ -91,7 +97,9 @@ func (h engineEvidenceHandler) list(w http.ResponseWriter, r *http.Request) {
 		writeEngineError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeHistory(w, r, items, limit, func(item engine.StoredEvidence) pagination.Position {
+		return pagination.Position{CreatedAt: item.CreatedAt, ID: item.ID}
+	})
 }
 
 func (h engineToolHandler) list(w http.ResponseWriter, r *http.Request) {
@@ -103,12 +111,25 @@ func (h engineToolHandler) list(w http.ResponseWriter, r *http.Request) {
 	if !allowExecutionAccess(w, r, h.access, executionID) {
 		return
 	}
-	items, err := h.store.ListToolCalls(r.Context(), executionID, 200)
+	req, ok := parseCursorRequest(w, r)
+	if !ok {
+		return
+	}
+	after := 0
+	if req.Cursor != "" {
+		seq, err := pagination.DecodeCursor[int](req.Cursor)
+		if err != nil || seq < 1 {
+			writeError(w, r, http.StatusBadRequest, "invalid_request", "cursor is invalid")
+			return
+		}
+		after = seq
+	}
+	items, err := h.store.ListToolCalls(r.Context(), executionID, after, req.Limit+1)
 	if err != nil {
 		writeEngineError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeHistory(w, r, items, req.Limit, func(item engine.ToolCallRecord) int { return item.Sequence })
 }
 
 type engineEventHandler struct {

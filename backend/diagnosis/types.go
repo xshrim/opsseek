@@ -18,6 +18,7 @@ const (
 )
 
 type Session struct {
+	activeRun          Run
 	Collaboration      int             `json:"collaboration"`
 	ID                 string          `json:"id"`
 	ScopeID            string          `json:"scope_id"`
@@ -46,6 +47,7 @@ type Target struct {
 }
 
 type Message struct {
+	Partial                   bool         `json:"partial,omitempty"`
 	ID                        string       `json:"id"`
 	SessionID                 string       `json:"session_id"`
 	Role                      string       `json:"role"`
@@ -70,27 +72,6 @@ type Attachment struct {
 	Content   string `json:"content"`
 }
 
-type Plan struct {
-	ID        string     `json:"id"`
-	SessionID string     `json:"session_id"`
-	Summary   string     `json:"summary"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
-	Steps     []PlanStep `json:"steps,omitempty"`
-}
-
-type PlanStep struct {
-	ID        string    `json:"id"`
-	PlanID    string    `json:"plan_id"`
-	Phase     string    `json:"phase"`
-	Status    string    `json:"status"`
-	Title     string    `json:"title"`
-	Detail    string    `json:"detail"`
-	Sequence  int       `json:"sequence"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
-
 type Event struct {
 	ID        int64           `json:"id"`
 	SessionID string          `json:"session_id"`
@@ -111,7 +92,7 @@ type Evidence struct {
 	WindowStart      *time.Time      `json:"window_start,omitempty"`
 	WindowEnd        *time.Time      `json:"window_end,omitempty"`
 	Summary          json.RawMessage `json:"summary"`
-	Content          json.RawMessage `json:"content"`
+	Content          json.RawMessage `json:"content,omitempty"`
 	Partial          bool            `json:"partial"`
 	Untrusted        bool            `json:"untrusted"`
 	CreatedAt        time.Time       `json:"created_at"`
@@ -126,9 +107,12 @@ type PriorEvidence struct {
 	Untrusted   bool      `json:"untrusted"`
 }
 
-// Run is one completed answer attempt. A follow-up creates a new run so its
-// evidence and causal conclusion never overwrite an earlier diagnosis.
+// Run binds one question to its answer and evidence across execution attempts.
 type Run struct {
+	TargetIDs         []string        `json:"-"`
+	Attempt           int             `json:"attempt"`
+	CausalChainStatus string          `json:"causal_chain_status,omitempty"`
+	AnswerMessageID   *string         `json:"answer_message_id,omitempty"`
 	TargetStates      json.RawMessage `json:"target_states,omitempty"`
 	Collaboration     int             `json:"collaboration"`
 	ID                string          `json:"id"`
@@ -136,7 +120,7 @@ type Run struct {
 	Sequence          int             `json:"sequence"`
 	QuestionMessageID *string         `json:"question_message_id,omitempty"`
 	Status            string          `json:"status"`
-	StartedAt         time.Time       `json:"started_at"`
+	StartedAt         *time.Time      `json:"started_at,omitempty"`
 	CompletedAt       *time.Time      `json:"completed_at,omitempty"`
 }
 
@@ -177,6 +161,7 @@ type CausalChain struct {
 }
 
 type Report struct {
+	RunID           string          `json:"run_id"`
 	ID              string          `json:"id"`
 	SessionID       string          `json:"session_id"`
 	Status          string          `json:"status"`
@@ -187,15 +172,17 @@ type Report struct {
 }
 
 type Snapshot struct {
-	Session      Session       `json:"session"`
-	Targets      []Target      `json:"targets"`
-	Messages     []Message     `json:"messages"`
-	Plan         *Plan         `json:"plan,omitempty"`
-	Evidence     []Evidence    `json:"evidence"`
-	Runs         []Run         `json:"runs"`
-	CausalChains []CausalChain `json:"causal_chains"`
-	Report       *Report       `json:"report,omitempty"`
-	Events       []Event       `json:"events,omitempty"`
+	BeforeSequence int           `json:"before_sequence,omitempty"`
+	EvidenceNext   *string       `json:"evidence_next,omitempty"`
+	Session        Session       `json:"session"`
+	Targets        []Target      `json:"targets"`
+	Messages       []Message     `json:"messages"`
+	QueuedMessages []Message     `json:"queued_messages,omitempty"`
+	Evidence       []Evidence    `json:"evidence"`
+	Runs           []Run         `json:"runs"`
+	CausalChains   []CausalChain `json:"causal_chains"`
+	Report         *Report       `json:"report,omitempty"`
+	Events         []Event       `json:"events,omitempty"`
 }
 
 type StartInput struct {

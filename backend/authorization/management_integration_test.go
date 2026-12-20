@@ -78,6 +78,20 @@ func TestGroupRoleBindingAndEscalationBoundary(t *testing.T) {
 	if _, err := management.CreateRoleBinding(ctx, admin.ID, authorization.GrantRoleInput{SubjectType: "group", SubjectID: group.ID, RoleID: teamViewerID, ScopeID: team.Scope.ID}, authorizationEvent(admin.ID)); err != nil {
 		t.Fatalf("CreateRoleBinding() error = %v", err)
 	}
+	for _, test := range []struct {
+		page   int
+		search string
+		want   int64
+		count  int
+	}{{1, "", 2, 1}, {2, "", 2, 1}, {3, "", 2, 0}, {1, "T05-MANAGED", 1, 1}} {
+		page, total, err := management.ListManagedUsers(ctx, teamAdmin, test.search, test.page, 1)
+		if err != nil || total != test.want || len(page) != test.count {
+			t.Fatalf("query %+v returned %v total=%d err=%v", test, page, total, err)
+		}
+		if len(page) == 1 && page[0].CanManage != (page[0].ID == managedUser) {
+			t.Fatalf("unexpected management grant: %+v", page)
+		}
+	}
 	if canManage, err := management.CanManageUser(ctx, teamAdmin, managedUser); err != nil || !canManage {
 		t.Fatalf("CanManageUser(team admin, managed user) = %v, %v; want true", canManage, err)
 	}
@@ -120,6 +134,24 @@ func TestGroupRoleBindingAndEscalationBoundary(t *testing.T) {
 	}
 	if auditCount != 3 {
 		t.Fatalf("management audit events = %d, want 3", auditCount)
+	}
+	// A higher role inherited through another group must block both list and single-user management.
+	privileged, err := management.CreateGroup(ctx, admin.ID, authorization.CreateGroupInput{ScopeID: platform.Scope.ID, Name: "Platform operators"}, authorizationEvent(admin.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := management.AddGroupMember(ctx, admin.ID, privileged.ID, managedUser, authorizationEvent(admin.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := management.CreateRoleBinding(ctx, admin.ID, authorization.GrantRoleInput{SubjectType: "group", SubjectID: privileged.ID, RoleID: platformAdminRoleID, ScopeID: platform.Scope.ID}, authorizationEvent(admin.ID)); err != nil {
+		t.Fatal(err)
+	}
+	users, total, err := management.ListManagedUsers(ctx, teamAdmin, "t05-managed", 1, 1)
+	if err != nil || total != 1 || len(users) != 1 || users[0].CanManage {
+		t.Fatalf("inherited platform access not protected: %+v %d %v", users, total, err)
+	}
+	if allowed, err := management.CanManageUser(ctx, teamAdmin, managedUser); err != nil || allowed {
+		t.Fatalf("single user access = %v, %v", allowed, err)
 	}
 }
 
@@ -440,23 +472,23 @@ func TestReadableHierarchyIncludesAllRoleLevels(t *testing.T) {
 			t.Fatalf("project role catalog = %#v, %v", roles, roleErr)
 		}
 	}
-	visibleUsers, err := management.ListVisibleUserIDs(ctx, platformActors[2])
+	visibleUsers, _, err := management.ListManagedUsers(ctx, platformActors[2], "", 1, 200)
 	if err != nil || !containsUserID(visibleUsers, teamBMember) {
 		t.Fatalf("platform viewer visible users = %#v, %v", visibleUsers, err)
 	}
-	visibleUsers, err = management.ListVisibleUserIDs(ctx, teamActors[2])
+	visibleUsers, _, err = management.ListManagedUsers(ctx, teamActors[2], "", 1, 200)
 	if err != nil || containsUserID(visibleUsers, teamBMember) || containsUserID(visibleUsers, platformActors[2]) {
 		t.Fatalf("team viewer visible users = %#v, %v", visibleUsers, err)
 	}
-	visibleUsers, err = management.ListVisibleUserIDs(ctx, projectActors[2])
+	visibleUsers, _, err = management.ListManagedUsers(ctx, projectActors[2], "", 1, 200)
 	if err != nil || containsUserID(visibleUsers, teamActors[2]) || containsUserID(visibleUsers, platformActors[2]) {
 		t.Fatalf("project viewer visible users = %#v, %v", visibleUsers, err)
 	}
 }
 
-func containsUserID(userIDs []string, target string) bool {
+func containsUserID(userIDs []authorization.ManagedUser, target string) bool {
 	for _, userID := range userIDs {
-		if userID == target {
+		if userID.ID == target {
 			return true
 		}
 	}

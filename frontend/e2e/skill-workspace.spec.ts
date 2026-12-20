@@ -18,7 +18,9 @@ for (const mode of ['create', 'edit']) {
       })
     );
     await page.route('**/api/v1/**', (route) =>
-      route.fulfill({ json: { items: [] } })
+      route.fulfill({
+        json: { items: [], total: 0, has_more: false, next: null }
+      })
     );
     await page.goto(`skill-workspace.html?${mode}`);
     const scope = page.locator(

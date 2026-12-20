@@ -35,9 +35,84 @@ describe('request', () => {
     document.querySelector('base')?.remove();
   });
 
-  it('keeps skill versions as the server array contract', async () => {
+  it('reads all visible user options in bounded pages', async () => {
+    const items = Array.from({ length: 201 }, (_, i) => ({ id: String(i) }));
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        Response.json({
+          items: items.slice(0, 200),
+          total: 201,
+          has_more: true,
+          next: '2'
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          items: items.slice(200),
+          total: 201,
+          has_more: false,
+          next: null
+        })
+      );
+    await expect(api.userOptions()).resolves.toEqual(items);
+    expect(
+      fetchMock.mock.calls.map(([url]) => new URL(String(url)).search)
+    ).toEqual(['?page=1&page_size=200', '?page=2&page_size=200']);
+    document.querySelector('base')?.remove();
+  });
+
+  it('passes opaque cursors to audit and evidence reads', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () =>
+        Response.json({ items: [], total: null, has_more: false, next: null })
+      );
+    await api.auditLogs('opaque+token');
+    await api.executionEvidencePage('execution', 'opaque+token');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [url] of fetchMock.mock.calls) {
+      const params = new URL(String(url)).searchParams;
+      expect(params.get('limit')).toBe('100');
+      expect(params.get('cursor')).toBe('opaque+token');
+      expect(params.has('offset')).toBe(false);
+    }
+    document.querySelector('base')?.remove();
+  });
+
+  it('sends draft credentials only in the typed POST body', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        Response.json({ status: 'succeeded', message: 'ok', latency_ms: 1 })
+      );
+    const draft = {
+      host: 'cache',
+      port: 6379,
+      username: 'test',
+      password: 'private-value',
+      database: 0
+    };
+    await api.testDraftConnection('redis', draft);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe(
+      'http://localhost:5173/opsseek/api/v1/connection-tests/draft?kind=redis'
+    );
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toEqual(draft);
+    document.querySelector('base')?.remove();
+  });
+
+  it('unwraps the collection contract for skill version selectors', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify([{ id: 'version' }]))
+      new Response(
+        JSON.stringify({
+          items: [{ id: 'version' }],
+          total: 1,
+          has_more: false,
+          next: null
+        })
+      )
     );
     await expect(api.skillVersions('skill')).resolves.toEqual([
       { id: 'version' }
@@ -418,6 +493,9 @@ describe('request', () => {
     );
     expect(String(api.diagnosisEventsURL('session-1', 42))).toBe(
       'http://localhost:5173/opsseek/api/v1/diagnosis-sessions/session-1/events?after=42'
+    );
+    expect(String(api.diagnosisEventsURL('session-1', 0, 'run-1', 2))).toBe(
+      'http://localhost:5173/opsseek/api/v1/diagnosis-sessions/session-1/events?after=0&run_id=run-1&attempt=2'
     );
     document.querySelector('base')?.remove();
   });

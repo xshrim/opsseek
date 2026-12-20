@@ -1129,7 +1129,7 @@ func (m *flakyProviderModel) GenerateContent(_ context.Context, _ *model.LLMRequ
 		m.mu.Unlock()
 		if call == 1 {
 			if m.partialBeforeFailure {
-				yield(&model.LLMResponse{Content: genai.NewContentFromText("不应展示", genai.RoleModel), Partial: true}, nil)
+				yield(&model.LLMResponse{Content: genai.NewContentFromText("部分回答", genai.RoleModel), Partial: true}, nil)
 			}
 			yield(nil, errors.New("call Chat Completions: EOF"))
 			return
@@ -1138,8 +1138,23 @@ func (m *flakyProviderModel) GenerateContent(_ context.Context, _ *model.LLMRequ
 	}
 }
 
-func TestRetryingModelRetriesProviderErrorsWithoutDuplicatingPartialOutput(t *testing.T) {
+func TestRetryingModelDoesNotReplayVisibleOutput(t *testing.T) {
 	delegate := &flakyProviderModel{partialBeforeFailure: true}
+	client := &retryingModel{delegate: delegate, retryDelay: time.Millisecond}
+	var visible, interrupted bool
+	for response, err := range client.GenerateContent(context.Background(), &model.LLMRequest{}, true) {
+		if err != nil {
+			interrupted = true
+			break
+		}
+		visible = response.Partial
+	}
+	if !visible || !interrupted || delegate.calls != 1 {
+		t.Fatalf("partial=%v interrupted=%v calls=%d", visible, interrupted, delegate.calls)
+	}
+}
+func TestRetryingModelRetriesBeforeFirstOutput(t *testing.T) {
+	delegate := &flakyProviderModel{}
 	var retries []ModelRetry
 	client := &retryingModel{
 		delegate:   delegate,
@@ -1260,7 +1275,7 @@ func (partialOnlyAnswerModel) GenerateContent(context.Context, *model.LLMRequest
 	}
 }
 
-func TestAgentRunnerClosesPartialOnlyModelStream(t *testing.T) {
+func TestAgentRunnerRejectsInterruptedModelStream(t *testing.T) {
 	runner := NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
 		return ModelBuildResult{Client: partialOnlyAnswerModel{}, Capabilities: []string{"text", "stream"}}, nil
 	})
@@ -1268,8 +1283,8 @@ func TestAgentRunnerClosesPartialOnlyModelStream(t *testing.T) {
 		ExecutionID: "exec-partial-only", ActorID: "actor-1", ScopeID: "scope-1", Task: "answer",
 		Budget: Budget{MaxIterations: 1, MaxTokens: 100, MaxOutputBytes: 4096},
 	}, nil)
-	if err != nil || result.Status != StatusSucceeded || result.Output != "第一行\n第二行" {
-		t.Fatalf("result=%+v err=%v, want synthesized final response", result, err)
+	if err == nil || result.Status == StatusSucceeded {
+		t.Fatalf("result=%+v err=%v, want interrupted stream", result, err)
 	}
 }
 
@@ -1432,5 +1447,31 @@ func TestExecutionPromptIncludesSafeEnvironmentFacts(t *testing.T) {
 	var decoded map[string]any
 	if err := json.Unmarshal([]byte(prompt), &decoded); err != nil {
 		t.Fatalf("execution prompt is not valid JSON: %v", err)
+	}
+}
+
+func TestDiagnosisStreamFlushesBufferedTextBeforeCompletion(t *testing.T) {
+	var events []Event
+	l := newExecutionLifecycle(t.Context(), &Runtime{}, &Request{Purpose: PurposeDiagnosis, EventSink: func(event Event) error {
+		events = append(events, event)
+		return nil
+	}})
+	send := func(kind, text string) {
+		t.Helper()
+		if err := l.emit(Event{Type: kind, Payload: map[string]any{"text": text}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send("assistant.delta", "first")
+	if len(events) != 1 || events[0].Payload["text"] != "first" {
+		t.Fatal("first chunk delayed")
+	}
+	l.lastDelta = time.Now().Add(time.Hour)
+	send("assistant.delta", "第二")
+	send("assistant.delta", "段")
+	send("assistant.completed", "")
+	l.flushDelta()
+	if len(events) != 3 || events[1].Payload["text"] != "第二段" || events[2].Type != "assistant.completed" || events[2].Sequence != 3 {
+		t.Fatalf("unexpected delivery order: %+v", events)
 	}
 }

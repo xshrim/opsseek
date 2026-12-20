@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"opsseek/backend/pagination"
 )
 
 type memoryWorkflowRuns struct {
@@ -25,7 +27,7 @@ func (m *memoryWorkflowRuns) GetWorkflowRun(_ context.Context, id string) (Workf
 	}
 	return run, nil
 }
-func (m *memoryWorkflowRuns) ListWorkflowRuns(context.Context, string, int) ([]WorkflowRun, error) {
+func (m *memoryWorkflowRuns) ListWorkflowRuns(context.Context, string, int, *pagination.Position) ([]WorkflowRun, error) {
 	panic("unused")
 }
 func (m *memoryWorkflowRuns) UpdateWorkflowRun(_ context.Context, id string, patch WorkflowRunPatch) (WorkflowRun, error) {

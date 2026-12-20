@@ -33,7 +33,7 @@ type ProviderConnectionTestWriter interface {
 }
 
 type ProviderExecutionGate interface {
-	AcquireProviderSlot(context.Context, string, int, int) (func(), error)
+	AcquireProviderSlot(context.Context, string, int, int) (context.Context, func(), error)
 }
 
 type Store interface {
@@ -45,41 +45,41 @@ type Store interface {
 
 type store struct{ pool *pgxpool.Pool }
 
-func (s *store) AcquireProviderSlot(ctx context.Context, providerID string, maxConcurrency, perMinute int) (func(), error) {
+func (s *store) AcquireProviderSlot(ctx context.Context, providerID string, maxConcurrency, perMinute int) (context.Context, func(), error) {
 	return acquireProviderSlot(ctx, s.pool, providerID, maxConcurrency, perMinute)
 }
 
-func (s *ProviderStore) AcquireProviderSlot(ctx context.Context, providerID string, maxConcurrency, perMinute int) (func(), error) {
+func (s *ProviderStore) AcquireProviderSlot(ctx context.Context, providerID string, maxConcurrency, perMinute int) (context.Context, func(), error) {
 	return acquireProviderSlot(ctx, s.pool, providerID, maxConcurrency, perMinute)
 }
 
-func acquireProviderSlot(ctx context.Context, pool *pgxpool.Pool, providerID string, maxConcurrency, perMinute int) (func(), error) {
+func acquireProviderSlot(ctx context.Context, pool *pgxpool.Pool, providerID string, maxConcurrency, perMinute int) (context.Context, func(), error) {
 	if maxConcurrency <= 0 {
 		maxConcurrency = 5
 	}
 	for {
 		tx, err := pool.Begin(ctx)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, providerID); err != nil {
 			_ = tx.Rollback(ctx)
-			return nil, err
+			return nil, nil, err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM provider_execution_leases WHERE expires_at<=now()`)
+		_, err = tx.Exec(ctx, `DELETE FROM provider_execution_leases WHERE provider_id=$1 AND expires_at<=now()`, providerID)
 		if err != nil {
 			_ = tx.Rollback(ctx)
-			return nil, err
+			return nil, nil, err
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM provider_request_events WHERE provider_id=$1 AND requested_at<=now()-interval '1 minute'`, providerID)
 		if err != nil {
 			_ = tx.Rollback(ctx)
-			return nil, err
+			return nil, nil, err
 		}
 		var active int
 		if err = tx.QueryRow(ctx, `SELECT count(*) FROM provider_execution_leases WHERE provider_id=$1`, providerID).Scan(&active); err != nil {
 			_ = tx.Rollback(ctx)
-			return nil, err
+			return nil, nil, err
 		}
 		wait := time.Second
 		allowed := active < maxConcurrency
@@ -87,7 +87,7 @@ func acquireProviderSlot(ctx context.Context, pool *pgxpool.Pool, providerID str
 			var used int
 			if err = tx.QueryRow(ctx, `SELECT count(*) FROM provider_request_events WHERE provider_id=$1 AND requested_at>now()-interval '1 minute'`, providerID).Scan(&used); err != nil {
 				_ = tx.Rollback(ctx)
-				return nil, err
+				return nil, nil, err
 			}
 			if used >= perMinute {
 				allowed = false
@@ -106,23 +106,19 @@ func acquireProviderSlot(ctx context.Context, pool *pgxpool.Pool, providerID str
 			}
 			if err != nil {
 				_ = tx.Rollback(ctx)
-				return nil, err
+				return nil, nil, err
 			}
 			if err = tx.Commit(ctx); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			return func() {
-				releaseCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer cancel()
-				_, _ = pool.Exec(releaseCtx, `DELETE FROM provider_execution_leases WHERE id=$1::text`, leaseID)
-			}, nil
+			return maintainProviderLease(ctx, pool, leaseID)
 		}
 		_ = tx.Rollback(ctx)
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		case <-timer.C:
 		}
 	}
@@ -418,4 +414,39 @@ func mapStoreError(err error) error {
 		}
 	}
 	return fmt.Errorf("store Provider configuration: %w", err)
+}
+
+func maintainProviderLease(parent context.Context, pool *pgxpool.Pool, id string) (context.Context, func(), error) {
+	ctx, cancel := context.WithCancelCause(parent)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				renew, stop := context.WithTimeout(ctx, 5*time.Second)
+				tag, err := pool.Exec(renew, `UPDATE provider_execution_leases SET expires_at=clock_timestamp()+interval '5 minutes' WHERE id=$1 AND expires_at>clock_timestamp()`, id)
+				stop()
+				if err != nil {
+					cancel(fmt.Errorf("renew provider lease: %w", err))
+					return
+				}
+				if tag.RowsAffected() != 1 {
+					cancel(errors.New("provider lease expired"))
+					return
+				}
+			}
+		}
+	}()
+	return ctx, func() {
+		cancel(nil)
+		<-done
+		release, stop := context.WithTimeout(context.Background(), 3*time.Second)
+		defer stop()
+		_, _ = pool.Exec(release, `DELETE FROM provider_execution_leases WHERE id=$1`, id)
+	}, nil
 }

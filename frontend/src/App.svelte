@@ -53,7 +53,7 @@
     actorPermissionsAtScope as getActorPermissionsAtScope,
     canManageResource,
     userRoleBindings as getUserRoleBindings,
-    usersAtScopes
+    memberIDsAtScopes
   } from './features/access/accessUtils';
   import { formatDate } from './lib/format';
   import { fetchLiveness, type BuildInfo } from './lib/health';
@@ -151,7 +151,7 @@
   };
   let authState: 'loading' | 'login' | 'ready' = 'loading';
   let currentUser: User | null = null;
-  let workspaceUsers: User[] | null = null;
+  let memberDataAvailable = false;
   let notice = '';
   let noticeTimer: number | null = null;
   let errorMessage = '';
@@ -339,14 +339,9 @@
       : selectedScopeId
         ? 1
         : teams.length;
-  $: overviewMemberCount = workspaceUsers
-    ? usersAtScopes(
-        overviewMemberScopeIDs,
-        workspaceUsers,
-        bindings,
-        groups,
-        groupMembers
-      ).length
+  $: overviewMemberCount = memberDataAvailable
+    ? memberIDsAtScopes(overviewMemberScopeIDs, bindings, groups, groupMembers)
+        .size
     : null;
   $: selectedResource =
     resources.find((resource) => resource.id === selectedResourceId) ?? null;
@@ -519,7 +514,6 @@
           api.groups(),
           api.roles(),
           api.bindings(),
-          api.users(),
           api.resourceRoles(),
           api.resourceBindings()
         ])
@@ -530,12 +524,12 @@
       schemas = loadedSchemas;
       projects = loadedProjects;
       resourceRoles =
-        permissionResult[4].status === 'fulfilled'
-          ? permissionResult[4].value
+        permissionResult[3].status === 'fulfilled'
+          ? permissionResult[3].value
           : [];
       resourceRoleBindings =
-        permissionResult[5].status === 'fulfilled'
-          ? permissionResult[5].value
+        permissionResult[4].status === 'fulfilled'
+          ? permissionResult[4].value
           : [];
       groups =
         permissionResult[0].status === 'fulfilled'
@@ -549,10 +543,9 @@
         permissionResult[2].status === 'fulfilled'
           ? permissionResult[2].value
           : [];
-      workspaceUsers =
-        permissionResult[3].status === 'fulfilled'
-          ? permissionResult[3].value
-          : null;
+      memberDataAvailable =
+        permissionResult[0].status === 'fulfilled' &&
+        permissionResult[2].status === 'fulfilled';
       groupMembers = Object.fromEntries(
         groups.map((group) => [group.id, group.member_ids ?? []])
       );
@@ -606,10 +599,10 @@
       loadDomainCatalogs(scopeID),
       api
         .workspaceResources(scopeID)
-        .then((page) => {
+        .then((items) => {
           if (generation !== resourceGeneration || selectedScopeId !== scopeID)
             return;
-          resources = page.items;
+          resources = items;
           resourceConnectionChecks = Object.fromEntries(
             resources.map((resource) => [
               resource.id,
@@ -669,12 +662,12 @@
     try {
       const [expertResult, groupResult] = await Promise.all([
         api.expertOptions(scopeID),
-        api.expertGroups(scopeID)
+        api.expertGroupOptions(scopeID)
       ]);
       if (generation !== expertOptionsGeneration || selectedScopeId !== scopeID)
         return;
       experts = expertResult;
-      expertGroups = groupResult.items;
+      expertGroups = groupResult;
       expertOptionsScopeID = scopeID;
     } catch (error) {
       if (generation === expertOptionsGeneration)
@@ -717,7 +710,7 @@
       skills = [];
       invalidateExpertOptions();
       currentUser = null;
-      workspaceUsers = null;
+      memberDataAvailable = false;
       isPlatformAdmin = false;
       hasPlatformRole = false;
       profileOpen = false;
@@ -938,9 +931,8 @@
     return message;
   }
 
-  const viewTitle = (currentView: View) => getViewTitle(currentView, accessTab);
-  const viewBreadcrumb = (currentView: View) =>
-    getViewBreadcrumb(currentView, accessTab);
+  const viewTitle = (currentView: View) => getViewTitle(currentView);
+  const viewBreadcrumb = (currentView: View) => getViewBreadcrumb(currentView);
 
   const scopeName = (id: string) => getScopeName(scopeChoices, id);
   const scopeType = (id: string) => getScopeType(scopeChoices, id);

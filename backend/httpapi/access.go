@@ -16,7 +16,6 @@ import (
 type userManagementService interface {
 	CreateUser(context.Context, identity.CreateUserInput) (identity.User, error)
 	CreateUserWithOneTimePassword(context.Context, identity.CreateUserInput) (identity.CreateUserResult, error)
-	ListUsers(context.Context) ([]identity.User, error)
 	GetUser(context.Context, string) (identity.User, error)
 	UpdateUser(context.Context, string, identity.UpdateUserInput) (identity.User, error)
 	ResetUserPassword(context.Context, string) (string, error)
@@ -31,7 +30,7 @@ type accessManagementService interface {
 	AddGroupMember(context.Context, string, string, string, audit.Event) (authorization.GroupMember, error)
 	RemoveGroupMember(context.Context, string, string, string, audit.Event) error
 	ListGroupMembers(context.Context, string, string) ([]authorization.GroupMember, error)
-	ListVisibleUserIDs(context.Context, string) ([]string, error)
+	ListManagedUsers(context.Context, string, string, int, int) ([]authorization.ManagedUser, int64, error)
 	ListRoles(context.Context, string) ([]authorization.RoleDefinition, error)
 	ValidateRoleGrants(context.Context, string, string, []string) error
 	CanManageUser(context.Context, string, string) (bool, error)
@@ -48,7 +47,7 @@ type accessManagementService interface {
 }
 
 type auditQueryService interface {
-	audit.PagedQueryer
+	audit.Queryer
 }
 
 type accessHandler struct {
@@ -90,11 +89,6 @@ type createUserResponse struct {
 	User            identity.User               `json:"user"`
 	Bindings        []authorization.RoleBinding `json:"bindings"`
 	OneTimePassword string                      `json:"one_time_password"`
-}
-
-type managedUserResponse struct {
-	identity.User
-	CanManage bool `json:"can_manage"`
 }
 
 type createGroupRequest struct {
@@ -168,42 +162,16 @@ func registerAuditAuthorizationRoutes(router chi.Router, service authorizationSe
 }
 
 func (h accessHandler) listUsers(writer http.ResponseWriter, request *http.Request) {
-	users, err := h.users.ListUsers(request.Context())
+	req, ok := parsePageRequest(writer, request)
+	if !ok {
+		return
+	}
+	users, total, err := h.access.ListManagedUsers(request.Context(), currentUser(request).ID, request.URL.Query().Get("q"), req.Page, req.PageSize)
 	if err != nil {
 		writeAccessError(writer, request, err)
 		return
 	}
-	if allowed, checkErr := h.access.IsPlatformAdmin(request.Context(), currentUser(request).ID); checkErr != nil {
-		writeAccessError(writer, request, checkErr)
-		return
-	} else if !allowed {
-		visibleIDs, visibleErr := h.access.ListVisibleUserIDs(request.Context(), currentUser(request).ID)
-		if visibleErr != nil {
-			writeAccessError(writer, request, visibleErr)
-			return
-		}
-		visible := make(map[string]struct{}, len(visibleIDs))
-		for _, userID := range visibleIDs {
-			visible[userID] = struct{}{}
-		}
-		filtered := users[:0]
-		for _, user := range users {
-			if _, ok := visible[user.ID]; ok {
-				filtered = append(filtered, user)
-			}
-		}
-		users = filtered
-	}
-	response := make([]managedUserResponse, 0, len(users))
-	for _, user := range users {
-		canManage, manageErr := h.access.CanManageUser(request.Context(), currentUser(request).ID, user.ID)
-		if manageErr != nil {
-			writeAccessError(writer, request, manageErr)
-			return
-		}
-		response = append(response, managedUserResponse{User: user, CanManage: canManage})
-	}
-	writeJSON(writer, http.StatusOK, response)
+	writeJSON(writer, http.StatusOK, pageResponse(users, total, req))
 }
 
 func (h accessHandler) createUser(writer http.ResponseWriter, request *http.Request) {
@@ -375,7 +343,7 @@ func (h accessHandler) listGroups(writer http.ResponseWriter, request *http.Requ
 		writeAccessError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, groups)
+	writeJSON(writer, http.StatusOK, collection(groups))
 }
 
 func (h accessHandler) createGroup(writer http.ResponseWriter, request *http.Request) {
@@ -427,7 +395,7 @@ func (h accessHandler) listGroupMembers(writer http.ResponseWriter, request *htt
 		writeAccessError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, members)
+	writeJSON(writer, http.StatusOK, collection(members))
 }
 
 func (h accessHandler) addGroupMember(writer http.ResponseWriter, request *http.Request) {
@@ -457,7 +425,7 @@ func (h accessHandler) listRoles(writer http.ResponseWriter, request *http.Reque
 		writeAccessError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, roles)
+	writeJSON(writer, http.StatusOK, collection(roles))
 }
 
 func (h accessHandler) listRoleBindings(writer http.ResponseWriter, request *http.Request) {
@@ -466,7 +434,7 @@ func (h accessHandler) listRoleBindings(writer http.ResponseWriter, request *htt
 		writeAccessError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, bindings)
+	writeJSON(writer, http.StatusOK, collection(bindings))
 }
 
 func (h accessHandler) createRoleBinding(writer http.ResponseWriter, request *http.Request) {
@@ -496,7 +464,7 @@ func (h accessHandler) listResourceRoles(writer http.ResponseWriter, request *ht
 		writeAccessError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, roles)
+	writeJSON(writer, http.StatusOK, collection(roles))
 }
 
 func (h accessHandler) listResourceRoleBindings(writer http.ResponseWriter, request *http.Request) {
@@ -505,7 +473,7 @@ func (h accessHandler) listResourceRoleBindings(writer http.ResponseWriter, requ
 		writeAccessError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, bindings)
+	writeJSON(writer, http.StatusOK, collection(bindings))
 }
 
 func (h accessHandler) createResourceRoleBinding(writer http.ResponseWriter, request *http.Request) {
@@ -540,21 +508,18 @@ func (h accessHandler) listAuditLogs(writer http.ResponseWriter, request *http.R
 		writeError(writer, request, http.StatusForbidden, "forbidden", "You do not have permission for this operation")
 		return
 	}
-	listRequest, ok := parseListRequest(writer, request)
-	if !ok || listRequest.Mode != pagination.Offset && listRequest.Mode != pagination.All {
-		if ok {
-			writeError(writer, request, http.StatusBadRequest, "invalid_request", "audit logs support offset and limit parameters")
-		}
+	limit, before, ok := historyRequest(writer, request)
+	if !ok {
 		return
 	}
-	var page audit.Page
-	var err error
-	page, err = h.auditLog.ListPage(request.Context(), filter.ScopeIDs, listRequest.Limit, listRequest.Offset)
+	items, err := h.auditLog.List(request.Context(), filter.ScopeIDs, limit+1, before)
 	if err != nil {
 		writeAccessError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, pageResponse(page.Items, page.Total, listRequest))
+	writeHistory(writer, request, items, limit, func(item audit.Event) pagination.Position {
+		return pagination.Position{CreatedAt: item.CreatedAt, ID: item.ID}
+	})
 }
 
 func (h accessHandler) requireManagedUser(writer http.ResponseWriter, request *http.Request, userID string) bool {

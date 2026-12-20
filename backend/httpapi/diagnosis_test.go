@@ -14,6 +14,7 @@ import (
 	"opsseek/backend/authorization"
 	"opsseek/backend/diagnosis"
 	"opsseek/backend/identity"
+	"opsseek/backend/pagination"
 )
 
 var testDiagnosisHTTPUser = identity.User{ID: "user-1"}
@@ -141,10 +142,10 @@ func (s *stubDiagnosisService) Start(_ context.Context, input diagnosis.StartInp
 	s.start = input
 	return diagnosis.Session{ID: "session-1", ScopeID: input.ScopeID, Status: diagnosis.StatusQueued}, nil
 }
-func (s *stubDiagnosisService) Get(context.Context, string) (diagnosis.Snapshot, error) {
+func (s *stubDiagnosisService) Get(context.Context, string, int) (diagnosis.Snapshot, error) {
 	return s.snapshot, nil
 }
-func (*stubDiagnosisService) List(context.Context, string, int) ([]diagnosis.Session, error) {
+func (*stubDiagnosisService) List(context.Context, string, int, *pagination.Position) ([]diagnosis.Session, error) {
 	return nil, nil
 }
 func (*stubDiagnosisService) AddTarget(context.Context, string, string) (diagnosis.Target, error) {
@@ -161,4 +162,8 @@ func (s *stubDiagnosisService) EventsAfter(_ context.Context, _ string, after in
 		return s.events, nil
 	}
 	return s.events, nil
+}
+
+func (*stubDiagnosisService) EvidenceDetail(context.Context, string, string) (diagnosis.Evidence, error) {
+	return diagnosis.Evidence{}, diagnosis.ErrNotFound
 }

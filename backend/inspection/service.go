@@ -14,6 +14,7 @@ import (
 	"opsseek/backend/engine"
 	"opsseek/backend/expert"
 	"opsseek/backend/notification"
+	"opsseek/backend/pagination"
 	"opsseek/backend/resource"
 	"opsseek/backend/secret"
 )
@@ -114,8 +115,8 @@ type notificationRuleStore interface {
 	UpdateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
 	ListNotificationRules(context.Context, string) ([]NotificationRule, error)
 	ListNotificationRulesPage(context.Context, string, string, int, int) (Page[NotificationRule], error)
-	ListNotificationRecords(context.Context, string, string) ([]NotificationRecord, error)
-	ListNotificationRecordsPage(context.Context, string, string, int, *Cursor) ([]NotificationRecord, bool, error)
+
+	ListNotificationRecordsPage(context.Context, string, string, int, *pagination.Position) ([]NotificationRecord, bool, error)
 	DeleteNotificationRule(context.Context, string, string) error
 }
 
@@ -123,7 +124,6 @@ type taskStore interface {
 	ContainsScope(context.Context, string, string) (bool, error)
 	CreateTask(context.Context, Task, string) (Task, error)
 	GetTask(context.Context, string, string) (Task, error)
-	ListTasks(context.Context, string) ([]Task, error)
 	ListTasksPage(context.Context, string, string, int, int) (Page[Task], error)
 }
 
@@ -321,14 +321,6 @@ func (s *Service) DebugTask(ctx context.Context, input Task, actorID string, now
 	return store.CreateManualRun(ctx, task, now, targets)
 }
 
-func (s *Service) ListTasks(ctx context.Context, scopeID string) ([]Task, error) {
-	scopeID = strings.TrimSpace(scopeID)
-	if scopeID == "" || !allowsScope(ctx, scopeID) {
-		return nil, authorization.ErrForbidden
-	}
-	return s.store.ListTasks(ctx, scopeID)
-}
-
 func (s *Service) ListTasksPage(ctx context.Context, scopeID, query string, page, pageSize int) (Page[Task], error) {
 	scopeID = strings.TrimSpace(scopeID)
 	if scopeID == "" || !allowsScope(ctx, scopeID) {
@@ -341,12 +333,10 @@ type operationalStore interface {
 	taskStore
 	ResolveTargets(context.Context, Task) ([]string, error)
 	CreateManualRun(context.Context, Task, time.Time, []string) (string, error)
-	ListRuns(context.Context, string, int) ([]Run, error)
-	ListTaskRuns(context.Context, string, string) ([]Run, error)
-	ListRunsPage(context.Context, string, int, *RunCursor) ([]Run, bool, error)
-	ListTaskRunsPage(context.Context, string, string, int, *RunCursor) ([]Run, bool, error)
-	ListEvents(context.Context, string, string) ([]Event, error)
-	ListEventsPage(context.Context, string, string, int, *Cursor) ([]Event, bool, error)
+
+	ListRunsPage(context.Context, string, string, int, *RunCursor) ([]Run, bool, error)
+
+	ListEventsPage(context.Context, string, string, int, *pagination.Position) ([]Event, bool, error)
 	Summary(context.Context, string) (Summary, error)
 	SetTaskStatus(context.Context, string, string, string, *Task) error
 }
@@ -376,32 +366,7 @@ func (s *Service) StartManualRun(ctx context.Context, scopeID, taskID string, no
 	return store.CreateManualRun(ctx, item, now, targets)
 }
 
-func (s *Service) ListRuns(ctx context.Context, scopeID string, limit int) ([]Run, error) {
-	if !allowsScope(ctx, scopeID) {
-		return nil, authorization.ErrForbidden
-	}
-	store, ok := s.store.(operationalStore)
-	if !ok {
-		return nil, invalid("inspection run store is unavailable")
-	}
-	return store.ListRuns(ctx, scopeID, limit)
-}
-
-func (s *Service) ListTaskRuns(ctx context.Context, scopeID, taskID string) ([]Run, error) {
-	if !allowsScope(ctx, scopeID) {
-		return nil, authorization.ErrForbidden
-	}
-	if _, err := s.store.GetTask(ctx, scopeID, strings.TrimSpace(taskID)); err != nil {
-		return nil, err
-	}
-	store, ok := s.store.(operationalStore)
-	if !ok {
-		return nil, invalid("inspection run store is unavailable")
-	}
-	return store.ListTaskRuns(ctx, scopeID, taskID)
-}
-
-func (s *Service) ListRunsPage(ctx context.Context, scopeID string, limit int, cursor *RunCursor) ([]Run, bool, error) {
+func (s *Service) ListRunsPage(ctx context.Context, scopeID, taskID string, limit int, cursor *RunCursor) ([]Run, bool, error) {
 	if !allowsScope(ctx, scopeID) {
 		return nil, false, authorization.ErrForbidden
 	}
@@ -409,30 +374,19 @@ func (s *Service) ListRunsPage(ctx context.Context, scopeID string, limit int, c
 	if !ok {
 		return nil, false, invalid("inspection run store is unavailable")
 	}
-	if cursor != nil && (cursor.WindowStart.IsZero() || strings.TrimSpace(cursor.ID) == "") {
-		return nil, false, invalid("inspection run cursor is invalid")
-	}
-	return store.ListRunsPage(ctx, scopeID, limit, cursor)
-}
-
-func (s *Service) ListTaskRunsPage(ctx context.Context, scopeID, taskID string, limit int, cursor *RunCursor) ([]Run, bool, error) {
-	if !allowsScope(ctx, scopeID) {
-		return nil, false, authorization.ErrForbidden
-	}
-	store, ok := s.store.(operationalStore)
-	if !ok {
-		return nil, false, invalid("inspection run store is unavailable")
-	}
-	if _, err := s.store.GetTask(ctx, scopeID, strings.TrimSpace(taskID)); err != nil {
-		return nil, false, err
+	if taskID != "" {
+		taskID = strings.TrimSpace(taskID)
+		if _, err := s.store.GetTask(ctx, scopeID, taskID); err != nil {
+			return nil, false, err
+		}
 	}
 	if cursor != nil && (cursor.WindowStart.IsZero() || strings.TrimSpace(cursor.ID) == "") {
 		return nil, false, invalid("inspection run cursor is invalid")
 	}
-	return store.ListTaskRunsPage(ctx, scopeID, taskID, limit, cursor)
+	return store.ListRunsPage(ctx, scopeID, taskID, limit, cursor)
 }
 
-func (s *Service) ListEventsPage(ctx context.Context, scopeID, level string, limit int, cursor *Cursor) ([]Event, bool, error) {
+func (s *Service) ListEventsPage(ctx context.Context, scopeID, level string, limit int, cursor *pagination.Position) ([]Event, bool, error) {
 	if !allowsScope(ctx, scopeID) {
 		return nil, false, authorization.ErrForbidden
 	}
@@ -447,20 +401,6 @@ func (s *Service) ListEventsPage(ctx context.Context, scopeID, level string, lim
 		return nil, false, invalid("inspection event store is unavailable")
 	}
 	return store.ListEventsPage(ctx, scopeID, level, limit, cursor)
-}
-
-func (s *Service) ListEvents(ctx context.Context, scopeID, level string) ([]Event, error) {
-	if !allowsScope(ctx, scopeID) {
-		return nil, authorization.ErrForbidden
-	}
-	if level != "" && level != "critical" && level != "warning" && level != "notice" && level != "info" {
-		return nil, invalid("inspection event level is invalid")
-	}
-	store, ok := s.store.(operationalStore)
-	if !ok {
-		return nil, invalid("inspection event store is unavailable")
-	}
-	return store.ListEvents(ctx, scopeID, level)
 }
 
 func (s *Service) Summary(ctx context.Context, scopeID string) (Summary, error) {
@@ -577,18 +517,7 @@ func (s *Service) ListNotificationRulesPage(ctx context.Context, scopeID, query 
 	return store.ListNotificationRulesPage(ctx, scopeID, query, page, pageSize)
 }
 
-func (s *Service) ListNotificationRecords(ctx context.Context, scopeID, ruleID string) ([]NotificationRecord, error) {
-	if err := validateNotificationScope(ctx, scopeID); err != nil {
-		return nil, err
-	}
-	store, ok := s.store.(notificationRuleStore)
-	if !ok {
-		return nil, invalid("notification rule store is unavailable")
-	}
-	return store.ListNotificationRecords(ctx, scopeID, ruleID)
-}
-
-func (s *Service) ListNotificationRecordsPage(ctx context.Context, scopeID, ruleID string, limit int, cursor *Cursor) ([]NotificationRecord, bool, error) {
+func (s *Service) ListNotificationRecordsPage(ctx context.Context, scopeID, ruleID string, limit int, cursor *pagination.Position) ([]NotificationRecord, bool, error) {
 	if err := validateNotificationScope(ctx, scopeID); err != nil {
 		return nil, false, err
 	}

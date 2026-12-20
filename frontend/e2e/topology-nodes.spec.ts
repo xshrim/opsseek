@@ -250,7 +250,9 @@ test('application status column and entity configuration on a narrow viewport', 
       return route.fulfill({ json: { id: 'entity', kind: 'annotation' } });
     }
     if (path.endsWith('/position')) return route.fulfill({ status: 204 });
-    return route.fulfill({ json: [] });
+    return route.fulfill({
+      json: { items: [], total: 0, has_more: false, next: null }
+    });
   });
   await page.goto('topology-nodes.html?configure');
   const statuses = page.locator(

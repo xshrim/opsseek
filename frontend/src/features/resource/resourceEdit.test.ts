@@ -59,7 +59,7 @@ describe('resource edit', () => {
   it('keeps saved credentials for a database edit and tests replacement credentials directly', async () => {
     const draft = edit.editMySQL({ ...source, subtype: 'Direct' });
     const saved = vi.fn().mockResolvedValue(ok);
-    const direct = vi.spyOn(api, 'testDraftMySQL').mockResolvedValue(ok);
+    const direct = vi.spyOn(api, 'testDraftConnection').mockResolvedValue(ok);
     await checkMySQL(draft, saved);
     expect(saved).toHaveBeenCalledWith('r1');
     expect(direct).not.toHaveBeenCalled();
@@ -67,6 +67,7 @@ describe('resource edit', () => {
     draft.password = 'replacement';
     await checkMySQL(draft, saved);
     expect(direct).toHaveBeenCalledWith(
+      'mysql',
       expect.objectContaining({
         username: 'operator',
         password: 'replacement',

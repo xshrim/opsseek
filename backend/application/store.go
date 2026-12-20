@@ -9,11 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"opsseek/backend/authorization"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"opsseek/backend/authorization"
 )
 
 type store struct{ pool *pgxpool.Pool }
@@ -32,7 +31,9 @@ const appSelect = `SELECT a.id::text, a.project_id::text, p.scope_id::text,
 	       END, a.runtime_kind,
 	       a.external_uid, a.labels, a.critical,
 	       a.technical_owner_ids, a.operations_owner_ids, a.created_at, a.updated_at,COALESCE(a.created_by,''),COALESCE(a.updated_by,'')
-  FROM applications a
+` + appFrom
+
+const appFrom = ` FROM applications a
   JOIN projects p ON p.id = a.project_id
   JOIN scopes s ON s.id = p.scope_id
  WHERE a.deleted_at IS NULL AND p.deleted_at IS NULL AND s.deleted_at IS NULL`
@@ -179,9 +180,27 @@ func (s *store) Get(ctx context.Context, projectID, applicationID string) (Appli
 	return item, nil
 }
 
-func (s *store) List(ctx context.Context, projectID string) ([]Application, error) {
+func (s *store) ListPage(ctx context.Context, projectID string, page, size int) ([]Application, int64, error) {
+	query, args := visibleApplications("SELECT count(*)"+appFrom+` AND a.project_id=$1::text`, []any{projectID}, ctx)
+	var total int64
+	if err := s.pool.QueryRow(ctx, query, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count applications: %w", err)
+	}
+	if int64((page-1)*size) >= total {
+		return []Application{}, total, nil
+	}
+	items, err := s.projectApplications(ctx, projectID, size, (page-1)*size)
+	return items, total, err
+}
+
+// Topology needs all nodes, while the directory hydrates only one page.
+func (s *store) projectApplications(ctx context.Context, projectID string, limit, offset int) ([]Application, error) {
 	query, args := visibleApplications(appSelect+` AND a.project_id=$1::text`, []any{projectID}, ctx)
 	query += ` ORDER BY a.name, a.id`
+	if limit > 0 {
+		query += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
+		args = append(args, limit, offset)
+	}
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list applications: %w", err)
@@ -275,14 +294,7 @@ func (s *store) listTopologyApplications(ctx context.Context, projectID string) 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	instances, err := s.listInstancesMany(ctx, applicationIDs(items))
-	if err != nil {
-		return nil, err
-	}
-	for index := range items {
-		items[index].Instances = instances[items[index].ID]
-	}
-	return items, nil
+	return s.attachApplicationDetails(ctx, items, true)
 }
 
 func applicationIDs(items []Application) []string {
@@ -1296,6 +1308,30 @@ func (s *store) Workspace(ctx context.Context, projectID string) (Workspace, err
 	return Workspace{Summary: summary, Resources: resources, Events: events, Applications: apps}, nil
 }
 
+func (s *store) WorkspaceEndpoints(ctx context.Context, projectID string) ([]WorkspaceEndpoint, error) {
+	query, args := appendResourceScopeVisibility(`
+SELECT instance.application_id::text,instance.id::text,instance.name,instance.endpoints,instance.endpoints_pending
+  FROM application_instances instance
+  JOIN applications application ON application.id=instance.application_id
+  JOIN resources resource ON resource.id=instance.target_resource_id
+ WHERE application.project_id=$1::text AND application.deleted_at IS NULL AND resource.deleted_at IS NULL`, []any{projectID}, ctx, "resource")
+	rows, err := s.pool.Query(ctx, query+` ORDER BY instance.application_id,instance.name,instance.id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list project workspace endpoints: %w", err)
+	}
+	defer rows.Close()
+	items := make([]WorkspaceEndpoint, 0)
+	for rows.Next() {
+		var item WorkspaceEndpoint
+		if err := rows.Scan(&item.ApplicationID, &item.InstanceID, &item.Name, &item.Endpoints, &item.Pending); err != nil {
+			return nil, fmt.Errorf("scan project workspace endpoint: %w", err)
+		}
+		sortInstanceEndpoints(item.Endpoints)
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
 func instanceEndpointGroups(instances []Instance) []InstanceEndpoints {
 	groups := make([]InstanceEndpoints, 0, len(instances))
 	for _, instance := range instances {
@@ -1319,7 +1355,7 @@ func (s *store) Topology(ctx context.Context, projectID string) (Topology, error
 	project.Metadata = map[string]any{"scope_type": projectScopeType}
 	nodes := []TopologyNode{project}
 	edges := make([]TopologyEdge, 0)
-	apps, err := s.List(ctx, projectID)
+	apps, err := s.projectApplications(ctx, projectID, 0, 0)
 	if err != nil {
 		return Topology{}, err
 	}
@@ -1891,7 +1927,49 @@ SELECT r.id::text,r.name,r.kind,resource_scope.scope_type,COALESCE(reference.ref
 }
 
 func (s *store) workspaceEvents(ctx context.Context, projectID string) ([]Event, error) {
-	return []Event{}, nil
+	query, args := appendResourceScopeVisibility(`
+WITH project_scope AS (
+  SELECT project.scope_id FROM projects project WHERE project.id=$1::text
+), project_resources AS (
+  SELECT resource.id
+    FROM resources resource JOIN project_scope scope ON resource_scope_contains(resource.scope_id,scope.scope_id)
+   WHERE resource.deleted_at IS NULL
+  UNION
+  SELECT topology_resource.resource_id
+    FROM project_topology_resources topology_resource
+   WHERE topology_resource.project_id=$1::text
+  UNION
+  SELECT instance.target_resource_id
+    FROM application_instances instance
+    JOIN applications application ON application.id=instance.application_id
+   WHERE application.project_id=$1::text AND application.deleted_at IS NULL
+  UNION
+  SELECT dependency.target_resource_id
+    FROM application_dependencies dependency
+    JOIN applications application ON application.id=dependency.application_id
+   WHERE application.project_id=$1::text AND application.deleted_at IS NULL
+)
+SELECT event.id::text,target.resource_id::text,event.level,event.title,
+       CASE WHEN event.level IN ('critical','warning','notice') THEN 'warning' ELSE 'normal' END
+  FROM inspection_events event
+  JOIN inspection_run_targets target ON target.run_id=event.run_id
+	JOIN project_resources project_resource ON project_resource.id=target.resource_id
+	JOIN resources bound_resource ON bound_resource.id=target.resource_id
+ WHERE bound_resource.deleted_at IS NULL`, []any{projectID}, ctx, "bound_resource")
+	rows, err := s.pool.Query(ctx, query+` ORDER BY event.created_at DESC,event.id DESC,target.resource_id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list project workspace events: %w", err)
+	}
+	defer rows.Close()
+	items := make([]Event, 0)
+	for rows.Next() {
+		var item Event
+		if err := rows.Scan(&item.ID, &item.TargetResourceID, &item.Level, &item.Title, &item.Status); err != nil {
+			return nil, fmt.Errorf("scan project workspace event: %w", err)
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
 }
 
 func insertInstances(ctx context.Context, tx pgx.Tx, applicationID string, instances []CreateInstanceInput) error {

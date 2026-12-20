@@ -307,12 +307,8 @@ func (s *expertCatalog) UpdateExpert(ctx context.Context, id string, patch Exper
 	return s.GetExpert(ctx, id)
 }
 
-func NewExpertVersionStore(pool *pgxpool.Pool) ExpertVersionStore {
-	return &expertVersionStore{pool: pool}
-}
-
 func NewVersionStore(pool *pgxpool.Pool) ExpertVersionStore {
-	return NewExpertVersionStore(pool)
+	return &expertVersionStore{pool: pool}
 }
 
 func (s *expertVersionStore) CreateExpertVersion(ctx context.Context, expertID string, config map[string]any, actorID string) (ExpertVersion, error) {

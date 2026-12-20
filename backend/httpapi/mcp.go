@@ -5,19 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"opsseek/backend/audit"
 	"opsseek/backend/authorization"
 	"opsseek/backend/mcp"
+	"opsseek/backend/pagination"
 	"opsseek/backend/resource"
 )
 
 type mcpService interface {
 	Discover(context.Context, string) (mcp.Snapshot, error)
-	ListSnapshots(context.Context, string, int) ([]mcp.Snapshot, error)
+	ListSnapshots(context.Context, string, int, *pagination.Position) ([]mcp.Snapshot, error)
 	Call(context.Context, string, string, map[string]any) (json.RawMessage, error)
 }
 type mcpDraftService interface {
@@ -113,13 +113,18 @@ func (h mcpHandler) discover(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, item)
 }
 func (h mcpHandler) snapshots(w http.ResponseWriter, r *http.Request) {
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	items, err := h.service.ListSnapshots(r.Context(), chi.URLParam(r, "resourceID"), limit)
+	limit, before, ok := historyRequest(w, r)
+	if !ok {
+		return
+	}
+	items, err := h.service.ListSnapshots(r.Context(), chi.URLParam(r, "resourceID"), limit+1, before)
 	if err != nil {
 		writeMCPError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeHistory(w, r, items, limit, func(item mcp.Snapshot) pagination.Position {
+		return pagination.Position{CreatedAt: item.CreatedAt, ID: item.ID}
+	})
 }
 func (h mcpHandler) call(w http.ResponseWriter, r *http.Request) {
 	var body callMCPToolBody

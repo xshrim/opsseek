@@ -6,14 +6,10 @@ import (
 	"time"
 
 	"opsseek/backend/notification"
+	"opsseek/backend/pagination"
 )
 
-type Page[T any] struct {
-	Items    []T   `json:"items"`
-	Page     int   `json:"page"`
-	PageSize int   `json:"page_size"`
-	Total    int64 `json:"total"`
-}
+type Page[T any] = pagination.PageEnvelope[T]
 
 const (
 	TaskDraft    = "draft"
@@ -61,7 +57,7 @@ type Task struct {
 	ExpertGroupVersionID string            `json:"expert_group_version_id,omitempty"`
 	SkillID              string            `json:"skill_id,omitempty"`
 	SkillVersionID       string            `json:"skill_version_id,omitempty"`
-	Timeout              time.Duration     `json:"timeout"`
+	Timeout              time.Duration     `json:"-"`
 	TimeoutSeconds       int               `json:"timeout_seconds"`
 	Retries              int               `json:"retries"`
 	MaxToolCalls         int               `json:"max_tool_calls"`
@@ -138,11 +134,6 @@ type Event struct {
 	Level     string    `json:"level"`
 	Title     string    `json:"title"`
 	CreatedAt time.Time `json:"created_at"`
-}
-
-type Cursor struct {
-	CreatedAt time.Time `json:"created_at"`
-	ID        string    `json:"id"`
 }
 
 type RunCursor struct {

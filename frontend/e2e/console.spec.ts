@@ -1,3 +1,4 @@
+import { collection } from './collection';
 import { expect, test, type Page } from '@playwright/test';
 
 const ids = {
@@ -189,7 +190,7 @@ async function pageData(
         has_more: false,
         next: null
       });
-    if (path.endsWith('/resources/schemas')) return json([]);
+    if (path.endsWith('/resources/schemas')) return json(collection([]));
     if (path.includes('/connection-tests/latest'))
       return json({ code: 'not_found' }, 404);
     if (path.endsWith('/resources'))
@@ -210,7 +211,7 @@ async function pageData(
           }
         ]
       });
-    if (path.endsWith('/providers/available')) return json([]);
+    if (path.endsWith('/providers/available')) return json(collection([]));
     if (path.endsWith('/skills'))
       return json({
         items: [
@@ -248,40 +249,52 @@ async function pageData(
     if (path.endsWith('/expert-groups'))
       return json({ items: [], total: 0, has_more: false, next: null });
     if (path.includes('/experts/') && path.endsWith('/versions'))
-      return json([
-        {
-          id: 'expert-version-1',
-          expert_id: 'expert-1',
-          version: 1,
-          config: {
+      return json(
+        collection([
+          {
+            id: 'expert-version-1',
+            expert_id: 'expert-1',
             version: 1,
-            instruction: 'return JSON',
-            enabled: true
-          },
-          status: 'published',
-          created_at: user.created_at
-        }
-      ]);
-    if (path.includes('/provider-bindings')) return json([]);
+            config: {
+              version: 1,
+              instruction: 'return JSON',
+              enabled: true
+            },
+            status: 'published',
+            created_at: user.created_at
+          }
+        ])
+      );
+    if (path.includes('/provider-bindings')) return json(collection([]));
+    const skillVersion = {
+      id: 'skill-version-1',
+      skill_id: ids.skill,
+      version: 1,
+      origin: 'test',
+      status: 'published',
+      document: {
+        frontmatter: {
+          name: 'Default Diagnostic',
+          description: 'test',
+          metadata: {},
+          fields: {}
+        },
+        body: '# Diagnostic',
+        content_sha256: 'hash'
+      },
+      files: [{ path: 'SKILL.md', size: 12, sha256: 'hash' }],
+      issues: [],
+      created_at: user.created_at
+    };
     if (path.includes('/skills/') && path.endsWith('/versions'))
-      return json([
-        {
-          id: 'skill-version-1',
-          skill_id: ids.skill,
-          version: 1,
-          manifest: {
-            name: 'Default Diagnostic',
-            description: 'test',
-            instruction: 'return JSON'
-          },
-          input_schema: { type: 'object' },
-          output_schema: { type: 'object' },
-          tools: [],
-          risk_level: 'read_only',
-          status: 'published',
-          created_at: user.created_at
-        }
-      ]);
+      return json(collection([skillVersion]));
+    if (path.endsWith('/skill-versions/skill-version-1'))
+      return json(skillVersion);
+    if (path.endsWith('/skill-versions/skill-version-1/file'))
+      return route.fulfill({
+        body: '# Diagnostic',
+        contentType: 'application/octet-stream'
+      });
     if (path.includes('/diagnosis-sessions/') && path.endsWith('/events'))
       return route.fulfill({
         status: 200,
@@ -289,17 +302,19 @@ async function pageData(
         body: ''
       });
     if (path.endsWith('/diagnosis-sessions'))
-      return json([
-        {
-          id: ids.session,
-          scope_id: ids.project,
-          title: '支付服务诊断',
-          status: 'succeeded',
-          question: '检查健康状态',
-          created_at: user.created_at,
-          updated_at: user.updated_at
-        }
-      ]);
+      return json(
+        collection([
+          {
+            id: ids.session,
+            scope_id: ids.project,
+            title: '支付服务诊断',
+            status: 'succeeded',
+            question: '检查健康状态',
+            created_at: user.created_at,
+            updated_at: user.updated_at
+          }
+        ])
+      );
     if (path.includes('/diagnosis-sessions/'))
       return json({
         session: {
@@ -350,82 +365,97 @@ async function pageData(
       );
     }
     if (path.endsWith('/users/'))
-      return json([
-        { ...user, can_manage: false },
-        {
-          ...user,
-          id: 'user-2',
-          username: 'payment-owner',
-          email: 'owner@example.test',
-          display_name: '支付负责人',
-          can_manage: true
-        }
-      ]);
+      return json(
+        collection([
+          { ...user, can_manage: false },
+          {
+            ...user,
+            id: 'user-2',
+            username: 'payment-owner',
+            email: 'owner@example.test',
+            name: '支付负责人',
+            can_manage: true
+          }
+        ])
+      );
     if (path.endsWith('/groups/'))
-      return json([
-        {
-          id: 'group-1',
-          scope_id: ids.team,
-          name: '平台工程成员',
-          description: '平台工程团队',
-          status: 'active',
-          created_at: user.created_at,
-          updated_at: user.updated_at
-        }
-      ]);
+      return json(
+        collection([
+          {
+            id: 'group-1',
+            scope_id: ids.team,
+            name: '平台工程成员',
+            member_ids: ['user-2'],
+            description: '平台工程团队',
+            status: 'active',
+            created_at: user.created_at,
+            updated_at: user.updated_at
+          }
+        ])
+      );
     if (path.endsWith('/groups/group-1/members'))
-      return json([
-        { group_id: 'group-1', user_id: 'user-2', created_at: user.created_at }
-      ]);
+      return json(
+        collection([
+          {
+            group_id: 'group-1',
+            user_id: 'user-2',
+            created_at: user.created_at
+          }
+        ])
+      );
     if (path.endsWith('/roles/'))
-      return json([
-        {
-          id: 'role-team-owner',
-          name: 'TeamOwner',
-          scope_type: 'team',
-          builtin: true,
-          permissions: ['organization:read', 'member:grant', 'project:manage']
-        },
-        {
-          id: 'role-platform-viewer',
-          name: 'PlatformViewer',
-          scope_type: 'platform',
-          builtin: true,
-          permissions: ['organization:read', 'resource:read']
-        },
-        {
-          id: 'role-team-viewer',
-          name: 'TeamViewer',
-          scope_type: 'team',
-          builtin: true,
-          permissions: ['organization:read', 'resource:read']
-        },
-        {
-          id: 'role-project-viewer',
-          name: 'ProjectViewer',
-          scope_type: 'project',
-          builtin: true,
-          permissions: ['organization:read', 'resource:read']
-        }
-      ]);
+      return json(
+        collection([
+          {
+            id: 'role-team-owner',
+            name: 'TeamOwner',
+            scope_type: 'team',
+            builtin: true,
+            permissions: ['organization:read', 'member:grant', 'project:manage']
+          },
+          {
+            id: 'role-platform-viewer',
+            name: 'PlatformViewer',
+            scope_type: 'platform',
+            builtin: true,
+            permissions: ['organization:read', 'resource:read']
+          },
+          {
+            id: 'role-team-viewer',
+            name: 'TeamViewer',
+            scope_type: 'team',
+            builtin: true,
+            permissions: ['organization:read', 'resource:read']
+          },
+          {
+            id: 'role-project-viewer',
+            name: 'ProjectViewer',
+            scope_type: 'project',
+            builtin: true,
+            permissions: ['organization:read', 'resource:read']
+          }
+        ])
+      );
     if (path.endsWith('/role-bindings/'))
-      return json([
-        {
-          id: 'binding-1',
-          subject_type: 'user',
-          subject_id: 'user-2',
-          role_id: 'role-team-owner',
-          role_name: 'TeamOwner',
-          scope_id: ids.team,
-          scope_type: 'team',
-          created_at: user.created_at
-        }
-      ]);
+      return json(
+        collection([
+          {
+            id: 'binding-1',
+            subject_type: 'user',
+            subject_id: 'user-2',
+            role_id: 'role-team-owner',
+            role_name: 'TeamOwner',
+            scope_id: ids.team,
+            scope_type: 'team',
+            created_at: user.created_at
+          }
+        ])
+      );
     if (
       path.endsWith('/resource-roles/') ||
       path.endsWith('/resource-role-bindings/')
     )
-      return json([]);
+      return json(collection([]));
     if (path.endsWith('/inspection-tasks') && request.method() === 'POST')
       return json(
         {
@@ -469,7 +499,7 @@ async function pageData(
       return json({ items: [], total: null, has_more: false, next: null });
     if (path.includes('/inspection-events'))
       return json({ items: [], total: null, has_more: false, next: null });
-    if (path.includes('/inspection-applications')) return json([]);
+    if (path.includes('/inspection-applications')) return json(collection([]));
     if (path.includes('/inspection-summary')) return json({});
     if (path.includes('/notification-channels'))
       return json({ items: [], total: 0, has_more: false, next: null });
@@ -720,16 +750,18 @@ test.describe('T07 console', () => {
       const url = new URL(route.request().url());
       if (!/\/resources(\/context)?$/.test(url.pathname))
         return route.fallback();
-      return route.fulfill({ json: { items, total: items.length } });
+      return route.fulfill({ json: collection(items) });
     });
     await page.route('**/api/v1/groups/', (r) =>
       r.fulfill({
-        json: items.map((i) => ({
-          id: i.id,
-          scope_id: ids.platform,
-          name: i.name,
-          member_ids: [user.id]
-        }))
+        json: collection(
+          items.map((i) => ({
+            id: i.id,
+            scope_id: ids.platform,
+            name: i.name,
+            member_ids: [user.id]
+          }))
+        )
       })
     );
     await page.route('**/api/v1/teams/?*', (r) =>
@@ -796,10 +828,10 @@ test.describe('T07 console', () => {
     await page.route('**/api/v1/resources**', (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path.endsWith('/resources'))
-        return route.fulfill({ json: { items: [resource], total: 1 } });
+        return route.fulfill({ json: collection([resource]) });
       if (path.endsWith('/resources/schemas'))
         return route.fulfill({
-          json: [
+          json: collection([
             {
               kind: 'Redis',
               name: 'Redis',
@@ -807,7 +839,7 @@ test.describe('T07 console', () => {
               status: 'active',
               schema: { properties: {} }
             }
-          ]
+          ])
         });
       if (path.endsWith('/redis-edit/'))
         return route.fulfill({ json: resource });
@@ -822,7 +854,7 @@ test.describe('T07 console', () => {
         });
       return route.fallback();
     });
-    await page.route('**/api/v1/redis/connection-tests', (route) => {
+    await page.route('**/api/v1/connection-tests/draft?kind=redis', (route) => {
       checks.push(route.request().postDataJSON());
       return route.fulfill({
         json: { status: 'succeeded', message: 'ok', latency_ms: 3 }
@@ -898,35 +930,26 @@ test.describe('T07 console', () => {
   }) => {
     await pageData(page, false, true);
     await page.goto('/');
-    await page.getByRole('button', { name: '展开权限菜单' }).click();
-    await page.getByRole('button', { name: '团队管理' }).click();
-    await expect(
-      page.getByRole('heading', { name: '团队管理', level: 1 })
-    ).toBeVisible();
-    await page
-      .locator('.access-team-trigger')
-      .filter({ hasText: '平台工程' })
-      .click();
+    const users = page.waitForRequest((r) =>
+      new URL(r.url()).pathname.endsWith('/users/')
+    );
+    await page.getByRole('button', { name: '权限', exact: true }).click();
+    const query = new URL((await users).url()).searchParams;
+    expect(query.get('page')).toBe('1');
+    expect(query.get('page_size')).toBe('200');
     await expect(
       page.getByText('支付负责人', { exact: true }).first()
     ).toBeVisible();
     await expect(
-      page.getByRole('article').getByText('支付服务', { exact: true })
+      page.getByRole('button', { name: '筛选项目 支付服务' })
     ).toBeVisible();
-    await page.getByRole('button', { name: '用户管理' }).click();
-    await expect(
-      page.getByText('TeamOwner', { exact: true }).first()
-    ).toBeVisible();
-    await expect(
-      page.getByText('member:grant', { exact: true }).first()
-    ).toBeVisible();
-    await page.getByRole('button', { name: '添加用户' }).click();
+    await expect(page.locator('.permission-card-role').first()).toHaveText(
+      'TeamOwner'
+    );
+    await page.getByRole('button', { name: '新增用户' }).click();
     await expect(page.getByRole('dialog', { name: '新增用户' })).toBeVisible();
-    await page.getByLabel('授权级别').selectOption('team');
-    await page.getByLabel('授权对象').selectOption(ids.team);
-    await page.getByLabel('角色').selectOption('role-team-owner');
-    await expect(page.getByLabel('角色')).toHaveValue('role-team-owner');
-    await page.getByRole('button', { name: '关闭' }).click();
+    await expect(page.getByLabel('授权级别').first()).toBeVisible();
+    await page.keyboard.press('Escape');
 
     await page.setViewportSize({ width: 390, height: 844 });
     expect(
@@ -1199,14 +1222,15 @@ test.describe('T10 and T11 workbenches', () => {
   test('shows provider and Skill versions', async ({ page }) => {
     await pageData(page);
     await page.goto('/');
-    await expect(page.getByRole('button', { name: '大模型' })).toBeVisible();
-    await page.getByRole('button', { name: '技能', exact: true }).click();
     await expect(
-      page.getByRole('heading', { name: '技能版本', exact: true })
+      page.getByRole('button', { name: '模型', exact: true })
     ).toBeVisible();
-    await expect(
-      page.locator('option').filter({ hasText: 'Default Diagnostic' })
-    ).toHaveCount(1);
+    await page.getByRole('button', { name: '技能', exact: true }).click();
+    await page
+      .locator('.skill-name-cell')
+      .filter({ hasText: 'Default Diagnostic' })
+      .click();
+    await expect(page.locator('.skill-version-timeline')).toBeVisible();
   });
 
   test('opens the independent Expert management page', async ({ page }) => {
@@ -1326,7 +1350,7 @@ test.describe('I009 inspection console', () => {
       (route) => {
         const detail = new URL(route.request().url()).searchParams.has('id');
         return route.fulfill({
-          json: [
+          json: collection([
             {
               id: 'evidence-1',
               execution_id: 'execution-1',
@@ -1335,7 +1359,7 @@ test.describe('I009 inspection console', () => {
               summary: 'database is reachable',
               ...(detail ? { content: 'database is reachable' } : {})
             }
-          ]
+          ])
         });
       }
     );

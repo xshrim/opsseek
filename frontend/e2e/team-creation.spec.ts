@@ -1,3 +1,4 @@
+import { collection } from './collection';
 import { expect, test } from '@playwright/test';
 
 test('successive team creation preserves the workspace scope and existing teams without reloading', async ({
@@ -84,7 +85,7 @@ test('successive team creation preserves the workspace scope and existing teams 
         next: null
       });
     }
-    if (path.endsWith('/users/')) return json([user]);
+    if (path.endsWith('/users/')) return json(collection([user]));
     if (
       [
         'groups',
@@ -95,7 +96,7 @@ test('successive team creation preserves the workspace scope and existing teams 
       ].some((name) => path.endsWith('/' + name + '/')) ||
       path.endsWith('/resources/schemas')
     )
-      return json([]);
+      return json(collection([]));
     return json({ items: [], total: 0, has_more: false, next: null });
   });
   await page.goto('./');

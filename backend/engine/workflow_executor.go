@@ -3,9 +3,13 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/url"
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"opsseek/backend/observability"
 	"opsseek/backend/workflowcontract"
 )
 
@@ -37,6 +41,38 @@ func (e WorkflowExecutor) Execute(ctx context.Context, workflow Workflow, runID 
 
 const maxWorkflowConcurrency = 8
 
+type workflowConcurrencyKey struct{}
+
+type workflowConcurrency struct {
+	slots chan struct{}
+}
+
+// withWorkflowConcurrency puts one limiter on the complete workflow tree.
+// Parallel nodes keep their concurrency semantics, while nested branches still
+// share the same bounded execution budget as ordinary DAG nodes.
+func withWorkflowConcurrency(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(workflowConcurrencyKey{}).(*workflowConcurrency); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, workflowConcurrencyKey{}, &workflowConcurrency{slots: make(chan struct{}, maxWorkflowConcurrency)})
+}
+
+func acquireWorkflowNode(ctx context.Context, nodeType WorkflowNodeType) (func(), error) {
+	if nodeType == WorkflowNodeParallel || nodeType == WorkflowNodeApproval {
+		return func() {}, nil
+	}
+	limiter, ok := ctx.Value(workflowConcurrencyKey{}).(*workflowConcurrency)
+	if !ok {
+		return func() {}, nil
+	}
+	select {
+	case limiter.slots <- struct{}{}:
+		return func() { <-limiter.slots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 func (e WorkflowExecutor) executeRun(ctx context.Context, workflow Workflow, expected WorkflowRun, execute WorkflowNodeExecutor) (WorkflowRun, error) {
 	order, err := workflow.Order()
 	if err != nil {
@@ -58,6 +94,7 @@ func (e WorkflowExecutor) executeRun(ctx context.Context, workflow Workflow, exp
 		return WorkflowRun{}, err
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
+	ctx = withWorkflowConcurrency(ctx)
 	var workers sync.WaitGroup
 	defer func() { cancel(nil); workers.Wait() }()
 	workers.Add(1)
@@ -201,6 +238,8 @@ func (e WorkflowExecutor) executeRun(ctx context.Context, workflow Workflow, exp
 				}
 				emit(event, eventStatus, item.node, map[string]any{"error": item.err.Error()})
 			}
+			// A persisted business failure is terminal for this run. Returning only
+			// a persistence error keeps the transport from retrying the same node.
 			return updated, err
 		}
 		delete(active, item.node.ID)
@@ -225,19 +264,35 @@ func executeWorkflowNode(ctx context.Context, run WorkflowRun, node WorkflowNode
 		if ctx.Err() != nil {
 			return WorkflowNodeResult{}, ctx.Err()
 		}
-		nodeCtx := ctx
+		attrs := []attribute.KeyValue{
+			attribute.String("opsseek.workflow.node_id", node.ID),
+			attribute.String("opsseek.workflow.node_type", string(node.Type)),
+			attribute.Int("opsseek.workflow.attempt", attempt),
+			attribute.String("opsseek.workflow.run_id", run.ID),
+		}
+		attrs = append(attrs, observability.ContentAttributes("opsseek.workflow.input", fmt.Sprint(config))...)
+		nodeCtx, nodeSpan, endNode := observability.StartSpan(ctx, "opsseek.workflow.node", attrs...)
 		stop := func() {}
 		if node.TimeoutSecs > 0 {
-			nodeCtx, stop = context.WithTimeout(ctx, time.Duration(node.TimeoutSecs)*time.Second)
+			nodeCtx, stop = context.WithTimeout(nodeCtx, time.Duration(node.TimeoutSecs)*time.Second)
+		}
+		node.attempt = attempt
+		if node.path == "" {
+			node.path = url.QueryEscape(node.ID)
 		}
 		result, err := execute(nodeCtx, run, node)
 		if err == nil {
 			err = nodeCtx.Err()
 		}
 		stop()
+		if result.Output != nil {
+			nodeSpan.SetAttributes(observability.ContentAttributes("opsseek.workflow.output", fmt.Sprint(result.Output))...)
+		}
+		endNode(err)
 		if err == nil || attempt >= node.Retry.MaxAttempts {
 			return result, err
 		}
+		observability.RecordExecutionRetry(ctx, "workflow_node")
 		if node.Retry.BackoffSecs > 0 {
 			select {
 			case <-time.After(time.Duration(node.Retry.BackoffSecs) * time.Second):

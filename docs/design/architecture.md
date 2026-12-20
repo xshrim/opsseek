@@ -160,6 +160,18 @@ flowchart LR
 | `/opsseek/api/v1/experts`、`/opsseek/api/v1/experts/{id}/versions` | 已实现，Expert 独立管理和版本接口 |
 | `/opsseek/api/v1/providers/{id}/test` | Provider 与指定模型的连接测试 |
 
+### 列表契约
+
+集合响应统一使用 `{items,total,has_more,next}`。目录列表采用 `page` 和 `page_size`，必须同时提供或同时省略，默认每页 50 条，最大 200 条，`next` 为下一页页码。增长型历史采用不透明 `cursor` 和 `limit`，默认 50 条，最大 200 条，`total` 为 `null`，继续读取时同时提供 `cursor` 和 `limit`。页码参数和游标参数不能混用，`offset` 与旧 `mode` 参数不再接受。小型完整目录仍返回同一集合结构。单对象、异步任务标识、无响应体的 204 操作和统一错误对象保持各自语义。
+
+`GET /resources/context` 保持全量读取，用于诊断上下文选择。它与分页资源目录 `GET /resources` 共用资源查询能力，同时保留各自的权限入口。
+
+草稿连接检查统一通过 `POST /connection-tests/draft?kind={kind}` 提交类型化配置，支持 Docker、Kubernetes、Host、PostgreSQL、Redis、TongRDS、Nacos、MySQL、Oracle、OceanBase、RabbitMQ、NATS、Kafka、RocketMQ、Elasticsearch 和 MinIO。配置只通过请求体传输，响应不包含上游原始错误或凭据。已保存资源仍使用资源 ID 对应的连接测试接口。
+
+巡检任务创建返回 `201 Created`，更新返回 `200 OK`。管理用户列表在数据库内完成可见性筛选、分页及管理权限计算。
+
+这些分页和草稿接口调整会影响依赖旧返回体、无参数历史全量读取、offset 或按类型草稿路由的客户端。仓库没有外部消费者清单，因此外部集成方需要按新契约升级。
+
 资源 ID 不代表访问权限。每个读取和写入请求都必须根据资源的实际作用域重新执行授权判断，禁止仅依赖前端或 URL 中的团队、项目参数。
 
 ## 8. 部署与可靠性

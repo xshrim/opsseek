@@ -58,7 +58,7 @@ export function checkPostgreSQL(state: PostgreSQLState, saved: SavedCheck) {
     );
   if (state.editingResourceId && !credential.username && !credential.password)
     return saved(state.editingResourceId);
-  return api.testDraftPostgreSQL({ ...config, ...credential });
+  return api.testDraftConnection('postgresql', { ...config, ...credential });
 }
 export function checkMySQL(state: MySQLState, saved: SavedCheck) {
   const kind = 'MySQL';
@@ -82,7 +82,7 @@ export function checkMySQL(state: MySQLState, saved: SavedCheck) {
     );
   if (state.editingResourceId && !credential.username && !credential.password)
     return saved(state.editingResourceId);
-  return api.testDraftMySQL({ ...config, ...credential });
+  return api.testDraftConnection('mysql', { ...config, ...credential });
 }
 export function checkOracle(state: OracleState, saved: SavedCheck) {
   const kind = 'Oracle';
@@ -108,7 +108,7 @@ export function checkOracle(state: OracleState, saved: SavedCheck) {
     );
   if (state.editingResourceId && !credential.username && !credential.password)
     return saved(state.editingResourceId);
-  return api.testDraftOracle({ ...config, ...credential });
+  return api.testDraftConnection('oracle', { ...config, ...credential });
 }
 export function checkOceanBase(state: OceanBaseState, saved: SavedCheck) {
   const kind = 'OceanBase';
@@ -134,7 +134,7 @@ export function checkOceanBase(state: OceanBaseState, saved: SavedCheck) {
     );
   if (state.editingResourceId && !credential.username && !credential.password)
     return saved(state.editingResourceId);
-  return api.testDraftOceanBase({ ...config, ...credential });
+  return api.testDraftConnection('oceanbase', { ...config, ...credential });
 }
 export function checkKafka(state: KafkaState) {
   const kind = 'Kafka';
@@ -160,7 +160,7 @@ export function checkKafka(state: KafkaState) {
       state.editingResourceId
     );
 
-  return api.testDraftKafka({ ...config, ...credential });
+  return api.testDraftConnection('kafka', { ...config, ...credential });
 }
 export function checkRocketMQ(state: RocketMQState) {
   const draft = rocketMQDraft(state);
@@ -184,7 +184,7 @@ export function checkRocketMQ(state: RocketMQState) {
       state.editingResourceId
     );
 
-  return api.testDraftRocketMQ({ ...config, ...credential });
+  return api.testDraftConnection('rocketmq', { ...config, ...credential });
 }
 export function checkElasticsearch(state: ElasticsearchState) {
   const kind = 'Elasticsearch';
@@ -206,7 +206,7 @@ export function checkElasticsearch(state: ElasticsearchState) {
       state.editingResourceId
     );
 
-  return api.testDraftElasticsearch({ ...config, ...credential });
+  return api.testDraftConnection('elasticsearch', { ...config, ...credential });
 }
 export function checkRabbitMQ(state: RabbitMQState) {
   const kind = 'RabbitMQ';
@@ -228,7 +228,7 @@ export function checkRabbitMQ(state: RabbitMQState) {
       state.editingResourceId
     );
 
-  return api.testDraftRabbitMQ({ ...config, ...credential });
+  return api.testDraftConnection('rabbitmq', { ...config, ...credential });
 }
 export function checkNATS(state: NATSState) {
   const kind = 'NATS';
@@ -252,7 +252,7 @@ export function checkNATS(state: NATSState) {
       state.editingResourceId
     );
 
-  return api.testDraftNATS({ ...config, ...credential });
+  return api.testDraftConnection('nats', { ...config, ...credential });
 }
 export function checkMinIO(state: MinIOState) {
   const kind = 'MinIO';
@@ -276,10 +276,10 @@ export function checkMinIO(state: MinIOState) {
       state.editingResourceId
     );
 
-  return api.testDraftMinIO({ ...config, ...credential });
+  return api.testDraftConnection('minio', { ...config, ...credential });
 }
 export function checkRedis(state: RedisState, kind: string) {
-  const direct = kind === 'TongRDS' ? api.testDraftTongRDS : api.testDraftRedis;
+  const direct = kind === 'TongRDS' ? 'tongrds' : 'redis';
   const config = {
     host: state.host.trim(),
     port: Number(state.port),
@@ -299,7 +299,7 @@ export function checkRedis(state: RedisState, kind: string) {
       state.editingResourceId
     );
 
-  return direct({ ...config, ...credential });
+  return api.testDraftConnection(direct, { ...config, ...credential });
 }
 export function checkNacos(state: NacosState) {
   const kind = 'Nacos';
@@ -324,7 +324,7 @@ export function checkNacos(state: NacosState) {
       state.editingResourceId
     );
 
-  return api.testDraftNacos({ ...config, ...credential });
+  return api.testDraftConnection('nacos', { ...config, ...credential });
 }
 
 export function reviewStatus(test: ResourceDraftTestState | null) {

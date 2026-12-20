@@ -48,7 +48,12 @@ it.each([undefined, '', 'Existing skill description.'])(
       configurable: true,
       value: vi.fn()
     });
-    vi.spyOn(api, 'skillToolCatalog').mockResolvedValue({ items: [] });
+    vi.spyOn(api, 'skillToolCatalog').mockResolvedValue({
+      items: [],
+      total: 0,
+      has_more: false,
+      next: null
+    });
     component = mount(SkillImportDialog, {
       target: document.body,
       props: {
@@ -207,6 +212,9 @@ it('keeps imported package tags when selecting an existing skill target', async 
     value: vi.fn()
   });
   vi.spyOn(api, 'previewSkillImport').mockResolvedValue({
+    total: 1,
+    has_more: false,
+    next: null,
     items: [
       {
         root: '.',
@@ -425,6 +433,9 @@ it('loads object-grouped tool documentation while editing a skill', async () => 
       ).buffer
   } as Blob);
   const catalog = vi.spyOn(api, 'skillToolCatalog').mockResolvedValue({
+    total: 1,
+    has_more: false,
+    next: null,
     items: [
       {
         object: 'Application',

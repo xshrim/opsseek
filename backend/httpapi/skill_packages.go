@@ -95,7 +95,7 @@ func (h aiHandler) previewSkillImport(w http.ResponseWriter, r *http.Request) {
 		writeAIError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	writeJSON(w, http.StatusOK, collection(items))
 }
 
 type extractedSkillPackage struct {
@@ -140,7 +140,7 @@ func (h aiHandler) importSkills(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.record(r, "skill.import", "scope", input.ScopeID, input.ScopeID)
-	writeJSON(w, http.StatusCreated, map[string]any{"items": items})
+	writeJSON(w, http.StatusCreated, collection(items))
 }
 func (h aiHandler) getSkillVersion(w http.ResponseWriter, r *http.Request) {
 	v, err := h.skills.GetVersion(r.Context(), chi.URLParam(r, "versionID"))

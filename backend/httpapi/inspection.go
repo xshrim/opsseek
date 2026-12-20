@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -20,12 +19,10 @@ type inspectionService interface {
 	CreateTask(context.Context, inspection.Task, string) (inspection.Task, error)
 	ListTasksPage(context.Context, string, string, int, int) (inspection.Page[inspection.Task], error)
 	StartManualRun(context.Context, string, string, time.Time) (string, error)
-	ListRuns(context.Context, string, int) ([]inspection.Run, error)
-	ListTaskRuns(context.Context, string, string) ([]inspection.Run, error)
-	ListRunsPage(context.Context, string, int, *inspection.RunCursor) ([]inspection.Run, bool, error)
-	ListTaskRunsPage(context.Context, string, string, int, *inspection.RunCursor) ([]inspection.Run, bool, error)
-	ListEvents(context.Context, string, string) ([]inspection.Event, error)
-	ListEventsPage(context.Context, string, string, int, *inspection.Cursor) ([]inspection.Event, bool, error)
+
+	ListRunsPage(context.Context, string, string, int, *inspection.RunCursor) ([]inspection.Run, bool, error)
+
+	ListEventsPage(context.Context, string, string, int, *pagination.Position) ([]inspection.Event, bool, error)
 	Summary(context.Context, string) (inspection.Summary, error)
 	ListChannelsPage(context.Context, string, string, int, int) (inspection.Page[inspection.NotificationChannel], error)
 	SetTaskStatus(context.Context, string, string, string) error
@@ -44,8 +41,8 @@ type notificationAdminService interface {
 	CreateNotificationRule(context.Context, inspection.NotificationRule) (inspection.NotificationRule, error)
 	UpdateNotificationRule(context.Context, inspection.NotificationRule) (inspection.NotificationRule, error)
 	ListNotificationRulesPage(context.Context, string, string, int, int) (inspection.Page[inspection.NotificationRule], error)
-	ListNotificationRecords(context.Context, string, string) ([]inspection.NotificationRecord, error)
-	ListNotificationRecordsPage(context.Context, string, string, int, *inspection.Cursor) ([]inspection.NotificationRecord, bool, error)
+
+	ListNotificationRecordsPage(context.Context, string, string, int, *pagination.Position) ([]inspection.NotificationRecord, bool, error)
 	DeleteNotificationRule(context.Context, string, string) error
 }
 
@@ -134,8 +131,8 @@ func registerInspectionRoutes(router chi.Router, service inspectionService, audi
 		})
 	}
 	router.With(guard(authorization.InspectionManage)).Post("/inspection-tasks", h.createTask)
-	router.With(guard(authorization.InspectionManage)).Put("/inspection-tasks/{taskID}", h.createTask)
-	router.With(guard(authorization.InspectionManage), guard(authorization.InspectionExecute)).Post("/inspection-tasks/debug", h.createTask)
+	router.With(guard(authorization.InspectionManage)).Put("/inspection-tasks/{taskID}", h.updateTask)
+	router.With(guard(authorization.InspectionManage), guard(authorization.InspectionExecute)).Post("/inspection-tasks/debug", h.debugTask)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-tasks", h.listTasks)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-summary", h.summary)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-events", h.listEvents)
@@ -160,51 +157,70 @@ func registerInspectionRoutes(router chi.Router, service inspectionService, audi
 	}
 }
 func (h inspectionHandler) createTask(w http.ResponseWriter, r *http.Request) {
-	var body taskRequest
-	if !decodeRequest(w, r, &body) {
+	input, ok := h.decodeTaskInput(w, r)
+	if !ok {
 		return
 	}
-	if (body.SkillID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.SkillExecute)) ||
-		(body.ExpertID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.ExpertUse)) ||
-		(body.ExpertGroupID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.ExpertGroupUse)) {
-		return
-	}
-	input := inspection.Task{ID: chi.URLParam(r, "taskID"), ScopeID: body.ScopeID, Name: body.Name, Description: body.Description, Cron: body.Cron, Status: body.Status, TargetScopeIDs: body.TargetScopeIDs, TargetResourceIDs: body.TargetResourceIDs, TargetApplicationIDs: body.TargetApplicationIDs, TargetLabels: body.TargetLabels, Labels: body.Labels, SkillID: body.SkillID, SkillVersionID: body.SkillVersionID, ExpertID: body.ExpertID, ExpertVersionID: body.ExpertVersionID, ExpertGroupID: body.ExpertGroupID, ExpertGroupVersionID: body.ExpertGroupVersionID, Timeout: time.Duration(body.TimeoutSeconds) * time.Second, Retries: body.Retries, MaxToolCalls: body.MaxToolCalls, MaxTokens: body.MaxTokens}
-	if r.URL.Path == "/api/v1/inspection-tasks/debug" || strings.HasSuffix(r.URL.Path, "/inspection-tasks/debug") {
-		service, ok := h.service.(interface {
-			DebugTask(context.Context, inspection.Task, string, time.Time) (string, error)
-		})
-		if !ok {
-			writeInspectionError(w, r, inspection.ErrNotFound)
-			return
-		}
-		id, err := service.DebugTask(r.Context(), input, currentUser(r).ID, time.Now())
-		if err != nil {
-			writeInspectionError(w, r, err)
-			return
-		}
-		writeJSON(w, http.StatusAccepted, map[string]string{"run_id": id})
-		return
-	}
-	var item inspection.Task
-	var err error
-	if r.Method == http.MethodPut {
-		service, ok := h.service.(interface {
-			UpdateTask(context.Context, inspection.Task, string) (inspection.Task, error)
-		})
-		if !ok {
-			writeInspectionError(w, r, inspection.ErrNotFound)
-			return
-		}
-		item, err = service.UpdateTask(r.Context(), input, currentUser(r).ID)
-	} else {
-		item, err = h.service.CreateTask(r.Context(), input, currentUser(r).ID)
-	}
+	item, err := h.service.CreateTask(r.Context(), input, currentUser(r).ID)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, item)
+}
+
+func (h inspectionHandler) updateTask(w http.ResponseWriter, r *http.Request) {
+	service, ok := h.service.(interface {
+		UpdateTask(context.Context, inspection.Task, string) (inspection.Task, error)
+	})
+	if !ok {
+		writeInspectionError(w, r, inspection.ErrNotFound)
+		return
+	}
+	input, ok := h.decodeTaskInput(w, r)
+	if !ok {
+		return
+	}
+	item, err := service.UpdateTask(r.Context(), input, currentUser(r).ID)
+	if err != nil {
+		writeInspectionError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+func (h inspectionHandler) debugTask(w http.ResponseWriter, r *http.Request) {
+	service, ok := h.service.(interface {
+		DebugTask(context.Context, inspection.Task, string, time.Time) (string, error)
+	})
+	if !ok {
+		writeInspectionError(w, r, inspection.ErrNotFound)
+		return
+	}
+	input, ok := h.decodeTaskInput(w, r)
+	if !ok {
+		return
+	}
+	id, err := service.DebugTask(r.Context(), input, currentUser(r).ID, time.Now())
+	if err != nil {
+		writeInspectionError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"run_id": id})
+}
+
+func (h inspectionHandler) decodeTaskInput(w http.ResponseWriter, r *http.Request) (inspection.Task, bool) {
+	var body taskRequest
+	if !decodeRequest(w, r, &body) {
+		return inspection.Task{}, false
+	}
+	if (body.SkillID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.SkillExecute)) ||
+		(body.ExpertID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.ExpertUse)) ||
+		(body.ExpertGroupID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.ExpertGroupUse)) {
+		return inspection.Task{}, false
+	}
+	input := inspection.Task{ID: chi.URLParam(r, "taskID"), ScopeID: body.ScopeID, Name: body.Name, Description: body.Description, Cron: body.Cron, Status: body.Status, TargetScopeIDs: body.TargetScopeIDs, TargetResourceIDs: body.TargetResourceIDs, TargetApplicationIDs: body.TargetApplicationIDs, TargetLabels: body.TargetLabels, Labels: body.Labels, SkillID: body.SkillID, SkillVersionID: body.SkillVersionID, ExpertID: body.ExpertID, ExpertVersionID: body.ExpertVersionID, ExpertGroupID: body.ExpertGroupID, ExpertGroupVersionID: body.ExpertGroupVersionID, Timeout: time.Duration(body.TimeoutSeconds) * time.Second, Retries: body.Retries, MaxToolCalls: body.MaxToolCalls, MaxTokens: body.MaxTokens}
+	return input, true
 }
 func (h inspectionHandler) listApplications(w http.ResponseWriter, r *http.Request) {
 	service, ok := h.service.(inspectionApplicationService)
@@ -217,7 +233,7 @@ func (h inspectionHandler) listApplications(w http.ResponseWriter, r *http.Reque
 		writeInspectionError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeJSON(w, http.StatusOK, collection(items))
 }
 func (h inspectionHandler) listTasks(w http.ResponseWriter, r *http.Request) {
 	listRequest, ok := parsePageRequest(w, r)
@@ -255,27 +271,11 @@ func (h inspectionHandler) setTaskStatus(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNoContent)
 }
 func (h inspectionHandler) listRuns(w http.ResponseWriter, r *http.Request) {
-	listRequest, ok := parseListRequest(w, r)
-	if !ok || listRequest.Mode != pagination.All && listRequest.Mode != pagination.Cursor {
-		if ok {
-			writeError(w, r, http.StatusBadRequest, "invalid_request", "this list supports limit and cursor parameters")
-		}
+	listRequest, ok := parseCursorRequest(w, r)
+	if !ok {
 		return
 	}
 	scopeID := r.URL.Query().Get("scope_id")
-	if listRequest.Mode == pagination.All {
-		items, err := h.service.ListRuns(r.Context(), scopeID, 0)
-		if taskID := r.URL.Query().Get("task_id"); taskID != "" {
-			items, err = h.service.ListTaskRuns(r.Context(), scopeID, taskID)
-		}
-		if err != nil {
-			writeInspectionError(w, r, err)
-			return
-		}
-		total := int64(len(items))
-		writeJSON(w, http.StatusOK, pagination.NewResult(items, &total, false, nil))
-		return
-	}
 	var cursorPtr *inspection.RunCursor
 	if listRequest.Cursor != "" {
 		cursor, err := pagination.DecodeCursor[inspection.RunCursor](listRequest.Cursor)
@@ -285,74 +285,31 @@ func (h inspectionHandler) listRuns(w http.ResponseWriter, r *http.Request) {
 		}
 		cursorPtr = &cursor
 	}
-	var items []inspection.Run
-	var more bool
-	var err error
-	if taskID := r.URL.Query().Get("task_id"); taskID != "" {
-		items, more, err = h.service.ListTaskRunsPage(r.Context(), scopeID, taskID, listRequest.Limit, cursorPtr)
-	} else {
-		items, more, err = h.service.ListRunsPage(r.Context(), scopeID, listRequest.Limit, cursorPtr)
-	}
+	items, more, err := h.service.ListRunsPage(r.Context(), scopeID, r.URL.Query().Get("task_id"), listRequest.Limit, cursorPtr)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
 	}
-	var next *string
-	if more && len(items) > 0 {
-		last := items[len(items)-1]
-		value, err := pagination.EncodeCursor(inspection.RunCursor{WindowStart: last.WindowStart, ID: last.ID})
-		if err != nil {
-			writeInternalError(w, r, "encode inspection cursor", err)
-			return
-		}
-		next = &value
-	}
-	writeJSON(w, http.StatusOK, cursorResponse(items, more, next))
+	writeCursorPage(w, r, items, more, func(last inspection.Run) inspection.RunCursor {
+		return inspection.RunCursor{WindowStart: last.WindowStart, ID: last.ID}
+	})
 }
+
 func (h inspectionHandler) listEvents(w http.ResponseWriter, r *http.Request) {
-	listRequest, ok := parseListRequest(w, r)
-	if !ok || listRequest.Mode != pagination.All && listRequest.Mode != pagination.Cursor {
-		if ok {
-			writeError(w, r, http.StatusBadRequest, "invalid_request", "this list supports limit and cursor parameters")
-		}
+	limit, cursor, ok := historyRequest(w, r)
+	if !ok {
 		return
 	}
-	if listRequest.Mode == pagination.All {
-		items, err := h.service.ListEvents(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("level"))
-		if err != nil {
-			writeInspectionError(w, r, err)
-			return
-		}
-		total := int64(len(items))
-		writeJSON(w, http.StatusOK, pagination.NewResult(items, &total, false, nil))
-		return
-	}
-	var cursorPtr *inspection.Cursor
-	if listRequest.Cursor != "" {
-		cursor, err := pagination.DecodeCursor[inspection.Cursor](listRequest.Cursor)
-		if err != nil {
-			writeError(w, r, http.StatusBadRequest, "invalid_request", "cursor is invalid")
-			return
-		}
-		cursorPtr = &cursor
-	}
-	items, more, err := h.service.ListEventsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("level"), listRequest.Limit, cursorPtr)
+	items, more, err := h.service.ListEventsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("level"), limit, cursor)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
 	}
-	var next *string
-	if more && len(items) > 0 {
-		last := items[len(items)-1]
-		value, err := pagination.EncodeCursor(inspection.Cursor{CreatedAt: last.CreatedAt, ID: last.ID})
-		if err != nil {
-			writeInternalError(w, r, "encode inspection event cursor", err)
-			return
-		}
-		next = &value
-	}
-	writeJSON(w, http.StatusOK, cursorResponse(items, more, next))
+	writeCursorPage(w, r, items, more, func(last inspection.Event) pagination.Position {
+		return pagination.Position{CreatedAt: last.CreatedAt, ID: last.ID}
+	})
 }
+
 func (h inspectionHandler) summary(w http.ResponseWriter, r *http.Request) {
 	item, err := h.service.Summary(r.Context(), r.URL.Query().Get("scope_id"))
 	if err != nil {
@@ -381,7 +338,7 @@ func (h inspectionHandler) listNotificationProviders(w http.ResponseWriter, r *h
 		writeInspectionError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeJSON(w, http.StatusOK, collection(items))
 }
 
 func (h inspectionHandler) createConfiguredChannel(w http.ResponseWriter, r *http.Request) {
@@ -454,52 +411,19 @@ func (h inspectionHandler) listNotificationRules(w http.ResponseWriter, r *http.
 
 func (h inspectionHandler) listNotificationRecords(w http.ResponseWriter, r *http.Request) {
 	scopeID, ruleID := r.URL.Query().Get("scope_id"), chi.URLParam(r, "ruleID")
-	listRequest, ok := parseListRequest(w, r)
-	if !ok || listRequest.Mode != pagination.All && listRequest.Mode != pagination.Cursor {
-		if ok {
-			writeError(w, r, http.StatusBadRequest, "invalid_request", "this list supports limit and cursor parameters")
-		}
+	limit, cursor, ok := historyRequest(w, r)
+	if !ok {
 		return
 	}
 	service := h.service.(notificationAdminService)
-	if listRequest.Mode == pagination.All {
-		items, err := service.ListNotificationRecords(r.Context(), scopeID, ruleID)
-		if err != nil {
-			writeInspectionError(w, r, err)
-			return
-		}
-		total := int64(len(items))
-		writeJSON(w, http.StatusOK, pagination.NewResult(items, &total, false, nil))
-		return
-	}
-	var cursorPtr *inspection.Cursor
-	if listRequest.Cursor != "" {
-		cursor, err := pagination.DecodeCursor[inspection.Cursor](listRequest.Cursor)
-		if err != nil {
-			writeError(w, r, http.StatusBadRequest, "invalid_request", "cursor is invalid")
-			return
-		}
-		cursorPtr = &cursor
-	}
-	var items []inspection.NotificationRecord
-	var more bool
-	var err error
-	items, more, err = service.ListNotificationRecordsPage(r.Context(), scopeID, ruleID, listRequest.Limit, cursorPtr)
+	items, more, err := service.ListNotificationRecordsPage(r.Context(), scopeID, ruleID, limit, cursor)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
 	}
-	var next *string
-	if more && len(items) > 0 {
-		last := items[len(items)-1]
-		value, err := pagination.EncodeCursor(inspection.Cursor{CreatedAt: last.CreatedAt, ID: last.ID})
-		if err != nil {
-			writeInternalError(w, r, "encode notification cursor", err)
-			return
-		}
-		next = &value
-	}
-	writeJSON(w, http.StatusOK, cursorResponse(items, more, next))
+	writeCursorPage(w, r, items, more, func(last inspection.NotificationRecord) pagination.Position {
+		return pagination.Position{CreatedAt: last.CreatedAt, ID: last.ID}
+	})
 }
 
 func (h inspectionHandler) createNotificationRule(w http.ResponseWriter, r *http.Request) {

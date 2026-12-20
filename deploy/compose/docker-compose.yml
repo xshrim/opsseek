@@ -21,6 +21,8 @@ x-runtime-environment: &runtime-environment
   OPSK_NATS_URL: ${OPSK_NATS_URL:-}
   OPSK_NATS_PREFIX: ${OPSK_NATS_PREFIX:-opsseek}
   OPSK_OTEL_ENDPOINT: http://otel-collector:4318
+  OPSK_OTEL_HEADERS: ${OPSK_OTEL_HEADERS:-}
+  OPSK_OTEL_CAPTURE_CONTENT: ${OPSK_OTEL_CAPTURE_CONTENT:-}
 
 x-execution-environment: &execution-environment
   <<: *runtime-environment

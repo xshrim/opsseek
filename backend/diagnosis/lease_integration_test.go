@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"opsseek/backend/internal/testdb"
+	"opsseek/backend/pagination"
 )
 
 func TestFollowUpWaitsForCompleteExecutionTree(t *testing.T) {
@@ -31,11 +32,12 @@ func TestFollowUpWaitsForCompleteExecutionTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	leaseA, leaseB := first.(RunLeaseStore), second.(RunLeaseStore)
-	if _, ok, err := leaseA.ClaimRunLease(ctx, session.ID, "replica-a", time.Minute); err != nil || !ok {
+	claimed, ok, err := leaseA.ClaimRunLease(ctx, session.ID, "replica-a", time.Minute)
+	if err != nil || !ok {
 		t.Fatalf("first claim %v %v", ok, err)
 	}
-	ownerCtx := withRunLease(ctx, "replica-a")
-	if _, err := first.Finish(ownerCtx, session.ID, StatusSucceeded, "", ""); err != nil {
+	ownerCtx := claimed.executionContext(ctx, "replica-a")
+	if err := first.Finish(ownerCtx, session.ID, successfulTurn("answer")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := second.AppendMessage(ctx, session.ID, AppendMessageInput{Role: "user", Content: "follow-up during post-processing"}); err != nil {
@@ -53,7 +55,7 @@ func TestFollowUpWaitsForCompleteExecutionTree(t *testing.T) {
 	if _, ok, err := leaseB.ClaimRunLease(ctx, session.ID, "replica-b", time.Minute); err != nil || !ok {
 		t.Fatalf("follow-up claim %v %v", ok, err)
 	}
-	if _, err := first.Finish(ownerCtx, session.ID, StatusFailed, "stale", ""); !errors.Is(err, ErrConflict) {
+	if err := first.Finish(ownerCtx, session.ID, Completion{Status: StatusFailed}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale worker finish %v", err)
 	}
 }
@@ -72,7 +74,7 @@ func TestEventCursorPreservesCrossReplicaCommitOrder(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT scope_id FROM platforms LIMIT 1`).Scan(&scopeID); err != nil {
 		t.Fatal(err)
 	}
-	session, err := first.Start(ctx, StartInput{ScopeID: scopeID, Question: "event order"})
+	session, err := first.Start(ctx, StartInput{ScopeID: scopeID, Question: "event order", ScopeShared: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,5 +117,203 @@ func TestEventCursorPreservesCrossReplicaCommitOrder(t *testing.T) {
 	events, err := first.EventsAfter(ctx, session.ID, firstID-1, 10)
 	if err != nil || len(events) != 2 || events[0].ID != firstID || events[1].ID != resultB.event.ID {
 		t.Fatalf("durable cursor order %v %v", events, err)
+	}
+}
+
+func successfulTurn(text string) Completion {
+	return Completion{Status: StatusSucceeded, Answer: text, Report: &Report{Status: "succeeded", Conclusion: text, Recommendations: []byte("[]"), EvidenceIDs: []string{}}}
+}
+
+func TestRecoveryFencesExpiredWorkerAndCancellationClosesQueue(t *testing.T) {
+	pool := testdb.Pool(t)
+	ctx := t.Context()
+	s := NewStore(pool)
+	var scope string
+	if err := pool.QueryRow(ctx, `SELECT scope_id FROM platforms LIMIT 1`).Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.Start(ctx, StartInput{ScopeID: scope, Question: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := session.ID
+	first, ok, err := s.ClaimRunLease(ctx, id, "first", time.Minute)
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	old := first.executionContext(ctx, "first")
+	evidence, err := s.SaveEvidence(old, id, CreateEvidenceInput{RunID: first.activeRun.ID, CollectedAt: time.Now(), Capability: "metrics"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.AppendMessage(ctx, id, AppendMessageInput{Role: "user", Content: "two"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `UPDATE diagnosis_sessions SET lease_expires_at=now()-interval '1 second' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	next, ok, err := s.ClaimRunLease(ctx, id, "next", time.Minute)
+	if err != nil || !ok || first.activeRun.ID != next.activeRun.ID || next.activeRun.Attempt != 2 {
+		t.Fatalf("reclaim: %+v %v", next.activeRun, err)
+	}
+	if err = s.Finish(first.executionContext(ctx, "first"), id, successfulTurn("late")); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expired finish: %v", err)
+	}
+	recovered := next.executionContext(ctx, "next")
+	if items, err := s.EvidenceForRun(recovered, id, next.activeRun.ID); err != nil || len(items) != 0 {
+		t.Fatalf("expired evidence leaked: %+v %v", items, err)
+	}
+	stale := successfulTurn("invalid citation")
+	stale.Report.EvidenceIDs = []string{evidence.ID}
+	if err = s.Finish(recovered, id, stale); !IsInvalid(err) {
+		t.Fatalf("expired evidence accepted: %v", err)
+	}
+	if err = s.Finish(ctx, id, Completion{Status: StatusCancelled}); err != nil {
+		t.Fatal(err)
+	}
+	owner := next.executionContext(ctx, "next")
+	if _, err = s.AppendEvent(owner, id, CreateEventInput{Type: "assistant.delta"}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("late event: %v", err)
+	}
+	if err = s.Finish(owner, id, successfulTurn("late")); !errors.Is(err, ErrConflict) {
+		t.Fatalf("late finish: %v", err)
+	}
+	runs, err := s.Runs(ctx, id)
+	if err != nil || len(runs) != 2 || runs[0].Status != "cancelled" || runs[1].Status != "cancelled" || runs[1].StartedAt != nil {
+		t.Fatalf("runs: %+v %v", runs, err)
+	}
+}
+
+func TestSnapshotWindowKeepsRunningQuestionAndAuthorizedStream(t *testing.T) {
+	pool := testdb.Pool(t)
+	ctx := t.Context()
+	var scope string
+	if err := pool.QueryRow(ctx, `SELECT scope_id FROM platforms LIMIT 1`).Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(pool)
+	session, err := s.Start(ctx, StartInput{ScopeID: scope, Question: "initial", ScopeShared: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err := s.ClaimRunLease(ctx, session.ID, "owner", time.Minute)
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	for range 52 {
+		if _, err = s.AppendMessage(ctx, session.ID, AppendMessageInput{Role: "user", Content: "follow-up"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recent, err := s.Snapshot(ctx, session.ID, 0)
+	if err != nil || len(recent.Runs) != 51 || len(recent.Messages) != 51 || recent.Runs[0].ID != claimed.activeRun.ID || recent.BeforeSequence != recent.Runs[1].Sequence {
+		t.Fatalf("runs=%d messages=%d %v", len(recent.Runs), len(recent.Messages), err)
+	}
+	older, err := s.Snapshot(ctx, session.ID, recent.BeforeSequence)
+	if err != nil || len(older.Runs) != 3 || older.BeforeSequence != 0 {
+		t.Fatalf("older=%d %v", len(older.Runs), err)
+	}
+	events, err := s.EventsAfter(ctx, session.ID, 0, 100)
+	if err != nil || len(events) < 53 {
+		t.Fatalf("events=%d %v", len(events), err)
+	}
+	after := events[len(events)-1].ID
+	if events, err = s.EventsAfter(ctx, session.ID, after, 10); err != nil || len(events) != 0 {
+		t.Fatal(events, err)
+	}
+	if _, err = s.SetScopeShared(ctx, session.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.EventsAfter(ctx, session.ID, after, 10); err == nil {
+		t.Fatal("idle stream retained access")
+	}
+}
+
+func TestCausalChainJobCanBeReclaimedAfterReportCommit(t *testing.T) {
+	pool := testdb.Pool(t)
+	ctx := t.Context()
+	var scope string
+	if err := pool.QueryRow(ctx, `SELECT scope_id FROM platforms LIMIT 1`).Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(pool)
+	session, err := s.Start(ctx, StartInput{ScopeID: scope, Question: "chain recovery"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err := s.ClaimRunLease(ctx, session.ID, "diagnosis-owner", time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("claim diagnosis: %v %v", ok, err)
+	}
+	if err = s.Finish(claimed.executionContext(ctx, "diagnosis-owner"), session.ID, successfulTurn("answer")); err != nil {
+		t.Fatal(err)
+	}
+	store := s.(CausalChainStore)
+	first, ok, err := store.ClaimCausalChain(ctx, claimed.activeRun.ID, "chain-owner-a", time.Minute)
+	if err != nil || !ok || first.Run.ID != claimed.activeRun.ID || first.Attempt != 1 {
+		t.Fatalf("first chain claim: %+v %v %v", first, ok, err)
+	}
+	if _, err = pool.Exec(ctx, `UPDATE diagnosis_runs SET causal_chain_lease_until=now()-interval '1 second' WHERE id=$1`, claimed.activeRun.ID); err != nil {
+		t.Fatal(err)
+	}
+	second, ok, err := store.ClaimCausalChain(ctx, claimed.activeRun.ID, "chain-owner-b", time.Minute)
+	if err != nil || !ok || second.Attempt != 2 {
+		t.Fatalf("chain recovery claim: %+v %v %v", second, ok, err)
+	}
+	chain := fallbackCausalChain(session.ID, claimed.activeRun.ID, "answer", second.Evidence)
+	if err = store.FinishCausalChain(ctx, claimed.activeRun.ID, "chain-owner-a", &chain); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expired chain owner wrote result: %v", err)
+	}
+	if err = store.FinishCausalChain(ctx, claimed.activeRun.ID, "chain-owner-b", &chain); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := s.Snapshot(ctx, session.ID, 0)
+	if err != nil || len(snapshot.CausalChains) != 1 || snapshot.Runs[0].CausalChainStatus != "succeeded" {
+		t.Fatalf("chain snapshot: %+v %v", snapshot, err)
+	}
+	events, err := s.EventsAfter(ctx, session.ID, 0, 20)
+	if err != nil || len(events) == 0 || events[len(events)-1].Type != "causal_chain.ready" {
+		t.Fatalf("chain terminal event: %+v %v", events, err)
+	}
+	runEvents, err := s.EventsAfterRun(ctx, session.ID, claimed.activeRun.ID, 1, 0, 20)
+	if err != nil || len(runEvents) != 2 || runEvents[0].Type != "report.ready" || runEvents[1].Type != "causal_chain.ready" {
+		t.Fatalf("filtered run events: %+v %v", runEvents, err)
+	}
+}
+
+func TestSnapshotBoundsEvidenceAndSupportsCursorHistory(t *testing.T) {
+	pool := testdb.Pool(t)
+	ctx := t.Context()
+	var scope string
+	if err := pool.QueryRow(ctx, `SELECT scope_id FROM platforms LIMIT 1`).Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(pool)
+	session, err := s.Start(ctx, StartInput{ScopeID: scope, Question: "many evidence records"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err := s.ClaimRunLease(ctx, session.ID, "evidence-owner", time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("claim run: %v %v", ok, err)
+	}
+	for range 53 {
+		if _, err = s.SaveEvidence(claimed.executionContext(ctx, "evidence-owner"), session.ID, CreateEvidenceInput{
+			RunID: claimed.activeRun.ID, CollectedAt: time.Now(), Capability: "metrics", Summary: []byte(`{"value":1}`), Content: []byte(`{"value":1}`),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, err := s.Snapshot(ctx, session.ID, 0)
+	if err != nil || len(snapshot.Evidence) != 50 || snapshot.EvidenceNext == nil {
+		t.Fatalf("bounded snapshot evidence=%d next=%v err=%v", len(snapshot.Evidence), snapshot.EvidenceNext, err)
+	}
+	position, err := pagination.DecodeCursor[pagination.Position](*snapshot.EvidenceNext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, more, next, err := s.EvidencePage(ctx, session.ID, 50, &position)
+	if err != nil || len(items) != 3 || more || next != nil {
+		t.Fatalf("evidence continuation items=%d more=%v next=%v err=%v", len(items), more, next, err)
 	}
 }

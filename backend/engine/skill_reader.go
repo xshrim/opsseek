@@ -134,7 +134,7 @@ func (r *Runtime) attachSkillReader(authCtx context.Context, request *Request, c
 			}
 			return ToolResult{}, fmt.Errorf("combined skill instruction budget exceeded")
 		}
-		if err := sink(Event{Type: "execution.skill.activated", Status: StatusRunning, Payload: map[string]any{"source": "context", "id": id, "skill_id": plan.SourceSkillID, "skill_version_id": item.VersionID, "content_sha256": plan.ContentSHA256, "name": plan.Name, "reason": reason, "activation": "on_demand"}}); err != nil {
+		if err := emitSkillActivated(sink, skillCandidate{source: "context", id: id, reason: reason, onDemand: true}, plan); err != nil {
 			return ToolResult{}, err
 		}
 		used += len(plan.Instruction)

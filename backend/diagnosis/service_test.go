@@ -10,6 +10,7 @@ import (
 
 	appdomain "opsseek/backend/application"
 	"opsseek/backend/authorization"
+	"opsseek/backend/pagination"
 	"opsseek/backend/resource"
 )
 
@@ -146,14 +147,14 @@ func TestServiceAskMessagePersistsComposerMetadata(t *testing.T) {
 	}
 }
 
-func TestServiceAddTargetReopensCompletedSession(t *testing.T) {
+func TestServiceAddTargetKeepsCompletedSession(t *testing.T) {
 	store := &memoryStore{session: Session{ID: "session-1", ScopeID: "scope-1", ActorUserID: testActor("actor-1"), Status: StatusSucceeded}}
 	resources := fakeResources{items: map[string]resource.Resource{
 		"host-1": {ID: "host-1", ScopeID: "scope-1"},
 	}}
 	service := NewService(store, resources, nil)
 	ctx := authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{SubjectID: "actor-1", ScopeIDs: []string{"scope-1"}})
-	if _, err := service.AddTarget(ctx, "session-1", "host-1"); err != nil || !store.reopened {
+	if _, err := service.AddTarget(ctx, "session-1", "host-1"); err != nil || store.reopened {
 		t.Fatalf("AddTarget() = %v; reopened=%v", err, store.reopened)
 	}
 }
@@ -162,7 +163,7 @@ func TestServiceKeepsPrivateSessionsWithTheirCreator(t *testing.T) {
 	store := &memoryStore{session: Session{ID: "session-1", ScopeID: "scope-1", ActorUserID: testActor("owner-1"), Status: StatusSucceeded}}
 	service := NewService(store, fakeResources{}, nil)
 	other := authorization.WithResourceFilter(context.Background(), authorization.ResourceFilter{SubjectID: "other-1", ScopeIDs: []string{"scope-1"}})
-	if _, err := service.Get(other, "session-1"); !errors.Is(err, authorization.ErrForbidden) {
+	if _, err := service.Get(other, "session-1", 0); !errors.Is(err, authorization.ErrForbidden) {
 		t.Fatalf("private session Get() error = %v, want ErrForbidden", err)
 	}
 	if err := service.Delete(other, "session-1"); !errors.Is(err, authorization.ErrForbidden) {
@@ -174,7 +175,7 @@ func TestServiceKeepsPrivateSessionsWithTheirCreator(t *testing.T) {
 	if err != nil || !updated.ScopeShared {
 		t.Fatalf("SetScopeShared() = %#v, %v", updated, err)
 	}
-	if _, err := service.Get(other, "session-1"); err != nil {
+	if _, err := service.Get(other, "session-1", 0); err != nil {
 		t.Fatalf("shared session Get() error = %v", err)
 	}
 	if _, err := service.Ask(other, "session-1", "continue"); !errors.Is(err, authorization.ErrForbidden) {
@@ -196,14 +197,38 @@ func TestServiceSharedSnapshotRequiresResourceReadForTargets(t *testing.T) {
 	noRead := authorization.WithResourceFilter(context.Background(), authorization.ResourceFilter{SubjectID: "reader-1", ScopeIDs: []string{"scope-1"}})
 	noRead = authorization.WithResourceUseFilter(noRead, authorization.ResourceFilter{SubjectID: "reader-1"})
 	noRead = authorization.WithResourceReadFilter(noRead, authorization.ResourceFilter{SubjectID: "reader-1"})
-	if _, err := service.Get(noRead, "session-1"); !errors.Is(err, authorization.ErrForbidden) {
+	if _, err := service.Get(noRead, "session-1", 0); !errors.Is(err, authorization.ErrForbidden) {
 		t.Fatalf("shared snapshot without resource read error = %v, want ErrForbidden", err)
 	}
 	read := authorization.WithResourceFilter(context.Background(), authorization.ResourceFilter{SubjectID: "reader-1", ScopeIDs: []string{"scope-1"}, ResourceIDs: []string{"resource-1"}})
 	read = authorization.WithResourceUseFilter(read, authorization.ResourceFilter{SubjectID: "reader-1"})
 	read = authorization.WithResourceReadFilter(read, authorization.ResourceFilter{SubjectID: "reader-1", ResourceIDs: []string{"resource-1"}})
-	if _, err := service.Get(read, "session-1"); err != nil {
+	if _, err := service.Get(read, "session-1", 0); err != nil {
 		t.Fatalf("shared snapshot with resource read error = %v", err)
+	}
+}
+
+func TestServiceFilterEvidenceKeepsUnscopedEvidenceAndRemovesHiddenSources(t *testing.T) {
+	visibleID := "resource-visible"
+	hiddenID := "resource-hidden"
+	service := NewService(&memoryStore{}, fakeResources{items: map[string]resource.Resource{
+		visibleID: {ID: visibleID, ScopeID: "scope-1"},
+		hiddenID:  {ID: hiddenID, ScopeID: "scope-2"},
+	}}, nil)
+	ctx := authorization.WithResourceReadFilter(context.Background(), authorization.ResourceFilter{
+		SubjectID: "reader-1", ScopeIDs: []string{"scope-1"}, ResourceIDs: []string{visibleID},
+	})
+	withSource := func(id string) Evidence { return Evidence{ID: id, SourceResourceID: &id} }
+	items, err := service.filterEvidence(ctx, []Evidence{
+		{ID: "scope-evidence"},
+		withSource(visibleID),
+		withSource(hiddenID),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 || items[0].ID != "scope-evidence" || items[1].ID != visibleID {
+		t.Fatalf("filtered evidence = %#v", items)
 	}
 }
 
@@ -211,7 +236,7 @@ func TestServiceListsSessionsForCurrentActor(t *testing.T) {
 	store := &memoryStore{session: Session{ID: "session-1", ScopeID: "scope-1", ActorUserID: testActor("owner-1")}}
 	service := NewService(store, fakeResources{}, nil)
 	ctx := authorization.WithResourceFilter(context.Background(), authorization.ResourceFilter{SubjectID: "owner-1", ScopeIDs: []string{"scope-1"}})
-	if _, err := service.List(ctx, "scope-1", 50); err != nil {
+	if _, err := service.List(ctx, "scope-1", 50, nil); err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
 	if store.listActor != "owner-1" {
@@ -332,7 +357,7 @@ func (m *memoryStore) Start(_ context.Context, input StartInput) (Session, error
 	return m.session, nil
 }
 func (m *memoryStore) Get(context.Context, string) (Session, error) { return m.session, nil }
-func (m *memoryStore) List(_ context.Context, _ string, actorID string, _ int) ([]Session, error) {
+func (m *memoryStore) List(_ context.Context, _ string, actorID string, _ int, _ *pagination.Position) ([]Session, error) {
 	m.listActor = actorID
 	return []Session{m.session}, nil
 }
@@ -356,9 +381,6 @@ func (m *memoryStore) AppendMessage(_ context.Context, id string, input AppendMe
 	}
 	return Message{ID: "message-1", SessionID: id, Role: input.Role, Content: input.Content, CreatedAt: time.Now()}, nil
 }
-func (*memoryStore) PinMessageSkillVersion(context.Context, string, string, string, string) (Message, error) {
-	return Message{}, nil
-}
 func (*memoryStore) PinMessageExecutionVersions(context.Context, string, string, AppendMessageInput) (Message, error) {
 	return Message{}, nil
 }
@@ -366,54 +388,46 @@ func (m *memoryStore) PinSessionSkillSnapshot(_ context.Context, _ string, versi
 	m.session.SkillSnapshot = mustJSON(versions)
 	return m.session, nil
 }
-func (*memoryStore) CreatePlan(context.Context, string, string, []PlanStep) (Plan, error) {
-	return Plan{}, nil
-}
-func (*memoryStore) Plan(context.Context, string) (Plan, error) { return Plan{}, ErrNotFound }
-func (*memoryStore) UpdateStep(context.Context, string, string, string) (PlanStep, error) {
-	return PlanStep{}, nil
-}
 func (*memoryStore) AppendEvent(context.Context, string, CreateEventInput) (Event, error) {
 	return Event{}, nil
-}
-func (*memoryStore) EventsAfter(context.Context, string, int64, int) ([]Event, error) {
-	return nil, nil
 }
 func (*memoryStore) SaveEvidence(context.Context, string, CreateEvidenceInput) (Evidence, error) {
 	return Evidence{}, nil
 }
-func (*memoryStore) Evidence(context.Context, string) ([]Evidence, error)            { return nil, nil }
+func (*memoryStore) Evidence(context.Context, string, string) ([]Evidence, error) { return nil, nil }
+func (*memoryStore) EvidencePage(context.Context, string, int, *pagination.Position) ([]Evidence, bool, *pagination.Position, error) {
+	return []Evidence{}, false, nil, nil
+}
 func (*memoryStore) RecentEvidence(context.Context, string, int) ([]Evidence, error) { return nil, nil }
 func (*memoryStore) EvidenceForRun(context.Context, string, string) ([]Evidence, error) {
 	return nil, nil
 }
-func (*memoryStore) CreateRun(context.Context, string, string, int) (Run, error) {
-	return Run{ID: "run-1", Status: "running"}, nil
+func (*memoryStore) RecentEvents(context.Context, string, string, int) ([]Event, error) {
+	return nil, nil
 }
-func (*memoryStore) FinishRun(context.Context, string, string) (Run, error) { return Run{}, nil }
-func (*memoryStore) Runs(context.Context, string) ([]Run, error)            { return nil, nil }
+func (*memoryStore) Runs(context.Context, string) ([]Run, error) { return nil, nil }
 func (*memoryStore) SaveCausalChain(context.Context, CausalChain) (CausalChain, error) {
 	return CausalChain{}, nil
 }
 func (*memoryStore) CausalChains(context.Context, string) ([]CausalChain, error) { return nil, nil }
 func (*memoryStore) SaveReport(context.Context, Report) (Report, error)          { return Report{}, nil }
 func (*memoryStore) Report(context.Context, string) (Report, error)              { return Report{}, ErrNotFound }
-func (m *memoryStore) SetStatus(context.Context, string, Status) (Session, error) {
-	return m.session, nil
+func (m *memoryStore) SetStatus(context.Context, string, Status) error {
+	return nil
 }
-func (m *memoryStore) ClaimRun(context.Context, string) (Session, bool, error) {
-	m.session.Status = StatusPlanning
-	return m.session, true, nil
+func (*memoryStore) ClaimRunLease(context.Context, string, string, time.Duration) (Session, bool, error) {
+	return Session{}, false, nil
 }
+func (*memoryStore) HeartbeatRun(context.Context, string, string, time.Duration) (bool, error) {
+	return true, nil
+}
+func (*memoryStore) ReleaseRunLease(context.Context, string, string) error { return nil }
 func (m *memoryStore) Reopen(context.Context, string) (Session, error) {
 	m.reopened = true
 	m.session.Status = StatusQueued
 	return m.session, nil
 }
-func (*memoryStore) Finish(context.Context, string, Status, string, string) (Session, error) {
-	return Session{}, nil
-}
-
+func (*memoryStore) Finish(context.Context, string, Completion) error { return nil }
 func TestInvalidFollowUpDoesNotReopenSession(t *testing.T) {
 	store := &memoryStore{session: Session{ID: "session-1", ScopeID: "scope-1", ActorUserID: testActor("actor-1"), Status: StatusSucceeded}}
 	service := NewService(store, fakeResources{}, nil)
@@ -424,4 +438,24 @@ func TestInvalidFollowUpDoesNotReopenSession(t *testing.T) {
 	if store.reopened || store.session.Status != StatusSucceeded {
 		t.Fatal("invalid question queued the old question")
 	}
+}
+
+func (s *memoryStore) Snapshot(ctx context.Context, id string, _ int) (Snapshot, error) {
+	session, err := s.Get(ctx, id)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if err = ensureSessionAccess(ctx, session); err != nil {
+		return Snapshot{}, err
+	}
+	return readSnapshot(ctx, s, session)
+}
+func (s *memoryStore) EventsAfter(ctx context.Context, id string, after int64, limit int) ([]Event, error) {
+	if err := ensureSessionAccess(ctx, s.session); err != nil {
+		return nil, err
+	}
+	return nil, nil
+}
+func (s *memoryStore) EventsAfterRun(ctx context.Context, id, _ string, _ int, after int64, limit int) ([]Event, error) {
+	return s.EventsAfter(ctx, id, after, limit)
 }

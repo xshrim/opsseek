@@ -59,7 +59,7 @@ func registerProviderAvailabilityRoute(router chi.Router, service providerAvaila
 			writeAIError(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, items)
+		writeJSON(w, http.StatusOK, collection(items))
 	})
 }
 
@@ -71,7 +71,7 @@ func (h providerBindingHandler) list(w http.ResponseWriter, r *http.Request) {
 		writeAIError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeJSON(w, http.StatusOK, collection(items))
 }
 
 func parseProviderPurpose(raw string) (llm.Purpose, bool) {

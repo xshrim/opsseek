@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { afterUpdate, onDestroy, onMount } from 'svelte';
+  import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
   import {
     Bot,
     BookOpen,
@@ -64,7 +64,7 @@
   ) => DiagnosisLiveTimelineItem[];
   export let diagnosisHistoryTimeline: (
     snapshot: DiagnosisSnapshot | null,
-    assistantIndex: number
+    answerID: string
   ) => DiagnosisLiveTimelineItem[] = (snapshot) =>
     diagnosisLiveTimeline(snapshot);
   export let diagnosisStatusLabel: (status: string) => string;
@@ -87,12 +87,27 @@
   export let copyStreamingAnswer: (onCopied: () => void) => void;
   export let copyDiagnosisAction: (content: string) => void;
 
+  export let loadOlder: () => Promise<void>;
+  let loadingHistory = false;
+  async function showOlder() {
+    if (loadingHistory) return;
+    loadingHistory = true;
+    const list = diagnosisMessageListElement;
+    const height = list?.scrollHeight ?? 0;
+    try {
+      await loadOlder();
+      await tick();
+      if (list && list === diagnosisMessageListElement)
+        list.scrollTop += list.scrollHeight - height;
+    } finally {
+      loadingHistory = false;
+    }
+  }
   let liveTimeline: DiagnosisLiveTimelineItem[] = [];
   let editingMessageSize: { width: number; height: number } | null = null;
   type DisplayMessage = {
     message: DiagnosisMessage;
     streaming: boolean;
-    assistantIndex: number;
   };
   let displayMessages: DisplayMessage[] = [];
   let interruptionReason = '';
@@ -118,12 +133,9 @@
   }
   $: {
     const messages: DisplayMessage[] = diagnosisSnapshot
-      ? diagnosisSnapshot.messages.map((message, index) => ({
+      ? diagnosisSnapshot.messages.map((message) => ({
           message,
-          streaming: false,
-          assistantIndex: diagnosisSnapshot.messages
-            .slice(0, index)
-            .filter((item) => item.role === 'assistant').length
+          streaming: false
         }))
       : [];
     if (
@@ -134,7 +146,13 @@
         diagnosisGenerating ||
         diagnosisHasRunningActions(diagnosisSnapshot))
     ) {
-      messages.push({
+      const active = diagnosisSnapshot.runs.find(
+        (run) => run.status === 'running' || run.status === 'queued'
+      );
+      const question = messages.findIndex(
+        (item) => item.message.id === active?.question_message_id
+      );
+      messages.splice(question < 0 ? messages.length : question + 1, 0, {
         message: {
           id: '__diagnosis_streaming__',
           session_id: diagnosisSnapshot.session.id,
@@ -144,10 +162,7 @@
             ? new Date(diagnosisStreamingStartedAt).toISOString()
             : new Date().toISOString()
         },
-        streaming: true,
-        assistantIndex: diagnosisSnapshot.messages.filter(
-          (item) => item.role === 'assistant'
-        ).length
+        streaming: true
       });
     }
     displayMessages = messages;
@@ -309,6 +324,15 @@
       </p>
     </div>
   {/if}
+  {#if diagnosisSnapshot?.before_sequence}
+    <button
+      type="button"
+      class="diagnosis-history-link"
+      disabled={loadingHistory}
+      on:click={showOlder}
+      >{loadingHistory ? '加载中…' : '加载更早的对话'}</button
+    >
+  {/if}
   {#if displayMessages.length}
     {@const showDaySeparators = diagnosisHasOlderConversation(
       displayMessages[0].message.created_at
@@ -325,7 +349,7 @@
         message.role === 'assistant'
           ? isStreaming
             ? liveTimeline
-            : diagnosisHistoryTimeline(diagnosisSnapshot, item.assistantIndex)
+            : diagnosisHistoryTimeline(diagnosisSnapshot, message.id)
           : []}
       {#if showDaySeparators && showDaySeparator}
         <button
@@ -882,7 +906,10 @@
                   >
                 </div>
               {/if}
-              {#if isStreaming && (diagnosisGenerating || (!diagnosisAnswerCompleted && diagnosisHasRunningActions(diagnosisSnapshot)))}
+              {#if isStreaming && diagnosisSnapshot?.session.status === 'queued'}
+                <span class="diagnosis-thinking" aria-live="polite">排队中</span
+                >
+              {:else if isStreaming && (diagnosisGenerating || (!diagnosisAnswerCompleted && diagnosisHasRunningActions(diagnosisSnapshot)))}
                 <span
                   class="diagnosis-thinking diagnosis-thinking-inline"
                   aria-live="polite"

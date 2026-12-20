@@ -2,8 +2,9 @@ package httpapi
 
 import (
 	"context"
-	"github.com/go-chi/chi/v5"
 	"net/http"
+
+	"github.com/go-chi/chi/v5"
 	"opsseek/backend/authorization"
 	"opsseek/backend/capability"
 	"opsseek/backend/expert"
@@ -33,7 +34,7 @@ func (h aiHandler) registerLifecycleRoutes(router chi.Router, guard func(authori
 				writeAIError(w, r, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, refs)
+			writeJSON(w, http.StatusOK, collection(refs))
 		})
 		router.With(guard(authorization.SkillManage)).Delete("/skills/{skillID}/versions/{versionID}", func(w http.ResponseWriter, r *http.Request) {
 			id := chi.URLParam(r, "skillID")
@@ -60,7 +61,7 @@ func (h aiHandler) registerLifecycleRoutes(router chi.Router, guard func(authori
 				writeAIError(w, r, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, refs)
+			writeJSON(w, http.StatusOK, collection(refs))
 		})
 		remove := func(w http.ResponseWriter, r *http.Request) {
 			id := chi.URLParam(r, "id")

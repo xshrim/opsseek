@@ -157,6 +157,33 @@ func TestChatCompletionsModelStreaming(t *testing.T) {
 	}
 }
 
+func TestChatCompletionsStreamingKeepsSparseToolCallIndexes(t *testing.T) {
+	var final *model.LLMResponse
+	(&ChatCompletionsModel{}).decodeStream(strings.NewReader(`data: {"choices":[{"delta":{"tool_calls":[{"index":2,"id":"call-2","function":{"name":"second","arguments":"{}"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-0","function":{"name":"first","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+`), func() {}, func(item *model.LLMResponse, err error) bool {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !item.Partial {
+			final = item
+		}
+		return true
+	})
+	if final == nil || len(final.Content.Parts) != 2 {
+		t.Fatalf("final tool calls = %#v", final)
+	}
+	if got := final.Content.Parts[0].FunctionCall.Name; got != "first" {
+		t.Fatalf("first tool call = %q", got)
+	}
+	if got := final.Content.Parts[1].FunctionCall.Name; got != "second" {
+		t.Fatalf("second tool call = %q", got)
+	}
+}
+
 func TestChatCompletionsUpstreamFailureDoesNotExposeBody(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		writer.WriteHeader(http.StatusUnauthorized)
@@ -195,5 +222,102 @@ func TestAPIKeyFromSecret(t *testing.T) {
 	}
 	if got := apiKeyFromSecret([]byte("raw-secret")); got != "raw-secret" {
 		t.Fatalf("raw API key = %q", got)
+	}
+}
+
+func TestIncompleteStreamsNeverProduceFinalAnswer(t *testing.T) {
+	for _, end := range []string{"", `data: {"error":{"message":"bad"}}`, `data: {"choices":[{"finish_reason":"length"}]}` + "\ndata: [DONE]"} {
+		var partial, failed bool
+		(&ChatCompletionsModel{}).decodeStream(strings.NewReader(`data: {"choices":[{"delta":{"content":"start"}}]}
+`+end), func() {}, func(item *model.LLMResponse, err error) bool {
+			if err != nil {
+				failed = true
+			} else if item.Partial {
+				partial = true
+			} else {
+				t.Fatal("unexpected final answer")
+			}
+			return true
+		})
+		if !partial || !failed {
+			t.Fatalf("end %q partial %v failed %v", end, partial, failed)
+		}
+	}
+}
+func TestProviderHeartbeatIsNotProgress(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for {
+			fmt.Fprint(w, ": ping\n\n")
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}))
+	defer server.Close()
+	client, err := NewChatCompletionsModel(ChatCompletionsConfig{BaseURL: server.URL, ModelName: "idle", HTTPClient: &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 200 * time.Millisecond}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	for _, err := range client.GenerateContent(ctx, &model.LLMRequest{Contents: []*genai.Content{genai.NewContentFromText("hi", genai.RoleUser)}}, true) {
+		if err == nil || !strings.Contains(err.Error(), "idle timeout") {
+			t.Fatalf("expected idle timeout, got %v", err)
+		}
+		return
+	}
+	t.Fatal("silent stream termination")
+}
+
+func TestAnthropicStreamAssemblesTextAndUsage(t *testing.T) {
+	source := `data: {"type":"message_start","message":{"usage":{"input_tokens":4}}}
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text"}}
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}
+`
+	for _, end := range []string{"", `data: {"type":"message_stop"}`} {
+		var final *model.LLMResponse
+		var failed bool
+		(&AnthropicMessagesModel{}).decodeStream(strings.NewReader(source+end), func() {}, func(item *model.LLMResponse, err error) bool {
+			if err != nil {
+				failed = true
+			} else if !item.Partial {
+				final = item
+			}
+			return true
+		})
+		if end == "" {
+			if !failed || final != nil {
+				t.Fatal("unfinished stream accepted")
+			}
+			continue
+		}
+		if failed || final == nil || textParts(final.Content) != "hi" || final.UsageMetadata.TotalTokenCount != 7 {
+			t.Fatalf("invalid final response: %+v", final)
+		}
+	}
+}
+
+func TestWhitespacePreservedWithoutExtendingIdleDeadline(t *testing.T) {
+	n := 0
+	var output string
+	(&ChatCompletionsModel{}).decodeStream(strings.NewReader(`data: {"choices":[{"delta":{"content":"  "}}]}
+data: {"choices":[{"delta":{"content":"code"}}]}
+data: [DONE]
+`), func() { n++ }, func(r *model.LLMResponse, err error) bool {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Partial {
+			output += r.Content.Parts[0].Text
+		}
+		return true
+	})
+	if output != "  code" || n != 1 {
+		t.Fatalf("output=%q progress=%d", output, n)
 	}
 }

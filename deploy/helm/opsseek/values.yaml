@@ -10,6 +10,8 @@ logHealthIgnore: true
 existingSecret: opsseek-runtime
 trustedProxies: ""
 otelExporterEndpoint: ""
+otelExporterHeaders: ""
+otelCaptureContent: ""
 cacheBackend: postgres
 storageBackend: postgres
 storageS3Provider: minio

@@ -7,13 +7,17 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"opsseek/backend/engine"
+	"opsseek/backend/observability"
 )
+
+type Checkpoint func(context.Context, []TargetState) error
 
 // Runner turns a frozen task snapshot into a report. It receives only the
 // authorized targets resolved for this run.
 type Runner interface {
-	Run(context.Context, Run, Task, []string) (ExecutionResult, error)
+	Run(context.Context, Run, Task, []string, Checkpoint) (ExecutionResult, error)
 }
 
 type Worker struct {
@@ -37,19 +41,20 @@ func NewWorker(store Store, runner Runner, owner string, lease time.Duration, ad
 
 // Process claims the exact durable run identified by a queue delivery. The worker saves generated content before it
 // reports an execution error, preserving partial evidence for failed runs.
-func (w *Worker) Process(ctx context.Context, id string) (bool, error) {
+func (w *Worker) Process(ctx context.Context, id string) (claimedResult bool, err error) {
 	if w == nil || w.store == nil || w.runner == nil {
 		return false, errors.New("inspection worker dependencies are unavailable")
 	}
+	traceCtx, executionTrace := observability.StartExecution(ctx, "inspection",
+		attribute.String("opsseek.inspection.run_id", id))
+	defer executionTrace.End(err)
+	ctx = traceCtx
 	permitCtx := ctx
 	release := func() {}
 	if admission := w.admission; admission != nil {
 		var err error
 		permitCtx, release, err = admission.AcquireExecution(ctx)
 		if err != nil {
-			if errors.Is(err, engine.ErrExecutionQueueFull) {
-				return false, nil
-			}
 			return false, err
 		}
 	}
@@ -90,9 +95,6 @@ func (w *Worker) run(ctx context.Context, job Job) (ExecutionResult, error) {
 			remaining = append(remaining, targetID)
 		}
 	}
-	if len(targets) > 0 && len(remaining) == 0 {
-		return ExecutionResult{}, nil
-	}
 	run.Attempt = job.Attempt
 	ctx, cancel := context.WithTimeout(ctx, task.Timeout)
 	defer cancel()
@@ -126,7 +128,9 @@ func (w *Worker) run(ctx context.Context, job Job) (ExecutionResult, error) {
 		}
 	}()
 
-	result, runErr := w.runner.Run(ctx, run, task, remaining)
+	result, runErr := w.runner.Run(ctx, run, task, remaining, func(ctx context.Context, states []TargetState) error {
+		return w.store.Checkpoint(ctx, job, states)
+	})
 	once.Do(func() { close(stop) })
 	<-heartbeatDone
 	if ctx.Err() != nil {

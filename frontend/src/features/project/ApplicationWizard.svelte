@@ -332,11 +332,11 @@
       (project) => project.id !== current[0]?.project_id
     );
     const results = await Promise.allSettled(
-      missingProjects.map((project) => api.applications(project.id))
+      missingProjects.map((project) => api.applicationOptions(project.id))
     );
     const remote = results.flatMap((result, index) =>
       result.status === 'fulfilled'
-        ? result.value.items.map((item) => ({
+        ? result.value.map((item) => ({
             ...item,
             project_name: missingProjects[index].name
           }))
@@ -350,10 +350,10 @@
 
   async function refreshProjectApplications() {
     if (!projectId) return;
-    const result = await api.applications(projectId);
+    const result = await api.applicationOptions(projectId);
     applicationCatalog = [
       ...applicationCatalog.filter((item) => item.project_id !== projectId),
-      ...result.items
+      ...result
     ];
   }
 

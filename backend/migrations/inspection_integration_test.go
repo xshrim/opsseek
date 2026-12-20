@@ -6,11 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"testing"
+	"time"
+
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
 	"opsseek/backend/inspection"
-	"testing"
-	"time"
+	"opsseek/backend/pagination"
 )
 
 func TestExecutionEvidenceReadsRespectSourcePermissions(t *testing.T) {
@@ -38,11 +40,11 @@ func TestExecutionEvidenceReadsRespectSourcePermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	ungranted := authorization.WithResourceReadFilter(ctx, authorization.ResourceFilter{})
-	if records, err := store.ListExecutionEvidence(ungranted, "inspection-evidence", id, 0, 1); err != nil || len(records) != 0 {
+	if records, err := store.ListExecutionEvidence(ungranted, "inspection-evidence", id, nil, 1); err != nil || len(records) != 0 {
 		t.Fatalf("unauthorized records: %+v %v", records, err)
 	}
 	granted := authorization.WithResourceReadFilter(ctx, authorization.ResourceFilter{ResourceIDs: []string{source}})
-	records, err := store.ListExecutionEvidence(granted, "inspection-evidence", id, 0, 1)
+	records, err := store.ListExecutionEvidence(granted, "inspection-evidence", id, nil, 1)
 	if err != nil || len(records) != 1 || records[0].ErrorCode != "timeout" || records[0].CallID != "call-1" || len(records[0].Content) == 0 {
 		t.Fatalf("evidence readback: %+v %v", records, err)
 	}
@@ -70,7 +72,8 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	items, err := store.ListTasks(ctx, scope)
+	tasks, err := store.ListTasksPage(ctx, scope, "", 1, 10)
+	items := tasks.Items
 	if err != nil || len(items) != 1 || items[0].Labels["env"] != "test" {
 		t.Fatalf("task readback: %#v %v", items, err)
 	}
@@ -97,7 +100,11 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	if err != nil || run.Trigger != "debug" || run.TaskID != "" {
 		t.Fatalf("debug: %#v %v", run, err)
 	}
-	job, ok, err := store.ClaimJob(ctx, "test-worker", time.Minute)
+	var jobID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM inspection_jobs WHERE run_id=$1`, id).Scan(&jobID); err != nil {
+		t.Fatal(err)
+	}
+	job, ok, err := store.ClaimJob(ctx, jobID, "test-worker", time.Minute)
 	if err != nil || !ok {
 		t.Fatalf("claim: %v %v", ok, err)
 	}
@@ -107,6 +114,17 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	failure := errors.New("test timeout")
 	stale := job
 	stale.Attempt--
+	states := []inspection.TargetState{{ResourceID: resource, Status: "succeeded", ToolCalls: 2, ExecutionID: "execution", EvidenceIDs: []string{"evidence"}}}
+	if err = store.Checkpoint(ctx, stale, states); !errors.Is(err, inspection.ErrConflict) {
+		t.Fatalf("stale checkpoint: %v", err)
+	}
+	if err = store.Checkpoint(ctx, job, states); err != nil {
+		t.Fatal(err)
+	}
+	beforeFinish, _, _, err := store.GetRun(ctx, id)
+	if err != nil || len(beforeFinish.TargetStates) != 1 || beforeFinish.TargetStates[0].ExecutionID != "execution" {
+		t.Fatalf("checkpoint missing before completion: %+v %v", beforeFinish, err)
+	}
 	if err = store.CompleteRun(ctx, stale, inspection.ExecutionResult{}, failure); err == nil {
 		t.Fatal("stale lease attempt saved report")
 	}
@@ -120,7 +138,7 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	if _, err = pool.Exec(ctx, `UPDATE inspection_jobs SET available_at=now() WHERE id=$1::text`, job.ID); err != nil {
 		t.Fatal(err)
 	}
-	job, ok, err = store.ClaimJob(ctx, "test-worker", time.Minute)
+	job, ok, err = store.ClaimJob(ctx, job.ID, "test-worker", time.Minute)
 	if err != nil || !ok {
 		t.Fatalf("reclaim: %v %v", ok, err)
 	}
@@ -131,7 +149,7 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, _, _, err = store.GetRun(ctx, id)
-	if err != nil || run.ReportMarkdown != "已有输出" || !run.Partial || run.Status != inspection.RunFailed || run.ResultLevel != inspection.ResultCritical {
+	if err != nil || run.ReportMarkdown != "已有输出" || !run.Partial || run.Status != inspection.RunFailed || run.NotificationRequested || run.ResultLevel != inspection.ResultCritical {
 		t.Fatalf("empty retry lost previous report: %#v %v", run, err)
 	}
 	events, more, err := store.ListEventsPage(ctx, scope, "critical", 10, nil)
@@ -142,10 +160,49 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	if err != nil || len(firstPage) != 1 || !more {
 		t.Fatalf("first event page: %+v more=%t err=%v", firstPage, more, err)
 	}
-	cursor := &inspection.Cursor{CreatedAt: firstPage[0].CreatedAt, ID: firstPage[0].ID}
+	cursor := &pagination.Position{CreatedAt: firstPage[0].CreatedAt, ID: firstPage[0].ID}
 	secondPage, more, err := store.ListEventsPage(ctx, scope, "critical", 1, cursor)
 	if err != nil || len(secondPage) != 1 || more || secondPage[0].ID == firstPage[0].ID {
 		t.Fatalf("cursor event page: %+v more=%t err=%v", secondPage, more, err)
+	}
+	// Lose the worker after a batch has committed but before a report is saved.
+	id, err = store.CreateManualRun(ctx, saved, time.Now().Add(time.Minute), targets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = pool.QueryRow(ctx, `SELECT id FROM inspection_jobs WHERE run_id=$1`, id).Scan(&jobID); err != nil {
+		t.Fatal(err)
+	}
+	first, ok, err := store.ClaimJob(ctx, jobID, "replica-a", time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("claim first: %v %v", ok, err)
+	}
+	if err = store.StartRun(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Checkpoint(ctx, first, states); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `UPDATE inspection_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1`, jobID); err != nil {
+		t.Fatal(err)
+	}
+	second, ok, err := store.ClaimJob(ctx, jobID, "replica-b", time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("takeover: %v %v", ok, err)
+	}
+	if err = store.StartRun(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Checkpoint(ctx, first, states); !errors.Is(err, inspection.ErrConflict) {
+		t.Fatalf("stale owner: %v", err)
+	}
+	run, _, _, err = store.GetRun(ctx, id)
+	if err != nil || len(run.TargetStates) != 1 {
+		t.Fatalf("recovered targets: %+v %v", run, err)
+	}
+	got := run.TargetStates[0]
+	if got.Status != "succeeded" || got.ToolCalls != 2 || got.ExecutionID != "execution" || len(got.EvidenceIDs) != 1 || got.EvidenceIDs[0] != "evidence" {
+		t.Fatalf("lost checkpoint: %+v", got)
 	}
 }
 
@@ -219,7 +276,7 @@ func TestInspectionHistoryExcludesInactiveDescendantScopes(t *testing.T) {
 			t.Errorf("event visibility for %s scope = %t", name, found)
 		}
 	}
-	runsPage, _, err := store.ListRunsPage(ctx, root, 200, nil)
+	runsPage, _, err := store.ListRunsPage(ctx, root, "", 200, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,21 +313,22 @@ func TestInspectionTaskTargetsLoadForListsAndDirectReads(t *testing.T) {
 	}
 	store := inspection.NewStore(pool)
 	first, err := store.CreateTask(ctx, inspection.Task{
-		ScopeID: scope, Name: "目标读取一", Status: inspection.TaskDraft,
+		ScopeID: scope, Name: "目标读取一", Status: inspection.TaskDraft, Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2,
 		TargetResourceIDs: []string{firstResource}, TargetLabels: map[string]string{}, Labels: map[string]string{},
 	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	second, err := store.CreateTask(ctx, inspection.Task{
-		ScopeID: scope, Name: "目标读取二", Status: inspection.TaskDraft,
+		ScopeID: scope, Name: "目标读取二", Status: inspection.TaskDraft, Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2,
 		TargetResourceIDs: []string{secondResource}, TargetScopeIDs: []string{scope},
 		TargetLabels: map[string]string{}, Labels: map[string]string{},
 	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	items, err := store.ListTasks(ctx, scope)
+	tasks, err := store.ListTasksPage(ctx, scope, "", 1, 10)
+	items := tasks.Items
 	if err != nil || len(items) != 2 {
 		t.Fatalf("tasks=%d error=%v", len(items), err)
 	}

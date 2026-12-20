@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"opsseek/backend/authorization"
+	"opsseek/backend/pagination"
 )
 
 func (s *store) CreateNotificationRule(ctx context.Context, input NotificationRule) (NotificationRule, error) {
@@ -156,33 +157,17 @@ func scanNotificationRules(rows pgx.Rows) ([]NotificationRule, error) {
 	return items, rows.Err()
 }
 
-func (s *store) ListNotificationRecords(ctx context.Context, scopeID, ruleID string) ([]NotificationRecord, error) {
-	items, _, err := s.listNotificationRecordsPage(ctx, scopeID, ruleID, 0, nil, false)
-	return items, err
-}
-
-func (s *store) ListNotificationRecordsPage(ctx context.Context, scopeID, ruleID string, limit int, cursor *Cursor) ([]NotificationRecord, bool, error) {
-	return s.listNotificationRecordsPage(ctx, scopeID, ruleID, limit, cursor, true)
-}
-
-func (s *store) listNotificationRecordsPage(ctx context.Context, scopeID, ruleID string, limit int, cursor *Cursor, paged bool) ([]NotificationRecord, bool, error) {
-	if paged && (limit < 1 || limit > 200) {
+func (s *store) ListNotificationRecordsPage(ctx context.Context, scopeID, ruleID string, limit int, cursor *pagination.Position) ([]NotificationRecord, bool, error) {
+	if limit < 1 || limit > 200 {
 		limit = 50
 	}
-	var beforeCreatedAt, beforeID any
-	if cursor != nil {
-		beforeCreatedAt, beforeID = cursor.CreatedAt, cursor.ID
-	}
+	beforeCreatedAt, beforeID := cursor.Values()
 	query := `WITH RECURSIVE visible_scopes(id) AS (
 		SELECT id FROM scopes WHERE id=$2::text AND status='active' AND deleted_at IS NULL
 		UNION
 		SELECT child.id FROM scopes child JOIN visible_scopes parent ON child.parent_scope_id=parent.id WHERE child.status='active' AND child.deleted_at IS NULL
-	) SELECT notification.id::text,notification.run_id::text,notification.channel_id::text,channel.name,notification.status,notification.subject,notification.message,NULLIF(notification.error_message,''),notification.created_at,notification.completed_at FROM inspection_run_notifications notification JOIN notification_channels channel ON channel.id=notification.channel_id JOIN inspection_notification_rules rule ON rule.id=notification.rule_id WHERE notification.rule_id=$1::text AND notification.scope_id IN (SELECT id FROM visible_scopes) AND rule.scope_id IN (SELECT id FROM visible_scopes) AND ($3::timestamptz IS NULL OR (notification.created_at,notification.id)<($3::timestamptz,$4::text)) ORDER BY notification.created_at DESC,notification.id DESC`
-	args := []any{ruleID, scopeID, beforeCreatedAt, beforeID}
-	if paged {
-		query += ` LIMIT $5`
-		args = append(args, limit+1)
-	}
+	) SELECT notification.id::text,notification.run_id::text,notification.channel_id::text,channel.name,notification.status,notification.subject,notification.message,NULLIF(notification.error_message,''),notification.created_at,notification.completed_at FROM inspection_run_notifications notification JOIN notification_channels channel ON channel.id=notification.channel_id JOIN inspection_notification_rules rule ON rule.id=notification.rule_id WHERE notification.rule_id=$1::text AND notification.scope_id IN (SELECT id FROM visible_scopes) AND rule.scope_id IN (SELECT id FROM visible_scopes) AND ($3::timestamptz IS NULL OR (notification.created_at,notification.id)<($3::timestamptz,$4::text)) ORDER BY notification.created_at DESC,notification.id DESC LIMIT $5`
+	args := []any{ruleID, scopeID, beforeCreatedAt, beforeID, limit + 1}
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, false, mapError(err)
@@ -199,7 +184,7 @@ func (s *store) listNotificationRecordsPage(ctx context.Context, scopeID, ruleID
 	if err := rows.Err(); err != nil {
 		return nil, false, err
 	}
-	hasMore := paged && len(items) > limit
+	hasMore := len(items) > limit
 	if hasMore {
 		items = items[:limit]
 	}

@@ -148,12 +148,10 @@
   let expandedAccessSection: 'organization' | 'audit' | 'roles' | '' =
     'organization';
   let auditEvents: AuditEvent[] = [];
-  let auditTotal = 0;
   let auditLoading = false;
   let auditLoadError = '';
   let auditLoaded = false;
-  let auditOffset = 0;
-  let auditHasMore = false;
+  let auditCursor: string | null = null;
   let auditLoadingMore = false;
   let auditLoadMoreError = '';
   let teamNameError = '';
@@ -316,7 +314,7 @@
     accessLoadError = '';
     try {
       const result = await Promise.allSettled([
-        api.users(),
+        api.userOptions(),
         api.groups(),
         api.roles(),
         api.bindings(),
@@ -331,7 +329,7 @@
       resourceBindings =
         result[5].status === 'fulfilled' ? result[5].value : [];
       groupMembers = Object.fromEntries(
-        groups.map(group => [group.id, group.member_ids ?? []])
+        groups.map((group) => [group.id, group.member_ids ?? []])
       );
       const rejectedItems = result
         .map((item, index) => (item.status === 'rejected' ? index : -1))
@@ -373,11 +371,9 @@
     auditLoadError = '';
     auditLoadMoreError = '';
     try {
-      const result = await api.auditLogs(100, 0);
+      const result = await api.auditLogs();
       auditEvents = result.items;
-      auditTotal = result.total ?? result.items.length;
-      auditOffset = result.items.length;
-      auditHasMore = result.has_more;
+      auditCursor = result.next;
       auditLoaded = true;
     } catch (error) {
       auditLoadError = describeError(error, '审计记录加载失败');
@@ -387,15 +383,13 @@
   }
 
   async function loadMoreAuditLogs() {
-    if (auditLoadingMore || !auditHasMore) return;
+    if (auditLoadingMore || !auditCursor) return;
     auditLoadingMore = true;
     auditLoadMoreError = '';
     try {
-      const result = await api.auditLogs(100, auditOffset);
+      const result = await api.auditLogs(auditCursor);
       auditEvents = [...auditEvents, ...result.items];
-      auditOffset += result.items.length;
-      auditTotal = result.total ?? auditOffset;
-      auditHasMore = result.has_more;
+      auditCursor = result.next;
     } catch (error) {
       auditLoadMoreError = describeError(error, '更多审计记录加载失败');
     } finally {
@@ -1316,7 +1310,7 @@
         <div class="access-audit-toolbar">
           <span
             >{auditLoaded
-              ? `共 ${auditTotal} 条记录 · 显示最近 ${auditEvents.length} 条`
+              ? `已显示最近 ${auditEvents.length} 条`
               : '最近操作记录'}</span
           ><button
             class="secondary"
@@ -1376,7 +1370,7 @@
             {#if auditLoadMoreError}<div class="access-state access-error">
                 {auditLoadMoreError}
               </div>{/if}
-            {#if auditHasMore}<div class="access-audit-load-more">
+            {#if auditCursor}<div class="access-audit-load-more">
                 <LoadMore
                   label={auditLoadMoreError
                     ? '重试加载审计记录'

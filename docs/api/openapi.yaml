@@ -1,0 +1,262 @@
+openapi: 3.1.0
+info:
+  title: OpsSeek API
+  version: v1
+  description: |
+    Stable HTTP contract for the OpsSeek console and execution APIs.
+    Collection endpoints use the same ListResult envelope. Cursor and page
+    pagination are selected by the endpoint and are described by `next`.
+servers:
+  - url: /opsseek/api/v1
+paths:
+  /resources:
+    get:
+      operationId: listResources
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Resource catalog
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceList'
+  /resources/context:
+    get:
+      operationId: listDiagnosticContextResources
+      responses:
+        '200':
+          description: Complete diagnostic context catalog
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResourceList'
+  /diagnosis-sessions:
+    get:
+      operationId: listDiagnosisSessions
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Diagnosis sessions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionList'
+    post:
+      operationId: createDiagnosisSession
+      responses:
+        '201':
+          description: Created diagnosis session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiagnosisSession'
+  /inspection-tasks:
+    get:
+      operationId: listInspectionTasks
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Inspection tasks
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskList'
+  /workflows/{workflowID}/runs:
+    post:
+      operationId: createWorkflowRun
+      parameters:
+        - $ref: '#/components/parameters/WorkflowId'
+      responses:
+        '202':
+          description: Workflow accepted for execution
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowRun'
+  /observability/executions:
+    get:
+      operationId: listObservableExecutions
+      parameters:
+        - $ref: '#/components/parameters/ScopeId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/ExecutionKind'
+        - $ref: '#/components/parameters/ExecutionStatus'
+      responses:
+        '200':
+          description: Visible diagnosis, inspection, and workflow executions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionList'
+  /observability/executions/stream:
+    get:
+      operationId: streamObservableExecutions
+      description: Server-sent snapshots of the visible execution list. A snapshot is emitted when the list changes.
+      parameters:
+        - $ref: '#/components/parameters/ScopeId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/ExecutionKind'
+        - $ref: '#/components/parameters/ExecutionStatus'
+      responses:
+        '200':
+          description: Server-sent execution list snapshots
+          content:
+            text/event-stream:
+              schema:
+                type: string
+  /observability/executions/{kind}/{id}:
+    get:
+      operationId: getObservableExecution
+      parameters:
+        - $ref: '#/components/parameters/ExecutionKindPath'
+        - $ref: '#/components/parameters/ExecutionId'
+      responses:
+        '200':
+          description: Execution trace and ordered steps
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExecutionDetail'
+  /observability/executions/{kind}/{id}/stream:
+    get:
+      operationId: streamObservableExecution
+      description: Server-sent snapshots of one visible execution and its steps until the execution reaches a terminal state.
+      parameters:
+        - $ref: '#/components/parameters/ExecutionKindPath'
+        - $ref: '#/components/parameters/ExecutionId'
+      responses:
+        '200':
+          description: Server-sent execution detail snapshots
+          content:
+            text/event-stream:
+              schema:
+                type: string
+components:
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: page_size
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+    WorkflowId:
+      name: workflowID
+      in: path
+      required: true
+      schema:
+        type: string
+    ScopeId:
+      name: scope_id
+      in: query
+      schema: { type: string }
+    Search:
+      name: q
+      in: query
+      schema: { type: string }
+    ExecutionKind:
+      name: kind
+      in: query
+      schema: { type: string, enum: [diagnosis, inspection, workflow] }
+    ExecutionStatus:
+      name: status
+      in: query
+      schema: { type: string }
+    ExecutionKindPath:
+      name: kind
+      in: path
+      required: true
+      schema: { type: string, enum: [diagnosis, inspection, workflow] }
+    ExecutionId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+  schemas:
+    ListResult:
+      type: object
+      required: [items, total, has_more, next]
+      properties:
+        items:
+          type: array
+          items: {}
+        total:
+          type: [integer, 'null']
+          format: int64
+        has_more:
+          type: boolean
+        next:
+          type: [string, 'null']
+    ResourceList:
+      allOf:
+        - $ref: '#/components/schemas/ListResult'
+    SessionList:
+      allOf:
+        - $ref: '#/components/schemas/ListResult'
+    TaskList:
+      allOf:
+        - $ref: '#/components/schemas/ListResult'
+    DiagnosisSession:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string }
+        status: { type: string }
+    WorkflowRun:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string }
+        status: { type: string }
+    ExecutionList:
+      allOf:
+        - $ref: '#/components/schemas/ListResult'
+    ExecutionDetail:
+      type: object
+      required: [record, steps]
+      properties:
+        record: { type: object }
+        steps:
+          type: array
+          items: { type: object }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }

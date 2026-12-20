@@ -256,7 +256,7 @@ func (m *memoryToolCallStore) RecordToolCall(_ context.Context, record ToolCallR
 	m.records = append(m.records, record)
 	return nil
 }
-func (m *memoryToolCallStore) ListToolCalls(_ context.Context, _ string, _ int) ([]ToolCallRecord, error) {
+func (m *memoryToolCallStore) ListToolCalls(_ context.Context, _ string, _, _ int) ([]ToolCallRecord, error) {
 	return m.records, nil
 }
 

@@ -10,13 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 	"opsseek/backend/authorization"
 	"opsseek/backend/identity"
 	"opsseek/backend/migrations"
 	"opsseek/backend/organization"
-
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/redis/go-redis/v9"
 )
 
 func TestPostgresScopeCacheRoundTrip(t *testing.T) {
@@ -243,7 +242,7 @@ func authorizationIntegrationPool(t *testing.T) *pgxpool.Pool {
 		adminPool.Close()
 		t.Fatalf("parse integration database config: %v", err)
 	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
+	config.ConnConfig.RuntimeParams["search_path"] = schema
 	config.MaxConns = 6
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {

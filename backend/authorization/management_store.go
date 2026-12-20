@@ -138,36 +138,54 @@ func (s *managementStore) ListGroupMembers(ctx context.Context, groupID string) 
 	return members, rows.Err()
 }
 
-func (s *managementStore) ListVisibleUserIDs(ctx context.Context, scopeIDs []string) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT DISTINCT visible.user_id::text
-		  FROM (
-			SELECT binding.subject_id AS user_id
-			  FROM role_bindings binding
-			 WHERE binding.subject_type = 'user' AND binding.scope_id = ANY($1::text[])
-			UNION
-			SELECT member.user_id
-			  FROM groups group_record
-			  JOIN group_members member ON member.group_id = group_record.id
-			 WHERE group_record.scope_id = ANY($1::text[])
-			   AND group_record.status = 'active' AND group_record.deleted_at IS NULL
-		  ) visible
-		  JOIN users ON users.id = visible.user_id
-		 WHERE users.deleted_at IS NULL
-		 ORDER BY visible.user_id::text`, scopeIDs)
+// Filter before counting, then check direct and inherited roles only for the
+// selected users. A single-user mutation uses the same grant rules as the list.
+func (s *managementStore) ListManagedUsers(ctx context.Context, q ManagedUserQuery) ([]ManagedUser, int64, error) {
+	var total int64
+	var items []ManagedUser
+	err := s.pool.QueryRow(ctx, effectiveGrants+`,
+ visible AS (
+   SELECT u.id,u.created_at FROM users u
+   WHERE u.deleted_at IS NULL AND ($3 OR u.id IN (
+     SELECT subject_id FROM role_bindings WHERE subject_type='user' AND scope_id=ANY($4::text[])
+     UNION ALL
+     SELECT m.user_id FROM group_members m JOIN groups g ON g.id=m.group_id
+     WHERE g.scope_id=ANY($4::text[]) AND g.status='active' AND g.deleted_at IS NULL
+   ))
+   AND ($5='' OR u.id=$5)
+   AND ($6='' OR strpos(lower(concat_ws(' ',u.id,u.name,u.email,u.phone)),lower($6))>0)
+ ), selected AS (
+   SELECT id FROM visible ORDER BY created_at,id LIMIT $7 OFFSET $8
+ ), assigned AS (
+   SELECT s.id,b.role_id,b.scope_id FROM selected s
+   JOIN role_bindings b ON b.subject_type='user' AND b.subject_id=s.id
+   UNION ALL
+   SELECT s.id,b.role_id,b.scope_id FROM selected s
+   JOIN group_members m ON m.user_id=s.id
+   JOIN groups g ON g.id=m.group_id AND g.status='active' AND g.deleted_at IS NULL
+   JOIN role_bindings b ON b.subject_type='group' AND b.subject_id=g.id
+ ), blocked AS (
+   SELECT a.id FROM assigned a
+   JOIN scopes sc ON sc.id=a.scope_id AND sc.deleted_at IS NULL
+   JOIN roles r ON r.id=a.role_id
+   LEFT JOIN role_permissions rp ON rp.role_id=a.role_id
+   WHERE sc.scope_type<>r.scope_type OR NOT EXISTS (
+     SELECT 1 FROM granted WHERE scope_id=a.scope_id AND permission=$9
+   ) OR (rp.permission IS NOT NULL AND NOT EXISTS (
+     SELECT 1 FROM granted WHERE scope_id=a.scope_id AND permission=rp.permission
+   ))
+ ), page AS (
+    SELECT u.id,COALESCE(u.email,'') AS email,COALESCE(u.phone,'') AS phone,u.name,u.status,
+      u.must_change_password,u.created_at,u.updated_at,u.created_by,u.updated_by,
+      u.id<>$1 AND ($3 OR u.id NOT IN (SELECT id FROM blocked)) AS can_manage
+    FROM selected JOIN users u USING(id)
+ )
+ SELECT (SELECT count(*) FROM visible),COALESCE(jsonb_agg(page ORDER BY created_at,id),'[]') FROM page
+ `, q.ActorID, nil, q.Admin, q.ScopeIDs, q.UserID, q.Search, q.Limit, q.Offset, string(MemberGrant)).Scan(&total, &items)
 	if err != nil {
-		return nil, fmt.Errorf("list visible users: %w", err)
+		return nil, 0, fmt.Errorf("list managed users: %w", err)
 	}
-	defer rows.Close()
-	userIDs := make([]string, 0)
-	for rows.Next() {
-		var userID string
-		if err := rows.Scan(&userID); err != nil {
-			return nil, fmt.Errorf("scan visible user: %w", err)
-		}
-		userIDs = append(userIDs, userID)
-	}
-	return userIDs, rows.Err()
+	return items, total, nil
 }
 
 func (s *managementStore) ListRoles(ctx context.Context) ([]RoleDefinition, error) {

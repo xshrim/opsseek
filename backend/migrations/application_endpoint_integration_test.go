@@ -153,6 +153,10 @@ func TestApplicationDetailsHideResourcesOutsideResourceFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	hiddenHost, err := resources.Create(ctx, resource.CreateInput{ScopeID: project.Scope.ID, Kind: "Host", Subtype: "Direct", SchemaVersion: 1, Status: "active", Name: "hidden-host", Labels: map[string]string{}, Config: map[string]any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	hidden, err := resources.Create(ctx, resource.CreateInput{ScopeID: project.Scope.ID, Kind: "Redis", Subtype: "Direct", SchemaVersion: 1, Status: "active", Name: "hidden-cache", Labels: map[string]string{}, Config: map[string]any{}})
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +167,7 @@ func TestApplicationDetailsHideResourcesOutsideResourceFilter(t *testing.T) {
 		TechnicalOwnerIDs: []string{}, OperationsOwnerIDs: []string{},
 		Instances: []application.CreateInstanceInput{
 			{Name: "visible-instance", RuntimeKind: application.RuntimeHost, TargetResourceID: visible.ID, Selector: map[string]any{"process_command_line": "public"}},
-			{Name: "hidden-instance", RuntimeKind: application.RuntimeHost, TargetResourceID: hidden.ID, Selector: map[string]any{"process_command_line": "secret-selector"}},
+			{Name: "hidden-instance", RuntimeKind: application.RuntimeHost, TargetResourceID: hiddenHost.ID, Selector: map[string]any{"process_command_line": "secret-selector"}},
 		},
 		Dependencies: []application.CreateDependencyInput{{TargetResourceID: hidden.ID, DependencyKind: "cache", Binding: map[string]any{}, Status: "active"}},
 	})
@@ -183,11 +187,11 @@ func TestApplicationDetailsHideResourcesOutsideResourceFilter(t *testing.T) {
 	if len(item.Dependencies) != 0 {
 		t.Fatalf("hidden dependencies leaked through application details: %+v", item.Dependencies)
 	}
-	listed, err := applications.List(readContext, project.ID)
+	listed, total, err := applications.ListPage(readContext, project.ID, 1, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed) != 1 || len(listed[0].Instances) != 1 || len(listed[0].Dependencies) != 0 {
+	if total != 1 || len(listed) != 1 || len(listed[0].Instances) != 1 || len(listed[0].Dependencies) != 0 {
 		t.Fatalf("visible application list details = %+v", listed)
 	}
 }

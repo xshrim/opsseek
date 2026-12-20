@@ -2,6 +2,7 @@ package diagnosis
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,9 +13,11 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
 	"opsseek/backend/application"
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
+	"opsseek/backend/observability"
 	"opsseek/backend/resource"
 )
 
@@ -22,7 +25,6 @@ type Orchestrator struct {
 	*Service
 	engine        engine.Engine
 	timeout       time.Duration
-	leaseOwner    string
 	pending       sync.Map
 	authorization interface {
 		ExecutionContext(context.Context, authorization.Subject, authorization.Permission, string) (context.Context, error)
@@ -49,7 +51,7 @@ func (o *Orchestrator) WithSubagentLimits(maxTasks, concurrency int) *Orchestrat
 }
 
 func NewOrchestrator(service *Service, engine engine.Engine, timeout time.Duration) *Orchestrator {
-	return &Orchestrator{Service: service, engine: engine, timeout: timeout, leaseOwner: fmt.Sprintf("api-%d", time.Now().UnixNano())}
+	return &Orchestrator{Service: service, engine: engine, timeout: timeout}
 }
 
 func (o *Orchestrator) WithAuthorization(service interface {
@@ -71,13 +73,27 @@ func (o *Orchestrator) Cancel(ctx context.Context, sessionID string) error {
 	if err := ensureSessionOwner(ctx, session); err != nil {
 		return err
 	}
-	if _, err := o.store.Finish(ctx, session.ID, StatusCancelled, "cancelled", "诊断已取消。"); err != nil {
+	if err := o.store.Finish(ctx, session.ID, Completion{Status: StatusCancelled, Code: "cancelled", Message: "诊断已取消。"}); err != nil {
 		return err
 	}
 	if cancel, ok := o.pending.Load(session.ID); ok {
 		cancel.(context.CancelFunc)()
 	}
-	return o.appendEvent(ctx, session.ID, CreateEventInput{Type: "diagnosis.cancelled", Payload: map[string]any{"code": "cancelled", "message": "诊断已取消。"}})
+	o.notifyEventSubscribers(session.ID)
+	return nil
+}
+
+// GuideQueuedMessage prioritizes a queued question and interrupts a local
+// worker when this replica currently owns the active execution. The database
+// update remains authoritative for workers on other replicas.
+func (o *Orchestrator) GuideQueuedMessage(ctx context.Context, sessionID, messageID string) error {
+	if err := o.Service.GuideQueuedMessage(ctx, sessionID, messageID); err != nil {
+		return err
+	}
+	if cancel, ok := o.pending.Load(strings.TrimSpace(sessionID)); ok {
+		cancel.(context.CancelFunc)()
+	}
+	return nil
 }
 
 func effectiveUserSkillSelection(messages []Message) (string, string) {
@@ -139,12 +155,17 @@ func automaticSkillSnapshot(raw json.RawMessage) map[string]string {
 	return versions
 }
 
-// Process executes one queue reference. The caller supplies a service-lifetime
-// context and an Engine permit acquired before receiving the delivery.
-func (o *Orchestrator) Process(parent context.Context, sessionID string) error {
+// Process executes one queue reference. Queue consumers may already hold the
+// Engine permit, while direct callers acquire it here. The admission context
+// makes that nesting a no-op for the same Runtime.
+func (o *Orchestrator) Process(parent context.Context, sessionID string) (err error) {
 	if o.engine == nil {
 		return errors.New("Engine is unavailable")
 	}
+	traceCtx, executionTrace := observability.StartExecution(parent, "diagnosis",
+		attribute.String("opsseek.diagnosis.session_id", sessionID))
+	defer executionTrace.End(err)
+	parent = traceCtx
 	ctx, stop := context.WithCancel(parent)
 	if _, loaded := o.pending.LoadOrStore(sessionID, context.CancelFunc(stop)); loaded {
 		stop()
@@ -173,62 +194,56 @@ func diagnosisRunContext(parent context.Context, timeout time.Duration) (context
 }
 
 func (o *Orchestrator) run(ctx context.Context, sessionID string) (runErr error) {
-	var session Session
-	var claimed bool
-	var err error
-	leaseStore, leased := o.store.(RunLeaseStore)
-	if leased {
-		session, claimed, err = leaseStore.ClaimRunLease(ctx, sessionID, o.leaseOwner, 60*time.Second)
-	} else {
-		session, claimed, err = o.store.ClaimRun(ctx, sessionID)
-	}
+	owner := rand.Text()
+	session, claimed, err := o.store.ClaimRunLease(ctx, sessionID, owner, time.Minute)
 	if err != nil {
 		return err
 	}
 	if !claimed {
 		return
 	}
-	if leased {
-		defer func() {
-			cleanupCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
-			defer stop()
-			_ = leaseStore.ReleaseRunLease(cleanupCtx, sessionID, o.leaseOwner)
-		}()
-	}
+	defer func() {
+		cleanupCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		_ = o.store.ReleaseRunLease(cleanupCtx, sessionID, owner)
+	}()
 	defer func() {
 		if errors.Is(context.Cause(ctx), engine.ErrWorkerStopped) {
 			runErr = engine.ErrWorkerStopped
 		}
 	}()
-	if leased {
-		ctx = withRunLease(ctx, o.leaseOwner)
-		runCtx, runCancel := context.WithCancelCause(ctx)
-		ctx = runCtx
-		leaseStop := make(chan struct{})
-		leaseDone := make(chan struct{})
-		go func() {
-			defer close(leaseDone)
-			ticker := time.NewTicker(15 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-leaseStop:
+	ctx = session.executionContext(ctx, owner)
+	// A lost worker can be reclaimed, but must not trigger unbounded model calls.
+	if session.activeRun.Attempt > 3 {
+		o.fail(ctx, sessionID, "recovery_exhausted", errors.New("本轮诊断多次恢复失败，已停止重试。"))
+		return
+	}
+	runCtx, runCancel := context.WithCancelCause(ctx)
+	ctx = runCtx
+	leaseStop := make(chan struct{})
+	leaseDone := make(chan struct{})
+	go func() {
+		defer close(leaseDone)
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-leaseStop:
+				return
+			case <-runCtx.Done():
+				return
+			case <-ticker.C:
+				heartbeatCtx, cancel := context.WithTimeout(context.WithoutCancel(runCtx), 5*time.Second)
+				ok, heartbeatErr := o.store.HeartbeatRun(heartbeatCtx, sessionID, owner, 60*time.Second)
+				cancel()
+				if heartbeatErr != nil || !ok {
+					runCancel(engine.ErrWorkerStopped)
 					return
-				case <-runCtx.Done():
-					return
-				case <-ticker.C:
-					heartbeatCtx, cancel := context.WithTimeout(context.WithoutCancel(runCtx), 5*time.Second)
-					ok, heartbeatErr := leaseStore.HeartbeatRun(heartbeatCtx, sessionID, o.leaseOwner, 60*time.Second)
-					cancel()
-					if heartbeatErr != nil || !ok {
-						runCancel(engine.ErrWorkerStopped)
-						return
-					}
 				}
 			}
-		}()
-		defer func() { close(leaseStop); <-leaseDone; runCancel(nil) }()
-	}
+		}
+	}()
+	defer func() { close(leaseStop); <-leaseDone; runCancel(nil) }()
 	if o.authorization != nil {
 		if session.ActorUserID == nil || strings.TrimSpace(*session.ActorUserID) == "" {
 			o.fail(ctx, session.ID, "authorization", errors.New("诊断会话缺少执行人，无法恢复授权上下文"))
@@ -237,6 +252,10 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) (runErr error)
 		authorized, authorizationErr := o.authorization.ExecutionContext(ctx, authorization.Subject{UserID: *session.ActorUserID}, authorization.DiagnosisStart, session.ScopeID)
 		if authorizationErr != nil {
 			if !errors.Is(authorizationErr, authorization.ErrForbidden) && !errors.Is(authorizationErr, authorization.ErrInvalidSubject) {
+				if session.activeRun.Attempt >= 3 {
+					o.fail(ctx, sessionID, "authorization_unavailable", errors.New("暂时无法核验执行授权，请稍后重试。"))
+					return
+				}
 				return authorizationErr
 			}
 			o.fail(ctx, session.ID, "authorization", fmt.Errorf("执行权限已失效：%w", authorizationErr))
@@ -246,18 +265,7 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) (runErr error)
 	}
 	// Timeline events are best-effort; failure must not stop the diagnosis run.
 	_ = o.appendEvent(ctx, session.ID, CreateEventInput{Type: "phase.changed", Payload: map[string]any{"phase": StatusPlanning}})
-	plan, err := o.store.CreatePlan(ctx, session.ID, "由 Engine 统一处理对话；资源工具和范围查询工具都只按当前授权与问题需要加载。", []PlanStep{
-		{Phase: "plan", Status: "succeeded", Title: "确定执行范围", Detail: "已固定会话 Scope、模型以及用户提交的上下文选择。"},
-		{Phase: "collect", Status: "pending", Title: "按需加载上下文", Detail: "仅对已授权资源和范围查询注册只读工具；普通问题可不调用工具。"},
-		{Phase: "verify", Status: "pending", Title: "核验工具结果", Detail: "工具返回内容作为不可信输入，回答应区分事实与推断。"},
-		{Phase: "summarize", Status: "pending", Title: "生成回答", Detail: "由 Engine 按当前对话和可用上下文生成自然语言回答。"},
-	})
-	if err != nil {
-		o.fail(ctx, session.ID, "plan", err)
-		return
-	}
-	_ = o.appendEvent(ctx, session.ID, CreateEventInput{Type: "plan.created", Payload: map[string]any{"plan_id": plan.ID, "steps": len(plan.Steps)}})
-	if _, err = o.store.SetStatus(ctx, session.ID, StatusCollecting); err != nil {
+	if err = o.store.SetStatus(ctx, session.ID, StatusCollecting); err != nil {
 		o.fail(ctx, session.ID, "status", err)
 		return
 	}
@@ -272,38 +280,11 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) (runErr error)
 		o.fail(ctx, session.ID, "message", errors.New("diagnosis question is unavailable"))
 		return
 	}
-	for len(messages) > 0 && messages[len(messages)-1].Role != "user" {
-		messages = messages[:len(messages)-1]
-	}
-	if len(messages) == 0 {
-		o.fail(ctx, session.ID, "message", errors.New("diagnosis question is unavailable"))
+	run := session.activeRun
+	if run.QuestionMessageID == nil || *run.QuestionMessageID != messages[len(messages)-1].ID {
+		o.fail(ctx, session.ID, "message", errors.New("diagnosis question does not match claimed run"))
 		return
 	}
-	session.Collaboration = collaborationOrDefault(session.Collaboration)
-	run, err := o.store.CreateRun(ctx, session.ID, messages[len(messages)-1].ID, session.Collaboration)
-	if err != nil {
-		o.fail(ctx, session.ID, "run", err)
-		return
-	}
-	runStatus := "failed"
-	runFinished := false
-	finishRun := func(status string) {
-		if _, finishErr := o.store.FinishRun(context.Background(), run.ID, status); finishErr == nil {
-			runFinished = true
-		}
-	}
-	defer func() {
-		if runStatus == "failed" {
-			// Complete the session before its run so Finish can atomically
-			// queue any question received during this execution.
-			if current, getErr := o.store.Get(context.Background(), session.ID); getErr == nil && !terminalDiagnosisStatus(current.Status) && current.Status != StatusQueued {
-				o.fail(ctx, session.ID, "orchestrator", errors.New("诊断执行未正常完成，请重试。"))
-			}
-		}
-		if !runFinished {
-			finishRun(runStatus)
-		}
-	}()
 	targetIDs := make([]string, 0, len(targets))
 	for _, target := range targets {
 		targetIDs = append(targetIDs, target.ResourceID)
@@ -316,58 +297,27 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) (runErr error)
 	for _, id := range targetIDs {
 		initialTargetStates = append(initialTargetStates, engine.TargetExecutionState{ResourceID: id, Status: "pending"})
 	}
-	o.persistTargetStates(run.ID, initialTargetStates)
+	o.persistTargetStates(ctx, run.ID, initialTargetStates)
 	result, err := o.engine.Execute(ctx, request)
 	if result.TargetStates != nil {
-		o.persistTargetStates(run.ID, result.TargetStates)
+		o.persistTargetStates(ctx, run.ID, result.TargetStates)
 	}
-	if err != nil && leased && errors.Is(context.Cause(ctx), engine.ErrWorkerStopped) {
-		runStatus = "cancelled"
-		finishRun("cancelled")
+	if errors.Is(context.Cause(ctx), engine.ErrWorkerStopped) {
+		return engine.ErrWorkerStopped
+	}
+	if o.finishDiagnosisExecutionFailure(ctx, session.ID, result, err, requireEvidence, events) {
 		return
 	}
-	if o.finishDiagnosisExecutionFailure(ctx, session.ID, result, err, requireEvidence, events, &runStatus, finishRun) {
-		return
-	}
-	assistantError, assistantDone, persistedAssistantText := events.AssistantState()
-	if assistantError != nil {
-		o.fail(ctx, session.ID, "assistant_message", assistantError)
-		return
-	}
-	// The streamed/persisted answer is the canonical user-visible source. It
-	// also covers adapters that return an empty result after successfully
-	// emitting assistant.completed.
-	output := result.Output
-	if strings.TrimSpace(persistedAssistantText) != "" {
-		output = persistedAssistantText
-	}
-	if strings.TrimSpace(output) == "" {
+	completion := events.result(result.Output, false)
+	if strings.TrimSpace(completion.Answer) == "" {
 		o.fail(ctx, session.ID, "empty_output", errors.New("模型未返回可展示的最终回答，请重试。"))
 		return
 	}
-	// Engines that do not expose lifecycle events (for example a minimal test
-	// adapter) still receive the same persistence guarantee after Execute
-	// returns. The production AgentRunner emits assistant.completed before it
-	// returns, so this branch is normally not taken.
-	if !assistantDone {
-		output = safeText(output, 0)
-		if err := events.PersistFinal(output); err != nil {
-			o.fail(ctx, session.ID, "assistant_message", err)
-			return
-		}
-	}
-	// Complete the event stream only after the assistant message is durable.
-	// Replace an empty adapter marker with the final result so consumers never
-	// observe a completion event without a corresponding answer.
-	if err := events.Finalize(output); err != nil {
-		o.fail(ctx, session.ID, "assistant_event", err)
-		return
-	}
-	o.completeDiagnosisReport(ctx, session, run, plan, result, output, targetIDs, requireEvidence, &runStatus, finishRun)
+	o.completeDiagnosisReport(ctx, session, run, result, completion, targetIDs)
 	return
 }
 
-func (o *Orchestrator) persistTargetStates(runID string, states []engine.TargetExecutionState) {
+func (o *Orchestrator) persistTargetStates(parent context.Context, runID string, states []engine.TargetExecutionState) {
 	if len(states) == 0 {
 		return
 	}
@@ -377,7 +327,7 @@ func (o *Orchestrator) persistTargetStates(runID string, states []engine.TargetE
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 	defer cancel()
 	if err := targetStateStore.saveTargetStates(ctx, runID, mustJSON(states)); err != nil {
 		slog.Error("diagnosis object read states could not be saved", "run_id", runID, "error", err)
@@ -391,20 +341,15 @@ func (o *Orchestrator) finishDiagnosisExecutionFailure(
 	executeErr error,
 	requireEvidence bool,
 	events *executionEventCoordinator,
-	runStatus *string,
-	finishRun func(string),
 ) bool {
 	if executeErr == nil && result.Status != engine.StatusFailed && result.Status != engine.StatusCancelled {
 		return false
 	}
-	if !requireEvidence && len(result.Evidence) == 0 && (executeErr == nil || result.ErrorCode != "evidence_storage") {
-		// A timeout can interrupt the model between streamed deltas and its
-		// final completion marker. Preserve useful narration before termination.
-		events.EmitPartial(result.Output)
+	completion := events.result(result.Output, true)
+	if requireEvidence || len(result.Evidence) > 0 || result.ErrorCode == "evidence_storage" {
+		completion.Answer = ""
+		completion.Events = slices.DeleteFunc(completion.Events, func(event CreateEventInput) bool { return event.Type == "assistant.partial" })
 	}
-	// The terminal Engine event may arrive before Execute returns. Flush it
-	// before closing the diagnosis session so reconnecting clients see failure.
-	events.FlushPendingTerminalEvents()
 
 	code := strings.TrimSpace(result.ErrorCode)
 	message := strings.TrimSpace(result.ErrorMessage)
@@ -428,14 +373,15 @@ func (o *Orchestrator) finishDiagnosisExecutionFailure(
 	if executeErr != nil {
 		cancelled = cancelled || errors.Is(ctx.Err(), context.Canceled) || errors.Is(ctx.Err(), context.DeadlineExceeded)
 	}
+	completion.Code = code
 	if cancelled {
-		*runStatus = "cancelled"
-		o.cancel(ctx, sessionID, code, cause)
-		finishRun("cancelled")
+		completion.Status = StatusCancelled
+		completion.Message = o.cancelMessage(code, cause)
 	} else {
-		o.fail(ctx, sessionID, code, cause)
-		finishRun("failed")
+		completion.Status = StatusFailed
+		completion.Message = failureMessage(cause)
 	}
+	o.commitFailure(ctx, sessionID, completion)
 	return true
 }
 
@@ -531,25 +477,23 @@ func (o *Orchestrator) buildDiagnosisRequest(
 	selection := &engine.SkillSelectionContext{ResourceIDs: targetIDs, ObjectKinds: objectKinds, Purpose: engine.PurposeDiagnosis, Question: diagnosisMessageContent(latestMessage), Versions: automaticSkillSnapshot(session.SkillSnapshot)}
 	requireEvidence = len(targetIDs) > 0 || hasApplicationContext
 	events = newExecutionEventCoordinator(o, session.ID, requireEvidence, func(event engine.Event) error {
-		if event.Type != "execution.skill.activated" {
+		activation, ok := event.SkillActivation()
+		if !ok {
 			return nil
 		}
-		source := strings.ToLower(strings.TrimSpace(fmt.Sprint(event.Payload["source"])))
-		if source == "user" {
-			skillID, _ := event.Payload["skill_id"].(string)
-			skillVersionID, _ := event.Payload["skill_version_id"].(string)
+		if activation.Source == "user" {
+			skillID, skillVersionID := activation.SkillID, activation.VersionID
 			if skillID == "" || skillVersionID == "" {
 				return errors.New("resolved user skill is missing its identifier or version")
 			}
-			pinned, pinErr := o.store.PinMessageSkillVersion(context.WithoutCancel(ctx), session.ID, latestMessage.ID, skillID, skillVersionID)
+			pinned, pinErr := o.store.PinMessageExecutionVersions(ctx, session.ID, latestMessage.ID, AppendMessageInput{SkillID: skillID, SkillVersionID: skillVersionID, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID})
 			if pinErr != nil {
 				return pinErr
 			}
 			latestMessage = pinned
 		}
-		if source == "context" {
-			identifier, _ := event.Payload["identifier"].(string)
-			versionID, _ := event.Payload["skill_version_id"].(string)
+		if activation.Source == "context" {
+			identifier, versionID := activation.Identifier, activation.VersionID
 			if identifier != "" && versionID != "" {
 				versions := automaticSkillSnapshot(session.SkillSnapshot)
 				versions[identifier] = versionID
@@ -557,12 +501,12 @@ func (o *Orchestrator) buildDiagnosisRequest(
 				if snapshotErr != nil {
 					return snapshotErr
 				}
-				*session = updated
+				session.SkillSnapshot = updated.SkillSnapshot
 			}
 		}
 		return nil
 	})
-	request = engine.Request{ExecutionID: diagnosisExecutionID(session.ID, run.ID), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, ResourceBindings: buildApplicationResourceBindings(session.ApplicationContext), DynamicResources: true, TrackTargetStates: true}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillVersionID: effectiveSkillVersionID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error { return events.Handle(ctx, event) }, EvidenceSink: func(evidenceCtx context.Context, observed engine.ToolObservation) (string, error) {
+	request = engine.Request{ExecutionID: run.executionID("main"), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, ResourceBindings: buildApplicationResourceBindings(session.ApplicationContext), DynamicResources: true, TrackTargetStates: true}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillVersionID: effectiveSkillVersionID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error { return events.Handle(ctx, event) }, EvidenceSink: func(evidenceCtx context.Context, observed engine.ToolObservation) (string, error) {
 		return o.captureObservation(evidenceCtx, session.ID, run.ID, observed)
 	}, RequireEvidence: requireEvidence, EvidenceAccess: o.canUseEvidence}
 	return request, requireEvidence, events, true
@@ -572,50 +516,19 @@ func (o *Orchestrator) completeDiagnosisReport(
 	ctx context.Context,
 	session Session,
 	run Run,
-	plan Plan,
 	result engine.Result,
-	output string,
+	completion Completion,
 	targetIDs []string,
-	requireEvidence bool,
-	runStatus *string,
-	finishRun func(string),
 ) {
-	for _, step := range plan.Steps {
-		if step.Phase == "collect" {
-			status, detail := "skipped", "本轮未选择上下文资源，直接完成对话。"
-			if len(targetIDs) > 0 {
-				status, detail = "succeeded", "已完成受控工具执行。"
-				if result.ToolCallCount == 0 {
-					status, detail = "skipped", "已加载上下文资源，但本轮回答未调用工具。"
-				}
-			}
-			_, _ = o.store.UpdateStep(ctx, step.ID, status, detail)
-		}
-	}
-	if _, err := o.store.SetStatus(ctx, session.ID, StatusAnalyzing); err != nil {
+	if err := o.store.SetStatus(ctx, session.ID, StatusAnalyzing); err != nil {
+		o.fail(ctx, session.ID, "status", err)
 		return
 	}
 	_ = o.appendEvent(ctx, session.ID, CreateEventInput{Type: "phase.changed", Payload: map[string]any{"phase": StatusAnalyzing}})
-	evidence, err := o.store.EvidenceForRun(ctx, session.ID, run.ID)
-	if err != nil {
-		o.fail(ctx, session.ID, "evidence", err)
-		return
-	}
-	output = safeText(output, 0)
+	output := completion.Answer
 	evidenceIDs := result.CitedEvidenceIDs
 	if evidenceIDs == nil {
 		evidenceIDs = []string{}
-	}
-	for _, step := range plan.Steps {
-		if step.Phase == "verify" {
-			status, detail := "succeeded", "已核验本轮引用的来源和读取权限。"
-			if !requireEvidence && len(evidenceIDs) == 0 {
-				status, detail = "skipped", "本轮无需核验证据引用。"
-			} else if len(evidenceIDs) == 0 {
-				status, detail = "skipped", "未采集到 Evidence；涉及资源的结论需要进一步核验。"
-			}
-			_, _ = o.store.UpdateStep(ctx, step.ID, status, detail)
-		}
 	}
 	reportStatus, conclusion := "succeeded", output
 	for _, item := range result.Evidence {
@@ -632,37 +545,51 @@ func (o *Orchestrator) completeDiagnosisReport(
 	if len(evidenceIDs) > 0 {
 		recommendations, _ = json.Marshal([]string{"查看已引用 Evidence 的来源、时间窗口和原始内容后再执行任何变更。"})
 	}
-	report, err := o.store.SaveReport(ctx, Report{SessionID: session.ID, Status: reportStatus, Conclusion: conclusion, Recommendations: recommendations, EvidenceIDs: evidenceIDs})
-	if err != nil {
-		o.fail(ctx, session.ID, "report", err)
-		return
-	}
-	for _, step := range plan.Steps {
-		if step.Phase == "summarize" {
-			detail := "已生成回答。"
-			if len(evidenceIDs) > 0 {
-				detail = "已生成带 Evidence ID 的回答。"
-			}
-			_, _ = o.store.UpdateStep(ctx, step.ID, "succeeded", detail)
-		}
-	}
-	if _, err = o.store.Finish(ctx, session.ID, StatusSucceeded, "", ""); err != nil {
-		*runStatus = "failed"
+	completion.Status = StatusSucceeded
+	completion.Report = &Report{SessionID: session.ID, Status: reportStatus, Conclusion: conclusion, Recommendations: recommendations, EvidenceIDs: evidenceIDs}
+	if err := o.saveCompletion(ctx, session.ID, completion); err != nil {
 		o.fail(ctx, session.ID, "session_finish", err)
 		return
 	}
-	*runStatus = "succeeded"
-	finishRun("succeeded")
-	_ = o.appendEvent(context.Background(), session.ID, CreateEventInput{Type: "report.ready", Payload: map[string]any{"report_id": report.ID, "evidence_ids": evidenceIDs, "status": report.Status}})
-	// Causal-chain compilation is a supplemental, second Engine request. The
-	// answer and report are already durable, so it must not delay the session's
-	// visible completion state.
-	chain, chainErr := o.compileCausalChain(ctx, session, run, output, evidence)
-	if chainErr == nil {
-		if saved, saveErr := o.store.SaveCausalChain(ctx, chain); saveErr == nil {
-			_ = o.appendEvent(context.Background(), session.ID, CreateEventInput{Type: "causal_chain.ready", Payload: map[string]any{"run_id": run.ID, "version": saved.Version, "status": saved.Status}})
-		}
+	o.notifyEventSubscribers(session.ID)
+}
+
+// ProcessCausalChain runs the durable supplement after the answer is committed.
+func (o *Orchestrator) ProcessCausalChain(ctx context.Context, runID string) error {
+	store, ok := o.store.(CausalChainStore)
+	if !ok {
+		return errors.New("diagnosis causal chain store is unavailable")
 	}
+	owner := rand.Text()
+	work, claimed, err := store.ClaimCausalChain(ctx, runID, owner, 90*time.Second)
+	if err != nil || !claimed {
+		return err
+	}
+	if o.authorization != nil {
+		if work.Session.ActorUserID == nil || strings.TrimSpace(*work.Session.ActorUserID) == "" {
+			return store.FinishCausalChain(ctx, runID, owner, nil)
+		}
+		authorized, authErr := o.authorization.ExecutionContext(ctx, authorization.Subject{UserID: *work.Session.ActorUserID}, authorization.DiagnosisStart, work.Session.ScopeID)
+		if authErr != nil {
+			if errors.Is(authErr, authorization.ErrForbidden) || errors.Is(authErr, authorization.ErrInvalidSubject) {
+				return store.FinishCausalChain(ctx, runID, owner, nil)
+			}
+			return authErr
+		}
+		ctx = authorized
+	}
+	chain, err := o.compileCausalChain(ctx, work.Session, work.Run, work.Report.Conclusion, work.Evidence, work.Attempt)
+	if errors.Is(context.Cause(ctx), engine.ErrWorkerStopped) {
+		return engine.ErrWorkerStopped
+	}
+	if err != nil {
+		return err
+	}
+	if err = store.FinishCausalChain(ctx, runID, owner, &chain); err != nil {
+		return err
+	}
+	o.notifyEventSubscribers(work.Session.ID)
+	return nil
 }
 
 func diagnosisMessageContent(message Message) string {
@@ -768,34 +695,54 @@ func (o *Orchestrator) canUseEvidence(ctx context.Context, evidence []engine.Evi
 	return permitted
 }
 
-func diagnosisExecutionID(sessionID, runID string) string {
-	return "diagnosis-" + sessionID + "-" + runID
+func (run Run) executionID(task string) string {
+	return engine.AttemptExecutionID("diagnosis", run.ID, run.Attempt, task, 1)
 }
 
 func (o *Orchestrator) fail(parent context.Context, sessionID, code string, cause error) {
+	o.commitFailure(parent, sessionID, Completion{Status: StatusFailed, Code: code, Message: failureMessage(cause)})
+}
+
+// Retry the transaction, never the model, for a transient commit error.
+func (o *Orchestrator) saveCompletion(parent context.Context, id string, c Completion) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
+	defer cancel()
+	for n := 0; ; n++ {
+		if errors.Is(context.Cause(parent), engine.ErrWorkerStopped) {
+			return engine.ErrWorkerStopped
+		}
+		err := o.store.Finish(ctx, id, c)
+		if err == nil || n == 2 || errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) || IsInvalid(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After((100 * time.Millisecond) << n):
+		}
+	}
+}
+
+func (o *Orchestrator) commitFailure(parent context.Context, sessionID string, c Completion) {
 	if errors.Is(context.Cause(parent), engine.ErrWorkerStopped) {
 		return
 	}
+	if err := o.saveCompletion(parent, sessionID, c); err == nil {
+		o.notifyEventSubscribers(sessionID)
+	} else if !errors.Is(err, ErrConflict) {
+		slog.Error("diagnosis completion failed", "session_id", sessionID, "error", err)
+	}
+}
+func failureMessage(cause error) string {
 	message := "Engine execution failed"
 	if cause != nil {
 		if value := safeText(cause.Error(), 1000); strings.TrimSpace(value) != "" {
 			message = value
 		}
 	}
-	ctx := context.Background()
-	if _, ok := o.store.(RunLeaseStore); ok {
-		ctx = withRunLease(ctx, o.leaseOwner)
-	}
-	if _, err := o.store.Finish(ctx, sessionID, StatusFailed, code, message); err != nil {
-		return
-	}
-	_ = o.appendEvent(ctx, sessionID, CreateEventInput{Type: "diagnosis.failed", Payload: map[string]any{"code": code, "message": message}})
+	return message
 }
-
-func (o *Orchestrator) cancel(parent context.Context, sessionID, code string, cause error) {
-	if errors.Is(context.Cause(parent), engine.ErrWorkerStopped) {
-		return
-	}
+func (o *Orchestrator) cancelMessage(code string, cause error) string {
 	message := "Engine execution was cancelled"
 	switch {
 	case code == "execution_queue_timeout":
@@ -811,14 +758,7 @@ func (o *Orchestrator) cancel(parent context.Context, sessionID, code string, ca
 			}
 		}
 	}
-	ctx := context.Background()
-	if _, ok := o.store.(RunLeaseStore); ok {
-		ctx = withRunLease(ctx, o.leaseOwner)
-	}
-	if _, err := o.store.Finish(ctx, sessionID, StatusCancelled, code, message); err != nil {
-		return
-	}
-	_ = o.appendEvent(ctx, sessionID, CreateEventInput{Type: "diagnosis.cancelled", Payload: map[string]any{"code": code, "message": message}})
+	return message
 }
 
 // appendEvent persists the event before waking local SSE consumers.

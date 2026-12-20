@@ -28,7 +28,7 @@ func (s *timeoutStore) CompleteRun(ctx context.Context, _ Job, result ExecutionR
 
 type timeoutRunner struct{ t *testing.T }
 
-func (r timeoutRunner) Run(ctx context.Context, run Run, _ Task, _ []string) (ExecutionResult, error) {
+func (r timeoutRunner) Run(ctx context.Context, run Run, _ Task, _ []string, _ Checkpoint) (ExecutionResult, error) {
 	if run.Attempt != 2 {
 		r.t.Fatalf("retry attempt not passed to engine runner: %d", run.Attempt)
 	}
@@ -61,21 +61,23 @@ func (s *completedTargetsStore) CompleteRun(_ context.Context, _ Job, result Exe
 	return err
 }
 
-type shouldNotRunInspection struct{ t *testing.T }
+type reportOnlyRunner struct{ t *testing.T }
 
-func (r shouldNotRunInspection) Run(context.Context, Run, Task, []string) (ExecutionResult, error) {
-	r.t.Fatal("runner called despite all snapshot targets already succeeding")
-	return ExecutionResult{}, nil
+func (r reportOnlyRunner) Run(_ context.Context, _ Run, _ Task, targets []string, _ Checkpoint) (ExecutionResult, error) {
+	if len(targets) > 0 {
+		r.t.Fatal("retry must not collect completed targets")
+	}
+	return ExecutionResult{ReportMarkdown: "恢复报告"}, nil
 }
 
-func TestRetryWithAllTargetsSucceededDoesNotRegenerateReport(t *testing.T) {
+func TestRetryWithAllTargetsSucceededRegeneratesReport(t *testing.T) {
 	store := &completedTargetsStore{}
-	claimed, err := NewWorker(store, shouldNotRunInspection{t}, "worker", time.Minute).Process(context.Background(), "job")
+	claimed, err := NewWorker(store, reportOnlyRunner{t}, "worker", time.Minute).Process(context.Background(), "job")
 	if !claimed || err != nil {
 		t.Fatalf("claim=%v err=%v", claimed, err)
 	}
-	if store.completed.ReportMarkdown != "" || store.completed.ToolCallCount != 0 {
-		t.Fatalf("retry attempted to replace the persisted report: %+v", store.completed)
+	if store.completed.ReportMarkdown != "恢复报告" || store.completed.ToolCallCount != 0 {
+		t.Fatalf("missing regenerated report: %+v", store.completed)
 	}
 }
 
@@ -146,7 +148,11 @@ func TestMergeExecutionAttemptPreservesAccumulatedRunState(t *testing.T) {
 		EvidenceIDs:    []string{"evidence-2", "evidence-1"},
 	}
 
-	merged := mergeExecutionAttempt(previous, current)
+	recovered := mergeExecutionAttempt(previous, current, true)
+	if recovered.ReportMarkdown != current.ReportMarkdown || recovered.ResultLevel != ResultNormal || recovered.NotificationRequested || recovered.NotificationReason != "" || recovered.TotalTokens != 200 {
+		t.Fatal(recovered)
+	}
+	merged := mergeExecutionAttempt(previous, current, false)
 	if merged.ReportMarkdown != "首轮发现数据库连接拥塞。\n\n---\n\n重试检查恢复正常。" {
 		t.Fatalf("merged report = %q", merged.ReportMarkdown)
 	}

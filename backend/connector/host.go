@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
-	"time"
 
 	host "opsseek/backend/tool/host"
 )
@@ -13,12 +12,6 @@ import (
 type hostAdapter struct{ input host.ConnectionInput }
 
 type HostDraftInput = host.ConnectionInput
-
-type HostDraftCheck struct {
-	Status    string `json:"status"`
-	Message   string `json:"message"`
-	LatencyMS int64  `json:"latency_ms"`
-}
 
 func newHostAdapter(target Target) (Adapter, error) {
 	input := host.ConnectionInput{}
@@ -40,18 +33,9 @@ func (adapter hostAdapter) Test(ctx context.Context) error {
 	return err
 }
 
-func (s *Service) TestHostDraft(ctx context.Context, input HostDraftInput) (HostDraftCheck, error) {
-	started := time.Now()
-	check := HostDraftCheck{Status: "failed"}
+func TestHostDraft(ctx context.Context, input HostDraftInput) error {
 	_, err := host.Info(ctx, host.InfoInput{ConnectionInput: input})
-	check.LatencyMS = time.Since(started).Milliseconds()
-	if err != nil {
-		check.Message = err.Error()
-		return check, nil
-	}
-	check.Status = "succeeded"
-	check.Message = "Host 连接测试通过"
-	return check, nil
+	return err
 }
 
 func setHostInput(input *host.ConnectionInput, values map[string]any) {

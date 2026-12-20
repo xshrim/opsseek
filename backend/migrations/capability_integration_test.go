@@ -5,14 +5,15 @@ package migrations
 import (
 	"context"
 	"errors"
+	"strings"
+	"testing"
+	"time"
+
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
 	"opsseek/backend/expert"
 	"opsseek/backend/inspection"
 	"opsseek/backend/skill"
-	"strings"
-	"testing"
-	"time"
 )
 
 func TestCapabilityVersionLifecycle(t *testing.T) {
@@ -246,7 +247,11 @@ func TestInspectionDeletePreservesRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, ok, err := store.ClaimJob(ctx, "worker", time.Minute)
+	var jobID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM inspection_jobs WHERE run_id=$1`, first).Scan(&jobID); err != nil {
+		t.Fatal(err)
+	}
+	job, ok, err := store.ClaimJob(ctx, jobID, "worker", time.Minute)
 	if err != nil || !ok {
 		t.Fatalf("claim %v %v", ok, err)
 	}
@@ -260,7 +265,7 @@ func TestInspectionDeletePreservesRuns(t *testing.T) {
 	if err = deleter.DeleteTask(ctx, scope, task.ID); err != nil {
 		t.Fatal(err)
 	}
-	if tasks, err := store.ListTasks(ctx, scope); err != nil || len(tasks) != 0 {
+	if tasks, err := store.ListTasksPage(ctx, scope, "", 1, 10); err != nil || len(tasks.Items) != 0 || tasks.Total != 0 {
 		t.Fatalf("deleted task visible %v %v", tasks, err)
 	}
 	if run, _, _, err := store.GetRun(ctx, second); err != nil || run.Status != inspection.RunCancelled {
@@ -276,7 +281,7 @@ func TestInspectionDeletePreservesRuns(t *testing.T) {
 	if _, err = store.CreateManualRun(ctx, task, time.Now(), nil); err == nil {
 		t.Fatal("deleted task ran again")
 	}
-	if _, _, err = store.CreateScheduledRun(ctx, task, time.Now(), time.Now().Add(time.Minute), nil); err != nil {
-		t.Fatal(err)
+	if created, err := store.ScheduleDue(ctx, time.Now().Add(time.Hour)); err != nil || created != 0 {
+		t.Fatalf("deleted task scheduled again: %d, %v", created, err)
 	}
 }

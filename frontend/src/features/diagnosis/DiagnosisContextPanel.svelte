@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { api } from '../../lib/api';
   import type {
     DiagnosisCausalChain,
     DiagnosisEvidence,
@@ -18,6 +19,23 @@
     resourceDomainFor,
     resourceCatalogDomainOrder
   } from '../resource/resourceCatalog';
+
+  let details: Partial<Record<string, Promise<DiagnosisEvidence>>> = {};
+  let detailSession = '';
+  $: if (detailSession !== (diagnosisSnapshot?.session.id ?? '')) {
+    detailSession = diagnosisSnapshot?.session.id ?? '';
+    details = {};
+  }
+  function toggleEvidence(open: boolean, evidence: DiagnosisEvidence) {
+    if (!open) {
+      delete details[evidence.id];
+      return;
+    }
+    details[evidence.id] = api.diagnosisEvidence(
+      evidence.session_id,
+      evidence.id
+    );
+  }
 
   type DiagnosisEvidenceTimelineItem = {
     id: string;
@@ -78,6 +96,8 @@
     evidence: DiagnosisEvidence
   ) => string[];
   export let diagnosisEvidenceSummary: (evidence: DiagnosisEvidence) => string;
+  export let loadMoreDiagnosisEvidence: () => void;
+  export let diagnosisEvidenceLoading = false;
   export let diagnosisResourceName: (resourceID?: string) => string;
   export let formatDate: (value: string) => string;
 
@@ -1026,7 +1046,7 @@
           {/each}
         </div>
       </details>
-      {#if diagnosisSnapshot?.evidence?.length}
+      {#if diagnosisSnapshot?.evidence?.length || diagnosisSnapshot?.evidence_next}
         <div class="diagnosis-evidence-snapshots">
           <div class="diagnosis-evidence-section-title">
             <span>证据快照（原始结果）</span><small
@@ -1039,6 +1059,8 @@
               evidence
             )}
             <details
+              on:toggle={(event) =>
+                toggleEvidence(event.currentTarget.open, evidence)}
               class="diagnosis-evidence-snapshot"
               id={`evidence-${evidence.id}`}
             >
@@ -1078,10 +1100,27 @@
                 <small class="diagnosis-evidence-id"
                   >Evidence ID：{evidence.id}</small
                 >
-                <pre>{JSON.stringify(evidence.content, null, 2)}</pre>
+                {#if details[evidence.id]}
+                  {#await details[evidence.id]!}
+                    <span>正在加载证据…</span>
+                  {:then detail}
+                    <pre>{JSON.stringify(detail.content, null, 2)}</pre>
+                  {:catch}
+                    <span>证据读取失败，请重新展开重试。</span>
+                  {/await}
+                {/if}
               </div>
             </details>
           {/each}
+          {#if diagnosisSnapshot.evidence_next}
+            <button
+              class="diagnosis-evidence-load-more"
+              type="button"
+              disabled={diagnosisEvidenceLoading}
+              on:click={loadMoreDiagnosisEvidence}
+              >{diagnosisEvidenceLoading ? '正在加载…' : '加载更多证据'}</button
+            >
+          {/if}
         </div>
       {/if}
     </div>

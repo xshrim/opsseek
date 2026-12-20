@@ -409,7 +409,7 @@ func (o *Orchestrator) executeInvestigation(ctx context.Context, session Session
 		instruction += "\n\n所选专家的职责范围：" + safeText(task.ExpertResponsibility, 1000)
 	}
 	result, err := o.engine.Execute(ctx, engine.Request{
-		ExecutionID: diagnosisExecutionID(session.ID, run.ID+"-"+task.Ref), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID,
+		ExecutionID: run.executionID(task.Ref), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID,
 		Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileDiagnosis, ProviderID: session.ProviderID, ModelName: session.ModelName, ExpertID: expert.ExpertID, ExpertVersionID: expert.ExpertVersionID,
 		Task: task.Objective, Instruction: instruction,
 		Input:   map[string]any{"objective": task.Objective, "targets": task.Targets, "expected": task.Expected},

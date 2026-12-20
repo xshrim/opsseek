@@ -152,12 +152,12 @@
     const generation = ++availableChannelGeneration;
     availableChannels = [];
     try {
-      const result = await api.notificationChannels(targetScopeId);
+      const result = await api.notificationChannelOptions(targetScopeId);
       if (
         generation === availableChannelGeneration &&
         targetScopeId === scopeId
       )
-        availableChannels = result.items;
+        availableChannels = result;
     } catch (error) {
       if (
         generation === availableChannelGeneration &&

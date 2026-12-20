@@ -40,22 +40,29 @@ type causalChainDraft struct {
 	Links   []CausalLink `json:"links"`
 }
 
-func (o *Orchestrator) compileCausalChain(ctx context.Context, session Session, run Run, conclusion string, evidence []Evidence) (CausalChain, error) {
+func (o *Orchestrator) compileCausalChain(ctx context.Context, session Session, run Run, conclusion string, evidence []Evidence, attempt int) (CausalChain, error) {
 	evidence = evidenceForRun(evidence, run.ID)
 	if len(evidence) == 0 {
 		return fallbackCausalChain(session.ID, run.ID, conclusion, evidence), nil
 	}
+	observations := causalObservationInput(ctx, o.store, session.ID, run.ID)
+	observationIDs := make(map[string]struct{}, len(observations))
+	for _, item := range observations {
+		if id := strings.TrimSpace(item["id"]); id != "" {
+			observationIDs[id] = struct{}{}
+		}
+	}
 	input := map[string]any{
 		"final_answer":                 conclusion,
 		"evidence":                     causalEvidenceInput(evidence),
-		"public_analysis_observations": causalObservationInput(ctx, o.store, session.ID, run.Sequence),
+		"public_analysis_observations": observations,
 	}
 	encoded, err := json.Marshal(input)
 	if err != nil {
 		return CausalChain{}, fmt.Errorf("encode causal chain input: %w", err)
 	}
 	result, err := o.engine.Execute(ctx, engine.Request{
-		ExecutionID: diagnosisExecutionID(session.ID, run.ID+"-chain"),
+		ExecutionID: engine.AttemptExecutionID("diagnosis", run.ID, run.Attempt, "chain", attempt),
 		ActorID:     dereference(session.ActorUserID), ScopeID: session.ScopeID,
 		ProviderID: session.ProviderID, ModelName: session.ModelName,
 		Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive,
@@ -66,12 +73,13 @@ func (o *Orchestrator) compileCausalChain(ctx context.Context, session Session, 
 		Budget:        engine.Budget{MaxIterations: 1, MaxToolCalls: 0, MaxTokens: causalChainMaxTokens, MaxOutputTokens: causalChainMaxOutputTokens, MaxOutputBytes: 8 << 10, Timeout: causalChainTimeout},
 		RestrictTools: true,
 	})
-	if err == nil {
-		var draft causalChainDraft
-		if decodeErr := json.Unmarshal([]byte(result.Output), &draft); decodeErr == nil {
-			if chain, valid := validateCausalDraft(session.ID, run.ID, draft, evidence); valid {
-				return chain, nil
-			}
+	if err != nil {
+		return CausalChain{}, fmt.Errorf("execute causal chain model: %w", err)
+	}
+	var draft causalChainDraft
+	if decodeErr := json.Unmarshal([]byte(result.Output), &draft); decodeErr == nil {
+		if chain, valid := validateCausalDraft(session.ID, run.ID, draft, evidence, observationIDs); valid {
+			return chain, nil
 		}
 	}
 	return fallbackCausalChain(session.ID, run.ID, conclusion, evidence), nil
@@ -99,36 +107,13 @@ func causalEvidenceInput(evidence []Evidence) []map[string]any {
 	return items
 }
 
-func causalObservationInput(ctx context.Context, store Store, sessionID string, runSequence int) []map[string]string {
-	events, err := store.EventsAfter(ctx, sessionID, 0, 5000)
+func causalObservationInput(ctx context.Context, store Store, sessionID, runID string) []map[string]string {
+	events, err := store.RecentEvents(ctx, sessionID, runID, causalChainMaxObservations)
 	if err != nil {
 		return nil
 	}
-	// Runs are ordered by their execution.started marker. Keep narrative
-	// observations scoped to this answer, while allowing the curator to cite
-	// older raw Evidence when a follow-up explicitly builds on it.
-	start, end, executionCount := 0, len(events), 0
-	for index, event := range events {
-		if event.Type != "execution.started" {
-			continue
-		}
-		executionCount++
-		if executionCount == runSequence {
-			start = index
-			for next := index + 1; next < len(events); next++ {
-				if events[next].Type == "execution.started" {
-					end = next
-					break
-				}
-			}
-			break
-		}
-	}
-	if executionCount == 0 {
-		start, end = 0, len(events)
-	}
 	items := make([]map[string]string, 0)
-	for _, event := range events[start:end] {
+	for _, event := range events {
 		if event.Type != "assistant.progress" {
 			continue
 		}
@@ -151,7 +136,7 @@ func causalObservationInput(ctx context.Context, store Store, sessionID string, 
 	return items
 }
 
-func validateCausalDraft(sessionID, runID string, draft causalChainDraft, evidence []Evidence) (CausalChain, bool) {
+func validateCausalDraft(sessionID, runID string, draft causalChainDraft, evidence []Evidence, observationIDs map[string]struct{}) (CausalChain, bool) {
 	if strings.TrimSpace(draft.Summary) == "" || len(draft.Nodes) == 0 || len(draft.Nodes) > 6 || len(draft.Links) > 6 {
 		return CausalChain{}, false
 	}
@@ -172,7 +157,7 @@ func validateCausalDraft(sessionID, runID string, draft causalChainDraft, eviden
 		}
 		validNodes[node.ID] = struct{}{}
 		node.EvidenceIDs = validReferences(node.EvidenceIDs, validEvidence)
-		node.ObservationIDs = validObservationIDs(node.ObservationIDs)
+		node.ObservationIDs = validObservationIDs(node.ObservationIDs, observationIDs)
 		if len(node.EvidenceIDs) == 0 && node.Status != "unverified" {
 			return CausalChain{}, false
 		}
@@ -191,7 +176,7 @@ func validateCausalDraft(sessionID, runID string, draft causalChainDraft, eviden
 		}
 		link.Statement = safeText(strings.TrimSpace(link.Statement), 600)
 		link.EvidenceIDs = validReferences(link.EvidenceIDs, validEvidence)
-		link.ObservationIDs = validObservationIDs(link.ObservationIDs)
+		link.ObservationIDs = validObservationIDs(link.ObservationIDs, observationIDs)
 		if len(link.EvidenceIDs) == 0 && link.Status != "unverified" {
 			return CausalChain{}, false
 		}
@@ -224,11 +209,11 @@ func validReferences(ids []string, available map[string]struct{}) []string {
 	sort.Strings(result)
 	return result
 }
-func validObservationIDs(ids []string) []string {
+func validObservationIDs(ids []string, available map[string]struct{}) []string {
 	result := []string{}
 	seen := map[string]struct{}{}
 	for _, id := range ids {
-		if strings.HasPrefix(id, "event-") && strings.TrimPrefix(id, "event-") != "" {
+		if _, ok := available[id]; ok {
 			if _, duplicate := seen[id]; !duplicate {
 				result = append(result, id)
 				seen[id] = struct{}{}

@@ -1,0 +1,60 @@
+# Execution observability
+
+OpsSeek uses OpenTelemetry as the only external tracing and metrics protocol.
+Set `OPSK_OTEL_ENDPOINT` to an OTLP HTTP endpoint exposed by an OpenTelemetry
+Collector, Phoenix, Langfuse, or another compatible backend. The application
+continues to run when the collector is unavailable.
+For an endpoint that requires authentication, set `OPSK_OTEL_HEADERS` to a
+comma-separated list such as `Authorization=Bearer token`.
+
+Each diagnosis session, inspection run, and workflow run has an execution root
+span. Engine stages and model, tool, knowledge, evidence, and workflow-node
+operations are child spans. Durable Engine and domain events remain in
+PostgreSQL and are the source for replay, SSE, permissions, and recovery.
+
+Stable identifiers are attached to spans so a trace can be joined back to the
+business record. These include execution ID, diagnosis session or run ID,
+inspection run ID, workflow run and node ID, actor, scope, provider, model,
+attempt, and queue backend.
+
+Prompts, tool arguments, retrieval results, and model output are never copied
+in full into high-cardinality attributes by default. Spans contain byte count,
+SHA-256 and a bounded summary. The complete, ordered payload is retained in
+the existing event and evidence stores and can be opened from the execution
+identifier. This keeps secrets and large responses out of telemetry while
+preserving an exact debugging record.
+
+The model page also provides a built-in `观测` view. It searches the current
+user's visible diagnosis sessions, inspection runs, and workflow runs, then
+loads the durable Engine events for the selected record into a three-column
+trace view. The left column indexes executions, the middle column shows the
+ordered model, tool, retrieval, evidence, and workflow-node steps, and the
+right column exposes the selected step's input, output, error, and metadata.
+The view is backed by the same PostgreSQL event store used for SSE and
+permission checks. The list uses a live server-sent snapshot stream, and the
+selected execution uses a second stream that refreshes its steps and payloads
+until the execution reaches a terminal state. Langfuse, Phoenix, and other
+OTLP systems remain useful for cross-service trace analysis and long-term
+metrics.
+
+For a controlled non-production debugging session, set
+`OPSK_OTEL_CAPTURE_CONTENT=full`. Content is still replaced with `[redacted]`
+when common credential field names are present. Full capture can produce large
+spans and should be disabled again after the investigation.
+
+The following metrics are emitted through OTLP metrics.
+
+- `opsseek.engine.slot.active`, `opsseek.engine.slot.capacity`, and
+  `opsseek.engine.slot.queued`
+- `opsseek.engine.slot.wait.duration` and `opsseek.execution.queue.wait.duration`
+- `opsseek.execution.retries` and `opsseek.execution.lease.recoveries`
+- `opsseek.llm.request.duration`, `opsseek.llm.request.input_tokens`, and
+  `opsseek.llm.request.output_tokens`
+- `opsseek.tool.call.duration` and `opsseek.knowledge.retrieval.duration`
+- `opsseek.evidence.persist.duration` and
+  `opsseek.evidence.persist.failures`
+
+The checked-in contract baseline is [`docs/api/openapi.yaml`](../api/openapi.yaml).
+`backend/httpapi/api_contract_test.go` validates the document and the common
+collection envelope in CI. New stable route groups should be added to the
+document before they are consumed by generated or external clients.

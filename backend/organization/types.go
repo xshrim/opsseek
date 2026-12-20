@@ -2,6 +2,7 @@ package organization
 
 import (
 	"opsseek/backend/application"
+	"opsseek/backend/pagination"
 	"time"
 )
 
@@ -75,12 +76,7 @@ type ProjectSummary struct {
 	Dependencies        int `json:"dependencies"`
 }
 
-type Page[T any] struct {
-	Items    []T   `json:"items"`
-	Page     int   `json:"page"`
-	PageSize int   `json:"page_size"`
-	Total    int64 `json:"total"`
-}
+type Page[T any] = pagination.PageEnvelope[T]
 
 type Pagination struct {
 	Page     int

@@ -2,8 +2,12 @@ package engine
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type workflowServiceEngine struct {
@@ -84,5 +88,96 @@ func TestWorkflowServiceParallelBranchesRunConcurrently(t *testing.T) {
 	}
 	if len(engine.requests) != 2 {
 		t.Fatalf("requests=%d, want 2", len(engine.requests))
+	}
+}
+
+func TestWorkflowServiceBoundsNestedParallelBranchesAcrossOneTree(t *testing.T) {
+	store := &memoryWorkflowRuns{runs: map[string]WorkflowRun{"run-1": {ID: "run-1", WorkflowID: "wf-1", WorkflowVersion: 1, ExecutionID: "exec-1", ScopeID: "scope-1", Status: WorkflowRunPending, State: map[string]any{}}}}
+	var active, maximum atomic.Int32
+	service := NewWorkflowService(store, &concurrencyWorkflowEngine{active: &active, maximum: &maximum}, nil, nil)
+	branches := make([]any, 32)
+	for i := range branches {
+		branches[i] = map[string]any{"id": fmt.Sprintf("branch-%d", i), "type": "agent", "name": "branch", "config": map[string]any{"task": "work"}}
+	}
+	wf := Workflow{ID: "wf-1", ScopeID: "scope-1", Name: "parallel", Version: 1, Enabled: true, Nodes: []WorkflowNode{{
+		ID: "fanout", Type: WorkflowNodeParallel, Name: "fanout", Config: map[string]any{"branches": branches},
+	}}}
+	if _, err := service.Execute(context.Background(), wf, "run-1"); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if got := maximum.Load(); got > maxWorkflowConcurrency {
+		t.Fatalf("workflow parallelism=%d, want <=%d", got, maxWorkflowConcurrency)
+	}
+}
+
+type concurrencyWorkflowEngine struct {
+	active, maximum *atomic.Int32
+}
+
+func (*concurrencyWorkflowEngine) Name() string { return "concurrency-test" }
+func (e *concurrencyWorkflowEngine) Execute(ctx context.Context, request Request) (Result, error) {
+	current := e.active.Add(1)
+	for {
+		old := e.maximum.Load()
+		if current <= old || e.maximum.CompareAndSwap(old, current) {
+			break
+		}
+	}
+	time.Sleep(2 * time.Millisecond)
+	e.active.Add(-1)
+	return Result{ExecutionID: request.ExecutionID, Status: StatusSucceeded, Output: "ok"}, nil
+}
+func (*concurrencyWorkflowEngine) Stream(context.Context, Request) (<-chan Event, error) {
+	return nil, nil
+}
+func (*concurrencyWorkflowEngine) Cancel(context.Context, string) error { return nil }
+
+func TestWorkflowServiceRejectsApprovalBranchBeforeStartingParallelWork(t *testing.T) {
+	store := &memoryWorkflowRuns{runs: map[string]WorkflowRun{"run-1": {
+		ID: "run-1", WorkflowID: "wf-1", WorkflowVersion: 1, ExecutionID: "exec-1", ScopeID: "scope-1", Status: WorkflowRunPending, State: map[string]any{},
+	}}}
+	model := &workflowServiceEngine{}
+	service := NewWorkflowService(store, model, nil, nil)
+	wf := Workflow{ID: "wf-1", ScopeID: "scope-1", Name: "parallel", Version: 1, Enabled: true, Nodes: []WorkflowNode{{
+		ID: "fanout", Type: WorkflowNodeParallel, Name: "fanout", Config: map[string]any{"branches": []any{
+			map[string]any{"id": "work", "type": "agent", "name": "work", "config": map[string]any{"task": "work"}},
+			map[string]any{"id": "approval", "type": "approval", "name": "approval"},
+		}},
+	}}}
+	run, err := service.Execute(context.Background(), wf, "run-1")
+	if err != nil {
+		t.Fatalf("workflow persistence error = %v", err)
+	}
+	if run.Status != WorkflowRunFailed || !strings.Contains(run.ErrorMessage, "approval nodes are not supported") {
+		t.Fatalf("expected explicit approval rejection, run=%+v", run)
+	}
+	if len(model.requests) != 0 {
+		t.Fatalf("parallel work started before validation: %d requests", len(model.requests))
+	}
+}
+
+func TestWorkflowModelExecutionIdentity(t *testing.T) {
+	e := &workflowServiceEngine{}
+	s := &WorkflowService{Engine: e}
+	node := WorkflowNode{ID: "n", Type: WorkflowNodeAgent, Config: map[string]any{"task": "test", "execution_id": "fixed"}}
+	node.Retry.MaxAttempts = 2
+	for round := 1; round <= 2; round++ {
+		_, err := executeWorkflowNode(t.Context(), WorkflowRun{ID: "r", Attempt: round}, node, func(ctx context.Context, run WorkflowRun, n WorkflowNode) (WorkflowNodeResult, error) {
+			result, err := s.node(ctx, run, n)
+			if n.attempt == 1 {
+				return result, context.DeadlineExceeded
+			}
+			return result, err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := map[string]bool{}
+	for _, r := range e.requests {
+		ids[r.ExecutionID] = true
+	}
+	if len(ids) != 4 || ids["fixed"] {
+		t.Fatal(ids)
 	}
 }

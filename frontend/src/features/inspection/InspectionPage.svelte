@@ -66,12 +66,13 @@
     try {
       const entries: ExecutionEvidence[] = [];
       for (const executionId of run.execution_ids ?? []) {
-        for (let offset = 0; ; offset += 50) {
-          const page = await api.executionEvidencePage(executionId, offset);
+        let cursor: string | undefined;
+        do {
+          const page = await api.executionEvidencePage(executionId, cursor);
           if (scopeId !== requestedScope) return;
-          entries.push(...page);
-          if (page.length < 50) break;
-        }
+          entries.push(...page.items);
+          cursor = page.next ?? undefined;
+        } while (cursor);
       }
       runEvidence = { ...runEvidence, [run.id]: entries };
       evidenceErrors = { ...evidenceErrors, [run.id]: '' };
@@ -623,7 +624,7 @@
       : expertGroupId
         ? `group:${expertGroupId}`
         : '';
-    timeoutSeconds = task.timeout_seconds ?? task.timeout / 1e9;
+    timeoutSeconds = task.timeout_seconds;
     retries = task.retries;
     maxToolCalls = task.max_tool_calls;
     maxTokens = task.max_tokens;

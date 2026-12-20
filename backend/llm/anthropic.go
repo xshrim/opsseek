@@ -41,7 +41,7 @@ func NewAnthropicMessagesModel(config AnthropicMessagesConfig) (*AnthropicMessag
 	base.Path = strings.TrimRight(base.Path, "/") + "/v1/messages"
 	client := config.HTTPClient
 	if client == nil {
-		client = http.DefaultClient
+		client = providerHTTPClient(0)
 	}
 	return &AnthropicMessagesModel{apiKey: config.APIKey, endpoint: base.String(), name: config.ModelName, client: client}, nil
 }
@@ -72,7 +72,7 @@ type anthropicBlock struct {
 	Name      string         `json:"name,omitempty"`
 	Input     map[string]any `json:"input,omitempty"`
 	ToolUseID string         `json:"tool_use_id,omitempty"`
-	Content   any            `json:"content,omitempty"`
+	Content   string         `json:"content,omitempty"`
 }
 type anthropicTool struct {
 	Name        string         `json:"name"`
@@ -82,6 +82,16 @@ type anthropicTool struct {
 
 func (m *AnthropicMessagesModel) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {
+		ctx, watch := watchProvider(ctx, m.client)
+		defer watch.stop()
+		send := yield
+		yield = func(response *model.LLMResponse, err error) bool {
+			if cause := context.Cause(ctx); cause != nil {
+				send(nil, cause)
+				return false
+			}
+			return send(response, err)
+		}
 		payload, err := m.buildRequest(req)
 		if err != nil {
 			yield(nil, err)
@@ -113,7 +123,7 @@ func (m *AnthropicMessagesModel) GenerateContent(ctx context.Context, req *model
 			return
 		}
 		if stream {
-			m.decodeStream(resp.Body, yield)
+			m.decodeStream(resp.Body, watch.progress, yield)
 			return
 		}
 		// Decode usage separately because the wire names differ.
@@ -150,16 +160,16 @@ func (m *AnthropicMessagesModel) GenerateContent(ctx context.Context, req *model
 				content.Parts = append(content.Parts, &genai.Part{FunctionCall: &genai.FunctionCall{ID: block.ID, Name: block.Name, Args: block.Input}})
 			}
 		}
-		finish := genai.FinishReasonStop
-		if raw.StopReason == "tool_use" {
-			finish = genai.FinishReasonStop
+		if err = checkStopReason(raw.StopReason); err != nil {
+			yield(nil, err)
+			return
 		}
 		usage := &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: raw.Usage.InputTokens, CandidatesTokenCount: raw.Usage.OutputTokens, TotalTokenCount: raw.Usage.InputTokens + raw.Usage.OutputTokens}
-		yield(&model.LLMResponse{Content: content, ModelVersion: raw.Model, FinishReason: finish, UsageMetadata: usage, TurnComplete: true}, nil)
+		yield(&model.LLMResponse{Content: content, ModelVersion: raw.Model, FinishReason: genai.FinishReasonStop, UsageMetadata: usage, TurnComplete: true}, nil)
 	}
 }
 
-func (m *AnthropicMessagesModel) decodeStream(reader io.Reader, yield func(*model.LLMResponse, error) bool) {
+func (m *AnthropicMessagesModel) decodeStream(reader io.Reader, progress func(), yield func(*model.LLMResponse, error) bool) {
 	type block struct {
 		kind, id, name string
 		input          strings.Builder
@@ -168,10 +178,19 @@ func (m *AnthropicMessagesModel) decodeStream(reader io.Reader, yield func(*mode
 	var order []int
 	var inputTokens, outputTokens int32
 	modelName := ""
+	remaining := maxStreamBytes
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 64<<10), 2<<20)
+	var body strings.Builder
+	stopped := false
 	eventType := ""
+scan:
 	for scanner.Scan() {
+		remaining -= len(scanner.Bytes()) + 1
+		if remaining < 0 {
+			yield(nil, errors.New("provider stream exceeds byte limit"))
+			return
+		}
 		line := strings.TrimSpace(scanner.Text())
 		if strings.HasPrefix(line, "event:") {
 			eventType = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
@@ -182,9 +201,16 @@ func (m *AnthropicMessagesModel) decodeStream(reader io.Reader, yield func(*mode
 		}
 		var item map[string]any
 		if json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(line, "data:"))), &item) != nil {
-			continue
+			yield(nil, errors.New("invalid Anthropic Messages stream frame"))
+			return
+		}
+		if kind, _ := item["type"].(string); kind != "" {
+			eventType = kind
 		}
 		switch eventType {
+		case "message_stop":
+			stopped = true
+			break scan
 		case "message_start":
 			if msg, ok := item["message"].(map[string]any); ok {
 				modelName, _ = msg["model"].(string)
@@ -209,17 +235,30 @@ func (m *AnthropicMessagesModel) decodeStream(reader io.Reader, yield func(*mode
 				continue
 			}
 			kind, _ := delta["type"].(string)
+			thinking, _ := delta["thinking"].(string)
+			streamProgress(progress, thinking)
 			if kind == "text_delta" {
 				text, _ := delta["text"].(string)
+				if text != "" {
+					streamProgress(progress, text)
+					body.WriteString(text)
+				}
 				if text != "" && !yield(&model.LLMResponse{Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{Text: text}}}, Partial: true}, nil) {
 					return
 				}
 			}
 			if kind == "input_json_delta" {
 				partial, _ := delta["partial_json"].(string)
+				streamProgress(progress, partial)
 				current.input.WriteString(partial)
 			}
 		case "message_delta":
+			delta, _ := item["delta"].(map[string]any)
+			reason, _ := delta["stop_reason"].(string)
+			if err := checkStopReason(reason); err != nil {
+				yield(nil, err)
+				return
+			}
 			if usage, ok := item["usage"].(map[string]any); ok {
 				outputTokens = int32(numberInt(usage["output_tokens"]))
 			}
@@ -234,6 +273,13 @@ func (m *AnthropicMessagesModel) decodeStream(reader io.Reader, yield func(*mode
 		return
 	}
 	content := &genai.Content{Role: genai.RoleModel}
+	if !stopped {
+		yield(nil, io.ErrUnexpectedEOF)
+		return
+	}
+	if body.Len() > 0 {
+		content.Parts = append(content.Parts, &genai.Part{Text: body.String()})
+	}
 	for _, index := range order {
 		current := blocks[index]
 		if current == nil || current.kind != "tool_use" {
@@ -317,7 +363,7 @@ func (m *AnthropicMessagesModel) buildRequest(req *model.LLMRequest) (anthropicR
 					return wire, err
 				}
 				message.Role = "user"
-				message.Content = append(message.Content, anthropicBlock{Type: "tool_result", ToolUseID: part.FunctionResponse.ID, Content: json.RawMessage(encoded)})
+				message.Content = append(message.Content, anthropicBlock{Type: "tool_result", ToolUseID: part.FunctionResponse.ID, Content: string(encoded)})
 			}
 		}
 		if len(message.Content) > 0 {

@@ -7,17 +7,24 @@ import type {
 } from '../../lib/api';
 import {
   appendDiagnosisEvent,
+  endsDiagnosisStream,
   mergeDiagnosisSnapshot,
   openDiagnosisEventStream,
   reduceDiagnosisStreamEvent,
+  prependDiagnosisHistory,
   type DiagnosisEventStream,
   type DiagnosisStreamState
 } from './diagnosisSession';
 
 type DiagnosisSessionAPI = {
   diagnosisSessions: (scopeID: string) => Promise<DiagnosisSession[]>;
-  diagnosisSession: (id: string) => Promise<DiagnosisSnapshot>;
-  diagnosisEventsURL: (id: string, after?: number) => string | URL;
+  diagnosisSession: (id: string, before?: number) => Promise<DiagnosisSnapshot>;
+  diagnosisEventsURL: (
+    id: string,
+    after?: number,
+    runID?: string,
+    attempt?: number
+  ) => string | URL;
   cancelDiagnosis: (id: string) => Promise<void>;
   startDiagnosis: (body: {
     scope_id: string;
@@ -59,6 +66,19 @@ type DiagnosisSessionAPI = {
       attachments?: DiagnosisAttachment[];
     }
   ) => Promise<DiagnosisMessage>;
+  updateDiagnosisQueuedMessage?: (
+    sessionID: string,
+    messageID: string,
+    content: string
+  ) => Promise<DiagnosisMessage>;
+  deleteDiagnosisQueuedMessage?: (
+    sessionID: string,
+    messageID: string
+  ) => Promise<void>;
+  guideDiagnosisQueuedMessage?: (
+    sessionID: string,
+    messageID: string
+  ) => Promise<void>;
   addDiagnosisTarget: (
     sessionID: string,
     resourceID: string
@@ -76,8 +96,6 @@ export type DiagnosisSessionControllerOptions = {
   getSnapshot: () => DiagnosisSnapshot | null;
   setSnapshot: (snapshot: DiagnosisSnapshot) => void;
   getHiddenMessageIds: () => string[];
-  getAssistantMessageBaseline: () => number;
-  setAssistantMessageBaseline: (count: number) => void;
   resetStreamState: () => void;
   setSubmissionPending: (pending: boolean) => void;
   isSubmissionPending: () => boolean;
@@ -87,7 +105,6 @@ export type DiagnosisSessionControllerOptions = {
   setStreamState: (state: DiagnosisStreamState) => void;
   updateSession: (session: DiagnosisSession) => void;
   onError: (error: unknown, fallback: string) => void;
-  formatError: (error: unknown, fallback: string) => string;
   isDiagnosisRunning: (status: string) => boolean;
 };
 
@@ -101,14 +118,23 @@ export function createDiagnosisSessionController(
 ) {
   let eventStream: DiagnosisEventStream | null = null;
   let eventCursor = 0;
-  const handledEventIds = new Set<number>();
+  let streamRunID = '';
+  let streamAttempt = 0;
+
   let refreshToken = 0;
   let snapshotLoadToken = 0;
+  let historySession = '';
   let stopping = false;
-  let reconnecting = false;
+  let generation = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let chainTimer: ReturnType<typeof setTimeout> | undefined;
 
   function close() {
     snapshotLoadToken++;
+    refreshToken++;
+    generation++;
+    clearTimeout(retryTimer);
+    clearTimeout(chainTimer);
     eventStream?.();
     eventStream = null;
   }
@@ -119,126 +145,70 @@ export function createDiagnosisSessionController(
       0,
       ...(snapshot.events ?? []).map((event) => Number(event.id) || 0)
     );
-    handledEventIds.clear();
-    for (const event of snapshot.events ?? []) {
-      if (event.id > 0) handledEventIds.add(event.id);
-    }
   }
 
-  function syncCursorToLatestQuestion(
-    snapshot: DiagnosisSnapshot | null = options.getSnapshot()
-  ) {
-    if (!snapshot) return;
-    const latestQuestion = [...snapshot.messages]
-      .reverse()
-      .find((message) => message.role === 'user');
-    if (!latestQuestion) {
-      syncCursor(snapshot);
-      return;
-    }
-    const marker = [...(snapshot.events ?? [])]
-      .filter((event) => {
-        if (event.type !== 'message.created') return false;
-        return String(event.payload?.message_id ?? '') === latestQuestion.id;
-      })
-      .sort((left, right) => left.id - right.id)
-      .at(-1);
-    if (marker) {
-      eventCursor = Math.max(0, marker.id);
-      handledEventIds.clear();
-      for (const event of snapshot.events ?? []) {
-        if (event.id > 0 && event.id <= eventCursor)
-          handledEventIds.add(event.id);
-      }
-      return;
-    }
-    // Event persistence can lag the message row briefly. Keep the existing
-    // cursor in that case instead of jumping past the current execution.
-  }
-
-  function hasPendingQuestion(snapshot: DiagnosisSnapshot | null) {
-    if (!snapshot) return false;
-    const latestMessage = [...snapshot.messages]
-      .reverse()
-      .find((message) => message.role === 'user');
-    const latestRun = [...snapshot.runs].sort(
-      (left, right) => right.sequence - left.sequence
-    )[0];
-    return Boolean(
-      latestMessage && latestMessage.id !== latestRun?.question_message_id
+  function chainPending(snapshot: DiagnosisSnapshot) {
+    return snapshot.runs.some(
+      (run) =>
+        run.causal_chain_status === 'queued' ||
+        run.causal_chain_status === 'running'
     );
   }
 
-  function hasUnconsumedExecution(snapshot: DiagnosisSnapshot | null) {
-    return Boolean(
-      snapshot?.events?.some(
-        (event) =>
-          event.id > eventCursor &&
-          (event.type === 'execution.started' || event.type === 'model.started')
+  function watchChain(sessionID: string) {
+    clearTimeout(chainTimer);
+    const current = generation;
+    chainTimer = setTimeout(() => {
+      if (
+        current !== generation ||
+        sessionID !== options.getSelectedDiagnosisId()
       )
-    );
+        return;
+      void reconnect(sessionID, current);
+    }, 30000);
   }
 
-  function hasActiveLatestRun(snapshot: DiagnosisSnapshot | null) {
-    if (!snapshot) return false;
-    const latestQuestion = [...snapshot.messages]
-      .reverse()
-      .find((message) => message.role === 'user');
-    const latestRun = [...snapshot.runs].sort(
-      (left, right) => right.sequence - left.sequence
-    )[0];
-    return Boolean(
-      latestQuestion &&
-      latestRun?.status === 'running' &&
-      latestRun.question_message_id === latestQuestion.id
-    );
-  }
-
-  function terminalStatusFromEvents(snapshot: DiagnosisSnapshot | null) {
-    if (!snapshot) return '' as DiagnosisSession['status'] | '';
-    const latestExecutionStart = [...(snapshot.events ?? [])]
-      .filter((item) => item.type === 'execution.started')
-      .sort((left, right) => right.id - left.id)[0];
-    const event = [...(snapshot.events ?? [])]
-      .sort((left, right) => right.id - left.id)
-      .find((item) =>
-        ['report.ready', 'diagnosis.failed', 'diagnosis.cancelled'].includes(
-          item.type
-        )
-      );
-    // A terminal marker from an earlier run must not turn off the current
-    // answer while its newer execution is still producing events.
-    if (
-      !event ||
-      (latestExecutionStart && event.id <= latestExecutionStart.id)
-    ) {
-      return '' as DiagnosisSession['status'] | '';
+  function resume(snapshot: DiagnosisSnapshot) {
+    const activeRun = snapshot.runs.find((run) => run.status === 'running');
+    if (activeRun && options.isDiagnosisRunning(snapshot.session.status)) {
+      streamRunID = activeRun.id;
+      streamAttempt = activeRun.attempt ?? 0;
+      eventCursor = 0;
+      options.setStreamState({
+        text: '',
+        turnBase: '',
+        startedAt: 0,
+        generating: true,
+        answerCompleted: false,
+        interruptedReason: '',
+        liveProcessExpanded: false
+      });
+    } else {
+      streamRunID = '';
+      streamAttempt = 0;
+      options.setStreamState({
+        text: '',
+        turnBase: '',
+        startedAt: 0,
+        generating: options.isDiagnosisRunning(snapshot.session.status),
+        answerCompleted: false,
+        interruptedReason: '',
+        liveProcessExpanded: false
+      });
+      syncCursor(snapshot);
     }
-    if (event.type === 'report.ready') return 'succeeded' as const;
-    if (event.type === 'diagnosis.failed') return 'failed' as const;
-    return 'cancelled' as const;
-  }
-
-  function applyTerminalStatus(snapshot: DiagnosisSnapshot | null) {
-    const status = terminalStatusFromEvents(snapshot);
     if (
-      !snapshot ||
-      !status ||
-      hasPendingQuestion(snapshot) ||
-      hasActiveLatestRun(snapshot)
-    ) {
-      return snapshot;
-    }
-    if (snapshot.session.status === status) return snapshot;
-    return { ...snapshot, session: { ...snapshot.session, status } };
+      options.isDiagnosisRunning(snapshot.session.status) ||
+      chainPending(snapshot)
+    )
+      open(snapshot.session.id, streamRunID, streamAttempt);
   }
 
   function handleEvent(sessionID: string, event: MessageEvent) {
     if (sessionID !== options.getSelectedDiagnosisId()) return;
     const eventID = Number(event.lastEventId) || 0;
-    if (eventID > 0 && handledEventIds.has(eventID)) return;
+    if (eventID > 0 && eventID <= eventCursor) return;
     if (eventID > 0) {
-      handledEventIds.add(eventID);
       eventCursor = Math.max(eventCursor, eventID);
     }
     let payload: Record<string, unknown> = {};
@@ -248,10 +218,31 @@ export function createDiagnosisSessionController(
       payload = {};
     }
     const eventType = event.type || 'message';
-    const terminal =
-      eventType === 'report.ready' ||
-      eventType === 'diagnosis.failed' ||
-      eventType === 'diagnosis.cancelled';
+    const terminal = endsDiagnosisStream(eventType, payload);
+    const eventRunID = typeof payload.run_id === 'string' ? payload.run_id : '';
+    const eventAttempt = Number(payload.attempt) || 0;
+    if (
+      !streamRunID &&
+      eventRunID &&
+      eventAttempt > 0 &&
+      options.isDiagnosisRunning(options.getSnapshot()?.session.status ?? '')
+    ) {
+      streamRunID = eventRunID;
+      streamAttempt = eventAttempt;
+      options.setStreamState({
+        text: '',
+        turnBase: '',
+        startedAt: 0,
+        generating: true,
+        answerCompleted: false,
+        interruptedReason: '',
+        liveProcessExpanded: false
+      });
+    }
+    if (eventType === 'report.ready' && !terminal) {
+      watchChain(sessionID);
+      void reconnect(sessionID, generation);
+    }
     const nextSnapshot = appendDiagnosisEvent(
       options.getSnapshot(),
       eventType,
@@ -261,84 +252,95 @@ export function createDiagnosisSessionController(
     if (nextSnapshot && nextSnapshot !== options.getSnapshot()) {
       options.setSnapshot(nextSnapshot);
     }
-    if (terminal) {
-      const terminalSnapshot = applyTerminalStatus(options.getSnapshot());
-      if (terminalSnapshot && terminalSnapshot !== options.getSnapshot()) {
-        options.setSnapshot(terminalSnapshot);
-        options.updateSession(terminalSnapshot.session);
-      }
-    }
+    const currentRunEvent =
+      streamRunID !== '' &&
+      eventRunID === streamRunID &&
+      eventAttempt === streamAttempt;
+    const transition = currentRunEvent
+      ? reduceDiagnosisStreamEvent(options.getStreamState(), eventType, payload)
+      : { state: options.getStreamState(), refresh: false };
+    if (currentRunEvent) options.setStreamState(transition.state);
+    const queueChanged =
+      eventType === 'message.created' ||
+      eventType === 'message.updated' ||
+      eventType === 'message.deleted' ||
+      eventType === 'diagnosis.guided';
+    if (!transition.refresh && !terminal && !queueChanged) return;
 
-    const transition = reduceDiagnosisStreamEvent(
-      options.getStreamState(),
-      eventType,
-      payload
-    );
-    options.setStreamState(transition.state);
-    if (!transition.refresh) return;
-
-    const refreshPromise = refresh(sessionID);
     if (terminal) {
-      void refreshPromise.finally(() => {
-        const snapshot = options.getSnapshot();
-        // The terminal event can belong to the previous run. Ask may already
-        // have queued a follow-up, or the orchestrator may have claimed it by
-        // the time refresh completes. Keep/reopen SSE in both cases.
-        if (hasPendingQuestion(snapshot) || hasActiveLatestRun(snapshot)) {
-          options.setStreamState({
-            ...options.getStreamState(),
-            generating: true,
-            interruptedReason: ''
-          });
-          // The current SSE connection closes on the terminal event. Reopen
-          // after refresh so a queued follow-up can deliver its new run.
-          open(sessionID);
-          return;
-        }
-        // Terminal events close the transport. Answer state is owned by the
-        // reducer: report.ready must not alter the conversation.
-        close();
-      });
+      void reconnect(sessionID, generation);
+      return;
     }
+    void refresh(sessionID);
   }
 
-  function open(sessionID: string) {
+  async function reconnect(sessionID: string, current: number, attempt = 0) {
+    const ok = await refreshState(sessionID);
+    if (
+      current !== generation ||
+      sessionID !== options.getSelectedDiagnosisId()
+    )
+      return;
+    if (!ok) {
+      if (attempt < 4) {
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(
+          () => void reconnect(sessionID, current, attempt + 1),
+          500 * 2 ** attempt
+        );
+      } else {
+        options.onError(
+          new Error('请重新打开会话以同步最新结果。'),
+          '诊断状态同步失败'
+        );
+      }
+      return;
+    }
+    const snapshot = options.getSnapshot();
+    if (snapshot) resume(snapshot);
+  }
+
+  function open(sessionID: string, runID = '', attempt = 0) {
     close();
+    const current = generation;
+    const snapshot = options.getSnapshot();
+    if (snapshot && chainPending(snapshot)) watchChain(sessionID);
     eventStream = openDiagnosisEventStream(
       sessionID,
       eventCursor,
-      options.api.diagnosisEventsURL,
-      (event) => handleEvent(sessionID, event),
+      (id, after) => options.api.diagnosisEventsURL(id, after, runID, attempt),
+      (event) => {
+        if (current === generation) handleEvent(sessionID, event);
+      },
       (error) => {
-        options.onError(error, '诊断实时连接失败，请检查 API 服务和网络配置。');
-        // EventSource cannot refresh an expired access cookie. A normal API
-        // request can rotate it before the stream resumes from eventCursor.
-        if (reconnecting || sessionID !== options.getSelectedDiagnosisId())
+        if (
+          current !== generation ||
+          sessionID !== options.getSelectedDiagnosisId()
+        )
           return;
-        reconnecting = true;
-        void refreshState(sessionID)
-          .then((ok) => {
-            if (!ok || sessionID !== options.getSelectedDiagnosisId()) return;
-            const snapshot = options.getSnapshot();
-            if (
-              snapshot &&
-              (options.isDiagnosisRunning(snapshot.session.status) ||
-                hasPendingQuestion(snapshot) ||
-                hasActiveLatestRun(snapshot))
-            ) {
-              open(sessionID);
-            }
-          })
-          .finally(() => {
-            reconnecting = false;
-          });
+        options.onError(error, '诊断实时连接失败，请检查 API 服务和网络配置。');
+        void reconnect(sessionID, current);
       }
     );
   }
 
-  function openForLatestQuestion(sessionID: string) {
-    syncCursorToLatestQuestion();
-    open(sessionID);
+  async function followQuestion(sessionID: string, questionID: string) {
+    const ok = await refreshState(sessionID);
+    if (sessionID !== options.getSelectedDiagnosisId()) return;
+    const snapshot = options.getSnapshot();
+    if (
+      ok &&
+      snapshot?.runs.some((run) => run.question_message_id === questionID)
+    ) {
+      resume(snapshot);
+    } else if (
+      snapshot?.session.id === sessionID &&
+      snapshot.messages.some((message) => message.id === questionID) &&
+      !options.getStreamState().interruptedReason
+    ) {
+      // A local question can precede its snapshot. Resume at the last consumed event.
+      open(sessionID);
+    }
   }
 
   async function refreshState(sessionID = options.getSelectedDiagnosisId()) {
@@ -358,75 +360,43 @@ export function createDiagnosisSessionController(
         options.getSnapshot(),
         options.getHiddenMessageIds()
       );
-      // Do not advance the live SSE cursor from a database refresh. The
-      // snapshot may already contain events that arrived between the user's
-      // follow-up request and this refresh, but those events have not passed
-      // through `handleEvent` and therefore have not updated stream state.
-      // Advancing here would make the next EventSource start after the
-      // current turn and leave the UI stuck in its pre-refresh state. The
-      // cursor is advanced only by consumed SSE events (or `syncCursor` when
-      // a session is initially opened).
-      options.setSnapshot(merged.snapshot);
-
-      const durableTerminal = applyTerminalStatus(merged.snapshot);
-      if (durableTerminal && durableTerminal !== merged.snapshot) {
-        options.setSnapshot(durableTerminal);
-        merged.snapshot = {
-          ...merged.snapshot,
-          ...durableTerminal,
-          events: durableTerminal.events ?? merged.snapshot.events
-        };
-      }
-
+      const current = options.getSnapshot();
+      // Only an explicit history request widens the live window.
+      options.setSnapshot(
+        historySession === sessionID && current?.session.id === sessionID
+          ? prependDiagnosisHistory(
+              merged.snapshot,
+              current,
+              options.getHiddenMessageIds()
+            )
+          : merged.snapshot
+      );
       const state = options.getStreamState();
-      // The page stores the baseline outside this controller. A persisted
-      // answer is detected by the live answer state rather than resetting the
-      // stream text during the refresh race.
-      // A refresh can observe the durable session a little before the
-      // orchestrator changes its status. Once assistant.completed was seen,
-      // that stale `analyzing` status must not reopen the thinking indicator.
-      const pendingQuestion = hasPendingQuestion(merged.snapshot);
-      const activeLatestRun = hasActiveLatestRun(merged.snapshot);
-      const terminalSession =
-        !activeLatestRun &&
-        !pendingQuestion &&
-        ['succeeded', 'failed', 'cancelled'].includes(
-          merged.snapshot.session.status
-        );
-      const activeGeneration =
-        !terminalSession &&
-        !state.answerCompleted &&
-        (options.isDiagnosisRunning(merged.snapshot.session.status) ||
-          state.generating);
-      const nextGenerating =
-        !terminalSession &&
-        !state.interruptedReason &&
-        (pendingQuestion ||
-          (!state.answerCompleted && hasUnconsumedExecution(merged.snapshot)) ||
-          activeGeneration);
-      options.setStreamState({ ...state, generating: nextGenerating });
+      const active = options.isDiagnosisRunning(merged.snapshot.session.status);
+      options.setStreamState({
+        ...state,
+        generating: active && !state.answerCompleted && !state.interruptedReason
+      });
       options.updateSession(merged.snapshot.session);
-
-      if (
-        merged.snapshot.session.status === 'succeeded' ||
-        merged.snapshot.session.status === 'failed' ||
-        merged.snapshot.session.status === 'cancelled'
-      ) {
-        // A follow-up is stored before its queued run starts. Do not close the
-        // stream on the previous run's terminal snapshot while that question
-        // is still waiting to be claimed.
-        if (pendingQuestion || activeLatestRun) return;
-        close();
-      }
+      if (!active && !chainPending(merged.snapshot)) close();
       return true;
     } catch (error) {
+      if (
+        currentRefreshToken !== refreshToken ||
+        sessionID !== options.getSelectedDiagnosisId()
+      )
+        return false;
       options.onError(error, '诊断状态刷新失败');
-      if (Number((error as { status?: number })?.status) === 401) {
+      const status = Number((error as { status?: number })?.status);
+      if ([401, 403, 404].includes(status)) {
         close();
         options.setStreamState({
           ...options.getStreamState(),
           generating: false,
-          interruptedReason: '登录状态已失效，请重新登录。'
+          interruptedReason:
+            status === 401
+              ? '登录状态已失效，请重新登录。'
+              : '会话已删除或无权访问。'
         });
       }
       return false;
@@ -441,7 +411,12 @@ export function createDiagnosisSessionController(
 
   async function stop() {
     const state = options.getStreamState();
-    if (!state.generating || stopping) return;
+    if (
+      (!state.generating &&
+        options.getSnapshot()?.session.status !== 'queued') ||
+      stopping
+    )
+      return;
     const interruptedState = {
       ...state,
       generating: false,
@@ -465,26 +440,16 @@ export function createDiagnosisSessionController(
       await options.api.cancelDiagnosis(sessionID);
       if (sessionID === options.getSelectedDiagnosisId()) open(sessionID);
     } catch (error) {
-      options.setStreamState({
-        ...options.getStreamState(),
-        interruptedReason: `停止请求失败：${options.formatError(
-          error,
-          '无法停止后台执行'
-        )}`
-      });
+      if (sessionID !== options.getSelectedDiagnosisId()) return;
+      options.onError(error, '停止请求失败，正在重新同步后台执行状态。');
+      options.setStreamState(state);
+      await reconnect(sessionID, generation);
     } finally {
       stopping = false;
     }
   }
 
   function prepareSubmission() {
-    const snapshot = options.getSnapshot();
-    options.setAssistantMessageBaseline(
-      snapshot
-        ? snapshot.messages.filter((message) => message.role === 'assistant')
-            .length
-        : 0
-    );
     options.resetStreamState();
     options.setStopRequested(false);
     options.setSubmissionPending(true);
@@ -495,15 +460,19 @@ export function createDiagnosisSessionController(
   }
 
   async function submit<T>(operation: () => Promise<T>) {
+    const selected = options.getSelectedDiagnosisId();
     prepareSubmission();
     try {
       const result = await operation();
+      if (selected !== options.getSelectedDiagnosisId())
+        return { result, stopRequested: false };
       options.setSubmissionPending(false);
       return {
         result,
         stopRequested: options.getStopRequested()
       };
     } catch (error) {
+      if (selected !== options.getSelectedDiagnosisId()) throw error;
       options.setSubmissionPending(false);
       options.setStreamState({
         ...options.getStreamState(),
@@ -532,6 +501,7 @@ export function createDiagnosisSessionController(
   }
 
   async function loadSnapshot(sessionID: string) {
+    historySession = '';
     const token = ++snapshotLoadToken;
     const snapshot = await options.api.diagnosisSession(sessionID);
     if (
@@ -543,11 +513,53 @@ export function createDiagnosisSessionController(
     return snapshot;
   }
 
+  async function loadOlder() {
+    const snapshot = options.getSnapshot();
+    const before = snapshot?.before_sequence;
+    if (!snapshot || !before) return;
+    const token = snapshotLoadToken;
+    const sessionID = snapshot.session.id;
+    try {
+      const older = await options.api.diagnosisSession(sessionID, before);
+      const current = options.getSnapshot();
+      if (
+        sessionID !== options.getSelectedDiagnosisId() ||
+        token !== snapshotLoadToken ||
+        current?.session.id !== sessionID ||
+        current.before_sequence !== before
+      )
+        return;
+      historySession = sessionID;
+      options.setSnapshot(
+        prependDiagnosisHistory(current, older, options.getHiddenMessageIds())
+      );
+    } catch (error) {
+      if (sessionID === options.getSelectedDiagnosisId())
+        options.onError(error, '较早的诊断记录加载失败');
+    }
+  }
+
   function askDiagnosis(
     sessionID: string,
     body: Parameters<DiagnosisSessionAPI['askDiagnosis']>[1]
   ) {
     return options.api.askDiagnosis(sessionID, body);
+  }
+
+  function updateDiagnosisQueuedMessage(
+    sessionID: string,
+    messageID: string,
+    content: string
+  ) {
+    return options.api.updateDiagnosisQueuedMessage?.(sessionID, messageID, content) ?? Promise.reject(new Error('queued message editing is unavailable'));
+  }
+
+  function deleteDiagnosisQueuedMessage(sessionID: string, messageID: string) {
+    return options.api.deleteDiagnosisQueuedMessage?.(sessionID, messageID) ?? Promise.reject(new Error('queued message deletion is unavailable'));
+  }
+
+  function guideDiagnosisQueuedMessage(sessionID: string, messageID: string) {
+    return options.api.guideDiagnosisQueuedMessage?.(sessionID, messageID) ?? Promise.reject(new Error('queued message guidance is unavailable'));
   }
 
   function addDiagnosisTarget(sessionID: string, resourceID: string) {
@@ -575,20 +587,24 @@ export function createDiagnosisSessionController(
     addDiagnosisTarget,
     removeDiagnosisTarget,
     askDiagnosis,
+    updateDiagnosisQueuedMessage,
+    deleteDiagnosisQueuedMessage,
+    guideDiagnosisQueuedMessage,
     close,
     deleteDiagnosis,
     deleteDiagnosisSessions,
     loadSessions,
+    loadOlder,
     loadSnapshot,
     open,
-    openForLatestQuestion,
+    followQuestion,
+    resume,
     refresh,
     stop,
     submit,
     startDiagnosis,
     setDiagnosisCollaboration,
     setDiagnosisSharing,
-    syncCursor,
-    syncCursorToLatestQuestion
+    syncCursor
   };
 }

@@ -79,8 +79,6 @@ func (s *stubStore) CreateUser(_ context.Context, id, email, phone, displayName,
 	return s.user, nil
 }
 
-func (s *stubStore) ListUsers(context.Context) ([]User, error) { return nil, nil }
-
 func (s *stubStore) GetUser(context.Context, string) (User, error) { return s.user, nil }
 
 func (s *stubStore) UpdateUser(context.Context, string, UpdateUserInput) (User, error) {

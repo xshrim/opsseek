@@ -56,7 +56,9 @@ type PostgresScopeCache struct {
 	lastPurge atomic.Int64
 }
 
-func NewPostgresScopeCache(pool *pgxpool.Pool) *PostgresScopeCache { return &PostgresScopeCache{pool: pool} }
+func NewPostgresScopeCache(pool *pgxpool.Pool) *PostgresScopeCache {
+	return &PostgresScopeCache{pool: pool}
+}
 
 func (c *PostgresScopeCache) Get(ctx context.Context, key string) (ScopeFilter, bool, error) {
 	var raw []byte

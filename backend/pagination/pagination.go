@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 type Mode string
@@ -14,7 +15,6 @@ const (
 	All      Mode = "all"
 	Page     Mode = "page"
 	Cursor   Mode = "cursor"
-	Offset   Mode = "offset"
 	MaxLimit      = 200
 )
 
@@ -22,44 +22,20 @@ type Request struct {
 	Mode     Mode
 	Page     int
 	PageSize int
-	Offset   int
 	Limit    int
 	Cursor   string
 }
 
-func (r Request) Validate() error {
-	switch r.Mode {
-	case All:
-		return nil
-	case Page:
-		if r.Page < 1 || r.PageSize < 1 || r.PageSize > MaxLimit {
-			return errors.New("page must be positive and page_size must be between 1 and 200")
-		}
-	case Cursor:
-		if r.Limit < 1 || r.Limit > MaxLimit {
-			return errors.New("limit must be between 1 and 200")
-		}
-	case Offset:
-		if r.Offset < 0 || r.Limit < 1 || r.Limit > MaxLimit {
-			return errors.New("offset must be non-negative and limit must be between 1 and 200")
-		}
-	default:
-		return errors.New("pagination mode is invalid")
-	}
-	return nil
+type Position struct {
+	CreatedAt time.Time `json:"created_at"`
+	ID        string    `json:"id"`
 }
 
-func (r Request) Window() (offset, limit int, paged bool) {
-	switch r.Mode {
-	case Page:
-		return (r.Page - 1) * r.PageSize, r.PageSize, true
-	case Offset:
-		return r.Offset, r.Limit, true
-	case Cursor:
-		return 0, r.Limit, true
-	default:
-		return 0, 0, false
+func (p *Position) Values() (any, any) {
+	if p == nil {
+		return nil, nil
 	}
+	return p.CreatedAt, p.ID
 }
 
 type Result[T any] struct {
@@ -69,63 +45,45 @@ type Result[T any] struct {
 	Next    *string `json:"next"`
 }
 
-func Parse(values url.Values) (Request, error) {
-	if hasAny(values, "mode") {
-		return Request{}, errors.New("pagination mode is inferred from its parameters")
-	}
-	var mode Mode
-	switch {
-	case hasAny(values, "page", "page_size"):
-		mode = Page
-	case hasAny(values, "cursor"):
-		mode = Cursor
-	case hasAny(values, "offset"):
-		mode = Offset
-	case hasAny(values, "limit"):
-		mode = Cursor
-	default:
-		return Request{Mode: All}, nil
-	}
+// PageEnvelope is the common offset/page-number response used by management catalogs.
+// Cursor-based APIs use Result instead.
+type PageEnvelope[T any] struct {
+	Items    []T   `json:"items"`
+	Page     int   `json:"page"`
+	PageSize int   `json:"page_size"`
+	Total    int64 `json:"total"`
+}
 
-	request := Request{Mode: mode}
-	var err error
-	switch mode {
-	case All:
-		if hasAny(values, "page", "page_size", "cursor", "offset", "limit") {
-			return Request{}, errors.New("all mode does not accept pagination parameters")
+func Parse(values url.Values) (Request, error) {
+	for _, k := range []string{"page", "page_size", "limit", "cursor", "offset", "mode"} {
+		if len(values[k]) > 1 {
+			return Request{}, errors.New("duplicate pagination parameter")
 		}
-	case Page:
-		if hasAny(values, "cursor", "offset", "limit") || !hasAll(values, "page", "page_size") {
-			return Request{}, errors.New("page mode requires page and page_size only")
-		}
-		request.Page, err = parseBounded(values.Get("page"), 1, 1_000_000)
-		if err == nil {
-			request.PageSize, err = parseBounded(values.Get("page_size"), 1, MaxLimit)
-		}
-	case Cursor:
-		if hasAny(values, "page", "page_size", "offset") || !hasAll(values, "limit") {
-			return Request{}, errors.New("cursor mode requires limit and accepts cursor")
-		}
-		request.Limit, err = parseBounded(values.Get("limit"), 1, MaxLimit)
-		request.Cursor = values.Get("cursor")
-	case Offset:
-		if hasAny(values, "page", "page_size", "cursor") || !hasAll(values, "limit") {
-			return Request{}, errors.New("offset mode requires limit and accepts offset")
-		}
-		request.Limit, err = parseBounded(values.Get("limit"), 1, MaxLimit)
-		if err == nil && values.Get("offset") != "" {
-			request.Offset, err = parseBounded(values.Get("offset"), 0, int(^uint(0)>>1))
-		}
-	default:
-		return Request{}, errors.New("mode must be all, page, cursor, or offset")
 	}
-	if err != nil {
-		return Request{}, err
+	if hasAny(values, "mode", "offset") {
+		return Request{}, errors.New("mode and offset are not supported")
 	}
-	if err := request.Validate(); err != nil {
-		return Request{}, err
+	if hasAny(values, "page", "page_size") {
+		if hasAny(values, "cursor", "limit") {
+			return Request{}, errors.New("cannot mix page and cursor pagination")
+		}
+		page, err := parseBounded(values.Get("page"), 1, 1_000_000)
+		if err != nil {
+			return Request{}, err
+		}
+		size, err := parseBounded(values.Get("page_size"), 1, MaxLimit)
+		return Request{Mode: Page, Page: page, PageSize: size}, err
 	}
-	return request, nil
+	if hasAny(values, "cursor", "limit") {
+		limit, err := parseBounded(values.Get("limit"), 1, MaxLimit)
+		return Request{Mode: Cursor, Limit: limit, Cursor: values.Get("cursor")}, err
+	}
+	return Request{Mode: All}, nil
+}
+
+func Collection[T any](items []T) Result[T] {
+	total := int64(len(items))
+	return NewResult(items, &total, false, nil)
 }
 
 func NewResult[T any](items []T, total *int64, hasMore bool, next *string) Result[T] {
@@ -136,21 +94,11 @@ func NewResult[T any](items []T, total *int64, hasMore bool, next *string) Resul
 }
 
 func PageResult[T any](items []T, total int64, request Request) Result[T] {
-	more := false
+	more := request.Mode == Page && int64(request.Page*request.PageSize) < total
 	var next *string
-	switch request.Mode {
-	case Page:
-		more = int64(request.Page*request.PageSize) < total
-		if more {
-			value := strconv.Itoa(request.Page + 1)
-			next = &value
-		}
-	case Offset:
-		more = int64(request.Offset+len(items)) < total
-		if more {
-			value := strconv.Itoa(request.Offset + len(items))
-			next = &value
-		}
+	if more {
+		value := strconv.Itoa(request.Page + 1)
+		next = &value
 	}
 	return NewResult(items, &total, more, next)
 }
@@ -190,15 +138,6 @@ func hasAny(values url.Values, keys ...string) bool {
 		}
 	}
 	return false
-}
-
-func hasAll(values url.Values, keys ...string) bool {
-	for _, key := range keys {
-		if _, ok := values[key]; !ok {
-			return false
-		}
-	}
-	return true
 }
 
 func parseBounded(value string, minimum, maximum int) (int, error) {

@@ -10,6 +10,7 @@ import (
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"opsseek/backend/authorization"
+	"opsseek/backend/pagination"
 	"opsseek/backend/resource"
 )
 
@@ -20,7 +21,9 @@ func (f fakeResources) Get(context.Context, string) (resource.Resource, error) {
 type fakeSnapshots struct{}
 
 func (fakeSnapshots) Save(_ context.Context, item Snapshot) (Snapshot, error) { return item, nil }
-func (fakeSnapshots) List(context.Context, string, int) ([]Snapshot, error)   { return nil, nil }
+func (fakeSnapshots) List(context.Context, string, int, *pagination.Position) ([]Snapshot, error) {
+	return nil, nil
+}
 
 func TestServerRejectsMCPResourceOutsideResourceFilter(t *testing.T) {
 	service := NewService(fakeResources{item: resource.Resource{ID: "server", ScopeID: "scope", Kind: "MCP", Config: map[string]any{"transport": "streamable_http", "url": "https://example.com/mcp", "tool_allowlist": []string{"read"}}}}, fakeSnapshots{})

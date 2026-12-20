@@ -4,6 +4,7 @@ import type {
   DiagnosisSession,
   DiagnosisSnapshot
 } from '../../lib/api';
+import { diagnosisHasPersistedNewAnswer } from './diagnosisPresentation';
 import { createDiagnosisSessionController } from './diagnosisSessionController';
 
 class ControllerEventSource {
@@ -107,8 +108,6 @@ function createHarness(
     getSnapshot: () => current,
     setSnapshot: (value) => (current = value),
     getHiddenMessageIds: () => [],
-    getAssistantMessageBaseline: () => 0,
-    setAssistantMessageBaseline: vi.fn(),
     resetStreamState: () => {},
     setSubmissionPending: () => {},
     isSubmissionPending: () => false,
@@ -118,7 +117,6 @@ function createHarness(
     setStreamState: (value) => (streamState = value),
     updateSession: (value) => updatedSessions.push(value),
     onError: vi.fn(),
-    formatError: (error) => String(error),
     isDiagnosisRunning: (status) =>
       ['queued', 'planning', 'collecting', 'analyzing'].includes(status)
   });
@@ -133,10 +131,219 @@ function createHarness(
 
 describe('diagnosis session controller lifecycle', () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     ControllerEventSource.current = null;
   });
 
+  it('retains requested history across refreshes and uses the server cursor', async () => {
+    const page = (n: number) =>
+      snapshot({
+        before_sequence: n > 1 ? n : undefined,
+        runs: [
+          {
+            id: 'r' + n,
+            sequence: n,
+            session_id: 'session-1',
+            status: 'succeeded',
+            question_message_id: 'q' + n
+          }
+        ],
+        messages: [message('q' + n, 'user', '问题' + n)]
+      });
+    const h = createHarness(page(2));
+    await h.controller.refresh();
+    h.api.diagnosisSession.mockResolvedValueOnce(page(1));
+    await h.controller.loadOlder();
+    expect(h.api.diagnosisSession).toHaveBeenCalledWith('session-1', 2);
+    await h.controller.refresh();
+    expect(h.getSnapshot().messages.map((m) => m.id)).toEqual(['q1', 'q2']);
+    expect(h.getSnapshot().before_sequence).toBeUndefined();
+  });
+  it('replays the active answer when a follow-up is queued', async () => {
+    vi.stubGlobal('EventSource', ControllerEventSource);
+    const h = createHarness(
+      snapshot({
+        runs: [
+          {
+            id: 'a',
+            sequence: 1,
+            status: 'running',
+            attempt: 1,
+            session_id: 'session-1',
+            question_message_id: 'q1'
+          },
+          {
+            id: 'b',
+            sequence: 2,
+            status: 'queued',
+            session_id: 'session-1',
+            question_message_id: 'q2'
+          }
+        ],
+        events: [
+          {
+            id: 5,
+            session_id: 'session-1',
+            created_at: '',
+            type: 'assistant.delta',
+            payload: { run_id: 'a', attempt: 1, text: '回答中' }
+          }
+        ]
+      })
+    );
+    await h.controller.followQuestion('session-1', 'q2');
+    expect(h.getStreamState().text).toBe('');
+    expect(h.api.diagnosisEventsURL).toHaveBeenCalledWith(
+      'session-1',
+      0,
+      'a',
+      1
+    );
+    ControllerEventSource.current?.emit('assistant.delta', 5, {
+      run_id: 'a',
+      attempt: 1,
+      text: '回答中'
+    });
+    expect(h.getStreamState().text).toBe('回答中');
+  });
+  it('restores only the active attempt and replaces a draft with the canonical answer', () => {
+    vi.stubGlobal('EventSource', ControllerEventSource);
+    const remote = snapshot({
+      runs: [
+        {
+          id: 'r',
+          session_id: 'session-1',
+          sequence: 1,
+          status: 'running',
+          attempt: 2
+        }
+      ],
+      events: [1, 2].map((attempt) => ({
+        id: attempt,
+        session_id: 'session-1',
+        type: 'assistant.delta',
+        payload: {
+          run_id: 'r',
+          attempt,
+          text: attempt === 1 ? '废弃' : '前半句'
+        },
+        created_at: ''
+      }))
+    });
+    const h = createHarness(remote);
+    h.controller.resume(remote);
+    expect(h.getStreamState().text).toBe('');
+    ControllerEventSource.current?.emit('assistant.delta', 1, {
+      run_id: 'r',
+      attempt: 1,
+      text: '旧轮次'
+    });
+    ControllerEventSource.current?.emit('assistant.delta', 2, {
+      run_id: 'r',
+      attempt: 2,
+      text: '前半句'
+    });
+    ControllerEventSource.current?.emit('assistant.delta', 3, {
+      run_id: 'r',
+      attempt: 2,
+      text: '尾'
+    });
+    expect(h.getStreamState().text).toBe('前半句尾');
+    ControllerEventSource.current?.emit('assistant.completed', 4, {
+      run_id: 'r',
+      attempt: 2,
+      text: '前半句后半句'
+    });
+    expect(h.getStreamState().text).toBe('前半句后半句');
+  });
+  it('replays an active answer beyond the snapshot event window without mixing old runs', () => {
+    vi.stubGlobal('EventSource', ControllerEventSource);
+    const remote = snapshot({
+      runs: [
+        {
+          id: 'active',
+          session_id: 'session-1',
+          sequence: 2,
+          status: 'running',
+          attempt: 1
+        }
+      ],
+      events: Array.from({ length: 5000 }, (_, index) => ({
+        id: index + 100,
+        session_id: 'session-1',
+        type: 'assistant.delta',
+        payload: { run_id: 'active', attempt: 1, text: 'x' },
+        created_at: ''
+      }))
+    });
+    const h = createHarness(remote);
+    h.controller.resume(remote);
+    const stream = ControllerEventSource.current;
+    expect(h.api.diagnosisEventsURL).toHaveBeenCalledWith(
+      'session-1',
+      0,
+      'active',
+      1
+    );
+    for (let id = 1; id <= 5001; id++) {
+      stream?.emit('assistant.delta', id, {
+        run_id: id === 1 ? 'previous' : 'active',
+        attempt: 1,
+        text: 'x'
+      });
+    }
+    expect(h.getStreamState().text).toHaveLength(5000);
+    expect(h.getStreamState().text).toBe('x'.repeat(5000));
+  });
+  it('retries synchronization when the terminal snapshot is temporarily unavailable', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('EventSource', ControllerEventSource);
+    const h = createHarness(
+      snapshot({ session: { ...snapshot().session, status: 'succeeded' } })
+    );
+    h.api.diagnosisSession.mockRejectedValueOnce(new Error('offline'));
+    h.controller.open('session-1');
+    ControllerEventSource.current?.emit('report.ready', 5, {});
+    await vi.advanceTimersByTimeAsync(550);
+    expect(h.api.diagnosisSession).toHaveBeenCalledTimes(2);
+    expect(h.getSnapshot().session.status).toBe('succeeded');
+  });
+  it('resumes the active session after cancellation fails', async () => {
+    vi.stubGlobal('EventSource', ControllerEventSource);
+    const h = createHarness(snapshot());
+    h.api.cancelDiagnosis.mockRejectedValueOnce(new Error('offline'));
+    h.controller.open('session-1');
+    const first = ControllerEventSource.current;
+    await h.controller.stop();
+    expect(ControllerEventSource.current).not.toBe(first);
+    expect(h.getStreamState().generating).toBe(true);
+  });
+  it('uses the answer id after the fiftieth turn and keeps an outstanding follow-up visible', () => {
+    const runs = Array.from({ length: 50 }, (_, i) => ({
+      id: 'r' + i,
+      session_id: 'session-1',
+      sequence: i + 2,
+      question_message_id: 'q' + i,
+      answer_message_id: 'a' + i,
+      status: 'succeeded' as const
+    }));
+    const remote = snapshot({
+      runs,
+      messages: runs.flatMap((r) => [
+        message(r.question_message_id, 'user', '问题'),
+        message(r.answer_message_id, 'assistant', '回答')
+      ])
+    });
+    expect(diagnosisHasPersistedNewAnswer(remote)).toBe(true);
+    remote.runs.push({
+      id: 'next',
+      session_id: 'session-1',
+      sequence: 52,
+      status: 'queued'
+    });
+    expect(diagnosisHasPersistedNewAnswer(remote)).toBe(false);
+  });
   it('ignores a session snapshot that resolves after the user switched sessions', async () => {
     let selectedSessionID = 'session-1';
     const harness = createHarness(snapshot(), () => selectedSessionID);
@@ -166,7 +373,7 @@ describe('diagnosis session controller lifecycle', () => {
   it('reconciles a durable report terminal event and stops generation', async () => {
     vi.stubGlobal('EventSource', ControllerEventSource);
     const remote = snapshot({
-      session: { ...snapshot().session, status: 'analyzing' },
+      session: { ...snapshot().session, status: 'succeeded' },
       messages: [
         message('q1', 'user', '检查状态'),
         message('a1', 'assistant', '已完成')
@@ -193,7 +400,7 @@ describe('diagnosis session controller lifecycle', () => {
           id: 2,
           session_id: 'session-1',
           type: 'assistant.completed',
-          payload: { text: '已完成' },
+          payload: { run_id: 'run-1', attempt: 1, text: '已完成' },
           created_at: ''
         },
         {
@@ -234,7 +441,7 @@ describe('diagnosis session controller lifecycle', () => {
     );
   });
 
-  it('reopens after a manual stop to receive the retained partial answer', async () => {
+  it('reopens after a manual stop to receive the cancellation event', async () => {
     vi.stubGlobal('EventSource', ControllerEventSource);
     const harness = createHarness(snapshot());
     harness.controller.open('session-1');
@@ -298,7 +505,68 @@ describe('diagnosis session controller lifecycle', () => {
     await vi.waitFor(() =>
       expect(harness.getStreamState().generating).toBe(true)
     );
+    await vi.waitFor(() =>
+      expect(ControllerEventSource.current).not.toBe(firstStream)
+    );
     expect(harness.getStreamState().interruptedReason).toBe('');
-    expect(ControllerEventSource.current).not.toBe(firstStream);
+  });
+
+  it.each(['cancelled', 'failed'] as const)(
+    'does not reopen a %s session with an unanswered message',
+    async (status) => {
+      vi.stubGlobal('EventSource', ControllerEventSource);
+      const remote = snapshot({
+        session: { ...snapshot().session, status },
+        messages: [message('q', 'user', '问题')],
+        runs: []
+      });
+      const harness = createHarness(remote);
+      harness.controller.open('session-1');
+      const stream = ControllerEventSource.current;
+      stream?.emit('diagnosis.' + status, 1, {});
+      await vi.waitFor(() =>
+        expect(harness.updatedSessions.at(-1)?.status).toBe(status)
+      );
+      expect(harness.getStreamState().generating).toBe(false);
+      expect(ControllerEventSource.current).toBe(stream);
+      expect(stream?.close).toHaveBeenCalled();
+    }
+  );
+  it('receives a supplemental chain after the answer is committed', async () => {
+    vi.stubGlobal('EventSource', ControllerEventSource);
+    const remote = snapshot({
+      session: { ...snapshot().session, status: 'succeeded' },
+      runs: [
+        {
+          id: 'run-1',
+          session_id: 'session-1',
+          sequence: 1,
+          status: 'succeeded',
+          attempt: 1,
+          causal_chain_status: 'queued'
+        }
+      ],
+      events: []
+    });
+    const harness = createHarness(remote);
+    const completed = snapshot({
+      session: { ...remote.session, status: 'succeeded' },
+      runs: [{ ...remote.runs[0], causal_chain_status: 'succeeded' }]
+    });
+    harness.api.diagnosisSession
+      .mockResolvedValueOnce(remote)
+      .mockResolvedValueOnce(completed);
+    harness.controller.open('session-1');
+    const initialStream = ControllerEventSource.current;
+    initialStream?.emit('report.ready', 1, { chain_pending: true });
+    await vi.waitFor(() => expect(harness.updatedSessions.length).toBe(1));
+    await vi.waitFor(() =>
+      expect(ControllerEventSource.current).not.toBe(initialStream)
+    );
+    const chainStream = ControllerEventSource.current;
+    expect(chainStream?.close).not.toHaveBeenCalled();
+    chainStream?.emit('causal_chain.ready', 2, {});
+    await vi.waitFor(() => expect(chainStream?.close).toHaveBeenCalled());
+    expect(harness.api.diagnosisSession).toHaveBeenCalledTimes(2);
   });
 });

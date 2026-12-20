@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"opsseek/backend/audit"
 	"opsseek/backend/authorization"
+	"opsseek/backend/pagination"
 	"opsseek/backend/resource"
 )
 
@@ -139,16 +140,24 @@ func registerResourceRoutes(router chi.Router, services resourceService, auditor
 }
 
 func (h resourceHandler) listContextResources(writer http.ResponseWriter, request *http.Request) {
-	h.list(writer, request, false)
+	h.list(writer, request, false, true)
 }
 
 func (h resourceHandler) listResources(writer http.ResponseWriter, request *http.Request) {
-	h.list(writer, request, request.URL.Query().Get("include_checks") == "true")
+	h.list(writer, request, request.URL.Query().Get("include_checks") == "true", false)
 }
 
-func (h resourceHandler) list(writer http.ResponseWriter, request *http.Request, includeChecks bool) {
-	listRequest, ok := parsePageRequest(writer, request)
+func (h resourceHandler) list(writer http.ResponseWriter, request *http.Request, includeChecks, contextList bool) {
+	parse := parsePageRequest
+	if contextList {
+		parse = parseListRequest
+	}
+	listRequest, ok := parse(writer, request)
 	if !ok {
+		return
+	}
+	if contextList && listRequest.Mode != pagination.All {
+		writeError(writer, request, http.StatusBadRequest, "invalid_request", "context resources are returned in full")
 		return
 	}
 	pagination := resource.Pagination{Page: listRequest.Page, PageSize: listRequest.PageSize}
@@ -215,7 +224,7 @@ func (h resourceHandler) listApplicationReferences(writer http.ResponseWriter, r
 		writeResourceError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, items)
+	writeJSON(writer, http.StatusOK, collection(items))
 }
 
 func (h resourceHandler) updateResource(writer http.ResponseWriter, request *http.Request) {
@@ -282,7 +291,7 @@ func (h resourceHandler) listSchemas(writer http.ResponseWriter, request *http.R
 		writeResourceError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, items)
+	writeJSON(writer, http.StatusOK, collection(items))
 }
 
 func (h resourceHandler) setDefault(writer http.ResponseWriter, request *http.Request) {
@@ -314,7 +323,7 @@ func (h resourceHandler) listRelations(writer http.ResponseWriter, request *http
 		writeResourceError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, items)
+	writeJSON(writer, http.StatusOK, collection(items))
 }
 
 func (h resourceHandler) createRelation(writer http.ResponseWriter, request *http.Request) {
@@ -360,7 +369,11 @@ func (h resourceHandler) topology(writer http.ResponseWriter, request *http.Requ
 		writeResourceError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, map[string]any{"items": items, "depth": depth, "max_nodes": maxNodes})
+	writeJSON(writer, http.StatusOK, struct {
+		pagination.Result[resource.TopologyNode]
+		Depth    int `json:"depth"`
+		MaxNodes int `json:"max_nodes"`
+	}{collection(items), depth, maxNodes})
 }
 
 func (h resourceHandler) record(request *http.Request, action, targetType, targetID, scopeID string) {

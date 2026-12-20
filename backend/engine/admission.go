@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"opsseek/backend/observability"
 	"sync"
 )
 
@@ -28,6 +29,17 @@ type executionAdmission struct {
 	queue    []*admissionWaiter
 }
 
+func (a *executionAdmission) stats() (capacity, active, queued int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.capacity, a.active, len(a.queue)
+}
+
+func (r *Runtime) AdmissionStats() (capacity, active, queued int) {
+	a := r.ensureAdmission()
+	return a.stats()
+}
+
 func newExecutionAdmission(capacity int) *executionAdmission {
 	if capacity < 1 {
 		capacity = 1
@@ -40,17 +52,21 @@ func (a *executionAdmission) acquire(ctx context.Context) error {
 		return err
 	}
 	a.mu.Lock()
+	observability.RecordEngineSlot(ctx, int64(a.capacity), 0, int64(len(a.queue)))
 	if a.active < a.capacity && len(a.queue) == 0 {
 		a.active++
+		observability.RecordEngineSlot(ctx, int64(a.capacity), 1, 0)
 		a.mu.Unlock()
 		return nil
 	}
 	if len(a.queue) >= maxQueuedExecutions {
+		observability.RecordEngineSlot(ctx, int64(a.capacity), 0, int64(len(a.queue)))
 		a.mu.Unlock()
 		return ErrExecutionQueueFull
 	}
 	waiter := &admissionWaiter{ready: make(chan struct{})}
 	a.queue = append(a.queue, waiter)
+	observability.RecordEngineSlot(ctx, int64(a.capacity), 0, int64(len(a.queue)))
 	a.mu.Unlock()
 
 	select {
@@ -70,6 +86,7 @@ func (a *executionAdmission) acquire(ctx context.Context) error {
 		for i, queued := range a.queue {
 			if queued == waiter {
 				a.queue = append(a.queue[:i], a.queue[i+1:]...)
+				observability.RecordEngineSlot(ctx, int64(a.capacity), 0, int64(len(a.queue)))
 				break
 			}
 		}
@@ -86,9 +103,11 @@ func (a *executionAdmission) release() {
 		a.queue = a.queue[1:]
 		waiter.granted = true
 		close(waiter.ready)
+		observability.RecordEngineSlot(context.Background(), int64(a.capacity), 0, int64(len(a.queue)))
 		return
 	}
 	a.active--
+	observability.RecordEngineSlot(context.Background(), int64(a.capacity), -1, int64(len(a.queue)))
 }
 
 func (r *Runtime) AcquireExecution(ctx context.Context) (context.Context, func(), error) {

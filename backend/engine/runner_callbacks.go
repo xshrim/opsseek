@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"opsseek/backend/observability"
+
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/tool"
@@ -154,6 +156,17 @@ func (c *agentRunCallbacks) beforeModel(_ agent.Context, req *model.LLMRequest) 
 		req.Config.SystemInstruction.Parts = parts
 	}
 	promptTokens := estimateRequestTokens(req)
+	if c.sink != nil {
+		encoded, _ := json.Marshal(summarizeObservation(req))
+		payload := map[string]any{
+			"iteration": c.modelIteration.Load(), "prompt_tokens": promptTokens,
+			"summary": safeProgressText(string(encoded), 480),
+		}
+		if observability.FullContentCaptureEnabled() {
+			payload["content"] = string(encoded)
+		}
+		_ = c.sink(Event{ExecutionID: c.request.ExecutionID, Type: "model.input", Status: StatusRunning, Payload: payload})
+	}
 	if c.model.ContextWindowTokens > 0 {
 		remaining := c.model.ContextWindowTokens - promptTokens - 256
 		if remaining < maxOutput {

@@ -47,7 +47,7 @@ func (s *Service) Embed(ctx context.Context, scopeID, providerID, modelName stri
 	}
 	release := func() {}
 	if gate, ok := s.providers.(ProviderExecutionGate); ok {
-		release, err = gate.AcquireProviderSlot(ctx, resolved.Provider.ID, resolved.Provider.Config.MaxConcurrency, resolved.Provider.Config.RateLimitPerMinute)
+		ctx, release, err = gate.AcquireProviderSlot(ctx, resolved.Provider.ID, resolved.Provider.Config.MaxConcurrency, resolved.Provider.Config.RateLimitPerMinute)
 		if err != nil {
 			return nil, err
 		}

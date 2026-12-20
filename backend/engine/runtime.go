@@ -8,6 +8,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"opsseek/backend/observability"
 )
 
 type Runtime struct {
@@ -133,7 +136,7 @@ func joinInstructions(parts ...string) string {
 	return strings.Join(sections, "\n\n")
 }
 
-func (r *Runtime) Execute(parent context.Context, request Request) (Result, error) {
+func (r *Runtime) Execute(parent context.Context, request Request) (result Result, err error) {
 	if err := request.Normalize(); err != nil {
 		return Result{}, err
 	}
@@ -146,12 +149,32 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 	if request.ExecutionID == "" {
 		request.ExecutionID = fmt.Sprintf("exec-%d", time.Now().UnixNano())
 	}
+	traceCtx, executionTrace := observability.StartExecution(parent, string(request.Purpose),
+		attribute.String("opsseek.execution.id", request.ExecutionID),
+		attribute.String("opsseek.execution.purpose", string(request.Purpose)),
+		attribute.String("opsseek.scope.id", request.ScopeID),
+		attribute.String("opsseek.actor.id", request.ActorID),
+		attribute.String("opsseek.provider.id", request.ProviderID),
+		attribute.String("opsseek.model", request.ModelName),
+	)
+	defer executionTrace.End(err)
+	parent = traceCtx
 	permit, nestedExecution := parent.Value(admissionContextKey{}).(admissionPermit)
 	nestedExecution = nestedExecution && permit.runtime == r
 	var release func()
 	if !nestedExecution {
+		waitStarted := time.Now()
 		var err error
 		parent, release, err = r.AcquireExecution(parent)
+		waitDuration := time.Since(waitStarted)
+		observability.RecordEngineSlotWait(parent, waitDuration, map[bool]string{true: "acquired", false: "rejected"}[err == nil])
+		capacity, active, queued := r.AdmissionStats()
+		executionTrace.SetAttributes(
+			attribute.Int64("opsseek.engine.slot.wait_ms", waitDuration.Milliseconds()),
+			attribute.Int("opsseek.engine.slot.capacity", capacity),
+			attribute.Int("opsseek.engine.slot.active", active),
+			attribute.Int("opsseek.engine.slot.queued", queued),
+		)
 		if err != nil {
 			code, status := "execution_admission", StatusFailed
 			switch {
@@ -187,6 +210,7 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 	defer stopCancellationWatch()
 
 	lifecycle := newExecutionLifecycle(ctx, r, &request)
+	lifecycle.trace = executionTrace
 	ctx = lifecycle.ctx
 	sink := lifecycle.emit
 	evidenceOnUse := request.Purpose == PurposeDiagnosis && request.EvidenceSink != nil && !request.RequireEvidence
@@ -212,18 +236,29 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 		_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
 		return result, err
 	}
-	if result, err := r.resolveExecutionCapabilities(ctx, &request, sink); err != nil {
-		return result, err
+	stageCtx, endStage := executionTrace.Stage(ctx, "capability_resolution")
+	result, stageErr := r.resolveExecutionCapabilities(stageCtx, &request, sink)
+	endStage(stageErr)
+	if stageErr != nil {
+		return result, stageErr
 	}
-	if result, err := r.prepareKnowledgeContext(ctx, &request, sink); err != nil {
-		return result, err
+	stageCtx, endStage = executionTrace.Stage(ctx, "knowledge_preparation")
+	result, stageErr = r.prepareKnowledgeContext(stageCtx, &request, sink)
+	endStage(stageErr)
+	if stageErr != nil {
+		return result, stageErr
 	}
 	if request.Purpose == PurposeDiagnosis || request.Purpose == PurposeInspection {
-		if err := r.activateSkills(ctx, &request, sink); err != nil {
-			return failedRuntimeError(request, sink, "skill_activation", err)
+		stageCtx, endStage = executionTrace.Stage(ctx, "skill_activation")
+		stageErr = r.activateSkills(stageCtx, &request, sink)
+		endStage(stageErr)
+		if stageErr != nil {
+			return failedRuntimeError(request, sink, "skill_activation", stageErr)
 		}
 	}
-	closeContext, result, setupErr := r.resolveResourceContext(ctx, &request, sink)
+	stageCtx, endStage = executionTrace.Stage(ctx, "resource_context_resolution")
+	closeContext, result, setupErr := r.resolveResourceContext(stageCtx, &request, sink)
+	endStage(setupErr)
 	if setupErr != nil {
 		return result, setupErr
 	}
@@ -234,7 +269,10 @@ func (r *Runtime) Execute(parent context.Context, request Request) (Result, erro
 		request.Requirements.Capabilities = append(request.Requirements.Capabilities, "tool_calling")
 	}
 
-	return r.executeAgentAndFinalize(ctx, request, lifecycle, sink, evidenceOnUse)
+	stageCtx, endStage = executionTrace.Stage(ctx, "agent_execution")
+	result, err = r.executeAgentAndFinalize(stageCtx, request, lifecycle, sink, evidenceOnUse)
+	endStage(err)
+	return result, err
 }
 
 func (r *Runtime) resolveResourceContext(ctx context.Context, request *Request, sink EventSink) (func(), Result, error) {
@@ -444,7 +482,7 @@ func (r *Runtime) resolveExecutionCapabilities(ctx context.Context, request *Req
 					return failedRuntimeResult(*request, sink, "skill_invalid", "expert skill instruction is empty")
 				}
 				request.Instruction = joinInstructions(request.Instruction, skillPlan.Instruction)
-				if err := sink(Event{Type: "execution.skill.activated", Status: StatusRunning, Payload: map[string]any{"source": "expert", "skill_id": skillPlan.SourceSkillID, "skill_version_id": skillPlan.SourceVersionID, "content_sha256": skillPlan.ContentSHA256, "name": skillPlan.Name}}); err != nil {
+				if err := emitSkillActivated(sink, skillCandidate{source: "expert"}, skillPlan); err != nil {
 					return failedRuntimeError(*request, sink, "capability_reference", err)
 				}
 			}

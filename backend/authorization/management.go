@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"opsseek/backend/audit"
+	"opsseek/backend/pagination"
 )
 
 type Group struct {
@@ -102,7 +103,7 @@ type ManagementStore interface {
 	AddGroupMember(context.Context, string, string, string) (GroupMember, error)
 	RemoveGroupMember(context.Context, string, string) error
 	ListGroupMembers(context.Context, string) ([]GroupMember, error)
-	ListVisibleUserIDs(context.Context, []string) ([]string, error)
+	ListManagedUsers(context.Context, ManagedUserQuery) ([]ManagedUser, int64, error)
 	ListRoles(context.Context) ([]RoleDefinition, error)
 	GetRole(context.Context, string) (RoleDefinition, error)
 	ScopeType(context.Context, string) (string, error)
@@ -160,15 +161,51 @@ func (s *ManagementService) ListGroups(ctx context.Context, actorID string) ([]G
 	return s.store.ListGroups(ctx, filter.ScopeIDs)
 }
 
-func (s *ManagementService) ListVisibleUserIDs(ctx context.Context, actorID string) ([]string, error) {
-	filter, err := s.memberVisibilityFilter(ctx, actorID)
+type ManagedUser struct {
+	ID                 string    `json:"id"`
+	Email              string    `json:"email"`
+	Phone              string    `json:"phone"`
+	Name               string    `json:"name"`
+	Status             string    `json:"status"`
+	MustChangePassword bool      `json:"must_change_password"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
+	CreatedBy          string    `json:"created_by,omitempty"`
+	UpdatedBy          string    `json:"updated_by,omitempty"`
+	CanManage          bool      `json:"can_manage"`
+}
+
+type ManagedUserQuery struct {
+	ActorID, UserID, Search string
+	Admin                   bool
+	ScopeIDs                []string
+	Limit, Offset           int
+}
+
+func (s *ManagementService) ListManagedUsers(ctx context.Context, actorID string, search string, page, size int) ([]ManagedUser, int64, error) {
+	if page < 1 || size < 1 || size > pagination.MaxLimit {
+		return nil, 0, ErrInvalidInput
+	}
+	return s.managedUsers(ctx, ManagedUserQuery{ActorID: actorID, Search: strings.TrimSpace(search), Limit: size, Offset: (page - 1) * size})
+}
+
+func (s *ManagementService) managedUsers(ctx context.Context, q ManagedUserQuery) ([]ManagedUser, int64, error) {
+	admin, err := s.store.IsPlatformAdmin(ctx, q.ActorID)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	if len(filter.ScopeIDs) == 0 {
-		return nil, ErrForbidden
+	q.Admin = admin
+	if !admin {
+		filter, err := s.authorization.ScopeFilter(ctx, Subject{UserID: q.ActorID}, ResourceRead)
+		if err != nil {
+			return nil, 0, err
+		}
+		if len(filter.ScopeIDs) == 0 {
+			return nil, 0, ErrForbidden
+		}
+		q.ScopeIDs = filter.ScopeIDs
 	}
-	return s.store.ListVisibleUserIDs(ctx, filter.ScopeIDs)
+	return s.store.ListManagedUsers(ctx, q)
 }
 
 func (s *ManagementService) GetGroup(ctx context.Context, actorID, groupID string) (Group, error) {
@@ -328,37 +365,8 @@ func (s *ManagementService) CanManageUser(ctx context.Context, actorID, userID s
 	if strings.TrimSpace(actorID) == "" || strings.TrimSpace(userID) == "" || actorID == userID {
 		return false, nil
 	}
-	platformAdmin, err := s.store.IsPlatformAdmin(ctx, actorID)
-	if err != nil || platformAdmin {
-		return platformAdmin, err
-	}
-	visibleIDs, err := s.ListVisibleUserIDs(ctx, actorID)
-	if err != nil {
-		return false, err
-	}
-	visible := false
-	for _, visibleID := range visibleIDs {
-		if visibleID == userID {
-			visible = true
-			break
-		}
-	}
-	if !visible {
-		return false, nil
-	}
-	bindings, err := s.store.ListUserRoleBindings(ctx, userID)
-	if err != nil {
-		return false, err
-	}
-	for _, binding := range bindings {
-		if err := s.ValidateRoleGrants(ctx, actorID, binding.ScopeID, []string{binding.RoleID}); err != nil {
-			if err == ErrGrantNotAllowed || err == ErrForbidden {
-				return false, nil
-			}
-			return false, err
-		}
-	}
-	return true, nil
+	items, _, err := s.managedUsers(ctx, ManagedUserQuery{ActorID: actorID, UserID: userID, Limit: 1})
+	return len(items) == 1 && items[0].CanManage, err
 }
 
 func (s *ManagementService) ValidateRoleGrants(ctx context.Context, actorID, scopeID string, roleIDs []string) error {

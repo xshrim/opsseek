@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"opsseek/backend/pagination"
 )
 
 type SnapshotStore interface {
 	Save(context.Context, Snapshot) (Snapshot, error)
-	List(context.Context, string, int) ([]Snapshot, error)
+	List(context.Context, string, int, *pagination.Position) ([]Snapshot, error)
 }
 
 type store struct{ pool *pgxpool.Pool }
@@ -26,11 +27,9 @@ func (s *store) Save(ctx context.Context, item Snapshot) (Snapshot, error) {
 	return item, err
 }
 
-func (s *store) List(ctx context.Context, resourceID string, limit int) ([]Snapshot, error) {
-	if limit < 1 || limit > 100 {
-		limit = 20
-	}
-	rows, err := s.pool.Query(ctx, `SELECT id::text,server_resource_id::text,scope_id::text,protocol_version,server_name,server_version,tools,content_hash,status,error_message,created_at FROM mcp_server_snapshots WHERE server_resource_id=$1::text ORDER BY created_at DESC LIMIT $2`, resourceID, limit)
+func (s *store) List(ctx context.Context, resourceID string, limit int, before *pagination.Position) ([]Snapshot, error) {
+	at, id := before.Values()
+	rows, err := s.pool.Query(ctx, `SELECT id::text,server_resource_id::text,scope_id::text,protocol_version,server_name,server_version,tools,content_hash,status,error_message,created_at FROM mcp_server_snapshots WHERE server_resource_id=$1::text AND ($3::timestamptz IS NULL OR (created_at,id)<($3,$4)) ORDER BY created_at DESC,id DESC LIMIT $2`, resourceID, limit, at, id)
 	if err != nil {
 		return nil, err
 	}

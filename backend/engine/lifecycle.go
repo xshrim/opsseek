@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"opsseek/backend/observability"
 )
 
 // executionLifecycle owns the event and evidence bookkeeping shared by one
@@ -22,11 +24,15 @@ type executionLifecycle struct {
 	originalSink EventSink
 	sequence     atomic.Int64
 	eventMu      sync.Mutex
+	delta        Event
+	deltaText    strings.Builder
+	lastDelta    time.Time
 	sinkErrMu    sync.Mutex
 	sinkErr      error
 	evidenceMu   sync.Mutex
 	evidenceErr  error
 	evidence     []EvidenceReference
+	trace        *observability.ExecutionTrace
 }
 
 func newExecutionLifecycle(ctx context.Context, runtime *Runtime, request *Request) *executionLifecycle {
@@ -55,7 +61,9 @@ func (l *executionLifecycle) configureEvidenceSink() {
 
 	originalSink := l.request.EvidenceSink
 	l.request.EvidenceSink = func(ctx context.Context, observation ToolObservation) (string, error) {
+		started := time.Now()
 		id, err := originalSink(ctx, observation)
+		observability.RecordEvidencePersistence(ctx, time.Since(started), err != nil)
 		if err == nil && strings.TrimSpace(id) == "" {
 			err = errors.New("evidence storage returned no ID")
 		}
@@ -108,6 +116,49 @@ func (l *executionLifecycle) emit(event Event) error {
 	l.eventMu.Lock()
 	defer l.eventMu.Unlock()
 
+	// Deliver the first delta immediately. Coalesce bursts before both
+	// persistence sinks, flushing before any other lifecycle event.
+	if event.Type == "assistant.delta" && l.request.Purpose == PurposeDiagnosis {
+		text, _ := event.Payload["text"].(string)
+		if text != "" {
+			if l.deltaText.Len() == 0 {
+				l.delta = event
+			}
+			l.deltaText.WriteString(text)
+			if l.deltaText.Len() < 1024 && time.Since(l.lastDelta) < 50*time.Millisecond {
+				return nil
+			}
+			return l.flushDeltaLocked()
+		}
+	}
+	if err := l.flushDeltaLocked(); err != nil {
+		return err
+	}
+	if event.Type == "model.started" {
+		l.lastDelta = time.Time{}
+	}
+	return l.publish(event)
+}
+
+func (l *executionLifecycle) flushDelta() {
+	l.eventMu.Lock()
+	defer l.eventMu.Unlock()
+	_ = l.flushDeltaLocked() // publish records failures for finalization.
+}
+
+func (l *executionLifecycle) flushDeltaLocked() error {
+	if l.deltaText.Len() == 0 {
+		return nil
+	}
+	event := l.delta
+	event.Payload["text"] = l.deltaText.String()
+	l.deltaText.Reset()
+	l.delta = Event{}
+	l.lastDelta = time.Now()
+	return l.publish(event)
+}
+
+func (l *executionLifecycle) publish(event Event) error {
 	if event.ExecutionID == "" {
 		event.ExecutionID = l.request.ExecutionID
 	}
@@ -132,6 +183,9 @@ func (l *executionLifecycle) emit(event Event) error {
 	}
 	if event.Payload == nil {
 		event.Payload = make(map[string]any)
+	}
+	if l.trace != nil {
+		l.trace.Event(l.ctx, event.Type, event.Payload)
 	}
 	// Runtime owns the execution clock. Always replace a nested runner's
 	// relative value so persisted and streamed events share one time base.

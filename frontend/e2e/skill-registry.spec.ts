@@ -1,3 +1,4 @@
+import { collection } from './collection';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
@@ -60,14 +61,18 @@ test.beforeEach(async ({ page }) => {
     })
   );
   await page.route('**/api/v1/**', (route) =>
-    route.fulfill({ json: { items: [] } })
+    route.fulfill({
+      json: { items: [], total: 0, has_more: false, next: null }
+    })
   );
   await page.route('**/api/v1/skills/*/versions', (route) =>
     route.fulfill({
-      json: (route.request().url().includes('/builtin/')
-        ? [version('builtin-v1')]
-        : [version('custom-v2'), version('custom-v1')]
-      ).map((item) => ({ ...item, files: null }))
+      json: collection(
+        (route.request().url().includes('/builtin/')
+          ? [version('builtin-v1')]
+          : [version('custom-v2'), version('custom-v1')]
+        ).map((item) => ({ ...item, files: null }))
+      )
     })
   );
   await page.route('**/api/v1/skill-versions/*', (route) =>
@@ -365,10 +370,12 @@ test('version navigation keeps its scroll offset when switching snapshots', asyn
 }) => {
   await page.route('**/api/v1/skills/custom/versions', (route) =>
     route.fulfill({
-      json: Array.from({ length: 8 }, (_, index) => ({
-        ...version(`custom-v${8 - index}`),
-        files: null
-      }))
+      json: collection(
+        Array.from({ length: 8 }, (_, index) => ({
+          ...version(`custom-v${8 - index}`),
+          files: null
+        }))
+      )
     })
   );
   await page

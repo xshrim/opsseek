@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+
+	"opsseek/backend/pagination"
 )
 
 type Store interface {
@@ -29,20 +31,12 @@ func (s *Service) Record(ctx context.Context, event Event) error {
 	return s.store.Record(ctx, event)
 }
 
-func (s *Service) List(ctx context.Context, scopeIDs []string, limit int) (Page, error) {
-	queryer, ok := s.store.(Queryer)
+func (s *Service) List(ctx context.Context, scopeIDs []string, limit int, before *pagination.Position) ([]Event, error) {
+	q, ok := s.store.(Queryer)
 	if !ok {
-		return Page{}, errors.New("audit query is unavailable")
+		return nil, errors.New("audit query is unavailable")
 	}
-	return queryer.List(ctx, scopeIDs, limit)
-}
-
-func (s *Service) ListPage(ctx context.Context, scopeIDs []string, limit, offset int) (Page, error) {
-	queryer, ok := s.store.(PagedQueryer)
-	if !ok {
-		return Page{}, errors.New("paged audit query is unavailable")
-	}
-	return queryer.ListPage(ctx, scopeIDs, limit, offset)
+	return q.List(ctx, scopeIDs, limit, before)
 }
 
 func sanitizeDetails(details map[string]any) map[string]any {

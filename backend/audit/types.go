@@ -3,9 +3,12 @@ package audit
 import (
 	"context"
 	"time"
+
+	"opsseek/backend/pagination"
 )
 
 type Event struct {
+	ID          string         `json:"id,omitempty"`
 	ActorUserID string         `json:"actor_user_id"`
 	Action      string         `json:"action"`
 	TargetType  string         `json:"target_type"`
@@ -18,22 +21,10 @@ type Event struct {
 	CreatedAt   time.Time      `json:"created_at"`
 }
 
-type Page struct {
-	Items    []Event `json:"items"`
-	Total    int64   `json:"total"`
-	Offset   int     `json:"offset,omitempty"`
-	PageSize int     `json:"page_size,omitempty"`
-	HasMore  bool    `json:"has_more,omitempty"`
-}
-
 type Logger interface {
 	Record(context.Context, Event) error
 }
 
 type Queryer interface {
-	List(context.Context, []string, int) (Page, error)
-}
-
-type PagedQueryer interface {
-	ListPage(context.Context, []string, int, int) (Page, error)
+	List(context.Context, []string, int, *pagination.Position) ([]Event, error)
 }

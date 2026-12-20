@@ -14,6 +14,7 @@ import (
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
 	"opsseek/backend/health"
+	"opsseek/backend/observability"
 	"opsseek/backend/version"
 )
 
@@ -35,6 +36,7 @@ type Options struct {
 	EngineEvents             engine.EventStore
 	EngineToolCalls          engine.ToolCallStore
 	EngineEvidence           engine.EvidenceStore
+	Observability            *observability.Query
 	KnowledgeRetriever       engine.KnowledgeRetriever
 	KnowledgeIndexManager    knowledgeIndexManager
 	WorkflowRuns             engine.WorkflowRunStore
@@ -144,6 +146,7 @@ func NewRouter(logger *slog.Logger, healthService *health.Service, build version
 				registerEngineEvidenceRoutes(aiRouter, options.EngineEvidence, requirePermission)
 				registerWorkflowRoutes(aiRouter, options.Resources, options.WorkflowRuns, options.WorkflowExecutor, options.EngineEvents, requirePermission)
 				registerKnowledgeRoutes(aiRouter, options.KnowledgeRetriever, options.KnowledgeIndexManager, requirePermission)
+				registerObservabilityRoutes(aiRouter, options.Observability, requirePermission)
 			}
 			if options.Identity != nil && options.Diagnosis != nil {
 				diagnosisRouter := router.With(authHandler{service: options.Identity}.requireAuth).With(requireAuthorizationConfigured(options.Authorization))

@@ -14,6 +14,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/robfig/cron/v3"
 	"opsseek/backend/capability"
+	"opsseek/backend/observability"
+	"opsseek/backend/pagination"
 )
 
 type Store interface {
@@ -21,31 +23,28 @@ type Store interface {
 	UpdateTask(context.Context, Task, string) (Task, error)
 	CreateTask(context.Context, Task, string) (Task, error)
 	GetTask(context.Context, string, string) (Task, error)
-	ListTasks(context.Context, string) ([]Task, error)
 	ListTasksPage(context.Context, string, string, int, int) (Page[Task], error)
 	ResolveTargets(context.Context, Task) ([]string, error)
 	ScheduleDue(context.Context, time.Time) (int, error)
-	CreateScheduledRun(context.Context, Task, time.Time, time.Time, []string) (string, bool, error)
 	CreateManualRun(context.Context, Task, time.Time, []string) (string, error)
 	ClaimJob(context.Context, string, string, time.Duration) (Job, bool, error)
 	Heartbeat(context.Context, Job, time.Duration) (bool, error)
 	GetRun(context.Context, string) (Run, Task, []string, error)
 	StartRun(context.Context, Job) error
+	Checkpoint(context.Context, Job, []TargetState) error
 	CompleteRun(context.Context, Job, ExecutionResult, error) error
-	ListRuns(context.Context, string, int) ([]Run, error)
-	ListTaskRuns(context.Context, string, string) ([]Run, error)
-	ListRunsPage(context.Context, string, int, *RunCursor) ([]Run, bool, error)
-	ListTaskRunsPage(context.Context, string, string, int, *RunCursor) ([]Run, bool, error)
-	ListEvents(context.Context, string, string) ([]Event, error)
-	ListEventsPage(context.Context, string, string, int, *Cursor) ([]Event, bool, error)
+
+	ListRunsPage(context.Context, string, string, int, *RunCursor) ([]Run, bool, error)
+
+	ListEventsPage(context.Context, string, string, int, *pagination.Position) ([]Event, bool, error)
 	Summary(context.Context, string) (Summary, error)
 	SetTaskStatus(context.Context, string, string, string, *Task) error
 	CreateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
 	UpdateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
 	ListNotificationRules(context.Context, string) ([]NotificationRule, error)
 	ListNotificationRulesPage(context.Context, string, string, int, int) (Page[NotificationRule], error)
-	ListNotificationRecords(context.Context, string, string) ([]NotificationRecord, error)
-	ListNotificationRecordsPage(context.Context, string, string, int, *Cursor) ([]NotificationRecord, bool, error)
+
+	ListNotificationRecordsPage(context.Context, string, string, int, *pagination.Position) ([]NotificationRecord, bool, error)
 	DeleteNotificationRule(context.Context, string, string) error
 	GetAccessibleConfiguredChannel(context.Context, string, string) (encryptedChannel, error)
 	ClaimNotification(context.Context, string, string, time.Duration) (NotificationJob, bool, error)
@@ -160,34 +159,8 @@ func (s *store) saveTask(ctx context.Context, input Task, actorID string, update
 	return input, nil
 }
 
-func (s *store) ListTasks(ctx context.Context, scopeID string) ([]Task, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+taskSelectFields+` FROM inspection_tasks WHERE scope_id=$1::text AND deleted_at IS NULL ORDER BY created_at DESC`, scopeID)
-	if err != nil {
-		return nil, mapError(err)
-	}
-	items := []Task{}
-	for rows.Next() {
-		item, err := scanTask(rows)
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	if err := loadTaskTargets(ctx, s.pool, items); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 func (s *store) ListTasksPage(ctx context.Context, scopeID, query string, page, pageSize int) (Page[Task], error) {
-	paged := page != 0 || pageSize != 0
-	if paged && (page < 1 || pageSize < 1 || pageSize > 200) {
+	if page < 1 || pageSize < 1 || pageSize > pagination.MaxLimit {
 		return Page[Task]{}, invalid("page must be positive and page_size must be between 1 and 200")
 	}
 	where := ` FROM inspection_tasks task WHERE task.scope_id=$1::text AND task.deleted_at IS NULL`
@@ -202,11 +175,8 @@ func (s *store) ListTasksPage(ctx context.Context, scopeID, query string, page, 
 		return Page[Task]{}, mapError(err)
 	}
 	queryText := `SELECT ` + taskSelectFields + where + ` ORDER BY task.created_at DESC,task.id`
-	queryArgs := append([]any{}, args...)
-	if paged {
-		queryText += ` LIMIT $` + fmt.Sprint(len(args)+1) + ` OFFSET $` + fmt.Sprint(len(args)+2)
-		queryArgs = append(queryArgs, pageSize, (page-1)*pageSize)
-	}
+	queryText += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
+	queryArgs := append(args, pageSize, (page-1)*pageSize)
 	rows, err := s.pool.Query(ctx, queryText, queryArgs...)
 	if err != nil {
 		return Page[Task]{}, mapError(err)
@@ -227,9 +197,6 @@ func (s *store) ListTasksPage(ctx context.Context, scopeID, query string, page, 
 	rows.Close()
 	if err := loadTaskTargets(ctx, s.pool, items); err != nil {
 		return Page[Task]{}, err
-	}
-	if page == 0 {
-		page, pageSize = 1, len(items)
 	}
 	return Page[Task]{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
 }
@@ -305,11 +272,15 @@ func loadTaskTargets(ctx context.Context, queryer taskTargetQueryer, tasks []Tas
 }
 
 func (s *store) ResolveTargets(ctx context.Context, task Task) ([]string, error) {
+	return resolveTargets(ctx, s.pool, task)
+}
+
+func resolveTargets(ctx context.Context, queryer taskTargetQueryer, task Task) ([]string, error) {
 	labels, err := json.Marshal(task.TargetLabels)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `WITH selected_scopes AS (
+	rows, err := queryer.Query(ctx, `WITH selected_scopes AS (
 		SELECT scope.id FROM scopes scope WHERE scope.id=ANY($4::text[])
 		UNION
 		SELECT project.scope_id FROM projects project WHERE project.deleted_at IS NULL AND $2::jsonb<>'null'::jsonb AND $2::jsonb<>'{}'::jsonb AND project.labels @> $2::jsonb
@@ -386,30 +357,36 @@ func (s *store) ScheduleDue(ctx context.Context, now time.Time) (created int, ru
 	if err := loadTaskTargets(ctx, tx, due); err != nil {
 		return created, err
 	}
+	// Updating a task takes the capability lock through its database trigger.
+	// Freeze targets and enqueue the run in this same transaction.
+	windowStart := now.UTC().Truncate(time.Minute)
 	for _, task := range due {
 		nextRun, err := nextInspectionRun(task.Cron, now)
 		if err != nil {
-			return created, err
+			return 0, err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE inspection_tasks SET next_run_at=$2 WHERE id=$1::text AND status='active'`, task.ID, nextRun); err != nil {
-			return created, mapError(err)
-		}
-		targets, err := s.ResolveTargets(ctx, task)
+		updated, err := tx.Exec(ctx, `UPDATE inspection_tasks SET next_run_at=$2 WHERE id=$1 AND status='active' AND deleted_at IS NULL AND next_run_at <= $3`, task.ID, nextRun, now)
 		if err != nil {
-			return created, err
+			return 0, mapError(err)
+		}
+		if updated.RowsAffected() == 0 {
+			continue
+		}
+		targets, err := resolveTargets(ctx, tx, task)
+		if err != nil {
+			return 0, err
 		}
 		if len(targets) == 0 {
 			continue
 		}
-		windowStart := now.UTC().Truncate(time.Minute)
-		if _, ok, err := s.CreateScheduledRun(ctx, task, windowStart, windowStart.Add(time.Minute), targets); err != nil {
-			return created, err
-		} else if ok {
+		if id, err := insertRun(ctx, tx, task, windowStart, windowStart.Add(time.Minute), targets, "schedule"); err != nil {
+			return 0, err
+		} else if id != "" {
 			created++
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return created, mapError(err)
+		return 0, mapError(err)
 	}
 	return created, nil
 }
@@ -454,67 +431,63 @@ func nextInspectionRun(expression string, after time.Time) (time.Time, error) {
 	return schedule.Next(after.In(time.Local)), nil
 }
 
-func (s *store) CreateScheduledRun(ctx context.Context, task Task, start, end time.Time, targets []string) (string, bool, error) {
-	return s.createRun(ctx, task, start, end, targets, "schedule", true)
-}
 func (s *store) CreateManualRun(ctx context.Context, task Task, now time.Time, targets []string) (string, error) {
-	trigger := "manual"
-	if task.ID == "" {
-		trigger = "debug"
-	}
-	id, _, err := s.createRun(ctx, task, now.UTC(), now.UTC().Add(time.Nanosecond), targets, trigger, false)
-	return id, err
-}
-func (s *store) createRun(ctx context.Context, task Task, start, end time.Time, targets []string, trigger string, unique bool) (string, bool, error) {
-	taskRaw, _ := json.Marshal(task)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err = capability.Lock(ctx, tx); err != nil {
-		return "", false, err
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	if err := capability.Lock(ctx, tx); err != nil {
+		return "", err
 	}
+	trigger := "debug"
 	if task.ID != "" {
+		trigger = "manual"
 		var available bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM inspection_tasks WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL AND ($3<>'schedule' OR status='active'))`, task.ID, task.ScopeID, trigger).Scan(&available); err != nil {
-			return "", false, err
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM inspection_tasks WHERE id=$1 AND scope_id=$2 AND deleted_at IS NULL)`, task.ID, task.ScopeID).Scan(&available); err != nil {
+			return "", err
 		}
 		if !available {
-			if unique {
-				return "", false, nil
-			}
-			return "", false, ErrNotFound
+			return "", ErrNotFound
 		}
+	}
+	id, err := insertRun(ctx, tx, task, now.UTC(), now.UTC().Add(time.Nanosecond), targets, trigger)
+	if err != nil {
+		return "", err
+	}
+	return id, tx.Commit(ctx)
+}
+
+func insertRun(ctx context.Context, tx pgx.Tx, task Task, start, end time.Time, targets []string, trigger string) (string, error) {
+	taskRaw, err := json.Marshal(task)
+	if err != nil {
+		return "", err
 	}
 	var id string
 	query := `INSERT INTO inspection_runs(task_id,scope_id,window_start,window_end,trigger,task_snapshot) VALUES(NULLIF($1,'')::text,$2::text,$3,$4,$5,$6::jsonb)`
-	if unique {
+	if trigger == "schedule" {
 		query += ` ON CONFLICT(task_id,window_start) DO NOTHING`
 	}
 	query += ` RETURNING id::text`
 	err = tx.QueryRow(ctx, query, task.ID, task.ScopeID, start, end, trigger, taskRaw).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", false, tx.Commit(ctx)
+		return "", nil
 	}
 	if err != nil {
-		return "", false, mapError(err)
+		return "", mapError(err)
 	}
 	if len(targets) == 0 {
-		return "", false, fmt.Errorf("inspection run requires at least one frozen target")
+		return "", fmt.Errorf("inspection run requires at least one frozen target")
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO inspection_run_targets(run_id,resource_id)
 		SELECT $1,resource_id FROM unnest($2::text[]) AS target(resource_id) ON CONFLICT DO NOTHING`, id, targets); err != nil {
-		return "", false, mapError(err)
+		return "", mapError(err)
 	}
 	key := task.ID + ":" + trigger + ":" + start.UTC().Format(time.RFC3339Nano)
 	if _, err = tx.Exec(ctx, `INSERT INTO inspection_jobs(run_id,idempotency_key,max_attempts) VALUES($1::text,$2,$3)`, id, key, task.Retries+1); err != nil {
-		return "", false, mapError(err)
+		return "", mapError(err)
 	}
-	if err = tx.Commit(ctx); err != nil {
-		return "", false, err
-	}
-	return id, true, nil
+	return id, nil
 }
 
 func (s *store) ClaimJob(ctx context.Context, id, owner string, lease time.Duration) (Job, bool, error) {
@@ -531,6 +504,9 @@ func (s *store) ClaimJob(ctx context.Context, id, owner string, lease time.Durat
 	if err != nil {
 		return Job{}, false, mapError(err)
 	}
+	if job.Attempt > 1 {
+		observability.RecordLeaseRecovery(ctx, "inspection")
+	}
 	return job, true, tx.Commit(ctx)
 }
 func (s *store) Heartbeat(ctx context.Context, job Job, lease time.Duration) (bool, error) {
@@ -542,7 +518,7 @@ func (s *store) Heartbeat(ctx context.Context, job Job, lease time.Duration) (bo
 func lockJob(ctx context.Context, tx pgx.Tx, job Job) (int, int, error) {
 	var attempt, maxAttempts int
 	err := tx.QueryRow(ctx, `SELECT attempt,max_attempts FROM inspection_jobs WHERE id=$1 AND run_id=$2
-		AND lease_owner=$3 AND attempt=$4 AND status='leased' AND lease_expires_at>now() FOR UPDATE`,
+		AND lease_owner=$3 AND attempt=$4 AND status='leased' AND lease_expires_at>clock_timestamp() FOR UPDATE`,
 		job.ID, job.RunID, job.LeaseOwner, job.Attempt).Scan(&attempt, &maxAttempts)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, 0, ErrConflict
@@ -596,6 +572,33 @@ func (s *store) StartRun(ctx context.Context, job Job) error {
 	}
 	return tx.Commit(ctx)
 }
+
+// Commit only reusable observations. CompleteRun handles failed targets and
+// skips successes already committed here, including their tool counters.
+func (s *store) Checkpoint(ctx context.Context, job Job, states []TargetState) error {
+	var completed []TargetState
+	for _, state := range states {
+		if state.Status == "succeeded" && state.ExecutionID != "" && len(state.EvidenceIDs) > 0 {
+			completed = append(completed, state)
+		}
+	}
+	if len(completed) == 0 {
+		return nil
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	if _, _, err = lockJob(ctx, tx, job); err != nil {
+		return err
+	}
+	if err = persistTargetStates(ctx, tx, job.RunID, completed); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult, runErr error) error {
 	runID := job.RunID
 	if !validResultLevel(result.ResultLevel) {
@@ -614,11 +617,15 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 		return err
 	}
 	var taskDeleted bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM inspection_runs r JOIN inspection_tasks t ON t.id=r.task_id WHERE r.id=$1::text AND t.deleted_at IS NOT NULL)`, runID).Scan(&taskDeleted); err != nil {
+	var trigger string
+	if err := tx.QueryRow(ctx, `SELECT r.trigger,t.deleted_at IS NOT NULL FROM inspection_runs r LEFT JOIN inspection_tasks t ON t.id=r.task_id WHERE r.id=$1`, runID).Scan(&trigger, &taskDeleted); err != nil {
 		return err
 	}
 	if err := persistTargetStates(ctx, tx, runID, result.TargetStates); err != nil {
 		return err
+	}
+	if runErr == nil && (result.Partial || strings.TrimSpace(result.ReportMarkdown) == "") {
+		runErr = errors.New("inspection report is empty or incomplete")
 	}
 	if runErr == nil {
 		incomplete, err := runHasIncompleteTargets(ctx, tx, runID)
@@ -636,7 +643,7 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 	if errors.Is(runErr, context.Canceled) {
 		status = RunCancelled
 	}
-	partial := result.Partial || strings.TrimSpace(result.ReportMarkdown) != "" && runErr != nil
+	partial := result.Partial || runErr != nil && (strings.TrimSpace(result.ReportMarkdown) != "" || len(result.EvidenceIDs) > 0)
 	retrying := runErr != nil && attempt < maxAttempts && !taskDeleted && !errors.Is(runErr, context.Canceled)
 	if retrying {
 		status = RunQueued
@@ -650,7 +657,7 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 		if err != nil {
 			return err
 		}
-		result = mergeExecutionAttempt(previous, result)
+		result = mergeExecutionAttempt(previous, result, runErr == nil)
 		partial = partial || runErr != nil && strings.TrimSpace(result.ReportMarkdown) != ""
 	}
 	if runErr != nil && !retrying {
@@ -659,6 +666,10 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 		if strings.TrimSpace(result.NotificationReason) == "" {
 			result.NotificationReason = errorText(runErr)
 		}
+	}
+	if trigger == "manual" || trigger == "debug" {
+		result.NotificationRequested = false
+		result.NotificationReason = "手动试运行不通知"
 	}
 	completedAtSQL := "now()"
 	if retrying {
@@ -723,13 +734,16 @@ func (s *store) createRunNotifications(ctx context.Context, tx pgx.Tx, runID str
 	if err := tx.QueryRow(ctx, `SELECT array_agg(resource_id ORDER BY resource_id),count(*) FILTER (WHERE status='succeeded') FROM inspection_run_targets WHERE run_id=$1`, runID).Scan(&targets, &checked); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT level,title FROM inspection_events WHERE run_id=$1 ORDER BY created_at,id`, runID)
-	if err != nil {
-		return err
-	}
-	events, err := pgx.CollectRows(rows, pgx.RowToStructByPos[EventInput])
-	if err != nil {
-		return err
+	events := distinctEvents(result.Events)
+	if runErr != nil {
+		rows, err := tx.Query(ctx, `SELECT level,title FROM inspection_events WHERE run_id=$1 ORDER BY created_at,id`, runID)
+		if err != nil {
+			return err
+		}
+		events, err = pgx.CollectRows(rows, pgx.RowToStructByPos[EventInput])
+		if err != nil {
+			return err
+		}
 	}
 	rule, channelTemplates, scopeType, err := s.matchNotificationRule(ctx, tx, task, result.ResultLevel)
 	if err != nil || rule.ID == "" {
@@ -795,13 +809,16 @@ func loadPreviousExecutionResult(ctx context.Context, tx pgx.Tx, runID string) (
 	return result, err
 }
 
-func mergeExecutionAttempt(previous, current ExecutionResult) ExecutionResult {
-	reports := []string{previous.ReportMarkdown, current.ReportMarkdown}
-	current.ReportMarkdown = strings.Join(slices.DeleteFunc(reports, func(report string) bool { return strings.TrimSpace(report) == "" }), "\n\n---\n\n")
+func mergeExecutionAttempt(previous, current ExecutionResult, successful bool) ExecutionResult {
 	current.ToolCallCount += previous.ToolCallCount
 	current.TotalTokens += previous.TotalTokens
 	current.ExecutionIDs = distinctIDs(append(previous.ExecutionIDs, current.ExecutionIDs...))
 	current.EvidenceIDs = distinctIDs(append(previous.EvidenceIDs, current.EvidenceIDs...))
+	if successful {
+		return current
+	}
+	reports := []string{previous.ReportMarkdown, current.ReportMarkdown}
+	current.ReportMarkdown = strings.Join(slices.DeleteFunc(reports, func(report string) bool { return strings.TrimSpace(report) == "" }), "\n\n---\n\n")
 	current.ResultLevel = MaxResultLevel(previous.ResultLevel, current.ResultLevel)
 	if previous.NotificationRequested && !current.NotificationRequested {
 		current.NotificationRequested, current.NotificationReason = true, previous.NotificationReason
@@ -809,26 +826,8 @@ func mergeExecutionAttempt(previous, current ExecutionResult) ExecutionResult {
 	return current
 }
 
-func (s *store) ListRuns(ctx context.Context, scopeID string, limit int) ([]Run, error) {
-	items, _, err := s.listRunsPage(ctx, scopeID, "", limit, nil, false)
-	return items, err
-}
-
-func (s *store) ListTaskRuns(ctx context.Context, scopeID, taskID string) ([]Run, error) {
-	items, _, err := s.listRunsPage(ctx, scopeID, taskID, 0, nil, false)
-	return items, err
-}
-
-func (s *store) ListRunsPage(ctx context.Context, scopeID string, limit int, cursor *RunCursor) ([]Run, bool, error) {
-	return s.listRunsPage(ctx, scopeID, "", limit, cursor, true)
-}
-
-func (s *store) ListTaskRunsPage(ctx context.Context, scopeID, taskID string, limit int, cursor *RunCursor) ([]Run, bool, error) {
-	return s.listRunsPage(ctx, scopeID, taskID, limit, cursor, true)
-}
-
-func (s *store) listRunsPage(ctx context.Context, scopeID, taskID string, limit int, cursor *RunCursor, paged bool) ([]Run, bool, error) {
-	if paged && (limit < 1 || limit > 200) {
+func (s *store) ListRunsPage(ctx context.Context, scopeID, taskID string, limit int, cursor *RunCursor) ([]Run, bool, error) {
+	if limit < 1 || limit > 200 {
 		limit = 50
 	}
 	var beforeCreatedAt, beforeID any
@@ -839,12 +838,8 @@ func (s *store) listRunsPage(ctx context.Context, scopeID, taskID string, limit 
 		SELECT id FROM scopes WHERE id=$1::text AND status='active' AND deleted_at IS NULL
 		UNION
 		SELECT child.id FROM scopes child JOIN visible_scopes parent ON child.parent_scope_id=parent.id WHERE child.status='active' AND child.deleted_at IS NULL
-	) SELECT id::text,COALESCE(task_id::text,''),COALESCE(task_snapshot->>'name','巡检任务'),scope_id::text,trigger,status,window_start,window_end,report_markdown,result_level,notification_requested,notification_reason,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids FROM inspection_runs WHERE scope_id IN (SELECT id FROM visible_scopes) AND ($2 = '' OR task_id=$2::text) AND ($3::timestamptz IS NULL OR (window_start,id)<($3::timestamptz,$4::text)) ORDER BY window_start DESC,id DESC`
-	args := []any{scopeID, taskID, beforeCreatedAt, beforeID}
-	if paged {
-		query += ` LIMIT $5`
-		args = append(args, limit+1)
-	}
+	) SELECT id::text,COALESCE(task_id::text,''),COALESCE(task_snapshot->>'name','巡检任务'),scope_id::text,trigger,status,window_start,window_end,report_markdown,result_level,notification_requested,notification_reason,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids FROM inspection_runs WHERE scope_id IN (SELECT id FROM visible_scopes) AND ($2 = '' OR task_id=$2::text) AND ($3::timestamptz IS NULL OR (window_start,id)<($3::timestamptz,$4::text)) ORDER BY window_start DESC,id DESC LIMIT $5`
+	args := []any{scopeID, taskID, beforeCreatedAt, beforeID, limit + 1}
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, false, mapError(err)
@@ -861,7 +856,7 @@ func (s *store) listRunsPage(ctx context.Context, scopeID, taskID string, limit 
 	if err := rows.Err(); err != nil {
 		return nil, false, err
 	}
-	hasMore := paged && len(items) > limit
+	hasMore := len(items) > limit
 	if hasMore {
 		items = items[:limit]
 	}
@@ -897,27 +892,11 @@ func (s *store) listRunTargets(ctx context.Context, runIDs []string) (map[string
 	return items, rows.Err()
 }
 
-func (s *store) ListEventsPage(ctx context.Context, scopeID, level string, limit int, cursor *Cursor) ([]Event, bool, error) {
-	return s.listEvents(ctx, scopeID, level, limit, cursor, true)
-}
-
-func (s *store) ListEvents(ctx context.Context, scopeID, level string) ([]Event, error) {
-	items, _, err := s.listEvents(ctx, scopeID, level, 0, nil, false)
-	return items, err
-}
-
-func (s *store) listEvents(ctx context.Context, scopeID, level string, limit int, cursor *Cursor, paged bool) ([]Event, bool, error) {
+func (s *store) ListEventsPage(ctx context.Context, scopeID, level string, limit int, cursor *pagination.Position) ([]Event, bool, error) {
 	if limit < 1 || limit > 200 {
-		if paged {
-			limit = 50
-		}
+		limit = 50
 	}
-	var beforeCreatedAt any
-	var beforeID any
-	if cursor != nil {
-		beforeCreatedAt = cursor.CreatedAt
-		beforeID = cursor.ID
-	}
+	beforeCreatedAt, beforeID := cursor.Values()
 	query := `WITH RECURSIVE visible_scopes(id) AS (
 		SELECT id FROM scopes WHERE id=$1::text AND status='active' AND deleted_at IS NULL
 		UNION
@@ -926,22 +905,14 @@ func (s *store) listEvents(ctx context.Context, scopeID, level string, limit int
 	FROM inspection_events event JOIN inspection_runs run ON run.id=event.run_id
 	WHERE event.scope_id IN (SELECT id FROM visible_scopes) AND ($2='' OR event.level=$2)
 	AND ($3::timestamptz IS NULL OR (event.created_at,event.id)<($3::timestamptz,$4::text))
-	ORDER BY event.created_at DESC,event.id DESC`
-	args := []any{scopeID, level, beforeCreatedAt, beforeID}
-	if paged {
-		query += ` LIMIT $5`
-		args = append(args, limit+1)
-	}
+	ORDER BY event.created_at DESC,event.id DESC LIMIT $5`
+	args := []any{scopeID, level, beforeCreatedAt, beforeID, limit + 1}
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, false, mapError(err)
 	}
 	defer rows.Close()
-	capacity := 0
-	if paged {
-		capacity = limit + 1
-	}
-	items := make([]Event, 0, capacity)
+	items := make([]Event, 0, limit+1)
 	for rows.Next() {
 		var item Event
 		if err := rows.Scan(&item.ID, &item.RunID, &item.TaskID, &item.TaskName, &item.ScopeID, &item.Level, &item.Title, &item.CreatedAt); err != nil {
@@ -952,7 +923,7 @@ func (s *store) listEvents(ctx context.Context, scopeID, level string, limit int
 	if err := rows.Err(); err != nil {
 		return nil, false, err
 	}
-	hasMore := paged && len(items) > limit
+	hasMore := len(items) > limit
 	if hasMore {
 		items = items[:limit]
 	}

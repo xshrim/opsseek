@@ -36,17 +36,11 @@ const breadcrumbs: Record<NavigationView, string> = {
   access: '权限'
 };
 
-export function viewTitle(
-  view: NavigationView,
-  accessTab?: 'teams' | 'users' | 'roles'
-) {
+export function viewTitle(view: NavigationView) {
   if (view === 'access') return '权限审计';
   return titles[view];
 }
 
-export function viewBreadcrumb(
-  view: NavigationView,
-  accessTab?: 'teams' | 'users' | 'roles'
-) {
+export function viewBreadcrumb(view: NavigationView) {
   return view === 'access' ? '智能运维平台 / 权限' : breadcrumbs[view];
 }

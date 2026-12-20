@@ -8,7 +8,18 @@ import (
 	"strings"
 )
 
+type SkillActivation struct{ Source, Identifier, SkillID, VersionID string }
+
+func (event Event) SkillActivation() (SkillActivation, bool) {
+	if event.Type != "execution.skill.activated" {
+		return SkillActivation{}, false
+	}
+	get := func(key string) string { value, _ := event.Payload[key].(string); return strings.TrimSpace(value) }
+	return SkillActivation{Source: get("source"), Identifier: get("id"), SkillID: get("skill_id"), VersionID: get("skill_version_id")}, true
+}
+
 type skillCandidate struct {
+	onDemand       bool
 	source         string
 	reason         string
 	id             string
@@ -194,6 +205,9 @@ func emitSkillActivated(sink EventSink, candidate skillCandidate, plan Execution
 		"source": candidate.source, "skill_id": plan.SourceSkillID,
 		"skill_version_id": plan.SourceVersionID, "content_sha256": plan.ContentSHA256,
 		"name": plan.Name, "reason": candidate.reason,
+	}
+	if candidate.onDemand {
+		payload["activation"] = "on_demand"
 	}
 	if candidate.id != "" {
 		payload["id"] = candidate.id

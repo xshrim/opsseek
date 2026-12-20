@@ -22,7 +22,7 @@ spec:
         app.kubernetes.io/component: {{ $component }}
         {{- with $root.Values.podLabels }}{{ toYaml . | nindent 8 }}{{- end }}
       annotations:
-        checksum/config: {{ toJson (dict "basePath" $root.Values.basePath "roles" (index $root.Values $component).roles "logHealthIgnore" $root.Values.logHealthIgnore "trustedProxies" $root.Values.trustedProxies "otel" $root.Values.otelExporterEndpoint) | sha256sum }}
+        checksum/config: {{ toJson (dict "basePath" $root.Values.basePath "roles" (index $root.Values $component).roles "logHealthIgnore" $root.Values.logHealthIgnore "trustedProxies" $root.Values.trustedProxies "otel" $root.Values.otelExporterEndpoint "otelHeaders" $root.Values.otelExporterHeaders "otelContent" $root.Values.otelCaptureContent) | sha256sum }}
         {{- with $root.Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{- end }}
     spec:
       serviceAccountName: {{ include "opsseek.fullname" $root }}

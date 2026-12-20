@@ -15,7 +15,6 @@ export function diagnosisInterruptionReason(
 export const diagnosisEventTypes = [
   'session.created',
   'phase.changed',
-  'plan.created',
   'execution.started',
   'execution.completed',
   'execution.cancelled',
@@ -35,22 +34,51 @@ export const diagnosisEventTypes = [
   'investigation.progress',
   'evidence.collected',
   'report.ready',
+  'causal_chain.ready',
+  'causal_chain.failed',
+  'diagnosis.succeeded',
   'diagnosis.failed',
   'diagnosis.cancelled',
   'message.created',
+  'message.updated',
+  'message.deleted',
+  'diagnosis.guided',
   'target.added'
 ] as const;
 
 export type DiagnosisEventStream = () => void;
 
+export function endsDiagnosisStream(
+  type: string,
+  payload: Record<string, unknown>
+) {
+  return (
+    (type === 'report.ready' && payload.chain_pending !== true) ||
+    [
+      'diagnosis.failed',
+      'diagnosis.succeeded',
+      'diagnosis.cancelled',
+      'causal_chain.ready',
+      'causal_chain.failed'
+    ].includes(type)
+  );
+}
+
 export function openDiagnosisEventStream(
   sessionID: string,
   after: number,
-  eventsURL: (sessionID: string, after?: number) => string | URL,
+  eventsURL: (
+    sessionID: string,
+    after?: number,
+    runID?: string,
+    attempt?: number
+  ) => string | URL,
   onEvent: (event: MessageEvent) => void,
-  onError: (error: Error) => void = () => {}
+  onError: (error: Error) => void = () => {},
+  runID = '',
+  attempt = 0
 ): DiagnosisEventStream {
-  const stream = new EventSource(eventsURL(sessionID, after));
+  const stream = new EventSource(eventsURL(sessionID, after, runID, attempt));
   let reportedError = false;
   let closed = false;
   let terminalSeen = false;
@@ -60,13 +88,16 @@ export function openDiagnosisEventStream(
     stream.close();
   };
   const dispatch = (event: MessageEvent) => {
-    if (
-      event.type === 'report.ready' ||
-      event.type === 'diagnosis.failed' ||
-      event.type === 'diagnosis.cancelled'
-    ) {
-      terminalSeen = true;
+    if (closed) return;
+    let payload = {};
+    if (event.type === 'report.ready') {
+      try {
+        payload = JSON.parse(event.data) || {};
+      } catch {
+        /* invalid terminal payload */
+      }
     }
+    terminalSeen = endsDiagnosisStream(event.type, payload);
     onEvent(event);
     if (terminalSeen) stop();
   };
@@ -95,7 +126,8 @@ export function appendDiagnosisEvent(
 ) {
   if (!snapshot || !id) return snapshot;
   const current = snapshot.events ?? [];
-  if (current.some((item) => item.id === id)) return snapshot;
+  const ordered = id > (current.at(-1)?.id ?? 0);
+  if (!ordered && current.some((item) => item.id === id)) return snapshot;
   const item: DiagnosisEvent = {
     id,
     session_id: snapshot.session.id,
@@ -103,9 +135,35 @@ export function appendDiagnosisEvent(
     payload,
     created_at: createdAt
   };
+  const phase = type === 'phase.changed' ? payload.phase : undefined;
+  const session =
+    phase === 'planning' || phase === 'collecting' || phase === 'analyzing'
+      ? ({
+          ...snapshot.session,
+          status: phase
+        } satisfies DiagnosisSnapshot['session'])
+      : snapshot.session;
+  const runs =
+    phase === 'planning'
+      ? snapshot.runs.map((run) =>
+          run.id === payload.run_id
+            ? {
+                ...run,
+                status: 'running' as const,
+                attempt: Number(payload.attempt)
+              }
+            : run
+        )
+      : snapshot.runs;
   return {
     ...snapshot,
-    events: [...current, item].sort((left, right) => left.id - right.id)
+    session,
+    runs,
+    events: ordered
+      ? [...(current.length >= 5000 ? current.slice(-4999) : current), item]
+      : [...current, item]
+          .sort((left, right) => left.id - right.id)
+          .slice(-5000)
   };
 }
 
@@ -129,17 +187,52 @@ export function mergeDiagnosisSnapshot(
   const mergedMessages = new Map(
     snapshot.messages.map((message) => [message.id, message])
   );
+  const mergedQueuedMessages = new Map(
+    (snapshot.queued_messages ?? []).map((message) => [message.id, message])
+  );
+  const mergedEvidence = new Map(
+    snapshot.evidence.map((item) => [item.id, item])
+  );
   if (localSnapshot?.session.id === snapshot.session.id) {
-    for (const message of localSnapshot.messages)
-      mergedMessages.set(message.id, message);
+    for (const item of localSnapshot.evidence) {
+      if (!mergedEvidence.has(item.id)) mergedEvidence.set(item.id, item);
+    }
+    // Preserve only optimistic questions. Older turns that have left the
+    // server window must never reappear below the newest answer.
+    const committed = new Set(
+      [...snapshot.runs, ...localSnapshot.runs].map(
+        (run) => run.question_message_id
+      )
+    );
+    for (const message of localSnapshot.messages) {
+      if (
+        message.role === 'user' &&
+        !committed.has(message.id) &&
+        !mergedMessages.has(message.id)
+      )
+        mergedMessages.set(message.id, message);
+    }
   }
   return {
     snapshot: {
       ...snapshot,
-      events,
-      messages: [...mergedMessages.values()]
-        .filter((message) => !hiddenMessageIDs.includes(message.id))
-        .sort((left, right) => left.created_at.localeCompare(right.created_at))
+      evidence_next:
+        localSnapshot?.session.id === snapshot.session.id &&
+        mergedEvidence.size > snapshot.evidence.length
+          ? localSnapshot.evidence_next
+          : snapshot.evidence_next,
+      events: events.slice(-5000),
+      evidence: [...mergedEvidence.values()].sort(
+        (left, right) =>
+          Date.parse(right.created_at) - Date.parse(left.created_at) ||
+          right.id.localeCompare(left.id)
+      ),
+      messages: [...mergedMessages.values()].filter(
+        (message) => !hiddenMessageIDs.includes(message.id)
+      ),
+      queued_messages: [...mergedQueuedMessages.values()].filter(
+        (message) => !hiddenMessageIDs.includes(message.id)
+      )
     },
     eventCursor: Math.max(0, ...events.map((event) => Number(event.id) || 0))
   };
@@ -224,8 +317,7 @@ export function reduceDiagnosisStreamEvent(
     state.generating = true;
   } else if (eventType === 'assistant.completed') {
     const finalText = String(payload.text ?? '');
-    if (finalText && (!state.text || payload.evidence_validated === true))
-      state.text = finalText;
+    if (finalText) state.text = finalText;
     state.answerCompleted = true;
     state.interruptedReason = '';
     state.liveProcessExpanded = false;
@@ -233,7 +325,6 @@ export function reduceDiagnosisStreamEvent(
     // causal-chain compilation may continue, but that is not answer generation
     // and must not leave the composer showing "正在思考".
     state.generating = false;
-    refresh = true;
   } else if (eventType === 'assistant.partial') {
     const partialText = String(payload.text ?? '');
     if (partialText) {
@@ -242,7 +333,6 @@ export function reduceDiagnosisStreamEvent(
     }
     state.generating = false;
     state.answerCompleted = false;
-    refresh = true;
   } else if (eventType === 'context.compacted') {
     state.generating = true;
   } else if (
@@ -256,6 +346,9 @@ export function reduceDiagnosisStreamEvent(
     eventType === 'phase.changed'
   ) {
     if (eventType === 'execution.started') {
+      state.text = '';
+      state.turnBase = '';
+      state.startedAt = now;
       state.answerCompleted = false;
       state.interruptedReason = '';
     }
@@ -275,8 +368,12 @@ export function reduceDiagnosisStreamEvent(
     state.interruptedReason = diagnosisFailureReason(eventType, payload);
     state.generating = false;
     state.answerCompleted = false;
-    refresh = true;
-  } else if (eventType === 'execution.completed') {
+    // The diagnosis marker follows the Engine events in the same commit.
+    refresh = eventType.startsWith('diagnosis.');
+  } else if (
+    eventType === 'causal_chain.ready' ||
+    eventType === 'causal_chain.failed'
+  ) {
     refresh = true;
   } else if (eventType === 'report.ready') {
     // report.ready is the durable terminal marker. If the completion event
@@ -286,4 +383,72 @@ export function reduceDiagnosisStreamEvent(
   }
 
   return { state, refresh };
+}
+
+// Rebuild only the active attempt, before using the snapshot's SSE cursor.
+export function restoreDiagnosisStream(
+  snapshot: DiagnosisSnapshot
+): DiagnosisStreamState {
+  let state: DiagnosisStreamState = {
+    text: '',
+    turnBase: '',
+    startedAt: 0,
+    generating: true,
+    answerCompleted: false,
+    interruptedReason: '',
+    liveProcessExpanded: false
+  };
+  if (snapshot.session.status === 'queued') return state;
+  const active = snapshot.runs.find((run) => run.status === 'running');
+  for (const event of snapshot.events ?? []) {
+    const payload = event.payload ?? {};
+    if (
+      active &&
+      (payload.run_id !== active.id || payload.attempt !== active.attempt)
+    )
+      continue;
+    state = reduceDiagnosisStreamEvent(
+      state,
+      event.type,
+      payload,
+      Date.parse(event.created_at) || Date.now()
+    ).state;
+  }
+  return state;
+}
+
+export function prependDiagnosisHistory(
+  current: DiagnosisSnapshot,
+  older: DiagnosisSnapshot,
+  hidden: string[] = []
+): DiagnosisSnapshot {
+  const unique = <T extends { id: string | number }>(items: T[]) => [
+    ...new Map(items.map((item) => [item.id, item])).values()
+  ];
+  const runs = unique([...older.runs, ...current.runs]).sort(
+    (a, b) => a.sequence - b.sequence
+  );
+  const sequence = new Map<string, number>();
+  for (const run of runs) {
+    if (run.question_message_id)
+      sequence.set(run.question_message_id, 2 * run.sequence);
+    if (run.answer_message_id)
+      sequence.set(run.answer_message_id, 2 * run.sequence + 1);
+  }
+  return {
+    ...current,
+    before_sequence: older.before_sequence,
+    runs,
+    messages: unique([...older.messages, ...current.messages])
+      .filter((m) => !hidden.includes(m.id))
+      .sort(
+        (a, b) =>
+          (sequence.get(a.id) ?? Infinity) - (sequence.get(b.id) ?? Infinity)
+      ),
+    evidence: unique([...older.evidence, ...current.evidence]),
+    causal_chains: unique([...current.causal_chains, ...older.causal_chains]),
+    events: unique([...(older.events ?? []), ...(current.events ?? [])]).sort(
+      (a, b) => a.id - b.id
+    )
+  };
 }

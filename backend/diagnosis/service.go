@@ -10,6 +10,7 @@ import (
 
 	"opsseek/backend/application"
 	"opsseek/backend/authorization"
+	"opsseek/backend/pagination"
 	"opsseek/backend/resource"
 )
 
@@ -78,7 +79,7 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 	if len(input.ApplicationIDs) == 0 && input.ApplicationID != "" {
 		input.ApplicationIDs = []string{input.ApplicationID}
 	}
-	associatedTargetSet := make(map[string]struct{})
+	var associatedResourceIDs []string
 	if len(input.ApplicationIDs) > 0 {
 		input.ApplicationID = input.ApplicationIDs[0]
 	}
@@ -121,7 +122,6 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 			return Session{}, invalid("application context is unavailable")
 		}
 		contexts := make([]application.DiagnosticContext, 0, len(input.ApplicationIDs))
-		var associatedResourceIDs []string
 		for _, applicationID := range input.ApplicationIDs {
 			app, err := s.applications.Get(ctx, applicationID)
 			if err != nil {
@@ -148,32 +148,6 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 			}
 			associatedResourceIDs = append(associatedResourceIDs, associated...)
 		}
-		// Resolve all application resources together. The application itself
-		// remains selectable when some of its resources are hidden or unavailable.
-		if len(associatedResourceIDs) > 0 {
-			if s.resources == nil {
-				return Session{}, invalid("application resources are unavailable")
-			}
-			associatedResourceIDs = distinctIDs(associatedResourceIDs)
-			items, readErr := s.resources.GetMetadataMany(ctx, associatedResourceIDs)
-			if readErr != nil {
-				return Session{}, readErr
-			}
-			resourcesByID := make(map[string]resource.Resource, len(items))
-			for _, item := range items {
-				resourcesByID[item.ID] = item
-			}
-			associatedTargetIDs := make([]string, 0, len(associatedResourceIDs))
-			for _, resourceID := range associatedResourceIDs {
-				item, exists := resourcesByID[resourceID]
-				if !exists || !applicationResourceVisible(ctx, item.ScopeID, item.ID) {
-					continue
-				}
-				associatedTargetIDs = append(associatedTargetIDs, resourceID)
-				associatedTargetSet[resourceID] = struct{}{}
-			}
-			input.TargetResourceIDs = append(associatedTargetIDs, input.TargetResourceIDs...)
-		}
 		applicationContextJSON, err := json.Marshal(struct {
 			Applications []application.DiagnosticContext `json:"applications"`
 		}{Applications: contexts})
@@ -187,17 +161,22 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 		}
 		input.ApplicationContext = applicationContextJSON
 	}
-	input.TargetResourceIDs = distinctIDs(input.TargetResourceIDs)
-	if len(input.TargetResourceIDs) > 20 {
+	explicit := distinctIDs(input.TargetResourceIDs)
+	if len(explicit) > 20 {
 		return Session{}, invalid("a session may include at most 20 context resources")
 	}
-	for _, resourceID := range input.TargetResourceIDs {
-		if _, associated := associatedTargetSet[resourceID]; associated {
-			continue
+	visible, err := s.visibleResources(ctx, distinctIDs(append(associatedResourceIDs, explicit...)), true)
+	if err != nil {
+		return Session{}, err
+	}
+	for _, id := range explicit {
+		if !visible[id] {
+			return Session{}, authorization.ErrForbidden
 		}
-		if err := s.validateTarget(ctx, input.ScopeID, resourceID, true); err != nil {
-			return Session{}, err
-		}
+	}
+	input.TargetResourceIDs = distinctIDs(append(slices.DeleteFunc(associatedResourceIDs, func(id string) bool { return !visible[id] }), explicit...))
+	if len(input.TargetResourceIDs) > 20 {
+		return Session{}, invalid("a session may include at most 20 context resources")
 	}
 	if input.Title == "" {
 		input.Title = titleFromQuestion(input.Question)
@@ -205,84 +184,57 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 	return s.store.Start(ctx, input)
 }
 
-func (s *Service) Get(ctx context.Context, sessionID string) (Snapshot, error) {
-	session, err := s.store.Get(ctx, strings.TrimSpace(sessionID))
+func (s *Service) Get(ctx context.Context, sessionID string, before int) (Snapshot, error) {
+	result, err := s.store.Snapshot(ctx, strings.TrimSpace(sessionID), before)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if err := ensureSessionAccess(ctx, session); err != nil {
+	if err = s.checkTargets(ctx, result.Targets, false); err != nil {
 		return Snapshot{}, err
 	}
-	if err := s.validateSessionTargets(ctx, session, false); err != nil {
-		return Snapshot{}, err
-	}
-	targets, err := s.store.Targets(ctx, session.ID)
+	result.Evidence, err = s.filterEvidence(ctx, result.Evidence)
 	if err != nil {
-		return Snapshot{}, err
-	}
-	messages, err := s.store.Messages(ctx, session.ID, 100)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	evidence, err := s.store.Evidence(ctx, session.ID)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	if filter, ok := authorization.ResourceReadFilterFromContext(ctx); ok {
-		visible := make(map[string]bool)
-		readCtx := authorization.WithResourceFilter(ctx, filter)
-		evidence = slices.DeleteFunc(evidence, func(item Evidence) bool {
-			id := dereference(item.SourceResourceID)
-			if id == "" || s.resources == nil {
-				return true
-			}
-			allowed, seen := visible[id]
-			if !seen {
-				source, err := s.resources.Get(readCtx, id)
-				allowed = err == nil && filter.Allows(source.ScopeID, id)
-				visible[id] = allowed
-			}
-			return !allowed
-		})
-	}
-	// Keep enough history for long-running Agentic loops. The SSE endpoint
-	// remains the live transport; this snapshot bound is only the reconnect and
-	// page-reload baseline and must not silently discard earlier iterations.
-	events, err := s.store.EventsAfter(ctx, session.ID, 0, 5000)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	runs, err := s.store.Runs(ctx, session.ID)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	chains, err := s.store.CausalChains(ctx, session.ID)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	result := Snapshot{Session: session, Targets: targets, Messages: messages, Evidence: evidence, Runs: runs, CausalChains: chains, Events: events}
-	if plan, err := s.store.Plan(ctx, session.ID); err == nil {
-		result.Plan = &plan
-	} else if !errors.Is(err, ErrNotFound) {
-		return Snapshot{}, err
-	}
-	if report, err := s.store.Report(ctx, session.ID); err == nil {
-		result.Report = &report
-	} else if !errors.Is(err, ErrNotFound) {
 		return Snapshot{}, err
 	}
 	return result, nil
 }
 
-func (s *Service) List(ctx context.Context, scopeID string, limit int) ([]Session, error) {
+func (s *Service) EvidenceHistory(ctx context.Context, sessionID string, limit int, before *pagination.Position) (pagination.Result[Evidence], error) {
+	session, err := s.store.Get(ctx, strings.TrimSpace(sessionID))
+	if err != nil {
+		return pagination.Result[Evidence]{}, err
+	}
+	if err = ensureSessionAccess(ctx, session); err != nil {
+		return pagination.Result[Evidence]{}, err
+	}
+	if err = s.validateSessionTargets(ctx, session, false); err != nil {
+		return pagination.Result[Evidence]{}, err
+	}
+	items, more, next, err := s.store.EvidencePage(ctx, session.ID, limit, before)
+	if err != nil {
+		return pagination.Result[Evidence]{}, err
+	}
+	items, err = s.filterEvidence(ctx, items)
+	if err != nil {
+		return pagination.Result[Evidence]{}, err
+	}
+	var cursor *string
+	if more && next != nil {
+		value, encodeErr := pagination.EncodeCursor(*next)
+		if encodeErr != nil {
+			return pagination.Result[Evidence]{}, encodeErr
+		}
+		cursor = &value
+	}
+	return pagination.CursorResult(items, more, cursor), nil
+}
+
+func (s *Service) List(ctx context.Context, scopeID string, limit int, before *pagination.Position) ([]Session, error) {
 	scopeID = strings.TrimSpace(scopeID)
 	if !allowsScope(ctx, scopeID) {
 		return nil, authorization.ErrForbidden
 	}
-	if limit <= 0 || limit > 100 {
-		limit = 50
-	}
-	return s.store.List(ctx, scopeID, diagnosisActorID(ctx), limit)
+	return s.store.List(ctx, scopeID, diagnosisActorID(ctx), limit, before)
 }
 
 func (s *Service) Delete(ctx context.Context, sessionID string) error {
@@ -304,12 +256,7 @@ func (s *Service) AddTarget(ctx context.Context, sessionID, resourceID string) (
 	if err := ensureSessionOwner(ctx, session); err != nil {
 		return Target{}, err
 	}
-	if session.Status == StatusSucceeded || session.Status == StatusFailed || session.Status == StatusCancelled {
-		if _, err := s.store.Reopen(ctx, session.ID); err != nil {
-			return Target{}, err
-		}
-	}
-	if err := s.validateTarget(ctx, session.ScopeID, strings.TrimSpace(resourceID), true); err != nil {
+	if err := s.validateTargets(ctx, []string{strings.TrimSpace(resourceID)}, true); err != nil {
 		return Target{}, err
 	}
 	item, err := s.store.AddTarget(ctx, session.ID, strings.TrimSpace(resourceID))
@@ -328,11 +275,6 @@ func (s *Service) RemoveTarget(ctx context.Context, sessionID, resourceID string
 	}
 	if err := ensureSessionOwner(ctx, session); err != nil {
 		return err
-	}
-	if session.Status == StatusSucceeded || session.Status == StatusFailed || session.Status == StatusCancelled {
-		if _, err := s.store.Reopen(ctx, session.ID); err != nil {
-			return err
-		}
 	}
 	resourceID = strings.TrimSpace(resourceID)
 	if err := s.store.RemoveTarget(ctx, session.ID, resourceID); err != nil {
@@ -386,8 +328,81 @@ func (s *Service) AskMessage(ctx context.Context, sessionID string, input Append
 	if err != nil {
 		return Message{}, err
 	}
-	_ = s.appendEvent(ctx, session.ID, CreateEventInput{Type: "message.created", Payload: map[string]any{"message_id": item.ID, "role": item.Role}})
+	s.notifyEventSubscribers(session.ID)
 	return item, nil
+}
+
+type queuedMessageEditor interface {
+	UpdateQueuedMessage(context.Context, string, string, string) (Message, error)
+}
+
+type queuedMessageDeleter interface {
+	DeleteQueuedMessage(context.Context, string, string) error
+}
+
+type queuedMessageGuider interface {
+	GuideQueuedMessage(context.Context, string, string) error
+}
+
+func (s *Service) UpdateQueuedMessage(ctx context.Context, sessionID, messageID, content string) (Message, error) {
+	session, err := s.store.Get(ctx, strings.TrimSpace(sessionID))
+	if err != nil {
+		return Message{}, err
+	}
+	if err = ensureSessionOwner(ctx, session); err != nil {
+		return Message{}, err
+	}
+	content = strings.TrimSpace(content)
+	if content == "" || len([]rune(content)) > 16000 {
+		return Message{}, invalid("message must contain 1 to 16000 characters")
+	}
+	editor, ok := s.store.(queuedMessageEditor)
+	if !ok {
+		return Message{}, errors.New("queued diagnosis message editing is unavailable")
+	}
+	item, err := editor.UpdateQueuedMessage(ctx, session.ID, strings.TrimSpace(messageID), content)
+	if err == nil {
+		s.notifyEventSubscribers(session.ID)
+	}
+	return item, err
+}
+
+func (s *Service) DeleteQueuedMessage(ctx context.Context, sessionID, messageID string) error {
+	session, err := s.store.Get(ctx, strings.TrimSpace(sessionID))
+	if err != nil {
+		return err
+	}
+	if err = ensureSessionOwner(ctx, session); err != nil {
+		return err
+	}
+	deleter, ok := s.store.(queuedMessageDeleter)
+	if !ok {
+		return errors.New("queued diagnosis message deletion is unavailable")
+	}
+	err = deleter.DeleteQueuedMessage(ctx, session.ID, strings.TrimSpace(messageID))
+	if err == nil {
+		s.notifyEventSubscribers(session.ID)
+	}
+	return err
+}
+
+func (s *Service) GuideQueuedMessage(ctx context.Context, sessionID, messageID string) error {
+	session, err := s.store.Get(ctx, strings.TrimSpace(sessionID))
+	if err != nil {
+		return err
+	}
+	if err = ensureSessionOwner(ctx, session); err != nil {
+		return err
+	}
+	guider, ok := s.store.(queuedMessageGuider)
+	if !ok {
+		return errors.New("queued diagnosis message guidance is unavailable")
+	}
+	err = guider.GuideQueuedMessage(ctx, session.ID, strings.TrimSpace(messageID))
+	if err == nil {
+		s.notifyEventSubscribers(session.ID)
+	}
+	return err
 }
 
 func validateMessageExtras(attachments []Attachment, links []string) error {
@@ -490,12 +505,9 @@ func (s *Service) notifyEventSubscribers(sessionID string) {
 }
 
 func (s *Service) EventsAfter(ctx context.Context, sessionID string, after int64, limit int) ([]Event, error) {
-	session, err := s.store.Get(ctx, strings.TrimSpace(sessionID))
-	if err != nil {
-		return nil, err
-	}
-	if err := ensureSessionAccess(ctx, session); err != nil {
-		return nil, err
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil, invalid("session id is required")
 	}
 	if after < 0 {
 		return nil, invalid("event id must not be negative")
@@ -503,7 +515,25 @@ func (s *Service) EventsAfter(ctx context.Context, sessionID string, after int64
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	return s.store.EventsAfter(ctx, session.ID, after, limit)
+	return s.store.EventsAfter(ctx, strings.TrimSpace(sessionID), after, limit)
+}
+
+func (s *Service) EventsAfterRun(ctx context.Context, sessionID, runID string, attempt int, after int64, limit int) ([]Event, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	runID = strings.TrimSpace(runID)
+	if sessionID == "" || runID == "" {
+		return nil, invalid("session id and run id are required")
+	}
+	if attempt < 1 || attempt > 100 {
+		return nil, invalid("attempt must be between 1 and 100")
+	}
+	if after < 0 {
+		return nil, invalid("event id must not be negative")
+	}
+	if limit < 1 || limit > 1000 {
+		limit = 200
+	}
+	return s.store.EventsAfterRun(ctx, sessionID, runID, attempt, after, limit)
 }
 
 // SetScopeShared lets only the session creator opt in or out of sharing the
@@ -519,16 +549,32 @@ func (s *Service) SetScopeShared(ctx context.Context, sessionID string, shared b
 	return s.store.SetScopeShared(ctx, session.ID, shared)
 }
 
-func (s *Service) validateTarget(ctx context.Context, scopeID, resourceID string, requireUse bool) error {
-	if resourceID == "" || s.resources == nil {
-		return invalid("target_resource_id is required")
+func (s *Service) visibleResources(ctx context.Context, ids []string, requireUse bool) (map[string]bool, error) {
+	if len(ids) == 0 {
+		return nil, nil
 	}
-	item, err := s.resources.Get(ctx, resourceID)
+	if s.resources == nil {
+		return nil, invalid("target resources unavailable")
+	}
+	items, err := s.resources.GetMetadataMany(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	visible := make(map[string]bool, len(items))
+	for _, item := range items {
+		visible[item.ID] = resourceVisible(ctx, item.ScopeID, item.ID, requireUse)
+	}
+	return visible, nil
+}
+func (s *Service) validateTargets(ctx context.Context, ids []string, requireUse bool) error {
+	visible, err := s.visibleResources(ctx, ids, requireUse)
 	if err != nil {
 		return err
 	}
-	if !resourceVisible(ctx, item.ScopeID, item.ID, requireUse) {
-		return authorization.ErrForbidden
+	for _, id := range ids {
+		if !visible[id] {
+			return authorization.ErrForbidden
+		}
 	}
 	return nil
 }
@@ -538,12 +584,15 @@ func (s *Service) validateSessionTargets(ctx context.Context, session Session, r
 	if err != nil {
 		return err
 	}
+	return s.checkTargets(ctx, targets, requireUse)
+}
+
+func (s *Service) checkTargets(ctx context.Context, targets []Target, requireUse bool) error {
+	ids := make([]string, 0, len(targets))
 	for _, target := range targets {
-		if err := s.validateTarget(ctx, session.ScopeID, target.ResourceID, requireUse); err != nil {
-			return err
-		}
+		ids = append(ids, target.ResourceID)
 	}
-	return nil
+	return s.validateTargets(ctx, ids, requireUse)
 }
 
 func allowsScope(ctx context.Context, scopeID string) bool {
@@ -623,4 +672,61 @@ func titleFromQuestion(question string) string {
 		return string(runes[:80]) + "…"
 	}
 	return question
+}
+
+func (s *Service) filterEvidence(ctx context.Context, evidence []Evidence) ([]Evidence, error) {
+	if filter, ok := authorization.ResourceReadFilterFromContext(ctx); ok {
+		visible := make(map[string]bool)
+		var ids []string
+		for _, e := range evidence {
+			if id := dereference(e.SourceResourceID); id != "" {
+				ids = append(ids, id)
+			}
+		}
+		if ids = distinctIDs(ids); len(ids) > 0 && s.resources != nil {
+			sources, err := s.resources.GetMetadataMany(authorization.WithResourceFilter(ctx, filter), ids)
+			if err != nil {
+				return nil, err
+			}
+			for _, source := range sources {
+				visible[source.ID] = filter.Allows(source.ScopeID, source.ID)
+			}
+		}
+		evidence = slices.DeleteFunc(evidence, func(e Evidence) bool {
+			sourceID := dereference(e.SourceResourceID)
+			// Scope-level, topology and knowledge evidence has no resource source.
+			// It is authorized by the session access check rather than discarded as
+			// an unknown resource.
+			return sourceID != "" && !visible[sourceID]
+		})
+	}
+	return evidence, nil
+}
+
+func (s *Service) EvidenceDetail(ctx context.Context, sessionID, evidenceID string) (Evidence, error) {
+	if evidenceID == "" {
+		return Evidence{}, ErrNotFound
+	}
+	session, err := s.store.Get(ctx, sessionID)
+	if err != nil {
+		return Evidence{}, err
+	}
+	if err = ensureSessionAccess(ctx, session); err != nil {
+		return Evidence{}, err
+	}
+	if err = s.validateSessionTargets(ctx, session, false); err != nil {
+		return Evidence{}, err
+	}
+	items, err := s.store.Evidence(ctx, sessionID, evidenceID)
+	if err != nil {
+		return Evidence{}, err
+	}
+	items, err = s.filterEvidence(ctx, items)
+	if err != nil {
+		return Evidence{}, err
+	}
+	if len(items) != 1 {
+		return Evidence{}, ErrNotFound
+	}
+	return items[0], nil
 }

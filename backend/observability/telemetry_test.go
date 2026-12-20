@@ -77,3 +77,17 @@ func TestSetupWithInvalidEndpointDoesNotFailStartup(t *testing.T) {
 		t.Fatal("Setup() returned nil shutdown function")
 	}
 }
+
+func TestExporterHeaders(t *testing.T) {
+	got := exporterHeaders("Authorization=Bearer token, x-api-key=abc,invalid")
+	if got["Authorization"] != "Bearer token" || got["x-api-key"] != "abc" || len(got) != 2 {
+		t.Fatalf("exporterHeaders() = %#v", got)
+	}
+}
+
+func TestContentAttributesUseStablePrefix(t *testing.T) {
+	attributes := ContentAttributes("opsseek.prompt", "hello")
+	if len(attributes) != 3 || attributes[0].Key != "opsseek.prompt.bytes" {
+		t.Fatalf("ContentAttributes() = %#v", attributes)
+	}
+}

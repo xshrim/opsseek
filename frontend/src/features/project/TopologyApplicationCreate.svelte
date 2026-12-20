@@ -391,7 +391,7 @@
         projectId
       ) {
         try {
-          applications = (await api.applications(projectId)).items;
+          applications = await api.applicationOptions(projectId);
         } catch {
           // Keep the last loaded application list if the refresh fails.
         }

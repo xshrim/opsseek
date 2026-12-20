@@ -11,6 +11,7 @@ import (
 
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
+	"opsseek/backend/pagination"
 )
 
 // ResolveGroup freezes a published group version and each pinned expert
@@ -149,12 +150,7 @@ type ExpertGroupCatalog interface {
 	ValidateExpertGroupMembers(context.Context, string, []ExpertGroupMember) error
 }
 
-type ExpertGroupPage struct {
-	Items    []ExpertGroup `json:"items"`
-	Page     int           `json:"page"`
-	PageSize int           `json:"page_size"`
-	Total    int64         `json:"total"`
-}
+type ExpertGroupPage = pagination.PageEnvelope[ExpertGroup]
 
 type PagedExpertGroupCatalog interface {
 	ListExpertGroupsPage(context.Context, string, string, int, int) (ExpertGroupPage, error)

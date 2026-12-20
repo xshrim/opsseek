@@ -49,11 +49,20 @@ func (r *inspectionBatchResources) GetMetadataMany(_ context.Context, ids []stri
 	return inspectionTestResources(r.items).GetMetadataMany(context.Background(), ids)
 }
 
-type inspectionEngineStub struct{ request engine.Request }
+type inspectionEngineStub struct {
+	request    engine.Request
+	markerOnly bool
+}
 
 func (e *inspectionEngineStub) Execute(_ context.Context, request engine.Request) (engine.Result, error) {
 	e.request = request
-	return engine.Result{Status: engine.StatusSucceeded, Output: "<!-- inspection-result: normal; skip; no event -->", TargetStates: []engine.TargetExecutionState{{Ref: "target_1", ResourceID: "resource-1", Status: "succeeded", ToolCalls: 1}}}, nil
+	if e.markerOnly {
+		return engine.Result{Status: engine.StatusSucceeded, Output: "<!-- inspection-result: normal; skip; no event -->"}, nil
+	}
+	if len(request.EvidenceReferences) > 0 {
+		return engine.Result{Status: engine.StatusSucceeded, Output: "恢复报告 [evidence:e1]", CitedEvidenceIDs: []string{"e1"}}, nil
+	}
+	return engine.Result{Status: engine.StatusSucceeded, Output: "数据库状态正常\n<!-- inspection-result: normal; skip; no event -->", TargetStates: []engine.TargetExecutionState{{Ref: "target_1", ResourceID: "resource-1", Status: "succeeded", ToolCalls: 1}}}, nil
 }
 
 type inspectionTestAuthorizationStore struct{}
@@ -71,7 +80,12 @@ func (inspectionTestAuthorizationStore) EnsureBootstrapAdmin(context.Context, st
 func TestInspectionRunnerRemovesBulkIDsAndMapsCoverage(t *testing.T) {
 	engineStub := &inspectionEngineStub{}
 	runner := inspectionRunner{engine: engineStub, access: authorization.NewService(inspectionTestAuthorizationStore{}), resources: inspectionTestResources{"resource-1": {ID: "resource-1", ScopeID: "scope-1", Kind: "PostgreSQL", Name: "db"}}}
-	result, err := runner.Run(context.Background(), inspection.Run{ID: "run-1", Attempt: 1}, inspection.Task{ID: "task-1", ScopeID: "scope-1", CreatedBy: "user-1", Name: "database", MaxToolCalls: 5, MaxTokens: 1000}, []string{"resource-1"})
+	result, err := runner.Run(context.Background(), inspection.Run{ID: "run-1", Attempt: 1}, inspection.Task{ID: "task-1", ScopeID: "scope-1", CreatedBy: "user-1", Name: "database", MaxToolCalls: 5, MaxTokens: 1000}, []string{"resource-1"}, func(_ context.Context, states []inspection.TargetState) error {
+		if len(states) != 1 || states[0].Status != "succeeded" {
+			return errors.New("expected one successful checkpoint")
+		}
+		return nil
+	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -95,8 +109,7 @@ func TestInspectionRunnerRejectsResourceListThatDoesNotMatchFrozenTargets(t *tes
 }
 
 func TestInspectionResultConsumesInternalMarker(t *testing.T) {
-	level, notify, reason, report := inspectionResult(
-		inspection.Task{}, inspection.Run{},
+	level, notify, reason, report := parseInspectionResult(
 		"# 数据库状态\n\n连接数正常。\n\n<!-- inspection-result: warning; notify; 任务描述要求通知 -->",
 	)
 	if level != inspection.ResultWarning || !notify || reason != "任务描述要求通知" {
@@ -108,8 +121,7 @@ func TestInspectionResultConsumesInternalMarker(t *testing.T) {
 }
 
 func TestInspectionResultAcceptsNoticeLevel(t *testing.T) {
-	level, notify, reason, report := inspectionResult(
-		inspection.Task{}, inspection.Run{},
+	level, notify, reason, report := parseInspectionResult(
 		"# 巡检结果\n\n建议关注复制延迟。\n\n<!-- inspection-result: notice; notify; 延迟高于关注阈值 -->",
 	)
 	if level != inspection.ResultNotice || !notify || reason != "延迟高于关注阈值" {
@@ -117,13 +129,6 @@ func TestInspectionResultAcceptsNoticeLevel(t *testing.T) {
 	}
 	if report != "# 巡检结果\n\n建议关注复制延迟。" {
 		t.Fatalf("report still contains marker: %q", report)
-	}
-}
-
-func TestManualInspectionRunSuppressesNotification(t *testing.T) {
-	level, notify, reason, report := inspectionResult(inspection.Task{}, inspection.Run{Trigger: "manual"}, "# 试运行")
-	if level != inspection.ResultNormal || notify || reason != "手动试运行默认不通知" || report != "# 试运行" {
-		t.Fatalf("manual level=%q notify=%t reason=%q report=%q", level, notify, reason, report)
 	}
 }
 
@@ -167,5 +172,31 @@ func TestInspectionEventsExtractsStructuredMarkers(t *testing.T) {
 	}
 	if report != "# 巡检\n\n连接耗尽。" {
 		t.Fatalf("report still contains event markers: %q", report)
+	}
+}
+
+type inspectionSummaryStub struct{}
+
+func (inspectionSummaryStub) InspectionEvidence(_ context.Context, _ string, refs []engine.EvidenceReference) ([]engine.EvidenceReference, error) {
+	if len(refs) != 1 || refs[0].ID != "e1" || refs[0].ExecutionID != "ex1" || refs[0].ResourceID != "r1" {
+		return nil, errors.New("wrong evidence")
+	}
+	refs[0].Summary = "已采集"
+	return refs, nil
+}
+func TestInspectionRetryUsesEvidenceWithoutTools(t *testing.T) {
+	stub := &inspectionEngineStub{}
+	runner := inspectionRunner{engine: stub, evidence: inspectionSummaryStub{}, access: authorization.NewService(inspectionTestAuthorizationStore{})}
+	run := inspection.Run{ID: "run", Attempt: 2, TargetStates: []inspection.TargetState{{ResourceID: "r1", Status: "succeeded", ExecutionID: "ex1", EvidenceIDs: []string{"e1"}}}}
+	result, err := runner.Run(context.Background(), run, inspection.Task{ScopeID: "scope-1", CreatedBy: "user-1"}, nil, nil)
+	if err != nil || result.ReportMarkdown == "" || !stub.request.RestrictTools || len(stub.request.Context.ResourceIDs) > 0 || !stub.request.RequireEvidence {
+		t.Fatalf("recovery: %+v %v", result, err)
+	}
+	stub.markerOnly = true
+	for _, trigger := range []string{"manual", "scheduled"} {
+		run.Trigger = trigger
+		if _, err := runner.Run(context.Background(), run, inspection.Task{ScopeID: "scope-1", CreatedBy: "user-1"}, nil, nil); err == nil {
+			t.Fatal("accepted empty report")
+		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"opsseek/backend/authorization"
 	"opsseek/backend/inspection"
 	"opsseek/backend/pagination"
@@ -19,7 +20,7 @@ type stubInspectionHTTPService struct {
 	created     inspection.Task
 	eventLevel  string
 	eventLimit  int
-	eventCursor *inspection.Cursor
+	eventCursor *pagination.Position
 	runCursor   *inspection.RunCursor
 }
 
@@ -34,23 +35,11 @@ func (*stubInspectionHTTPService) ListTasksPage(context.Context, string, string,
 func (*stubInspectionHTTPService) StartManualRun(context.Context, string, string, time.Time) (string, error) {
 	return "", nil
 }
-func (*stubInspectionHTTPService) ListRuns(context.Context, string, int) ([]inspection.Run, error) {
-	return []inspection.Run{}, nil
-}
-func (*stubInspectionHTTPService) ListTaskRuns(context.Context, string, string) ([]inspection.Run, error) {
-	return []inspection.Run{}, nil
-}
-func (s *stubInspectionHTTPService) ListRunsPage(_ context.Context, _ string, _ int, cursor *inspection.RunCursor) ([]inspection.Run, bool, error) {
+func (s *stubInspectionHTTPService) ListRunsPage(_ context.Context, _, _ string, _ int, cursor *inspection.RunCursor) ([]inspection.Run, bool, error) {
 	s.runCursor = cursor
 	return []inspection.Run{{ID: "run-last", WindowStart: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)}}, true, nil
 }
-func (*stubInspectionHTTPService) ListTaskRunsPage(context.Context, string, string, int, *inspection.RunCursor) ([]inspection.Run, bool, error) {
-	return nil, false, nil
-}
-func (*stubInspectionHTTPService) ListEvents(context.Context, string, string) ([]inspection.Event, error) {
-	return []inspection.Event{}, nil
-}
-func (s *stubInspectionHTTPService) ListEventsPage(_ context.Context, _ string, level string, limit int, cursor *inspection.Cursor) ([]inspection.Event, bool, error) {
+func (s *stubInspectionHTTPService) ListEventsPage(_ context.Context, _ string, level string, limit int, cursor *pagination.Position) ([]inspection.Event, bool, error) {
 	s.eventLevel, s.eventLimit, s.eventCursor = level, limit, cursor
 	return []inspection.Event{}, false, nil
 }
@@ -100,7 +89,7 @@ func TestInspectionTaskPassesScopeTargets(t *testing.T) {
 func TestInspectionEventsUseBoundedFilteredPage(t *testing.T) {
 	service := &stubInspectionHTTPService{}
 	handler := inspectionHandler{service: service}
-	cursorToken, err := pagination.EncodeCursor(inspection.Cursor{CreatedAt: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC), ID: "event-1"})
+	cursorToken, err := pagination.EncodeCursor(pagination.Position{CreatedAt: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC), ID: "event-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +123,8 @@ func TestInspectionListsUsePageEnvelopesWithoutPaginationParameters(t *testing.T
 			response := httptest.NewRecorder()
 			test.run(response, httptest.NewRequest(http.MethodGet, test.path, nil))
 			body := response.Body.String()
-			if response.Code != http.StatusOK || !strings.Contains(body, `"items":[]`) || !strings.Contains(body, `"total":0`) {
+			var result pagination.Result[json.RawMessage]
+			if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || result.Items == nil || ((test.name == "runs" || test.name == "events") != (result.Total == nil)) || (test.name == "events" && service.eventLimit != 50) {
 				t.Fatalf("status=%d body=%s", response.Code, body)
 			}
 		})
@@ -182,5 +172,23 @@ func TestInspectionRunsUseWindowStartCursor(t *testing.T) {
 	decoded, err := pagination.DecodeCursor[inspection.RunCursor](*result.Next)
 	if err != nil || decoded.ID != "run-last" {
 		t.Fatalf("next cursor=%+v err=%v", decoded, err)
+	}
+}
+
+func (s *stubInspectionHTTPService) UpdateTask(_ context.Context, task inspection.Task, _ string) (inspection.Task, error) {
+	s.created = task
+	return task, nil
+}
+
+func TestInspectionUpdateReturnsOK(t *testing.T) {
+	service := &stubInspectionHTTPService{}
+	handler := inspectionHandler{service: service}
+	router := chi.NewRouter()
+	router.Put("/inspection-tasks/{taskID}", handler.updateTask)
+	r := httptest.NewRequest(http.MethodPut, "/inspection-tasks/task-1", strings.NewReader(`{"scope_id":"scope-1","name":"updated"}`))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), authenticatedUserContextKey{}, testDiagnosisHTTPUser)))
+	if w.Code != http.StatusOK || service.created.ID != "task-1" || service.createCalls != 0 {
+		t.Fatalf("status=%d task=%+v creates=%d", w.Code, service.created, service.createCalls)
 	}
 }

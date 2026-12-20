@@ -67,6 +67,8 @@ func ValidateWorkflowConfig(config map[string]any) error {
 }
 
 type WorkflowNode struct {
+	attempt     int
+	path        string
 	ID          string           `json:"id"`
 	Type        WorkflowNodeType `json:"type"`
 	Name        string           `json:"name"`

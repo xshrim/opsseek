@@ -111,56 +111,6 @@
 .evidence-row.active {
   background: var(--theme-bg-selected);
 }
-.plan-summary {
-  margin: 0 22px 14px;
-  color: var(--theme-fg-muted);
-  font-size: 13px;
-}
-.plan-steps {
-  display: grid;
-  gap: 1px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border-top: 1px solid var(--theme-divider);
-}
-.plan-steps li {
-  display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 11px;
-  padding: 13px 22px;
-  border-bottom: 1px solid var(--theme-divider);
-}
-.plan-steps li > span {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  color: var(--theme-fg-muted);
-  background: var(--theme-bg-surface);
-  border-radius: 50%;
-  font-size: 11px;
-  font-weight: 700;
-}
-.plan-steps li.succeeded > span {
-  color: var(--theme-success);
-  background: var(--theme-bg-success-soft);
-}
-.plan-steps strong,
-.plan-steps small {
-  display: block;
-}
-.plan-steps small {
-  margin-top: 3px;
-  color: var(--theme-fg-muted);
-  font-size: 12px;
-}
-.plan-steps em {
-  color: var(--theme-fg-muted);
-  font-size: 11px;
-  font-style: normal;
-}
 .diagnosis-messages {
   display: grid;
   max-height: 350px;
@@ -1932,6 +1882,79 @@
   border: 1px solid var(--diagnosis-line-strong);
   border-radius: 0;
 }
+.diagnosis-guidance-queue {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--diagnosis-surface);
+  border: 1px solid var(--diagnosis-line-strong);
+  border-bottom: 0;
+}
+.diagnosis-guidance-queue-heading,
+.diagnosis-guidance-item,
+.diagnosis-guidance-actions {
+  display: flex;
+  align-items: center;
+}
+.diagnosis-guidance-queue-heading {
+  justify-content: space-between;
+  color: var(--diagnosis-muted);
+  font-size: 10px;
+}
+.diagnosis-guidance-queue-heading small {
+  color: var(--diagnosis-subtle);
+}
+.diagnosis-guidance-item {
+  gap: 8px;
+  min-height: 31px;
+  padding: 4px 6px;
+  background: var(--diagnosis-surface);
+  border: 1px solid var(--diagnosis-line);
+}
+.diagnosis-guidance-content {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--diagnosis-ink);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.diagnosis-guidance-actions {
+  gap: 2px;
+  flex: 0 0 auto;
+}
+.diagnosis-guidance-actions button,
+.diagnosis-guidance-editing button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 25px;
+  padding: 0 5px;
+  color: var(--diagnosis-muted);
+  background: transparent;
+  border: 0;
+}
+.diagnosis-guidance-actions button:hover,
+.diagnosis-guidance-editing button:hover {
+  color: var(--diagnosis-accent);
+  background: var(--diagnosis-accent-soft);
+}
+.diagnosis-guidance-editing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 11px 0;
+  color: var(--diagnosis-muted);
+  font-size: 10px;
+}
+.diagnosis-guidance-editing button {
+  min-width: auto;
+  color: var(--diagnosis-accent);
+  text-decoration: underline;
+}
 .diagnosis-composer-f > .diagnosis-composer-shell > textarea {
   display: block;
   width: 100%;
@@ -2161,6 +2184,22 @@
   padding: 0 14px;
   font-size: 10px;
   white-space: nowrap;
+}
+.diagnosis-stop-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 10px;
+  color: var(--diagnosis-muted);
+  background: transparent;
+  border: 1px solid var(--diagnosis-line);
+  font-size: 10px;
+}
+.diagnosis-stop-button:hover {
+  color: var(--theme-danger);
+  border-color: var(--theme-danger);
 }
 .diagnosis-composer-note {
   display: flex;
@@ -2979,6 +3018,21 @@
   background: var(--theme-diagnosis-snapshot-bg);
   border-color: var(--diagnosis-line);
 }
+.diagnosis-evidence-load-more {
+  width: 100%;
+  margin-top: 5px;
+  padding: 7px;
+  color: var(--diagnosis-muted);
+  background: transparent;
+  border: 1px solid var(--diagnosis-line);
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 10px;
+}
+.diagnosis-evidence-load-more:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
 .diagnosis-evidence-snapshot summary {
   display: flex;
   flex-direction: row;
@@ -3222,7 +3276,6 @@
 :root[data-theme='dark'] .diagnosis-target-picker,
 :root[data-theme='dark'] .diagnosis-session-row,
 :root[data-theme='dark'] .evidence-row,
-:root[data-theme='dark'] .plan-summary,
 :root[data-theme='dark'] .diagnosis-message,
 :root[data-theme='dark'] .followup-form,
 :root[data-theme='dark'] .evidence-detail,
@@ -3245,7 +3298,17 @@
 }
 :root[data-theme='dark'] .diagnosis-target-list small,
 :root[data-theme='dark'] .diagnosis-session-row small,
-:root[data-theme='dark'] .evidence-row small,
-:root[data-theme='dark'] .plan-steps small {
+:root[data-theme='dark'] .evidence-row small {
   color: var(--theme-fg-muted);
+}
+
+.diagnosis-history-link {
+  align-self: center;
+  margin: 0 auto;
+  background: transparent;
+  border: none;
+  color: var(--theme-fg-muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
 }

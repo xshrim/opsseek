@@ -48,7 +48,6 @@ type passwordResetStore interface {
 
 type UserManagementStore interface {
 	CreateUser(context.Context, string, string, string, string, string) (User, error)
-	ListUsers(context.Context) ([]User, error)
 	GetUser(context.Context, string) (User, error)
 	UpdateUser(context.Context, string, UpdateUserInput) (User, error)
 }
@@ -278,14 +277,6 @@ func (s *Service) recordAudit(ctx context.Context, event audit.Event) error {
 		return nil
 	}
 	return s.auditor.Record(ctx, event)
-}
-
-func (s *Service) ListUsers(ctx context.Context) ([]User, error) {
-	store, ok := s.store.(UserManagementStore)
-	if !ok {
-		return nil, errors.New("user management is unavailable")
-	}
-	return store.ListUsers(ctx)
 }
 
 func (s *Service) CreateUser(ctx context.Context, input CreateUserInput) (User, error) {

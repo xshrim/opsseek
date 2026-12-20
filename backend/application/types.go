@@ -79,6 +79,16 @@ type Workspace struct {
 	Applications []Application     `json:"applications"`
 }
 
+// WorkspaceEndpoint is the small projection used while listener discovery is
+// pending. It avoids reloading the complete project workspace during polling.
+type WorkspaceEndpoint struct {
+	ApplicationID string   `json:"application_id"`
+	InstanceID    string   `json:"instance_id"`
+	Name          string   `json:"name"`
+	Endpoints     []string `json:"endpoints"`
+	Pending       bool     `json:"endpoints_pending"`
+}
+
 type Topology struct {
 	Nodes []TopologyNode `json:"nodes"`
 	Edges []TopologyEdge `json:"edges"`

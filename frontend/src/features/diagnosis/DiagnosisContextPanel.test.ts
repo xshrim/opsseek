@@ -127,6 +127,8 @@ function mountPanel(props: {
       diagnosisEvidenceTimeline: () => [],
       diagnosisEvidenceSourceTools: () => [],
       diagnosisEvidenceSummary: () => '',
+      loadMoreDiagnosisEvidence: () => {},
+      diagnosisEvidenceLoading: false,
       diagnosisResourceName: () => '未知资源',
       formatDate: () => '—'
     }

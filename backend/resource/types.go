@@ -1,6 +1,10 @@
 package resource
 
-import "time"
+import (
+	"time"
+
+	"opsseek/backend/pagination"
+)
 
 const (
 	AccessModeDirect = "direct"
@@ -100,12 +104,7 @@ type TopologyNode struct {
 	Depth    int      `json:"depth"`
 }
 
-type Page[T any] struct {
-	Items    []T   `json:"items"`
-	Page     int   `json:"page"`
-	PageSize int   `json:"page_size"`
-	Total    int64 `json:"total"`
-}
+type Page[T any] = pagination.PageEnvelope[T]
 
 type Pagination struct {
 	IncludeChecks    bool

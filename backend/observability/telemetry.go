@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"log"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,7 @@ type Build struct {
 // local development dependency-free while leaving instrumentation active as a
 // no-op through the global OpenTelemetry API.
 func Setup(ctx context.Context, serviceName, environment, endpoint string, build Build) (func(context.Context) error, error) {
+	SetFullContentCapture(strings.EqualFold(strings.TrimSpace(os.Getenv("OPSK_OTEL_CAPTURE_CONTENT")), "full"))
 	if strings.TrimSpace(endpoint) == "" {
 		return noopShutdown(), nil
 	}
@@ -47,11 +49,20 @@ func Setup(ctx context.Context, serviceName, environment, endpoint string, build
 	if err != nil {
 		return noopShutdown(), nil
 	}
-	traceExporter, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(endpoint))
+	headers := exporterHeaders(os.Getenv("OPSK_OTEL_HEADERS"))
+	traceOptions := []otlptracehttp.Option{otlptracehttp.WithEndpointURL(endpoint)}
+	if len(headers) > 0 {
+		traceOptions = append(traceOptions, otlptracehttp.WithHeaders(headers))
+	}
+	traceExporter, err := otlptracehttp.New(ctx, traceOptions...)
 	if err != nil {
 		return noopShutdown(), nil
 	}
-	metricExporter, err := otlpmetrichttp.New(ctx, otlpmetrichttp.WithEndpointURL(endpoint))
+	metricOptions := []otlpmetrichttp.Option{otlpmetrichttp.WithEndpointURL(endpoint)}
+	if len(headers) > 0 {
+		metricOptions = append(metricOptions, otlpmetrichttp.WithHeaders(headers))
+	}
+	metricExporter, err := otlpmetrichttp.New(ctx, metricOptions...)
 	if err != nil {
 		_ = traceExporter.Shutdown(ctx)
 		return noopShutdown(), nil
@@ -71,6 +82,17 @@ func Setup(ctx context.Context, serviceName, environment, endpoint string, build
 		_ = errors.Join(metrics.Shutdown(shutdownCtx), traces.Shutdown(shutdownCtx))
 		return nil
 	}, nil
+}
+
+func exporterHeaders(value string) map[string]string {
+	result := map[string]string{}
+	for _, item := range strings.Split(value, ",") {
+		parts := strings.SplitN(strings.TrimSpace(item), "=", 2)
+		if len(parts) == 2 && strings.TrimSpace(parts[0]) != "" {
+			result[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
+		}
+	}
+	return result
 }
 
 type exportStatus struct {
@@ -160,6 +182,20 @@ var instruments struct {
 	backgroundLastSuccess metric.Int64Gauge
 	backgroundQueue       metric.Int64Gauge
 	backgroundOldest      metric.Float64Gauge
+	engineActive          metric.Int64UpDownCounter
+	engineCapacity        metric.Int64Gauge
+	engineQueued          metric.Int64Gauge
+	engineWaitDuration    metric.Float64Histogram
+	executionQueueWait    metric.Float64Histogram
+	executionRetries      metric.Int64Counter
+	leaseRecoveries       metric.Int64Counter
+	llmRequestDuration    metric.Float64Histogram
+	llmInputTokens        metric.Int64Counter
+	llmOutputTokens       metric.Int64Counter
+	toolCallDuration      metric.Float64Histogram
+	knowledgeDuration     metric.Float64Histogram
+	evidenceDuration      metric.Float64Histogram
+	evidenceFailures      metric.Int64Counter
 }
 
 func initializeInstruments() {
@@ -181,7 +217,92 @@ func initializeInstruments() {
 		instruments.backgroundLastSuccess, _ = meter.Int64Gauge("opsseek.background.last_success", metric.WithUnit("s"))
 		instruments.backgroundQueue, _ = meter.Int64Gauge("opsseek.background.queue")
 		instruments.backgroundOldest, _ = meter.Float64Gauge("opsseek.background.queue.oldest_age", metric.WithUnit("s"))
+		instruments.engineActive, _ = meter.Int64UpDownCounter("opsseek.engine.slot.active")
+		instruments.engineCapacity, _ = meter.Int64Gauge("opsseek.engine.slot.capacity")
+		instruments.engineQueued, _ = meter.Int64Gauge("opsseek.engine.slot.queued")
+		instruments.engineWaitDuration, _ = meter.Float64Histogram("opsseek.engine.slot.wait.duration", metric.WithUnit("s"))
+		instruments.executionQueueWait, _ = meter.Float64Histogram("opsseek.execution.queue.wait.duration", metric.WithUnit("s"))
+		instruments.executionRetries, _ = meter.Int64Counter("opsseek.execution.retries")
+		instruments.leaseRecoveries, _ = meter.Int64Counter("opsseek.execution.lease.recoveries")
+		instruments.llmRequestDuration, _ = meter.Float64Histogram("opsseek.llm.request.duration", metric.WithUnit("s"))
+		instruments.llmInputTokens, _ = meter.Int64Counter("opsseek.llm.request.input_tokens")
+		instruments.llmOutputTokens, _ = meter.Int64Counter("opsseek.llm.request.output_tokens")
+		instruments.toolCallDuration, _ = meter.Float64Histogram("opsseek.tool.call.duration", metric.WithUnit("s"))
+		instruments.knowledgeDuration, _ = meter.Float64Histogram("opsseek.knowledge.retrieval.duration", metric.WithUnit("s"))
+		instruments.evidenceDuration, _ = meter.Float64Histogram("opsseek.evidence.persist.duration", metric.WithUnit("s"))
+		instruments.evidenceFailures, _ = meter.Int64Counter("opsseek.evidence.persist.failures")
 	})
+}
+
+func RecordEngineSlot(ctx context.Context, capacity, active, queued int64) {
+	initializeInstruments()
+	instruments.engineCapacity.Record(ctx, capacity)
+	instruments.engineActive.Add(ctx, active)
+	instruments.engineQueued.Record(ctx, queued)
+}
+
+func RecordEngineSlotWait(ctx context.Context, duration time.Duration, result string) {
+	initializeInstruments()
+	instruments.engineWaitDuration.Record(ctx, duration.Seconds(), metric.WithAttributes(attribute.String("result", result)))
+	instruments.executionQueueWait.Record(ctx, duration.Seconds(), metric.WithAttributes(attribute.String("result", result)))
+}
+
+func RecordExecutionRetry(ctx context.Context, component string) {
+	initializeInstruments()
+	instruments.executionRetries.Add(ctx, 1, metric.WithAttributes(attribute.String("component", component)))
+}
+
+func RecordLeaseRecovery(ctx context.Context, component string) {
+	initializeInstruments()
+	instruments.leaseRecoveries.Add(ctx, 1, metric.WithAttributes(attribute.String("component", component)))
+}
+
+func RecordLLMRequest(ctx context.Context, duration time.Duration, inputTokens, outputTokens int64, result string) {
+	initializeInstruments()
+	attrs := metric.WithAttributes(attribute.String("result", result))
+	instruments.llmRequestDuration.Record(ctx, duration.Seconds(), attrs)
+	if inputTokens > 0 {
+		instruments.llmInputTokens.Add(ctx, inputTokens, metric.WithAttributes(attribute.String("token.kind", "input")))
+	}
+	if outputTokens > 0 {
+		instruments.llmOutputTokens.Add(ctx, outputTokens, metric.WithAttributes(attribute.String("token.kind", "output")))
+	}
+}
+
+func RecordLLMTokens(ctx context.Context, inputTokens, outputTokens int64) {
+	initializeInstruments()
+	if inputTokens > 0 {
+		instruments.llmInputTokens.Add(ctx, inputTokens, metric.WithAttributes(attribute.String("token.kind", "input")))
+	}
+	if outputTokens > 0 {
+		instruments.llmOutputTokens.Add(ctx, outputTokens, metric.WithAttributes(attribute.String("token.kind", "output")))
+	}
+}
+
+func RecordToolCall(ctx context.Context, duration time.Duration, toolName, result string) {
+	initializeInstruments()
+	instruments.toolCallDuration.Record(ctx, duration.Seconds(), metric.WithAttributes(attribute.String("tool", safeMetricLabel(toolName)), attribute.String("result", result)))
+}
+
+func RecordKnowledgeRetrieval(ctx context.Context, duration time.Duration, result string) {
+	initializeInstruments()
+	instruments.knowledgeDuration.Record(ctx, duration.Seconds(), metric.WithAttributes(attribute.String("result", result)))
+}
+
+func RecordEvidencePersistence(ctx context.Context, duration time.Duration, failed bool) {
+	initializeInstruments()
+	instruments.evidenceDuration.Record(ctx, duration.Seconds())
+	if failed {
+		instruments.evidenceFailures.Add(ctx, 1)
+	}
+}
+
+func safeMetricLabel(value string) string {
+	value = strings.TrimSpace(value)
+	if len(value) > 96 {
+		return value[:96]
+	}
+	return value
 }
 
 func RecordBackground(ctx context.Context, module string, running, failed bool, lastSuccess int64) {

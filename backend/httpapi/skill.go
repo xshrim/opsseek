@@ -196,7 +196,7 @@ func registerAIRoutes(router chi.Router, llms llmService, skills skillService, e
 				writeAIError(w, r, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			writeJSON(w, http.StatusOK, collection(items))
 		})
 		if writer, ok := llms.(providerCatalogWriterService); ok {
 			router.With(guard(authorization.ProviderManage)).Post("/providers", func(w http.ResponseWriter, r *http.Request) {
@@ -234,7 +234,7 @@ func registerAIRoutes(router chi.Router, llms llmService, skills skillService, e
 	}
 	if skills != nil {
 		router.With(guard(authorization.SkillRead)).Get("/skill-tool-catalog", func(w http.ResponseWriter, r *http.Request) {
-			writeJSON(w, http.StatusOK, map[string]any{"items": toolcatalog.List()})
+			writeJSON(w, http.StatusOK, collection(toolcatalog.List()))
 		})
 		router.With(guard(authorization.SkillManage)).Post("/skills/import/preview", h.previewSkillImport)
 		router.With(guard(authorization.SkillManage)).Post("/skills/import/extract", h.extractSkillImport)
@@ -398,7 +398,7 @@ func (h aiHandler) listExpertVersions(w http.ResponseWriter, r *http.Request) {
 		writeAIError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeJSON(w, http.StatusOK, collection(items))
 }
 
 func (h aiHandler) createExpertGroupVersion(w http.ResponseWriter, r *http.Request) {
@@ -421,7 +421,7 @@ func (h aiHandler) listExpertGroupVersions(w http.ResponseWriter, r *http.Reques
 		writeAIError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeJSON(w, http.StatusOK, collection(items))
 }
 
 func (h aiHandler) publishExpertGroupVersion(w http.ResponseWriter, r *http.Request) {
@@ -608,7 +608,7 @@ func (h aiHandler) listVersions(w http.ResponseWriter, r *http.Request) {
 		writeAIError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeJSON(w, http.StatusOK, collection(items))
 }
 func (h aiHandler) publishVersion(w http.ResponseWriter, r *http.Request) {
 	var body publishSkillVersionRequest

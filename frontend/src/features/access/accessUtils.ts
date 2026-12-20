@@ -78,6 +78,21 @@ export function usersAtScopes(
   groups: Group[],
   groupMembers: Record<string, string[]>
 ) {
+  const visibleIds = memberIDsAtScopes(
+    scopeIds,
+    bindings,
+    groups,
+    groupMembers
+  );
+  return users.filter((user) => visibleIds.has(user.id));
+}
+
+export function memberIDsAtScopes(
+  scopeIds: Array<string | undefined>,
+  bindings: RoleBinding[],
+  groups: Group[],
+  groupMembers: Record<string, string[]>
+) {
   const scopes = new Set(scopeIds.filter((id): id is string => Boolean(id)));
   const activeGroups = groups.filter((group) => group.status === 'active');
   const memberIds = activeGroups
@@ -93,8 +108,7 @@ export function usersAtScopes(
           ? (groupMembers[binding.subject_id] ?? [])
           : []
     );
-  const visibleIds = new Set([...memberIds, ...boundIds]);
-  return users.filter((user) => visibleIds.has(user.id));
+  return new Set([...memberIds, ...boundIds]);
 }
 
 export function actorPermissionsAtScope(

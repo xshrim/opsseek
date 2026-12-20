@@ -28,6 +28,19 @@ type DiagnosisSessionActions = {
       attachments?: DiagnosisAttachment[];
     }
   ) => Promise<DiagnosisMessage>;
+  updateDiagnosisQueuedMessage?: (
+    sessionID: string,
+    messageID: string,
+    content: string
+  ) => Promise<DiagnosisMessage>;
+  deleteDiagnosisQueuedMessage?: (
+    sessionID: string,
+    messageID: string
+  ) => Promise<void>;
+  guideDiagnosisQueuedMessage?: (
+    sessionID: string,
+    messageID: string
+  ) => Promise<void>;
   deleteDiagnosis: (sessionID: string) => Promise<void>;
   deleteDiagnosisSessions: (sessionIDs: string[]) => Promise<unknown>;
   submit: <T>(
@@ -58,7 +71,7 @@ type DiagnosisSessionActions = {
   ) => Promise<DiagnosisSession>;
   refresh: (sessionID?: string) => Promise<void>;
   open: (sessionID: string) => void;
-  openForLatestQuestion: (sessionID: string) => void;
+  followQuestion: (sessionID: string, questionID: string) => Promise<void>;
   close: () => void;
   stop: () => Promise<void>;
 };
@@ -88,6 +101,7 @@ export type DiagnosisCommandState = {
   hiddenMessageIDs: string[];
   editingMessageID: string;
   editDraft: string;
+  queuedEditMessageID?: string;
 };
 
 export type DiagnosisCommandOptions = {
@@ -102,7 +116,6 @@ export type DiagnosisCommandOptions = {
   prompt: (message: string, initialValue: string) => string | null;
   onError: (message: string) => void;
   resetStreamState: () => void;
-  setAssistantMessageBaseline: (count: number) => void;
 };
 
 export function diagnosisMessageIDsReplacedByEdit(
@@ -120,6 +133,28 @@ export function diagnosisMessageIDsReplacedByEdit(
 }
 
 export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
+  async function updateQueuedMessage(
+    sessionID: string,
+    messageID: string,
+    content: string
+  ) {
+    if (!options.session.updateDiagnosisQueuedMessage)
+      throw new Error('queued message editing is unavailable');
+    return options.session.updateDiagnosisQueuedMessage(sessionID, messageID, content);
+  }
+
+  async function guideQueuedMessageRequest(sessionID: string, messageID: string) {
+    if (!options.session.guideDiagnosisQueuedMessage)
+      throw new Error('queued message guidance is unavailable');
+    return options.session.guideDiagnosisQueuedMessage(sessionID, messageID);
+  }
+
+  async function deleteQueuedMessageRequest(sessionID: string, messageID: string) {
+    if (!options.session.deleteDiagnosisQueuedMessage)
+      throw new Error('queued message deletion is unavailable');
+    return options.session.deleteDiagnosisQueuedMessage(sessionID, messageID);
+  }
+
   async function startDiagnosis(question: string) {
     const state = options.getState();
     if (!state.scopeID) {
@@ -196,41 +231,65 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
     }
   }
 
-  async function sendDiagnosisFollowup(question: string) {
+  async function sendDiagnosisFollowup(question: string, forceGuide = false) {
     const state = options.getState();
     const content = question.trim();
     if (!state.selectedSessionID || !content) return;
+    const activeExecution =
+      state.generating ||
+      Boolean(state.snapshot?.runs.some((run) => run.status === 'running'));
     await options.runAction(async () => {
-      const { result: created, stopRequested } = await options.session.submit(
-        () =>
-          options.session.askDiagnosis(state.selectedSessionID, {
-            content,
-            skill_id: state.skillID || undefined,
-            expert_id: state.expertID || undefined,
-            expert_group_id: state.expertGroupID || undefined,
-            links: state.links,
-            attachments: state.attachments
-          })
-      );
+      const ask = () =>
+        options.session.askDiagnosis(state.selectedSessionID, {
+          content,
+          skill_id: state.skillID || undefined,
+          expert_id: state.expertID || undefined,
+          expert_group_id: state.expertGroupID || undefined,
+          links: state.links,
+          attachments: state.attachments
+        });
+      let created: DiagnosisMessage;
+      let stopRequested = false;
+      if (activeExecution) {
+        created = await ask();
+      } else {
+        const submitted = await options.session.submit(ask);
+        created = submitted.result;
+        stopRequested = submitted.stopRequested;
+      }
       const current = options.getState();
+      if (current.selectedSessionID !== state.selectedSessionID) return;
       options.updateState({
         interruptedReason: '',
         generating: true,
         snapshot: current.snapshot
           ? {
               ...current.snapshot,
-              messages: current.snapshot.messages.some(
-                (message) => message.id === created.id
-              )
-                ? current.snapshot.messages
-                : [...current.snapshot.messages, created]
+              queued_messages: [
+                ...(current.snapshot.queued_messages ?? []).filter(
+                  (message) => message.id !== created.id
+                ),
+                created
+              ],
+              messages: current.snapshot.messages
             }
           : current.snapshot
       });
-      await options.refreshDiagnosis();
-      options.session.openForLatestQuestion(state.selectedSessionID);
+      if (forceGuide) {
+        await guideQueuedMessageRequest(state.selectedSessionID, created.id);
+      }
+      if (activeExecution && !forceGuide) {
+        await options.session.refresh(state.selectedSessionID);
+      } else {
+        await options.session.followQuestion(state.selectedSessionID, created.id);
+      }
+      if (options.getState().selectedSessionID !== state.selectedSessionID)
+        return;
       await options.scrollToQuestion(created.id, content);
-      if (stopRequested) {
+      if (
+        stopRequested &&
+        options.getState().selectedSessionID === state.selectedSessionID
+      ) {
         options.updateState({ stopRequested: false });
         await options.session.stop();
       }
@@ -239,7 +298,8 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
 
   async function submitDiagnosisMessage(
     composerText: string,
-    setComposerText: (value: string) => void
+    setComposerText: (value: string) => void,
+    forceGuide = false
   ) {
     const state = options.getState();
     const content =
@@ -247,11 +307,23 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       (state.links.length || state.attachments.length
         ? '请分析提供的附件和链接。'
         : '');
-    if (state.generating || !content) return;
+    if (!content) return;
     if (!state.selectedSessionID) {
       await startDiagnosis(content);
+    } else if (state.queuedEditMessageID) {
+      const messageID = state.queuedEditMessageID;
+      await options.runAction(async () => {
+        await updateQueuedMessage(state.selectedSessionID, messageID, content);
+        if (forceGuide) {
+          await guideQueuedMessageRequest(state.selectedSessionID, messageID);
+          await options.session.followQuestion(state.selectedSessionID, messageID);
+        } else {
+          await options.refreshDiagnosis(state.selectedSessionID);
+        }
+      });
+      options.updateState({ queuedEditMessageID: '' });
     } else {
-      await sendDiagnosisFollowup(content);
+      await sendDiagnosisFollowup(content, forceGuide);
     }
     setComposerText('');
     options.updateState({
@@ -260,6 +332,31 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       expertGroupID: '',
       links: [],
       attachments: []
+    });
+  }
+
+  function beginQueuedMessageEdit(message: DiagnosisMessage) {
+    options.updateState({
+      queuedEditMessageID: message.id,
+      composerText: message.content
+    });
+  }
+
+  async function deleteQueuedMessage(messageID: string) {
+    const state = options.getState();
+    if (!state.selectedSessionID) return;
+    await options.runAction(async () => {
+      await deleteQueuedMessageRequest(state.selectedSessionID, messageID);
+      await options.refreshDiagnosis(state.selectedSessionID);
+    });
+  }
+
+  async function guideQueuedMessage(messageID: string) {
+    const state = options.getState();
+    if (!state.selectedSessionID) return;
+    await options.runAction(async () => {
+      await guideQueuedMessageRequest(state.selectedSessionID, messageID);
+      await options.session.followQuestion(state.selectedSessionID, messageID);
     });
   }
 
@@ -316,7 +413,8 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       stopRequested: false,
       submissionPending: false,
       editingMessageID: '',
-      editDraft: ''
+      editDraft: '',
+      queuedEditMessageID: ''
     });
   }
 
@@ -385,22 +483,24 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
         () => options.session.askDiagnosis(state.selectedSessionID, { content })
       );
       const current = options.getState();
+      if (
+        current.selectedSessionID !== state.selectedSessionID ||
+        !current.snapshot
+      )
+        return;
       const replacedMessageIDs = diagnosisMessageIDsReplacedByEdit(
-        current.snapshot!.messages,
+        current.snapshot.messages,
         originalID
       );
-      const visibleMessages = current.snapshot!.messages.filter(
+      const visibleMessages = current.snapshot.messages.filter(
         (message) => !replacedMessageIDs.includes(message.id)
-      );
-      options.setAssistantMessageBaseline(
-        visibleMessages.filter((message) => message.role === 'assistant').length
       );
       options.updateState({
         hiddenMessageIDs: [
           ...new Set([...current.hiddenMessageIDs, ...replacedMessageIDs])
         ],
         snapshot: {
-          ...current.snapshot!,
+          ...current.snapshot,
           messages: [...visibleMessages, created]
         },
         editingMessageID: '',
@@ -408,9 +508,14 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
         interruptedReason: '',
         generating: true
       });
-      options.session.openForLatestQuestion(state.selectedSessionID);
+      await options.session.followQuestion(state.selectedSessionID, created.id);
+      if (options.getState().selectedSessionID !== state.selectedSessionID)
+        return;
       await options.scrollToQuestion(created.id, content);
-      if (stopRequested) {
+      if (
+        stopRequested &&
+        options.getState().selectedSessionID === state.selectedSessionID
+      ) {
         options.updateState({ stopRequested: false });
         await options.session.stop();
       }
@@ -419,8 +524,11 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
 
   return {
     beginDiagnosisEdit,
+    beginQueuedMessageEdit,
     clearDiagnosisHistory,
     deleteDiagnosisSession,
+    deleteQueuedMessage,
+    guideQueuedMessage,
     newDiagnosisSession,
     renameDiagnosisSession,
     saveDiagnosisEdit,

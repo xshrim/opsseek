@@ -13,6 +13,7 @@ import (
 	appdomain "opsseek/backend/application"
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
+	"opsseek/backend/pagination"
 	"opsseek/backend/resource"
 )
 
@@ -143,17 +144,8 @@ func TestOrchestratorCreatesTraceableReportFromObservedEvidence(t *testing.T) {
 	if !store.hasEvent("evidence.collected") || !store.hasEvent("report.ready") {
 		t.Fatalf("events = %#v, want evidence and report events", store.events)
 	}
-	reportReady, chainSaved := -1, -1
-	for index, entry := range store.log {
-		if entry == "event:report.ready" {
-			reportReady = index
-		}
-		if entry == "causal-chain.saved" {
-			chainSaved = index
-		}
-	}
-	if reportReady < 0 || chainSaved < 0 || reportReady > chainSaved {
-		t.Fatalf("persistence order=%v, want report ready before causal chain", store.log)
+	if !store.hasEvent("report.ready") || store.hasEvent("causal_chain.ready") || len(store.chains) != 0 {
+		t.Fatalf("report completion must not run supplemental chain inline: events=%#v chains=%#v", store.events, store.chains)
 	}
 }
 
@@ -217,7 +209,7 @@ func TestCompileCausalChainUsesOnlyCurrentEvidenceAndBoundedBudget(t *testing.T)
 		request = input
 		return engine.Result{Output: `{"summary":"已确认","nodes":[{"id":"n1","kind":"effect","statement":"错误率升高","status":"likely","confidence":0.4,"evidence_ids":["current"]}],"links":[]}`}, nil
 	}}, time.Minute)
-	chain, err := orchestrator.compileCausalChain(context.Background(), Session{ID: "session-1", ScopeID: "scope-1"}, Run{ID: "run-current", Sequence: 1}, "错误率升高", []Evidence{{ID: "old", RunID: "run-old"}, {ID: "current", RunID: "run-current"}})
+	chain, err := orchestrator.compileCausalChain(context.Background(), Session{ID: "session-1", ScopeID: "scope-1"}, Run{ID: "run-current", Sequence: 1}, "错误率升高", []Evidence{{ID: "old", RunID: "run-old"}, {ID: "current", RunID: "run-current"}}, 1)
 	if err != nil || len(chain.Nodes) != 1 || len(request.Messages) != 1 {
 		t.Fatalf("compile result=%#v request=%#v err=%v", chain, request, err)
 	}
@@ -226,6 +218,16 @@ func TestCompileCausalChainUsesOnlyCurrentEvidenceAndBoundedBudget(t *testing.T)
 	}
 	if strings.Contains(request.Messages[0].Content, "\"old\"") || !strings.Contains(request.Messages[0].Content, "\"current\"") {
 		t.Fatalf("causal input must contain only current evidence: %s", request.Messages[0].Content)
+	}
+}
+
+func TestCompileCausalChainReturnsModelErrorsForDurableRetry(t *testing.T) {
+	orchestrator := NewOrchestrator(&Service{store: newRecordingStore()}, fakeEngine{causal: func(context.Context, engine.Request) (engine.Result, error) {
+		return engine.Result{}, errors.New("provider temporarily unavailable")
+	}}, time.Minute)
+	_, err := orchestrator.compileCausalChain(context.Background(), Session{ID: "session-1", ScopeID: "scope-1"}, Run{ID: "run-1", Attempt: 1}, "结论", []Evidence{{ID: "evidence-1", RunID: "run-1"}}, 1)
+	if err == nil || !strings.Contains(err.Error(), "provider temporarily unavailable") {
+		t.Fatalf("causal model error = %v, want retryable provider error", err)
 	}
 }
 
@@ -871,11 +873,26 @@ func TestSafeTextRedactsBearerAndPreservesUTF8Boundaries(t *testing.T) {
 	}
 }
 
-func TestDiagnosisExecutionIDIsUniquePerRun(t *testing.T) {
-	first := diagnosisExecutionID("session-1", "run-1")
-	second := diagnosisExecutionID("session-1", "run-2")
-	if first == second || first != "diagnosis-session-1-run-1" || second != "diagnosis-session-1-run-2" {
-		t.Fatalf("execution IDs = %q and %q", first, second)
+func TestDiagnosisInvestigationRecoveryUsesNewExecution(t *testing.T) {
+	var ids []string
+	o := &Orchestrator{engine: fakeEngine{execute: func(ctx context.Context, input engine.Request) (engine.Result, error) {
+		ids = append(ids, input.ExecutionID)
+		return engine.Result{}, nil
+	}}}
+	for n := 1; n <= 2; n++ {
+		run := Run{ID: "r", Attempt: n}
+		o.executeInvestigation(t.Context(), Session{ID: "s"}, run, &InvestigationTask{Ref: "investigation_1"}, engine.Expert{})
+		ids = append(ids, run.executionID("main"), run.executionID("chain"))
+	}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			t.Fatal("duplicate execution", id)
+		}
+		seen[id] = true
+	}
+	if len(seen) != 6 {
+		t.Fatal(ids)
 	}
 }
 
@@ -907,7 +924,6 @@ type recordingStore struct {
 	session  Session
 	targets  []Target
 	messages []Message
-	plan     Plan
 	evidence []Evidence
 	runs     []Run
 	chains   []CausalChain
@@ -938,7 +954,7 @@ func newRecordingStore() *recordingStore {
 
 func (s *recordingStore) Start(context.Context, StartInput) (Session, error) { return s.session, nil }
 func (s *recordingStore) Get(context.Context, string) (Session, error)       { return s.session, nil }
-func (s *recordingStore) List(context.Context, string, string, int) ([]Session, error) {
+func (s *recordingStore) List(context.Context, string, string, int, *pagination.Position) ([]Session, error) {
 	return []Session{s.session}, nil
 }
 func (s *recordingStore) SetScopeShared(_ context.Context, _ string, shared bool) (Session, error) {
@@ -966,9 +982,6 @@ func (s *recordingStore) AppendMessage(_ context.Context, sessionID string, inpu
 	s.log = append(s.log, "message:"+input.Role)
 	return message, nil
 }
-func (s *recordingStore) PinMessageSkillVersion(_ context.Context, sessionID, messageID, skillID, skillVersionID string) (Message, error) {
-	return s.PinMessageExecutionVersions(context.Background(), sessionID, messageID, AppendMessageInput{SkillID: skillID, SkillVersionID: skillVersionID})
-}
 func (s *recordingStore) PinMessageExecutionVersions(_ context.Context, sessionID, messageID string, input AppendMessageInput) (Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -987,32 +1000,6 @@ func (s *recordingStore) PinSessionSkillSnapshot(_ context.Context, _ string, ve
 	s.session.SkillSnapshot = mustJSON(versions)
 	return s.session, nil
 }
-func (s *recordingStore) CreatePlan(_ context.Context, sessionID, summary string, steps []PlanStep) (Plan, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for index := range steps {
-		steps[index].ID = fmt.Sprintf("step-%d", index+1)
-		steps[index].PlanID = "plan-1"
-		steps[index].Sequence = index + 1
-	}
-	s.plan = Plan{ID: "plan-1", SessionID: sessionID, Summary: summary, Steps: steps}
-	return s.plan, nil
-}
-func (s *recordingStore) Plan(context.Context, string) (Plan, error) {
-	if s.plan.ID == "" {
-		return Plan{}, ErrNotFound
-	}
-	return s.plan, nil
-}
-func (s *recordingStore) UpdateStep(_ context.Context, id, status, detail string) (PlanStep, error) {
-	for index := range s.plan.Steps {
-		if s.plan.Steps[index].ID == id {
-			s.plan.Steps[index].Status, s.plan.Steps[index].Detail = status, detail
-			return s.plan.Steps[index], nil
-		}
-	}
-	return PlanStep{}, ErrNotFound
-}
 func (s *recordingStore) AppendEvent(_ context.Context, sessionID string, input CreateEventInput) (Event, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1022,9 +1009,6 @@ func (s *recordingStore) AppendEvent(_ context.Context, sessionID string, input 
 	s.log = append(s.log, "event:"+input.Type)
 	return event, nil
 }
-func (s *recordingStore) EventsAfter(context.Context, string, int64, int) ([]Event, error) {
-	return s.events, nil
-}
 func (s *recordingStore) SaveEvidence(_ context.Context, sessionID string, input CreateEvidenceInput) (Evidence, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1032,8 +1016,16 @@ func (s *recordingStore) SaveEvidence(_ context.Context, sessionID string, input
 	s.evidence = append(s.evidence, item)
 	return item, nil
 }
-func (s *recordingStore) Evidence(context.Context, string) ([]Evidence, error) {
+func (s *recordingStore) Evidence(context.Context, string, string) ([]Evidence, error) {
 	return s.evidence, nil
+}
+func (s *recordingStore) EvidencePage(_ context.Context, _ string, limit int, _ *pagination.Position) ([]Evidence, bool, *pagination.Position, error) {
+	items := s.evidence
+	if len(items) > limit {
+		items = items[:limit]
+		return items, true, &pagination.Position{CreatedAt: items[len(items)-1].CreatedAt, ID: items[len(items)-1].ID}, nil
+	}
+	return items, false, nil, nil
 }
 func (s *recordingStore) RecentEvidence(_ context.Context, _ string, limit int) ([]Evidence, error) {
 	if limit <= 0 || limit > 8 {
@@ -1052,7 +1044,7 @@ func (s *recordingStore) EvidenceForRun(_ context.Context, _, runID string) ([]E
 	return items, nil
 }
 func (s *recordingStore) CreateRun(_ context.Context, sessionID, messageID string, collaboration int) (Run, error) {
-	item := Run{ID: fmt.Sprintf("run-%d", len(s.runs)+1), SessionID: sessionID, Sequence: len(s.runs) + 1, QuestionMessageID: pointer(messageID), Status: "running", StartedAt: time.Now(), Collaboration: collaboration}
+	item := Run{ID: fmt.Sprintf("run-%d", len(s.runs)+1), SessionID: sessionID, Sequence: len(s.runs) + 1, QuestionMessageID: pointer(messageID), Status: "running", Collaboration: collaboration}
 	s.runs = append(s.runs, item)
 	return item, nil
 }
@@ -1087,25 +1079,41 @@ func (s *recordingStore) Report(context.Context, string) (Report, error) {
 	}
 	return s.report, nil
 }
-func (s *recordingStore) ClaimRun(context.Context, string) (Session, bool, error) {
+func (s *recordingStore) RecentEvents(context.Context, string, string, int) ([]Event, error) {
+	return s.events, nil
+}
+func (*recordingStore) HeartbeatRun(context.Context, string, string, time.Duration) (bool, error) {
+	return true, nil
+}
+func (*recordingStore) ReleaseRunLease(context.Context, string, string) error { return nil }
+func (s *recordingStore) ClaimRunLease(ctx context.Context, id, token string, lease time.Duration) (Session, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.claimed {
 		return Session{}, false, nil
 	}
 	s.claimed = true
+	if len(s.messages) > 0 {
+		s.session.activeRun, _ = s.CreateRun(ctx, id, s.messages[len(s.messages)-1].ID, collaborationOrDefault(s.session.Collaboration))
+	}
 	s.session.Status = StatusPlanning
 	return s.session, true, nil
 }
-func (s *recordingStore) SetStatus(_ context.Context, _ string, status Status) (Session, error) {
+func (s *recordingStore) SetStatus(_ context.Context, _ string, status Status) error {
 	s.session.Status = status
-	return s.session, nil
+	return nil
 }
-func (s *recordingStore) Reopen(context.Context, string) (Session, error) {
-	s.session.Status = StatusQueued
-	return s.session, nil
-}
-func (s *recordingStore) Finish(_ context.Context, _ string, status Status, code, message string) (Session, error) {
+func (s *recordingStore) Finish(ctx context.Context, id string, c Completion) error {
+	if c.Answer != "" {
+		_, _ = s.AppendMessage(ctx, id, AppendMessageInput{Role: "assistant", Content: c.Answer})
+	}
+	if c.Report != nil {
+		*c.Report, _ = s.SaveReport(ctx, *c.Report)
+	}
+	for _, e := range append(c.Events, c.terminalEvent()) {
+		_, _ = s.AppendEvent(ctx, id, e)
+	}
+	status, code, message := c.Status, c.Code, c.Message
 	if (status == StatusSucceeded || status == StatusFailed) && len(s.runs) > 0 {
 		latestRun := s.runs[len(s.runs)-1]
 		for i := len(s.messages) - 1; i >= 0; i-- {
@@ -1118,7 +1126,8 @@ func (s *recordingStore) Finish(_ context.Context, _ string, status Status, code
 		}
 	}
 	s.session.Status, s.session.ErrorCode, s.session.ErrorMessage = status, code, message
-	return s.session, nil
+	_, _ = s.FinishRun(ctx, s.session.activeRun.ID, string(c.Status))
+	return nil
 }
 func (s *recordingStore) hasEvent(kind string) bool {
 	for _, event := range s.events {
@@ -1148,16 +1157,16 @@ func TestQueuedDiagnosisCancellationPersistsWithoutLocalWaiter(t *testing.T) {
 	}
 }
 
-func TestFollowUpUsesLatestUserEvenWhenPreviousAnswerWasSavedLater(t *testing.T) {
+func TestFollowUpIncludesCompletedTurnBeforeClaimedQuestion(t *testing.T) {
 	store := newRecordingStore()
 	store.targets = nil
 	store.messages = append(store.messages,
-		Message{ID: "follow-up", Role: "user", Content: "new question"},
 		Message{ID: "old-answer", Role: "assistant", Content: "previous answer"},
+		Message{ID: "follow-up", Role: "user", Content: "new question"},
 	)
 	orchestrator := NewOrchestrator(&Service{store: store}, fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
 		last := request.Messages[len(request.Messages)-1]
-		if last.Role != "user" || last.Content != "new question" {
+		if len(request.Messages) != 3 || request.Messages[1].Content != "previous answer" || last.Role != "user" || last.Content != "new question" {
 			t.Fatalf("follow-up input = %#v", request.Messages)
 		}
 		return engine.Result{Output: "new answer"}, nil
@@ -1167,5 +1176,53 @@ func TestFollowUpUsesLatestUserEvenWhenPreviousAnswerWasSavedLater(t *testing.T)
 	}
 	if len(store.runs) != 1 || store.runs[0].QuestionMessageID == nil || *store.runs[0].QuestionMessageID != "follow-up" {
 		t.Fatalf("follow-up run = %#v", store.runs)
+	}
+}
+
+func (s *recordingStore) Snapshot(ctx context.Context, id string, _ int) (Snapshot, error) {
+	session, err := s.Get(ctx, id)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if err = ensureSessionAccess(ctx, session); err != nil {
+		return Snapshot{}, err
+	}
+	return readSnapshot(ctx, s, session)
+}
+func (s *recordingStore) EventsAfter(ctx context.Context, id string, after int64, limit int) ([]Event, error) {
+	if err := ensureSessionAccess(ctx, s.session); err != nil {
+		return nil, err
+	}
+	return s.events, nil
+}
+func (s *recordingStore) EventsAfterRun(ctx context.Context, id, _ string, _ int, after int64, limit int) ([]Event, error) {
+	return s.EventsAfter(ctx, id, after, limit)
+}
+
+type completionStore struct {
+	Store
+	calls      int
+	firstError error
+}
+
+func (s *completionStore) Finish(context.Context, string, Completion) error {
+	s.calls++
+	if s.calls == 1 {
+		return s.firstError
+	}
+	return nil
+}
+func TestCompletionRetriesOnlyTransientFailure(t *testing.T) {
+	for _, tc := range []struct {
+		first, want error
+		calls       int
+	}{
+		{errors.New("transient"), nil, 2}, {ErrConflict, ErrConflict, 1}, {ErrNotFound, ErrNotFound, 1},
+	} {
+		s := &completionStore{firstError: tc.first}
+		o := Orchestrator{Service: &Service{store: s}}
+		if err := o.saveCompletion(t.Context(), "session", Completion{}); !errors.Is(err, tc.want) || s.calls != tc.calls {
+			t.Fatalf("first=%v got %v after %d calls", tc.first, err, s.calls)
+		}
 	}
 }

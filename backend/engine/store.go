@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"opsseek/backend/authorization"
+	"opsseek/backend/pagination"
 )
 
 type EventStore interface {
@@ -53,17 +54,18 @@ type ToolCallRecord struct {
 
 type ToolCallStore interface {
 	RecordToolCall(context.Context, ToolCallRecord) error
-	ListToolCalls(context.Context, string, int) ([]ToolCallRecord, error)
+	ListToolCalls(context.Context, string, int, int) ([]ToolCallRecord, error)
 }
 
 // EvidenceStore persists and validates evidence against an execution.
 type EvidenceStore interface {
 	SaveExecutionEvidence(context.Context, string, string, ToolObservation) (string, error)
-	ListExecutionEvidence(context.Context, string, string, int, int) ([]StoredEvidence, error)
+	ListExecutionEvidence(context.Context, string, string, *pagination.Position, int) ([]StoredEvidence, error)
 	CanReadInspectionEvidence(context.Context, string, authorization.ScopeFilter) (bool, error)
 }
 
 type StoredEvidence struct {
+	CreatedAt       time.Time       `json:"-"`
 	ID              string          `json:"id"`
 	ExecutionID     string          `json:"execution_id"`
 	EvidenceType    string          `json:"evidence_type"`
@@ -104,7 +106,7 @@ func (s *PostgresStore) SaveExecutionEvidence(ctx context.Context, executionID, 
 	summary := safeProgressText(fmt.Sprint(summarizeObservation(observation.Result.Output)), 800)
 	var id string
 	err = s.pool.QueryRow(ctx, `INSERT INTO engine_execution_evidence (execution_id,scope_id,evidence_type,source,resource_id,observation_id,knowledge_base_id,document_id,document_title,chunk_id,source_uri,position_start,position_end,score,status,collected_at,summary,content,untrusted,partial,call_id,call_sequence,error_code)
-		SELECT e.execution_id,e.scope_id,$3,$4,NULLIF($5,''),NULLIF($6,''),NULLIF($7,''),NULLIF($8,''),NULLIF($9,''),NULLIF($10,''),NULLIF($11,''),$12,$13,$14,$15,$16,$17,$18::jsonb,true,$19,$20,$21,$22
+		SELECT e.execution_id,e.scope_id,$3,$4,NULLIF($5,''),NULLIF($6,''),NULLIF($7,''),NULLIF($8,''),$9,NULLIF($10,''),NULLIF($11,''),$12,$13,$14,$15,$16,$17,$18::jsonb,true,$19,$20,$21,$22
 		FROM engine_executions e WHERE e.execution_id=$1 AND e.scope_id=$2
 		RETURNING id`, executionID, scopeID, observation.Type, observation.ToolName, observation.ResourceID, observation.ObservationID, observation.KnowledgeBaseID, observation.DocumentID, observation.DocumentTitle, observation.ChunkID, observation.SourceURI, observation.PositionStart, observation.PositionEnd, observation.Score, observation.Status, observation.CollectedAt, summary, payload, observation.Result.Truncated, observation.CallID, observation.CallSequence, observation.ErrorCode).Scan(&id)
 	if err != nil {
@@ -113,7 +115,7 @@ func (s *PostgresStore) SaveExecutionEvidence(ctx context.Context, executionID, 
 	return id, nil
 }
 
-func (s *PostgresStore) ListExecutionEvidence(ctx context.Context, executionID, evidenceID string, offset, limit int) ([]StoredEvidence, error) {
+func (s *PostgresStore) ListExecutionEvidence(ctx context.Context, executionID, evidenceID string, after *pagination.Position, limit int) ([]StoredEvidence, error) {
 	if s == nil || s.pool == nil || strings.TrimSpace(executionID) == "" {
 		return nil, fmt.Errorf("Engine evidence store is unavailable")
 	}
@@ -121,19 +123,18 @@ func (s *PostgresStore) ListExecutionEvidence(ctx context.Context, executionID, 
 	if !authorized {
 		return nil, authorization.ErrForbidden
 	}
-	limit = min(max(limit, 1), 100)
-	offset = max(offset, 0)
+	at, id := after.Values()
 	rows, err := s.pool.Query(ctx, `SELECT evidence.id,evidence.execution_id,evidence.evidence_type,evidence.source,
 		COALESCE(evidence.resource_id,''),COALESCE(evidence.observation_id,''),COALESCE(evidence.knowledge_base_id,''),
 		COALESCE(evidence.document_id,''),COALESCE(evidence.document_title,''),COALESCE(evidence.chunk_id,''),COALESCE(evidence.source_uri,''),
 		COALESCE(evidence.position_start,0),COALESCE(evidence.position_end,0),COALESCE(evidence.score,0),
 		evidence.status,evidence.collected_at,evidence.summary,CASE WHEN $2<>'' THEN evidence.content ELSE NULL END,
-		evidence.untrusted,evidence.partial,evidence.call_id,evidence.call_sequence,evidence.error_code
+		evidence.untrusted,evidence.partial,evidence.call_id,evidence.call_sequence,evidence.error_code,evidence.created_at
 		FROM engine_execution_evidence evidence
 		LEFT JOIN resources source ON source.id=COALESCE(evidence.knowledge_base_id,evidence.resource_id) AND source.deleted_at IS NULL
 		WHERE evidence.execution_id=$1 AND ($2='' OR evidence.id=$2)
 		  AND (COALESCE(evidence.knowledge_base_id,evidence.resource_id) IS NULL OR source.scope_id=ANY($3::text[]) OR source.id=ANY($4::text[]))
-		ORDER BY evidence.created_at,evidence.id LIMIT $5 OFFSET $6`, executionID, evidenceID, filter.ScopeIDs, filter.ResourceIDs, limit, offset)
+		AND ($6::timestamptz IS NULL OR (evidence.created_at,evidence.id)>($6,$7)) ORDER BY evidence.created_at,evidence.id LIMIT $5`, executionID, evidenceID, filter.ScopeIDs, filter.ResourceIDs, limit, at, id)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +142,7 @@ func (s *PostgresStore) ListExecutionEvidence(ctx context.Context, executionID, 
 	items := make([]StoredEvidence, 0)
 	for rows.Next() {
 		var item StoredEvidence
-		if err := rows.Scan(&item.ID, &item.ExecutionID, &item.EvidenceType, &item.Source, &item.ResourceID, &item.ObservationID, &item.KnowledgeBaseID, &item.DocumentID, &item.DocumentTitle, &item.ChunkID, &item.SourceURI, &item.PositionStart, &item.PositionEnd, &item.Score, &item.Status, &item.CollectedAt, &item.Summary, &item.Content, &item.Untrusted, &item.Partial, &item.CallID, &item.CallSequence, &item.ErrorCode); err != nil {
+		if err := rows.Scan(&item.ID, &item.ExecutionID, &item.EvidenceType, &item.Source, &item.ResourceID, &item.ObservationID, &item.KnowledgeBaseID, &item.DocumentID, &item.DocumentTitle, &item.ChunkID, &item.SourceURI, &item.PositionStart, &item.PositionEnd, &item.Score, &item.Status, &item.CollectedAt, &item.Summary, &item.Content, &item.Untrusted, &item.Partial, &item.CallID, &item.CallSequence, &item.ErrorCode, &item.CreatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -326,14 +327,14 @@ func (s *PostgresStore) RecordToolCall(ctx context.Context, record ToolCallRecor
 	return err
 }
 
-func (s *PostgresStore) ListToolCalls(ctx context.Context, executionID string, limit int) ([]ToolCallRecord, error) {
+func (s *PostgresStore) ListToolCalls(ctx context.Context, executionID string, after, limit int) ([]ToolCallRecord, error) {
 	if s == nil || s.pool == nil {
 		return nil, fmt.Errorf("Engine tool call store is unavailable")
 	}
 	if limit < 1 || limit > 500 {
 		limit = 200
 	}
-	rows, err := s.pool.Query(ctx, `SELECT execution_id, sequence, COALESCE(provider_id::text, ''), COALESCE(model_name, ''), COALESCE(resource_id::text, ''), tool_name, arguments, output, status, COALESCE(error_code, ''), COALESCE(error_message, ''), started_at, completed_at, duration_ms FROM engine_execution_tool_calls WHERE execution_id = $1 ORDER BY sequence LIMIT $2`, executionID, limit)
+	rows, err := s.pool.Query(ctx, `SELECT execution_id, sequence, COALESCE(provider_id::text, ''), COALESCE(model_name, ''), COALESCE(resource_id::text, ''), tool_name, arguments, output, status, COALESCE(error_code, ''), COALESCE(error_message, ''), started_at, completed_at, duration_ms FROM engine_execution_tool_calls WHERE execution_id = $1 AND sequence>$3 ORDER BY sequence LIMIT $2`, executionID, limit, after)
 	if err != nil {
 		return nil, err
 	}
@@ -422,3 +423,42 @@ func sensitiveValueKey(key string) bool {
 
 var _ EventStore = (*PostgresStore)(nil)
 var _ ToolCallStore = (*PostgresStore)(nil)
+
+// InspectionEvidence loads only verified summaries for the original execution,
+// resource and evidence triples recorded by finish_resource_check.
+func (s *PostgresStore) InspectionEvidence(ctx context.Context, scope string, refs []EvidenceReference) ([]EvidenceReference, error) {
+	filter, ok := authorization.ResourceUseFilterFromContext(ctx)
+	if !ok || len(refs) == 0 {
+		return nil, authorization.ErrForbidden
+	}
+	data, err := json.Marshal(refs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT e.id,e.execution_id,e.resource_id,e.evidence_type,e.source,e.status,e.collected_at,e.summary
+ FROM jsonb_to_recordset($1::jsonb) ref(id text,execution_id text,resource_id text)
+ JOIN engine_execution_evidence e USING(id,execution_id,resource_id)
+ JOIN engine_executions x ON x.execution_id=e.execution_id AND x.purpose='inspection'
+ JOIN resources r ON r.id=e.resource_id AND r.deleted_at IS NULL AND r.status<>'disabled'
+ WHERE e.scope_id=$2 AND e.status='succeeded' AND NOT e.partial AND e.knowledge_base_id IS NULL
+ AND (r.scope_id=ANY($3::text[]) OR r.id=ANY($4::text[])) ORDER BY e.collected_at,e.id`, data, scope, filter.ScopeIDs, filter.ResourceIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []EvidenceReference
+	for rows.Next() {
+		var e EvidenceReference
+		if err := rows.Scan(&e.ID, &e.ExecutionID, &e.ResourceID, &e.Type, &e.Source, &e.Status, &e.CollectedAt, &e.Summary); err != nil {
+			return nil, err
+		}
+		items = append(items, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) != len(refs) {
+		return nil, fmt.Errorf("inspection evidence missing or no longer authorized")
+	}
+	return items, nil
+}

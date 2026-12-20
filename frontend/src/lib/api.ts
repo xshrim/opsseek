@@ -190,6 +190,13 @@ export interface ProjectWorkspace {
   }>;
   applications: Application[];
 }
+export interface WorkspaceEndpoint {
+  application_id: string;
+  instance_id: string;
+  name: string;
+  endpoints: string[];
+  endpoints_pending: boolean;
+}
 export interface ProjectTopology {
   nodes: Array<{
     id: string;
@@ -623,8 +630,7 @@ export interface InspectionTask {
   expert_group_version_id?: string;
   skill_id?: string;
   skill_version_id?: string;
-  timeout: number;
-  timeout_seconds?: number;
+  timeout_seconds: number;
   retries: number;
   max_tool_calls: number;
   max_tokens: number;
@@ -663,6 +669,45 @@ export interface InspectionEvent {
   level: 'critical' | 'warning' | 'notice' | 'info';
   title: string;
   created_at: string;
+}
+
+export interface ObservabilityRecord {
+  id: string;
+  kind: 'diagnosis' | 'inspection' | 'workflow' | string;
+  scope_id: string;
+  title: string;
+  status: string;
+  created_at: string;
+  started_at?: string;
+  completed_at?: string;
+  execution_id?: string;
+}
+
+export interface ObservabilityStep {
+  id: string;
+  parent_id?: string;
+  kind: string;
+  name: string;
+  status?: string;
+  started_at?: string;
+  completed_at?: string;
+  duration_ms?: number;
+  input?: unknown;
+  output?: unknown;
+  error?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface ObservabilityDetail {
+  record: ObservabilityRecord;
+  steps: ObservabilityStep[];
+}
+
+export interface ObservabilityExecutionPage {
+  items: ObservabilityRecord[];
+  total: number;
+  has_more: boolean;
+  next?: number;
 }
 
 export interface InspectionRuleCondition {
@@ -807,6 +852,7 @@ export interface DiagnosisTarget {
 }
 
 export interface DiagnosisMessage {
+  partial?: boolean;
   id: string;
   session_id: string;
   role: 'user' | 'assistant' | 'system';
@@ -828,27 +874,6 @@ export interface DiagnosisAttachment {
   content: string;
 }
 
-export interface DiagnosisPlanStep {
-  id: string;
-  plan_id: string;
-  sequence: number;
-  phase: 'plan' | 'collect' | 'verify' | 'summarize';
-  status: string;
-  title: string;
-  detail: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface DiagnosisPlan {
-  id: string;
-  session_id: string;
-  summary: string;
-  steps: DiagnosisPlanStep[];
-  created_at: string;
-  updated_at: string;
-}
-
 export interface DiagnosisEvidence {
   id: string;
   session_id: string;
@@ -861,7 +886,7 @@ export interface DiagnosisEvidence {
   window_end?: string;
   content_hash: string;
   summary: Record<string, unknown>;
-  content: unknown;
+  content?: unknown;
   partial: boolean;
   untrusted: boolean;
   created_at: string;
@@ -874,8 +899,12 @@ export interface DiagnosisRun {
   session_id: string;
   sequence: number;
   question_message_id?: string;
-  status: 'running' | 'succeeded' | 'failed' | 'cancelled';
-  started_at: string;
+  attempt?: number;
+  causal_chain_status?:
+    'not_started' | 'queued' | 'running' | 'succeeded' | 'failed';
+  answer_message_id?: string;
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+  started_at?: string;
   completed_at?: string;
 }
 
@@ -938,6 +967,7 @@ export interface DiagnosisCausalChain {
 }
 
 export interface DiagnosisReport {
+  run_id?: string;
   id: string;
   session_id: string;
   status: string;
@@ -948,10 +978,12 @@ export interface DiagnosisReport {
 }
 
 export interface DiagnosisSnapshot {
+  before_sequence?: number;
+  evidence_next?: string;
   session: DiagnosisSession;
   targets: DiagnosisTarget[];
   messages: DiagnosisMessage[];
-  plan?: DiagnosisPlan;
+  queued_messages?: DiagnosisMessage[];
   evidence: DiagnosisEvidence[];
   runs: DiagnosisRun[];
   causal_chains: DiagnosisCausalChain[];
@@ -1343,6 +1375,140 @@ const patch = (body: unknown): RequestInit => ({
   body: JSON.stringify(body)
 });
 
+interface DraftConnectionInputs {
+  docker: {
+    daemon_type?: 'dockerd' | 'containerd';
+    namespace?: string;
+    host: string;
+    timeout?: number | string;
+    tls_ca?: string;
+    tls_cert?: string;
+    tls_key?: string;
+    skip_tls_verify?: boolean;
+  };
+  kubernetes: {
+    kubeconfig?: string;
+    server?: string;
+    ca?: string;
+    token?: string;
+    client_cert?: string;
+    client_key?: string;
+    context?: string;
+    skip_tls_verify?: boolean;
+  };
+  host: {
+    host?: string;
+    port?: number;
+    username?: string;
+    auth_method?: string;
+    password?: string;
+    private_key?: string;
+    passphrase?: string;
+    known_hosts?: string;
+    timeout_seconds?: number;
+  };
+  postgresql: {
+    host: string;
+    port: number;
+    database: string;
+    username: string;
+    password: string;
+    timeout_seconds?: number;
+  };
+  redis: {
+    host: string;
+    port: number;
+    database: number;
+    username: string;
+    password: string;
+    timeout_seconds?: number;
+  };
+  tongrds: DraftConnectionInputs['redis'];
+  nacos: {
+    host: string;
+    port: number;
+    scheme?: string;
+    context_path?: string;
+    username?: string;
+    password?: string;
+    access_token?: string;
+    timeout_seconds?: number;
+  };
+  mysql: DraftConnectionInputs['postgresql'];
+  oracle: {
+    host: string;
+    port: number;
+    service_name?: string;
+    sid?: string;
+    username: string;
+    password: string;
+    timeout_seconds?: number;
+    tls?: boolean;
+  };
+  oceanbase: {
+    host: string;
+    port: number;
+    mode: 'mysql' | 'oracle';
+    database?: string;
+    service_name?: string;
+    username: string;
+    password: string;
+    timeout_seconds?: number;
+  };
+  rabbitmq: {
+    url: string;
+    username?: string;
+    password?: string;
+    timeout_seconds?: number;
+    tls_insecure?: boolean;
+  };
+  nats: {
+    url: string;
+    monitoring_url?: string;
+    username?: string;
+    password?: string;
+    token?: string;
+    timeout_seconds?: number;
+    tls_insecure?: boolean;
+  };
+  minio: {
+    endpoint: string;
+    access_key?: string;
+    secret_key?: string;
+    session_token?: string;
+    region?: string;
+    secure?: boolean;
+    timeout_seconds?: number;
+  };
+  kafka: {
+    brokers: string[];
+    username?: string;
+    password?: string;
+    tls?: boolean;
+    tls_server_name?: string;
+    timeout_seconds?: number;
+  };
+  rocketmq: {
+    namesrv_addrs: string[];
+    broker_addr?: string;
+    access_key?: string;
+    secret_key?: string;
+    namespace?: string;
+    timeout_seconds?: number;
+  };
+  elasticsearch: {
+    url: string;
+    username?: string;
+    password?: string;
+    tls_insecure?: boolean;
+    timeout_seconds?: number;
+  };
+}
+
+async function requestItems<T>(path: string, init?: RequestInit): Promise<T[]> {
+  return (await request<ListResult<T>>(path, init)).items;
+}
+
 export const api = {
   mockError: (number?: number) =>
     request<never>(
@@ -1388,7 +1554,6 @@ export const api = {
         `api/v1/teams/?page=${page}&page_size=${pageSize}`
       )
     ),
-  team: (id: string) => request<Team>(`api/v1/teams/${id}/`),
   createTeam: (body: {
     name: string;
     description: string;
@@ -1412,7 +1577,6 @@ export const api = {
         `api/v1/projects?page=${page}&page_size=${pageSize}`
       )
     ),
-  project: (id: string) => request<Project>(`api/v1/projects/${id}/`),
   createProject: (
     teamId: string,
     body: {
@@ -1439,6 +1603,10 @@ export const api = {
     }),
   projectWorkspace: (id: string) =>
     request<ProjectWorkspace>(`api/v1/projects/${id}/workspace`),
+  projectWorkspaceEndpoints: (id: string) =>
+    request<ListResult<WorkspaceEndpoint>>(
+      `api/v1/projects/${id}/workspace/endpoints`
+    ),
   projectTopology: (id: string) =>
     request<ProjectTopology>(`api/v1/projects/${id}/topology`),
   addProjectTopologyResource: (projectId: string, resourceId: string) =>
@@ -1497,12 +1665,16 @@ export const api = {
     request<void>(`api/v1/projects/${projectId}/topology/edges/${edgeId}`, {
       method: 'DELETE'
     }),
-  applications: (projectId: string) =>
-    request<{ items: Application[] }>(
-      `api/v1/projects/${projectId}/applications`
+  applicationOptions: (projectId: string) =>
+    fetchAllPages(
+      (page, size) =>
+        request<ListResult<Application>>(
+          `api/v1/projects/${projectId}/applications?page=${page}&page_size=${size}`
+        ),
+      200
     ),
   diagnosisApplications: (scopeId: string) =>
-    request<Application[]>(
+    requestItems<Application>(
       `api/v1/diagnosis/applications?scope_id=${encodeURIComponent(scopeId)}`
     ),
   application: (projectId: string, id: string) =>
@@ -1516,7 +1688,7 @@ export const api = {
     projectId: string,
     items: Array<Record<string, unknown>>
   ) =>
-    request<{ items: Application[] }>(
+    request<ListResult<Application>>(
       `api/v1/projects/${projectId}/applications/batch`,
       json({ items })
     ),
@@ -1533,15 +1705,6 @@ export const api = {
     request<void>(`api/v1/projects/${projectId}/applications/${id}/`, {
       method: 'DELETE'
     }),
-  createApplicationInstance: (
-    projectId: string,
-    applicationId: string,
-    body: Record<string, unknown>
-  ) =>
-    request<ApplicationInstance>(
-      `api/v1/projects/${projectId}/applications/${applicationId}/instances`,
-      json(body)
-    ),
   deleteApplicationInstance: (
     projectId: string,
     applicationId: string,
@@ -1552,8 +1715,12 @@ export const api = {
       { method: 'DELETE' }
     ),
   workspaceResources: (scopeId: string) =>
-    request<ListResult<Resource>>(
-      `api/v1/resources?workspace_scope_id=${encodeURIComponent(scopeId)}&include_checks=true`
+    fetchAllPages(
+      (page, size) =>
+        request<ListResult<Resource>>(
+          `api/v1/resources?workspace_scope_id=${encodeURIComponent(scopeId)}&include_checks=true&page=${page}&page_size=${size}`
+        ),
+      200
     ),
   resources: (
     kind = '',
@@ -1581,11 +1748,11 @@ export const api = {
     );
   },
   kubernetesContexts: (resourceId: string) =>
-    request<{ items: Array<{ name: string; current: boolean }> }>(
+    request<ListResult<{ name: string; current: boolean }>>(
       `api/v1/resources/${resourceId}/kubernetes/contexts`
     ),
   kubernetesNamespaces: (resourceId: string, context?: string) =>
-    request<{ items: Array<{ name: string }> }>(
+    request<ListResult<{ name: string }>>(
       `api/v1/resources/${resourceId}/kubernetes/namespaces${context?.trim() ? `?context=${encodeURIComponent(context.trim())}` : ''}`
     ),
   kubernetesWorkloads: (
@@ -1648,9 +1815,8 @@ export const api = {
     }>('api/v1/application-candidates', json(body)),
   contextResources: () =>
     request<ListResult<Resource>>('api/v1/resources/context'),
-  resource: (id: string) => request<Resource>(`api/v1/resources/${id}/`),
   resourceApplications: (id: string, signal?: AbortSignal) =>
-    request<ApplicationReference[]>(`api/v1/resources/${id}/applications`, {
+    requestItems<ApplicationReference>(`api/v1/resources/${id}/applications`, {
       signal
     }),
   knowledgeIndex: (id: string) =>
@@ -1659,7 +1825,7 @@ export const api = {
     request<KnowledgeIndexState>(`api/v1/knowledge-bases/${id}/index`, {
       method: 'POST'
     }),
-  schemas: () => request<ResourceSchema[]>('api/v1/resources/schemas'),
+  schemas: () => requestItems<ResourceSchema>('api/v1/resources/schemas'),
   createResource: (body: Record<string, unknown>) =>
     request<Resource>('api/v1/resources', json(body)),
   updateResource: (id: string, body: Record<string, unknown>) =>
@@ -1675,47 +1841,12 @@ export const api = {
     request<ConnectionCheck>(`api/v1/resources/${id}/connection-tests`, {
       method: 'POST'
     }),
-  testDraftDocker: (body: {
-    daemon_type?: 'dockerd' | 'containerd';
-    namespace?: string;
-    host: string;
-    timeout?: number | string;
-    tls_ca?: string;
-    tls_cert?: string;
-    tls_key?: string;
-    skip_tls_verify?: boolean;
-  }) =>
+  testDraftConnection: <K extends keyof DraftConnectionInputs>(
+    kind: K,
+    body: DraftConnectionInputs[K]
+  ) =>
     request<{ status: string; message: string; latency_ms: number }>(
-      'api/v1/docker/connection-tests',
-      json(body)
-    ),
-  testDraftKubernetes: (body: {
-    kubeconfig?: string;
-    server?: string;
-    ca?: string;
-    token?: string;
-    client_cert?: string;
-    client_key?: string;
-    context?: string;
-    skip_tls_verify?: boolean;
-  }) =>
-    request<{ status: string; message: string; latency_ms: number }>(
-      'api/v1/kubernetes/connection-tests',
-      json(body)
-    ),
-  testDraftHost: (body: {
-    host?: string;
-    port?: number;
-    username?: string;
-    auth_method?: string;
-    password?: string;
-    private_key?: string;
-    passphrase?: string;
-    known_hosts?: string;
-    timeout_seconds?: number;
-  }) =>
-    request<{ status: string; message: string; latency_ms: number }>(
-      'api/v1/host/connection-tests',
+      `api/v1/connection-tests/draft?kind=${kind}`,
       json(body)
     ),
   latestResourceConnectionCheck: (id: string, signal?: AbortSignal) =>
@@ -1727,11 +1858,11 @@ export const api = {
     body: { scope_id: string; model_name: string; stream: boolean }
   ) => request<AIConnectionResult>(`api/v1/providers/${id}/test`, json(body)),
   availableProviders: (scopeId: string, purpose = 'general') =>
-    request<ProviderAvailability[]>(
+    requestItems<ProviderAvailability>(
       `api/v1/providers/available?scope_id=${encodeURIComponent(scopeId)}&purpose=${encodeURIComponent(purpose)}`
     ),
   providerBindings: (scopeId: string) =>
-    request<Array<{ scope_id: string; provider_id: string; tag: string }>>(
+    requestItems<{ scope_id: string; provider_id: string; tag: string }>(
       `api/v1/scopes/${encodeURIComponent(scopeId)}/provider-bindings`
     ),
   setProviderBinding: (scopeId: string, purpose: string, providerId: string) =>
@@ -1747,28 +1878,16 @@ export const api = {
       `api/v1/scopes/${encodeURIComponent(scopeId)}/provider-bindings/${encodeURIComponent(purpose)}`,
       { method: 'DELETE' }
     ),
-  testDraftProvider: (body: {
-    scope_id: string;
-    provider_type: string;
-    base_url: string;
-    model_name: string;
-    api_key: string;
-    timeout_seconds: number;
-    context_window: number;
-    temperature: number;
-    capabilities: string[];
-    stream: boolean;
-  }) => request<AIConnectionResult>('api/v1/providers/test-draft', json(body)),
   skillVersions: (skillId: string) =>
-    request<SkillVersion[]>(`api/v1/skills/${skillId}/versions`),
+    requestItems<SkillVersion>(`api/v1/skills/${skillId}/versions`),
   skillToolCatalog: () =>
-    request<{ items: SkillToolCatalogGroup[] }>('api/v1/skill-tool-catalog'),
+    request<ListResult<SkillToolCatalogGroup>>('api/v1/skill-tool-catalog'),
   capabilityReferences: (
     kind: 'skills' | 'experts' | 'expert-groups',
     id: string,
     versionId = ''
   ) =>
-    request<{ kind: string; id: string; name: string }[]>(
+    requestItems<{ kind: string; id: string; name: string }>(
       `api/v1/${kind}/${id}/references?version_id=${encodeURIComponent(versionId)}`
     ),
   deleteCapability: (
@@ -1779,25 +1898,6 @@ export const api = {
     request<void>(
       `api/v1/${kind}/${id}${versionId ? `/versions/${versionId}` : ''}`,
       { method: 'DELETE' }
-    ),
-  updateExpertVersion: (
-    id: string,
-    versionId: string,
-    config: Record<string, unknown>
-  ) =>
-    request<ExpertVersion>(`api/v1/experts/${id}/versions/${versionId}`, {
-      ...json({ config }),
-      method: 'PUT'
-    }),
-  updateExpertGroupVersion: (
-    id: string,
-    versionId: string,
-    config: Record<string, unknown>,
-    members: ExpertGroupMember[]
-  ) =>
-    request<ExpertGroupVersion>(
-      `api/v1/expert-groups/${id}/versions/${versionId}`,
-      { ...json({ config, members }), method: 'PUT' }
     ),
   skillVersion: (versionId: string) =>
     request<SkillVersion>(`api/v1/skill-versions/${versionId}`),
@@ -1816,7 +1916,7 @@ export const api = {
       'blob'
     ),
   previewSkillImport: (scopeId: string, body: FormData, signal?: AbortSignal) =>
-    request<{ items: SkillPackage[] }>(
+    request<ListResult<SkillPackage>>(
       `api/v1/skills/import/preview?scope_id=${encodeURIComponent(scopeId)}`,
       { method: 'POST', body, signal }
     ),
@@ -1826,7 +1926,7 @@ export const api = {
       { method: 'POST', body, signal }
     ),
   importSkills: (scopeId: string, body: FormData) =>
-    request<{ items: SkillVersion[] }>(
+    request<ListResult<SkillVersion>>(
       `api/v1/skills/import?scope_id=${encodeURIComponent(scopeId)}`,
       { method: 'POST', body }
     ),
@@ -1869,7 +1969,7 @@ export const api = {
       { ...json({ release_note: releaseNote }), method: 'POST' }
     ),
   providers: (scopeId: string) =>
-    request<{ items: Provider[] }>(
+    request<ListResult<Provider>>(
       `api/v1/providers?scope_id=${encodeURIComponent(scopeId)}`
     ),
   createProvider: (body: {
@@ -1902,7 +2002,7 @@ export const api = {
       method: 'DELETE'
     }),
   engines: (scopeId: string) =>
-    request<{ items: EngineCatalogItem[] }>(
+    request<ListResult<EngineCatalogItem>>(
       `api/v1/engines?scope_id=${encodeURIComponent(scopeId)}`
     ),
   createEngine: (body: {
@@ -1932,14 +2032,14 @@ export const api = {
       body: JSON.stringify(body)
     }),
   engineCapabilityTerms: () =>
-    request<{ items: string[] }>('api/v1/engine-capability-terms'),
+    request<ListResult<string>>('api/v1/engine-capability-terms'),
   createEngineCapabilityTerm: (term: string) =>
     request<{ term: string }>('api/v1/engine-capability-terms', {
       method: 'POST',
       body: JSON.stringify({ term })
     }),
   engineBindings: (scopeId: string) =>
-    request<Array<{ scope_id: string; engine_id: string; tag: string }>>(
+    requestItems<{ scope_id: string; engine_id: string; tag: string }>(
       `api/v1/scopes/${encodeURIComponent(scopeId)}/engine-bindings`
     ),
   setEngineBinding: (scopeId: string, tag: string, engineId: string) =>
@@ -2006,7 +2106,7 @@ export const api = {
       }
     ),
   expertVersions: (expertId: string) =>
-    request<ExpertVersion[]>(`api/v1/experts/${expertId}/versions`),
+    requestItems<ExpertVersion>(`api/v1/experts/${expertId}/versions`),
   createExpertVersion: (expertId: string, config: Record<string, unknown>) =>
     request<ExpertVersion>(
       `api/v1/experts/${expertId}/versions`,
@@ -2017,10 +2117,10 @@ export const api = {
       `api/v1/experts/${expertId}/versions/${versionId}/publish`,
       { method: 'POST' }
     ),
-  disableExpertVersion: (expertId: string, versionId: string) =>
-    request<ExpertVersion>(
-      `api/v1/experts/${expertId}/versions/${versionId}/disable`,
-      { method: 'POST' }
+  expertGroupOptions: (scopeId: string): Promise<ExpertGroupCatalogItem[]> =>
+    fetchAllPages(
+      (page, size) => api.expertGroups(scopeId, '', page, size),
+      200
     ),
   expertGroups: (
     scopeId: string,
@@ -2056,7 +2156,7 @@ export const api = {
       { ...json(body), method: 'PATCH' }
     ),
   expertGroupVersions: (groupId: string) =>
-    request<ExpertGroupVersion[]>(
+    requestItems<ExpertGroupVersion>(
       `api/v1/expert-groups/${encodeURIComponent(groupId)}/versions`
     ),
   createExpertGroupVersion: (
@@ -2073,22 +2173,29 @@ export const api = {
       `api/v1/expert-groups/${encodeURIComponent(groupId)}/versions/${encodeURIComponent(versionId)}/publish`,
       { method: 'POST' }
     ),
-  disableExpertGroupVersion: (groupId: string, versionId: string) =>
-    request<ExpertGroupVersion>(
-      `api/v1/expert-groups/${encodeURIComponent(groupId)}/versions/${encodeURIComponent(versionId)}/disable`,
-      { method: 'POST' }
-    ),
   setSkillDefault: (body: {
     scope_id: string;
     skill_id: string;
     skill_version_id: string;
   }) => request('api/v1/skill-defaults', { ...json(body), method: 'PUT' }),
   diagnosisSessions: (scopeId: string) =>
-    request<DiagnosisSession[]>(
+    requestItems<DiagnosisSession>(
       `api/v1/diagnosis-sessions?scope_id=${encodeURIComponent(scopeId)}&limit=50`
     ),
-  diagnosisSession: (id: string) =>
-    request<DiagnosisSnapshot>(`api/v1/diagnosis-sessions/${id}/`),
+  diagnosisEvidence: (sessionID: string, id: string) =>
+    request<DiagnosisEvidence>(
+      `api/v1/diagnosis-sessions/${sessionID}/evidence/${id}`
+    ),
+  diagnosisEvidenceHistory: (sessionID: string, cursor: string) => {
+    const params = new URLSearchParams({ limit: '50', cursor });
+    return request<ListResult<DiagnosisEvidence>>(
+      `api/v1/diagnosis-sessions/${encodeURIComponent(sessionID)}/evidence?${params}`
+    );
+  },
+  diagnosisSession: (id: string, before?: number) =>
+    request<DiagnosisSnapshot>(
+      `api/v1/diagnosis-sessions/${id}/${before ? '?before_sequence=' + before : ''}`
+    ),
   startDiagnosis: (body: {
     scope_id: string;
     application_id?: string;
@@ -2147,6 +2254,25 @@ export const api = {
       `api/v1/diagnosis-sessions/${sessionId}/messages`,
       json(body)
     ),
+  updateDiagnosisQueuedMessage: (
+    sessionId: string,
+    messageId: string,
+    content: string
+  ) =>
+    request<DiagnosisMessage>(
+      `api/v1/diagnosis-sessions/${sessionId}/messages/${encodeURIComponent(messageId)}`,
+      patch({ content })
+    ),
+  deleteDiagnosisQueuedMessage: (sessionId: string, messageId: string) =>
+    request<void>(
+      `api/v1/diagnosis-sessions/${sessionId}/messages/${encodeURIComponent(messageId)}`,
+      { method: 'DELETE' }
+    ),
+  guideDiagnosisQueuedMessage: (sessionId: string, messageId: string) =>
+    request<void>(
+      `api/v1/diagnosis-sessions/${sessionId}/messages/${encodeURIComponent(messageId)}/guide`,
+      { method: 'POST' }
+    ),
   cancelDiagnosis: (sessionId: string) =>
     request<void>(`api/v1/diagnosis-sessions/${sessionId}/cancel`, {
       method: 'POST'
@@ -2155,9 +2281,25 @@ export const api = {
     request<void>(`api/v1/diagnosis-sessions/${sessionId}/`, {
       method: 'DELETE'
     }),
-  diagnosisEventsURL: (sessionId: string, after = 0) =>
-    appURL(
-      `api/v1/diagnosis-sessions/${sessionId}/events?after=${encodeURIComponent(String(after))}`
+  diagnosisEventsURL: (
+    sessionId: string,
+    after = 0,
+    runID = '',
+    attempt = 0
+  ) => {
+    const params = new URLSearchParams({ after: String(after) });
+    if (runID && attempt > 0) {
+      params.set('run_id', runID);
+      params.set('attempt', String(attempt));
+    }
+    return appURL(
+      `api/v1/diagnosis-sessions/${sessionId}/events?${params.toString()}`
+    );
+  },
+  inspectionTaskOptions: (scopeId: string): Promise<InspectionTask[]> =>
+    fetchAllPages(
+      (page, size) => api.inspectionTasks(scopeId, '', page, size),
+      200
     ),
   inspectionTasks: (
     scopeId: string,
@@ -2181,7 +2323,7 @@ export const api = {
       { method: 'DELETE' }
     ),
   inspectionApplications: (scopeId: string) =>
-    request<Application[]>(
+    requestItems<Application>(
       `api/v1/inspection-applications?scope_id=${encodeURIComponent(scopeId)}`
     ),
   inspectionRuns: (
@@ -2200,12 +2342,15 @@ export const api = {
       `api/v1/inspection-runs?${params}`
     );
   },
-  executionEvidencePage: (executionId: string, offset: number) =>
-    request<ExecutionEvidence[]>(
-      `api/v1/ai-executions/${encodeURIComponent(executionId)}/evidence?offset=${offset}`
-    ),
+  executionEvidencePage: (executionId: string, cursor?: string) => {
+    const params = new URLSearchParams({ limit: '100' });
+    if (cursor) params.set('cursor', cursor);
+    return request<ListResult<ExecutionEvidence>>(
+      `api/v1/ai-executions/${encodeURIComponent(executionId)}/evidence?${params}`
+    );
+  },
   executionEvidence: (executionId: string, evidenceId: string) =>
-    request<ExecutionEvidence[]>(
+    requestItems<ExecutionEvidence>(
       `api/v1/ai-executions/${encodeURIComponent(executionId)}/evidence?id=${encodeURIComponent(evidenceId)}`
     ),
   inspectionSummary: (scopeId: string) =>
@@ -2228,6 +2373,44 @@ export const api = {
       `api/v1/inspection-events?${params}`
     );
   },
+  observabilityExecutions: (
+    scopeId: string,
+    options: { q?: string; kind?: string; status?: string; page?: number; pageSize?: number } = {}
+  ) => {
+    const params = new URLSearchParams({
+      scope_id: scopeId,
+      page: String(options.page ?? 1),
+      page_size: String(options.pageSize ?? 30)
+    });
+    if (options.q?.trim()) params.set('q', options.q.trim());
+    if (options.kind) params.set('kind', options.kind);
+    if (options.status) params.set('status', options.status);
+    return request<ObservabilityExecutionPage>(
+      `api/v1/observability/executions?${params}`
+    );
+  },
+  observabilityExecution: (kind: string, id: string) =>
+    request<ObservabilityDetail>(
+      `api/v1/observability/executions/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`
+    ),
+  observabilityExecutionsStream: (
+    scopeId: string,
+    options: { q?: string; kind?: string; status?: string; page?: number; pageSize?: number } = {}
+  ) => {
+    const params = new URLSearchParams({
+      scope_id: scopeId,
+      page: String(options.page ?? 1),
+      page_size: String(options.pageSize ?? 30)
+    });
+    if (options.q?.trim()) params.set('q', options.q.trim());
+    if (options.kind) params.set('kind', options.kind);
+    if (options.status) params.set('status', options.status);
+    return appURL(`api/v1/observability/executions/stream?${params}`).toString();
+  },
+  observabilityExecutionStream: (kind: string, id: string) =>
+    appURL(
+      `api/v1/observability/executions/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/stream`
+    ).toString(),
   startInspectionRun: (taskId: string, scopeId: string) =>
     request<{ run_id: string }>(
       `api/v1/inspection-tasks/${taskId}/runs?scope_id=${encodeURIComponent(scopeId)}`,
@@ -2237,6 +2420,13 @@ export const api = {
     request<void>(
       `api/v1/inspection-tasks/${taskId}/status`,
       patch({ scope_id: scopeId, status })
+    ),
+  notificationChannelOptions: (
+    scopeId: string
+  ): Promise<NotificationChannel[]> =>
+    fetchAllPages(
+      (page, size) => api.notificationChannels(scopeId, '', page, size),
+      200
     ),
   notificationChannels: (
     scopeId: string,
@@ -2255,7 +2445,7 @@ export const api = {
     );
   },
   notificationProviders: (scopeId: string) =>
-    request<NotificationProvider[]>(
+    requestItems<NotificationProvider>(
       `api/v1/notification-providers?scope_id=${encodeURIComponent(scopeId)}`
     ),
   createConfiguredNotificationChannel: (body: Record<string, unknown>) =>
@@ -2352,7 +2542,7 @@ export const api = {
       json(body)
     ),
   mcpSnapshots: (resourceId: string, signal?: AbortSignal) =>
-    request<MCPSnapshot[]>(
+    requestItems<MCPSnapshot>(
       `api/v1/mcp-servers/${resourceId}/snapshots?limit=20`,
       { signal }
     ),
@@ -2369,170 +2559,8 @@ export const api = {
     tls_key?: string;
     tls_skip_verify?: boolean;
   }) => request<MCPSnapshot>('api/v1/mcp-servers/test-draft', json(body)),
-  testDraftPostgreSQL: (body: {
-    host: string;
-    port: number;
-    database: string;
-    username: string;
-    password: string;
-    timeout_seconds?: number;
-  }) =>
-    request<{ status: string; message: string; latency_ms: number }>(
-      'api/v1/postgresql/connection-tests',
-      json(body)
-    ),
-  testDraftRedis: (body: {
-    host: string;
-    port: number;
-    database: number;
-    username: string;
-    password: string;
-    timeout_seconds?: number;
-  }) =>
-    request<{ status: string; message: string; latency_ms: number }>(
-      'api/v1/redis/connection-tests',
-      json(body)
-    ),
-  testDraftTongRDS: (body: {
-    host: string;
-    port: number;
-    database: number;
-    username: string;
-    password: string;
-    timeout_seconds?: number;
-  }) =>
-    request<{ status: string; message: string; latency_ms: number }>(
-      'api/v1/tongrds/connection-tests',
-      json(body)
-    ),
-  testDraftNacos: (body: {
-    host: string;
-    port: number;
-    scheme?: string;
-    context_path?: string;
-    username?: string;
-    password?: string;
-    access_token?: string;
-    timeout_seconds?: number;
-  }) =>
-    request<{ status: string; message: string; latency_ms: number }>(
-      'api/v1/nacos/connection-tests',
-      json(body)
-    ),
-  testDraftMySQL: (body: {
-    host: string;
-    port: number;
-    database: string;
-    username: string;
-    password: string;
-    timeout_seconds?: number;
-  }) =>
-    request<{ status: string; message: string; latency_ms: number }>(
-      'api/v1/mysql/connection-tests',
-      json(body)
-    ),
-  testDraftOracle: (body: {
-    host: string;
-    port: number;
-    service_name?: string;
-    sid?: string;
-    username: string;
-    password: string;
-    timeout_seconds?: number;
-    tls?: boolean;
-  }) =>
-    request<{ status: string; message: string; latency_ms: number }>(
-      'api/v1/oracle/connection-tests',
-      json(body)
-    ),
-  testDraftOceanBase: (body: {
-    host: string;
-    port: number;
-    mode: 'mysql' | 'oracle';
-    database?: string;
-    service_name?: string;
-    username: string;
-    password: string;
-    timeout_seconds?: number;
-  }) =>
-    request<{ status: string; message: string; latency_ms: number }>(
-      'api/v1/oceanbase/connection-tests',
-      json(body)
-    ),
-  testDraftRabbitMQ: (body: {
-    url: string;
-    username?: string;
-    password?: string;
-    timeout_seconds?: number;
-    tls_insecure?: boolean;
-  }) =>
-    request<{ status: string; message: string; latency_ms: number }>(
-      'api/v1/rabbitmq/connection-tests',
-      json(body)
-    ),
-  testDraftNATS: (body: {
-    url: string;
-    monitoring_url?: string;
-    username?: string;
-    password?: string;
-    token?: string;
-    timeout_seconds?: number;
-    tls_insecure?: boolean;
-  }) =>
-    request<{ status: string; message: string; latency_ms: number }>(
-      'api/v1/nats/connection-tests',
-      json(body)
-    ),
-  testDraftMinIO: (body: {
-    endpoint: string;
-    access_key?: string;
-    secret_key?: string;
-    session_token?: string;
-    region?: string;
-    secure?: boolean;
-    timeout_seconds?: number;
-  }) =>
-    request<{ status: string; message: string; latency_ms: number }>(
-      'api/v1/minio/connection-tests',
-      json(body)
-    ),
-  testDraftKafka: (body: {
-    brokers: string[];
-    username?: string;
-    password?: string;
-    tls?: boolean;
-    tls_server_name?: string;
-    timeout_seconds?: number;
-  }) =>
-    request<{ status: string; message: string; latency_ms: number }>(
-      'api/v1/kafka/connection-tests',
-      json(body)
-    ),
-  testDraftRocketMQ: (body: {
-    namesrv_addrs: string[];
-    broker_addr?: string;
-    access_key?: string;
-    secret_key?: string;
-    namespace?: string;
-    timeout_seconds?: number;
-  }) =>
-    request<{ status: string; message: string; latency_ms: number }>(
-      'api/v1/rocketmq/connection-tests',
-      json(body)
-    ),
-  testDraftElasticsearch: (body: {
-    url: string;
-    username?: string;
-    password?: string;
-    tls_insecure?: boolean;
-    timeout_seconds?: number;
-  }) =>
-    request<{ status: string; message: string; latency_ms: number }>(
-      'api/v1/elasticsearch/connection-tests',
-      json(body)
-    ),
   relations: (id: string, signal?: AbortSignal) =>
-    request<Relation[]>(`api/v1/resources/${id}/relations`, { signal }),
+    requestItems<Relation>(`api/v1/resources/${id}/relations`, { signal }),
   createRelation: (id: string, body: Record<string, unknown>) =>
     request<Relation>(`api/v1/resources/${id}/relations`, json(body)),
   deleteRelation: (resourceId: string, relationId: string) =>
@@ -2540,11 +2568,20 @@ export const api = {
       method: 'DELETE'
     }),
   topology: (id: string, signal?: AbortSignal) =>
-    request<{ items: TopologyNode[] }>(
+    request<ListResult<TopologyNode>>(
       `api/v1/resources/${id}/topology?depth=4&max_nodes=40`,
       { signal }
     ),
-  users: () => request<User[]>('api/v1/users/'),
+  users: (page = 1, pageSize = 50, query = '') => {
+    const params = new URLSearchParams({
+      page: String(page),
+      page_size: String(pageSize)
+    });
+    if (query.trim()) params.set('q', query.trim());
+    return request<ListResult<User>>(`api/v1/users/?${params}`);
+  },
+  userOptions: (): Promise<User[]> =>
+    fetchAllPages((page, size) => api.users(page, size), 200),
   createUser: (body: {
     id: string;
     email: string;
@@ -2577,28 +2614,21 @@ export const api = {
       phone?: string;
     }
   ) => request<User>(`api/v1/users/${id}`, patch(body)),
-  groups: () => request<Group[]>('api/v1/groups/'),
-  roles: () => request<RoleDefinition[]>('api/v1/roles/'),
-  bindings: () => request<RoleBinding[]>('api/v1/role-bindings/'),
-  createGroup: (body: Record<string, unknown>) =>
-    request<Group>('api/v1/groups/', json(body)),
+  groups: () => requestItems<Group>('api/v1/groups/'),
+  roles: () => requestItems<RoleDefinition>('api/v1/roles/'),
+  bindings: () => requestItems<RoleBinding>('api/v1/role-bindings/'),
   createBinding: (body: Record<string, unknown>) =>
     request<RoleBinding>('api/v1/role-bindings/', json(body)),
   deleteBinding: (id: string) =>
     request<void>(`api/v1/role-bindings/${id}`, { method: 'DELETE' }),
   resourceRoles: () =>
-    request<ResourceRoleDefinition[]>('api/v1/resource-roles/'),
+    requestItems<ResourceRoleDefinition>('api/v1/resource-roles/'),
   resourceBindings: () =>
-    request<ResourceRoleBinding[]>('api/v1/resource-role-bindings/'),
-  auditLogs: (limit?: number, offset?: number) => {
-    const params = new URLSearchParams();
-    if (limit !== undefined && offset !== undefined) {
-      params.set('offset', String(offset));
-      params.set('limit', String(limit));
-    }
-    return request<ListResult<AuditEvent>>(
-      `api/v1/audit-logs${params.size ? `?${params}` : ''}`
-    );
+    requestItems<ResourceRoleBinding>('api/v1/resource-role-bindings/'),
+  auditLogs: (cursor?: string, limit = 100) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (cursor) params.set('cursor', cursor);
+    return request<ListResult<AuditEvent>>(`api/v1/audit-logs?${params}`);
   },
   createResourceBinding: (body: Record<string, unknown>) =>
     request<ResourceRoleBinding>('api/v1/resource-role-bindings/', json(body)),

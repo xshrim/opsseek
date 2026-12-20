@@ -14,6 +14,7 @@ import (
 	"opsseek/backend/authorization"
 	"opsseek/backend/health"
 	"opsseek/backend/identity"
+	"opsseek/backend/pagination"
 )
 
 type stubAuthorizationService struct {
@@ -22,8 +23,8 @@ type stubAuthorizationService struct {
 
 type stubAuditQueryService struct{}
 
-func (stubAuditQueryService) ListPage(context.Context, []string, int, int) (audit.Page, error) {
-	return audit.Page{Items: []audit.Event{}, Total: 0}, nil
+func (stubAuditQueryService) List(context.Context, []string, int, *pagination.Position) ([]audit.Event, error) {
+	return []audit.Event{}, nil
 }
 
 func (s *stubAuthorizationService) ScopeFilter(context.Context, authorization.Subject, authorization.Permission) (authorization.ScopeFilter, error) {

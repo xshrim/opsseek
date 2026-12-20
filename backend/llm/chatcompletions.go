@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -77,7 +78,7 @@ func NewChatCompletionsModel(config ChatCompletionsConfig) (*ChatCompletionsMode
 	}
 	client := config.HTTPClient
 	if client == nil {
-		client = http.DefaultClient
+		client = providerHTTPClient(0)
 	}
 	return &ChatCompletionsModel{apiKey: config.APIKey, endpoint: strings.TrimRight(base.String(), "/") + "/chat/completions", name: config.ModelName, client: client}, nil
 }
@@ -90,6 +91,16 @@ func (m *ChatCompletionsModel) Capabilities() model.Capabilities {
 
 func (m *ChatCompletionsModel) GenerateContent(ctx context.Context, request *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {
+		ctx, watch := watchProvider(ctx, m.client)
+		defer watch.stop()
+		send := yield
+		yield = func(response *model.LLMResponse, err error) bool {
+			if cause := context.Cause(ctx); cause != nil {
+				send(nil, cause)
+				return false
+			}
+			return send(response, err)
+		}
 		payload, err := m.buildRequest(request, stream)
 		if err != nil {
 			yield(nil, err)
@@ -147,7 +158,7 @@ func (m *ChatCompletionsModel) GenerateContent(ctx context.Context, request *mod
 			return
 		}
 		if stream {
-			m.decodeStream(response.Body, yield)
+			m.decodeStream(response.Body, watch.progress, yield)
 			return
 		}
 		var wire chatResponse
@@ -405,7 +416,8 @@ func contentMessages(content *genai.Content) ([]chatMessage, error) {
 }
 
 type chatResponse struct {
-	Model   string `json:"model"`
+	Error   *struct{} `json:"error"`
+	Model   string    `json:"model"`
 	Choices []struct {
 		FinishReason string `json:"finish_reason"`
 		Message      struct {
@@ -414,6 +426,7 @@ type chatResponse struct {
 		} `json:"message"`
 		Delta struct {
 			Content   string         `json:"content"`
+			Reasoning string         `json:"reasoning_content"`
 			ToolCalls []chatToolCall `json:"tool_calls"`
 		} `json:"delta"`
 	} `json:"choices"`
@@ -429,6 +442,9 @@ func convertChatResponse(wire chatResponse) (*model.LLMResponse, error) {
 		return nil, errors.New("Chat Completions response contains no choices")
 	}
 	choice := wire.Choices[0]
+	if err := checkStopReason(choice.FinishReason); err != nil {
+		return nil, err
+	}
 	content := &genai.Content{Role: genai.RoleModel}
 	if choice.Message.Content != "" {
 		content.Parts = append(content.Parts, &genai.Part{Text: choice.Message.Content})
@@ -445,14 +461,21 @@ func convertChatResponse(wire chatResponse) (*model.LLMResponse, error) {
 	return &model.LLMResponse{Content: content, ModelVersion: wire.Model, FinishReason: finishReason(choice.FinishReason), UsageMetadata: usageMetadata(wire), TurnComplete: true}, nil
 }
 
-func (m *ChatCompletionsModel) decodeStream(reader io.Reader, yield func(*model.LLMResponse, error) bool) {
+func (m *ChatCompletionsModel) decodeStream(reader io.Reader, progress func(), yield func(*model.LLMResponse, error) bool) {
+	remaining := maxStreamBytes
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 64<<10), 2<<20)
 	var content strings.Builder
 	calls := map[int]chatToolCall{}
 	var usage chatResponse
 	finish := ""
+	done := false
 	for scanner.Scan() {
+		remaining -= len(scanner.Bytes()) + 1
+		if remaining < 0 {
+			yield(nil, errors.New("provider stream exceeds byte limit"))
+			return
+		}
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "data:") {
 			continue
@@ -464,11 +487,16 @@ func (m *ChatCompletionsModel) decodeStream(reader io.Reader, yield func(*model.
 			continue
 		}
 		if data == "[DONE]" {
+			done = true
 			break
 		}
 		var chunk chatResponse
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			yield(nil, fmt.Errorf("decode Chat Completions stream: %w", err))
+			return
+		}
+		if chunk.Error != nil {
+			yield(nil, errors.New("Chat Completions stream returned an error"))
 			return
 		}
 		if chunk.Usage.TotalTokens > 0 || chunk.Usage.PromptTokens > 0 {
@@ -481,6 +509,7 @@ func (m *ChatCompletionsModel) decodeStream(reader io.Reader, yield func(*model.
 		if choice.FinishReason != "" {
 			finish = choice.FinishReason
 		}
+		streamProgress(progress, choice.Delta.Reasoning, choice.Delta.Content)
 		if choice.Delta.Content != "" {
 			content.WriteString(choice.Delta.Content)
 			if !yield(&model.LLMResponse{Content: genai.NewContentFromText(choice.Delta.Content, genai.RoleModel), Partial: true}, nil) {
@@ -488,6 +517,7 @@ func (m *ChatCompletionsModel) decodeStream(reader io.Reader, yield func(*model.
 			}
 		}
 		for _, delta := range choice.Delta.ToolCalls {
+			streamProgress(progress, delta.Function.Name, delta.Function.Arguments)
 			current := calls[delta.Index]
 			if delta.ID != "" {
 				current.ID = delta.ID
@@ -503,6 +533,10 @@ func (m *ChatCompletionsModel) decodeStream(reader io.Reader, yield func(*model.
 		yield(nil, fmt.Errorf("read Chat Completions stream: %w", err))
 		return
 	}
+	if !done && finish == "" {
+		yield(nil, io.ErrUnexpectedEOF)
+		return
+	}
 	final := chatResponse{Model: m.name, Usage: usage.Usage}
 	final.Choices = append(final.Choices, struct {
 		FinishReason string `json:"finish_reason"`
@@ -512,11 +546,17 @@ func (m *ChatCompletionsModel) decodeStream(reader io.Reader, yield func(*model.
 		} `json:"message"`
 		Delta struct {
 			Content   string         `json:"content"`
+			Reasoning string         `json:"reasoning_content"`
 			ToolCalls []chatToolCall `json:"tool_calls"`
 		} `json:"delta"`
 	}{FinishReason: finish})
 	final.Choices[0].Message.Content = content.String()
-	for index := 0; index < len(calls); index++ {
+	indices := make([]int, 0, len(calls))
+	for index := range calls {
+		indices = append(indices, index)
+	}
+	sort.Ints(indices)
+	for _, index := range indices {
 		final.Choices[0].Message.ToolCalls = append(final.Choices[0].Message.ToolCalls, calls[index])
 	}
 	response, err := convertChatResponse(final)

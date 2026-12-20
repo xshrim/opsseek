@@ -60,6 +60,10 @@ capabilities:
   value: {{ .Values.repositoryTimeout | quote }}
 - name: OPSK_OTEL_ENDPOINT
   value: {{ .Values.otelExporterEndpoint | quote }}
+- name: OPSK_OTEL_HEADERS
+  value: {{ .Values.otelExporterHeaders | default "" | quote }}
+- name: OPSK_OTEL_CAPTURE_CONTENT
+  value: {{ .Values.otelCaptureContent | default "" | quote }}
 - name: OPSK_ENGINE_MAX_CONCURRENCY
   value: {{ .Values.engine.maxConcurrency | quote }}
 - name: OPSK_MQ_POLL_INTERVAL

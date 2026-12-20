@@ -60,7 +60,7 @@ func registerEngineCatalogRoutes(router chi.Router, service engineCatalogService
 			writeAIError(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"items": items})
+		writeJSON(w, http.StatusOK, collection(items))
 	})
 	router.With(guard(authorization.EngineRead)).Get("/engines/{engineID}", func(w http.ResponseWriter, r *http.Request) {
 		item, err := service.Get(r.Context(), chi.URLParam(r, "engineID"))
@@ -100,7 +100,7 @@ func registerEngineCatalogRoutes(router chi.Router, service engineCatalogService
 			writeAIError(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"items": terms})
+		writeJSON(w, http.StatusOK, collection(terms))
 	})
 	router.With(guard(authorization.EngineManage)).Post("/engine-capability-terms", func(w http.ResponseWriter, r *http.Request) {
 		var body engineCapabilityTermRequest
@@ -120,7 +120,7 @@ func registerEngineCatalogRoutes(router chi.Router, service engineCatalogService
 			writeAIError(w, r, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, items)
+		writeJSON(w, http.StatusOK, collection(items))
 	})
 	router.With(guard(authorization.EngineManage)).Put("/scopes/{scopeID}/engine-bindings/{tag}", func(w http.ResponseWriter, r *http.Request) {
 		var body engineBindingRequest

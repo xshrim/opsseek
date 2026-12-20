@@ -14,11 +14,12 @@ func TestParseModes(t *testing.T) {
 		want  Request
 		bad   bool
 	}{
+		{name: "duplicate", query: "limit=1&limit=2", bad: true},
 		{name: "all", want: Request{Mode: All}},
 		{name: "page", query: "page=3&page_size=25", want: Request{Mode: Page, Page: 3, PageSize: 25}},
 		{name: "cursor first page", query: "limit=50", want: Request{Mode: Cursor, Limit: 50}},
 		{name: "cursor continuation", query: "limit=50&cursor=opaque", want: Request{Mode: Cursor, Limit: 50, Cursor: "opaque"}},
-		{name: "offset", query: "offset=75&limit=25", want: Request{Mode: Offset, Offset: 75, Limit: 25}},
+		{name: "offset", query: "offset=75&limit=25", bad: true},
 		{name: "page and cursor mixed", query: "page=1&page_size=20&limit=20", bad: true},
 		{name: "partial page rejected", query: "page=1", bad: true},
 		{name: "missing limit rejected", query: "cursor=opaque", bad: true},
@@ -47,10 +48,6 @@ func TestPageResult(t *testing.T) {
 	page := PageResult([]string{"a", "b"}, 5, Request{Mode: Page, Page: 1, PageSize: 2})
 	if !page.HasMore || page.Next == nil || *page.Next != "2" || page.Total == nil || *page.Total != 5 {
 		t.Fatalf("page result = %+v", page)
-	}
-	offset := PageResult([]string{"c", "d"}, 5, Request{Mode: Offset, Offset: 2, Limit: 2})
-	if !offset.HasMore || offset.Next == nil || *offset.Next != "4" {
-		t.Fatalf("offset result = %+v", offset)
 	}
 	all := PageResult([]string{"a"}, 1, Request{Mode: All})
 	if all.HasMore || all.Next != nil || all.Total == nil || *all.Total != int64(len(all.Items)) {

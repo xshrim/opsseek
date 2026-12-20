@@ -56,7 +56,7 @@ export async function testHostDraft(
     );
   }
   const credential = hostCredentialForSave(draft);
-  const result = await api.testDraftHost({
+  const result = await api.testDraftConnection('host', {
     host: draft.host.trim(),
     port: draft.port,
     username: draft.username.trim(),
@@ -84,7 +84,7 @@ export async function testKubernetesDraft(
       kubernetesCredentialForSave(draft)
     );
   }
-  const result = await api.testDraftKubernetes({
+  const result = await api.testDraftConnection('kubernetes', {
     kubeconfig: kubernetesKubeconfigText(draft.kubeconfig),
     server: draft.server,
     ca: draft.caBase64,
@@ -110,7 +110,7 @@ export async function testDockerDraft(
     );
   }
   const credential = dockerCredentialForSave(draft);
-  const result = await api.testDraftDocker({
+  const result = await api.testDraftConnection('docker', {
     daemon_type: draft.daemonType,
     namespace: draft.namespace,
     host: draft.host.trim(),

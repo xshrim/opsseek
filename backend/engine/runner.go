@@ -321,11 +321,11 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 					Type:        "assistant.progress",
 					Status:      StatusRunning,
 					Payload: map[string]any{
-						"text":      fmt.Sprintf("模型连接异常：%s。%s 后重试（第 %d 次）", message, retry.Delay.Round(time.Second), retry.Attempt),
-						"iteration": modelIteration.Load(),
-						"kind":      "model_retry_wait",
-						"attempt":   retry.Attempt,
-						"error":     message,
+						"text":          fmt.Sprintf("模型连接异常：%s。%s 后重试（第 %d 次）", message, retry.Delay.Round(time.Second), retry.Attempt),
+						"iteration":     modelIteration.Load(),
+						"kind":          "model_retry_wait",
+						"model_attempt": retry.Attempt,
+						"error":         message,
 					},
 				})
 			}
@@ -334,10 +334,10 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 				Type:        "assistant.progress",
 				Status:      StatusRunning,
 				Payload: map[string]any{
-					"text":      fmt.Sprintf("正在重新连接模型并继续当前会话（第 %d 次）", retry.Attempt),
-					"iteration": modelIteration.Load(),
-					"kind":      "model_retry",
-					"attempt":   retry.Attempt,
+					"text":          fmt.Sprintf("正在重新连接模型并继续当前会话（第 %d 次）", retry.Attempt),
+					"iteration":     modelIteration.Load(),
+					"kind":          "model_retry",
+					"model_attempt": retry.Attempt,
 				},
 			})
 		},

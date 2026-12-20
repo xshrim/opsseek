@@ -236,7 +236,7 @@ it('completes an application workflow once without mounting or querying the reso
     capabilities: [],
     checked_at: ''
   });
-  vi.spyOn(api, 'testDraftHost').mockResolvedValue({
+  vi.spyOn(api, 'testDraftConnection').mockResolvedValue({
     status: 'succeeded',
     message: 'ok',
     latency_ms: 1

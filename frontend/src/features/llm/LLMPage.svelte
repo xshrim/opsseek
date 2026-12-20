@@ -17,6 +17,7 @@
   import TextInput from '../../components/TextInput.svelte';
   import { providerTypeOptions } from './providerCatalog';
   import ProviderBrandIcon from './ProviderBrandIcon.svelte';
+  import ObservabilityPanel from './ObservabilityPanel.svelte';
   import { providerBrandIconValue } from '../../lib/iconifyIcons';
   import {
     api,
@@ -746,13 +747,13 @@
         refreshedProviders.find((item) => item.id === saved.id) ?? saved
       );
       providerErrors = {};
-      providerEditorNotice('AI 渠道已保存');
+      providerEditorNotice('渠道已保存');
       editingProvider = false;
       void testProvider(
         refreshedProviders.find((item) => item.id === saved.id) ?? saved
       );
     } catch (error) {
-      providerEditorError(describeError(error, '保存 AI 渠道失败'));
+      providerEditorError(describeError(error, '保存渠道失败'));
     } finally {
       busy = false;
     }
@@ -776,7 +777,7 @@
       }
       onNotice(`渠道“${provider.name}”已删除`);
     } catch (error) {
-      onError(describeError(error, '删除 AI 渠道失败'));
+      onError(describeError(error, '删除渠道失败'));
     } finally {
       busy = false;
     }
@@ -829,9 +830,9 @@
         item.id === updated.id ? updated : item
       );
       onProvidersChanged(sourceProviders);
-      onNotice(status === 'active' ? 'AI 渠道已启用。' : 'AI 渠道已停用。');
+      onNotice(status === 'active' ? '渠道已启用。' : '渠道已停用。');
     } catch (error) {
-      onError(describeError(error, '更新 AI 渠道状态失败'));
+      onError(describeError(error, '更新渠道状态失败'));
     }
   }
   async function saveEngine() {
@@ -858,9 +859,9 @@
       await reloadEngineCatalog();
       selectedEngineId = saved.id;
       engineErrors = {};
-      engineEditorNotice('AI 引擎已保存，场景已同步');
+      engineEditorNotice('引擎已保存，场景已同步');
     } catch (error) {
-      engineEditorError(describeError(error, '保存 AI 引擎失败'));
+      engineEditorError(describeError(error, '保存引擎失败'));
     } finally {
       busy = false;
     }
@@ -948,7 +949,7 @@
   <section class="engine-section">
     <div class="section-heading">
       <div>
-        <h2>AI 引擎 <small class="heading-code">ENGINE</small></h2>
+        <h2>引擎 <small class="heading-code">ENGINE</small></h2>
         <p>
           引擎决定诊断、巡检和工作流的执行能力；场景由当前级别管理员维护，并自动继承上层级别。
         </p>
@@ -999,7 +1000,7 @@
               >{/if}
           </div>
         </article>
-      {:else}<EmptyState>当前级别暂无 AI 引擎。</EmptyState>{/each}
+      {:else}<EmptyState>当前级别暂无引擎。</EmptyState>{/each}
     </div>
     {#if editingEngine}
       <form
@@ -1010,7 +1011,7 @@
         <div class="editor-heading">
           <div>
             <p class="eyebrow">ENGINE EDITOR</p>
-            <h3>编辑 AI 引擎</h3>
+            <h3>编辑引擎</h3>
           </div>
           {#if engineEditorMessage}<div class="editor-heading-message">
               <MessageBanner
@@ -1145,7 +1146,7 @@
   <section class="provider-section">
     <div class="section-heading">
       <div>
-        <h2>AI 渠道 <small class="heading-code">PROVIDER</small></h2>
+        <h2>渠道 <small class="heading-code">PROVIDER</small></h2>
         <p>
           渠道负责协议、凭据、模型和限流；点击列表项后，详情抽屉直接进入编辑状态。
         </p>
@@ -1235,8 +1236,8 @@
                   checked={provider.status === 'active'}
                   disabled={!canManageProvider}
                   ariaLabel={provider.status === 'active'
-                    ? '停用 AI 渠道'
-                    : '启用 AI 渠道'}
+                    ? '停用渠道'
+                    : '启用渠道'}
                   on:change={() => void toggleProviderStatus(provider)}
                 />
               </span>
@@ -1328,8 +1329,8 @@
                 <h2>
                   {editingProvider
                     ? providerDraft.id
-                      ? providerDraft.name || '编辑 AI 渠道'
-                      : '新增 AI 渠道'
+                      ? providerDraft.name || '编辑渠道'
+                      : '新增渠道'
                     : selectedProvider?.name}
                 </h2>
                 {#if editingProvider || selectedProvider}<small
@@ -2023,6 +2024,8 @@
     </div>
   </section>
 </section>
+
+<ObservabilityPanel {scopeId} />
 
 <style>
   .llm-page {

@@ -34,8 +34,8 @@ it.each([
         disconnect() {}
       }
     );
-    vi.spyOn(api, 'users').mockResolvedValue([]);
-    vi.spyOn(api, 'projectTopology').mockResolvedValue({
+    vi.spyOn(api, 'userOptions').mockResolvedValue([]);
+    const topology = vi.spyOn(api, 'projectTopology').mockResolvedValue({
       nodes: [],
       edges: []
     });
@@ -126,6 +126,7 @@ it.each([
           ?.textContent
       ).toContain('端点')
     );
+    expect(topology).not.toHaveBeenCalled();
     const endpointCell = document.querySelector(
       '.project-applications-panel .application-endpoints'
     )!;

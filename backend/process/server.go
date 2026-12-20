@@ -242,14 +242,16 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 		WithExpertResolver(expertResolver).
 		WithPlanResolver(skillService).
 		WithKnowledgeRetriever(workflowRetriever)
-	diagnosisService := diagnosis.NewOrchestrator(diagnosis.NewService(diagnosis.NewStore(pool), resourceService, applicationService).WithDefaultCollaboration(cfg.DiagnosisCollaboration), engineRuntime, 0).
+	// Admission happens before Orchestrator.Process starts this context, so the
+	// execution budget measures model and tool work and excludes queue wait time.
+	diagnosisService := diagnosis.NewOrchestrator(diagnosis.NewService(diagnosis.NewStore(pool), resourceService, applicationService).WithDefaultCollaboration(cfg.DiagnosisCollaboration), engineRuntime, engine.DefaultBudget().Timeout).
 		WithAuthorization(authorizationService).
 		WithSubagentLimits(cfg.DiagnosisMaxSubagents, cfg.DiagnosisSubagentConcurrency)
 	workflowService := engine.NewWorkflowService(workflowRunStore, engineRuntime, contextTooling.Gateway, workflowRetriever, aiStore).WithAdmission(engineRuntime)
 	host, _ := os.Hostname()
 	owner := fmt.Sprintf("%s:%s:%d:%d", serviceName, host, os.Getpid(), time.Now().UnixNano())
-	kinds := []string{"diagnosis", "workflow"}
-	worker := inspection.NewWorker(inspectionStore, inspectionRunner{engine: engineRuntime, resources: resourceService, applications: applicationService, access: authorizationService}, owner, cfg.InspectionLeaseDuration, engineRuntime)
+	kinds := []string{"diagnosis", "diagnosis-chain", "workflow"}
+	worker := inspection.NewWorker(inspectionStore, inspectionRunner{engine: engineRuntime, evidence: aiStore, resources: resourceService, applications: applicationService, access: authorizationService}, owner, cfg.InspectionLeaseDuration, engineRuntime)
 	if cfg.HasRole("worker") {
 		kinds = append(kinds, "inspection")
 		notifier := inspection.NewNotificationWorker(inspectionStore, credentialEncryptor, inspection.NotifySender{}, owner+":notification", cfg.InspectionLeaseDuration)
@@ -275,6 +277,8 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 		switch t.Kind {
 		case "diagnosis":
 			return diagnosisService.Process(c, t.ID)
+		case "diagnosis-chain":
+			return diagnosisService.ProcessCausalChain(c, t.ID)
 		case "inspection":
 			_, err := worker.Process(c, t.ID)
 			return err
@@ -308,6 +312,7 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 		EngineEvents:             aiStore,
 		EngineToolCalls:          aiStore,
 		EngineEvidence:           aiStore,
+		Observability:            observability.NewQuery(pool),
 		KnowledgeRetriever:       workflowRetriever,
 		KnowledgeIndexManager:    workflowRetriever,
 		WorkflowRuns:             workflowRunStore,

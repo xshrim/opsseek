@@ -11,6 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"opsseek/backend/observability"
+	"opsseek/backend/pagination"
 )
 
 var (
@@ -39,7 +41,7 @@ type WorkflowRunPatch struct {
 type WorkflowRunStore interface {
 	CreateWorkflowRun(context.Context, WorkflowRunInput) (WorkflowRun, error)
 	GetWorkflowRun(context.Context, string) (WorkflowRun, error)
-	ListWorkflowRuns(context.Context, string, int) ([]WorkflowRun, error)
+	ListWorkflowRuns(context.Context, string, int, *pagination.Position) ([]WorkflowRun, error)
 	ClaimWorkflowRun(context.Context, WorkflowRun) (WorkflowRun, error)
 	RenewWorkflowRun(context.Context, string, int) error
 	CancelWorkflowRun(context.Context, string) (WorkflowRun, error)
@@ -104,11 +106,9 @@ func (s *PostgresWorkflowRunStore) GetWorkflowRun(ctx context.Context, id string
 	return run, nil
 }
 
-func (s *PostgresWorkflowRunStore) ListWorkflowRuns(ctx context.Context, workflowID string, limit int) ([]WorkflowRun, error) {
-	if limit < 1 || limit > 200 {
-		limit = 50
-	}
-	rows, err := s.pool.Query(ctx, workflowRunSelect+` WHERE workflow_resource_id=$1::text ORDER BY created_at DESC LIMIT $2`, strings.TrimSpace(workflowID), limit)
+func (s *PostgresWorkflowRunStore) ListWorkflowRuns(ctx context.Context, workflowID string, limit int, before *pagination.Position) ([]WorkflowRun, error) {
+	at, id := before.Values()
+	rows, err := s.pool.Query(ctx, workflowRunSelect+` WHERE workflow_resource_id=$1::text AND ($3::timestamptz IS NULL OR (created_at,id)<($3,$4)) ORDER BY created_at DESC,id DESC LIMIT $2`, strings.TrimSpace(workflowID), limit, at, id)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow runs: %w", err)
 	}
@@ -140,11 +140,15 @@ func scanWorkflowUpdate(row pgx.Row) (WorkflowRun, error) {
 }
 
 func (s *PostgresWorkflowRunStore) ClaimWorkflowRun(ctx context.Context, expected WorkflowRun) (WorkflowRun, error) {
-	return scanWorkflowUpdate(s.pool.QueryRow(ctx, `UPDATE ai_workflow_runs
+	run, err := scanWorkflowUpdate(s.pool.QueryRow(ctx, `UPDATE ai_workflow_runs
  SET status='running', attempt=attempt+1, lease_until=clock_timestamp()+$4*interval '1 second'
  WHERE id=$1 AND attempt=$2 AND status=$3 AND workflow_resource_id=$5 AND workflow_version=$6
  AND (status IN ('pending','queued','waiting_approval') OR (status='running' AND (lease_until IS NULL OR lease_until<=clock_timestamp())))
- RETURNING `+workflowRunColumns, expected.ID, expected.Attempt, expected.Status, workflowLease.Seconds(), expected.WorkflowID, expected.WorkflowVersion))
+	RETURNING `+workflowRunColumns, expected.ID, expected.Attempt, expected.Status, workflowLease.Seconds(), expected.WorkflowID, expected.WorkflowVersion))
+	if err == nil && run.Attempt > 1 {
+		observability.RecordLeaseRecovery(ctx, "workflow")
+	}
+	return run, err
 }
 
 func (s *PostgresWorkflowRunStore) RenewWorkflowRun(ctx context.Context, id string, attempt int) error {

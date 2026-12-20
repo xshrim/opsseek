@@ -2,9 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { api } = vi.hoisted(() => ({
   api: {
-    testDraftDocker: vi.fn(),
-    testDraftHost: vi.fn(),
-    testDraftKubernetes: vi.fn()
+    testDraftConnection: vi.fn()
   }
 }));
 
@@ -22,7 +20,7 @@ describe('managed connection checks', () => {
   });
 
   it('maps a direct Docker draft to the connector test contract', async () => {
-    api.testDraftDocker.mockResolvedValue({
+    api.testDraftConnection.mockResolvedValue({
       status: 'succeeded',
       message: 'connected',
       latency_ms: 12
@@ -47,7 +45,7 @@ describe('managed connection checks', () => {
     );
 
     expect(testAgent).not.toHaveBeenCalled();
-    expect(api.testDraftDocker).toHaveBeenCalledWith({
+    expect(api.testDraftConnection).toHaveBeenCalledWith('docker', {
       daemon_type: 'dockerd',
       namespace: 'k8s.io',
       host: 'https://docker.example.test',
@@ -97,11 +95,11 @@ describe('managed connection checks', () => {
       {},
       {}
     );
-    expect(api.testDraftKubernetes).not.toHaveBeenCalled();
+    expect(api.testDraftConnection).not.toHaveBeenCalled();
   });
 
   it('maps a direct Host draft and normalizes latency', async () => {
-    api.testDraftHost.mockResolvedValue({
+    api.testDraftConnection.mockResolvedValue({
       status: 'failed',
       message: 'connection refused',
       latency_ms: 4
@@ -125,7 +123,7 @@ describe('managed connection checks', () => {
       vi.fn()
     );
 
-    expect(api.testDraftHost).toHaveBeenCalledWith({
+    expect(api.testDraftConnection).toHaveBeenCalledWith('host', {
       host: 'host.example.test',
       port: 22,
       username: 'ops',

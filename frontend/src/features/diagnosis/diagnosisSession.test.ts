@@ -11,7 +11,6 @@ import {
 import { diagnosisMessageIDsReplacedByEdit } from './diagnosisCommands';
 import {
   diagnosisAssistantTimeline,
-  diagnosisEvidenceTimeline,
   diagnosisLiveTimeline
 } from './diagnosisTimelines';
 
@@ -429,6 +428,34 @@ describe('diagnosis session event handling', () => {
     ]);
   });
 
+  it('does not append expired snapshot history after the newest answer', () => {
+    const old = snapshot({
+      messages: [
+        {
+          id: 'q',
+          session_id: 'session-1',
+          role: 'user',
+          content: 'old',
+          created_at: ''
+        }
+      ]
+    });
+    const remote = snapshot({
+      runs: [
+        {
+          id: 'r',
+          session_id: 'session-1',
+          sequence: 1,
+          question_message_id: 'q',
+          status: 'succeeded'
+        }
+      ]
+    });
+    expect(mergeDiagnosisSnapshot(remote, old, []).snapshot.messages).toEqual(
+      []
+    );
+  });
+
   it('preserves tool rollback, context compaction, and report completion transitions', () => {
     const started = reduceDiagnosisStreamEvent(state, 'model.started', {}, 100);
     const withCandidate = reduceDiagnosisStreamEvent(
@@ -449,13 +476,14 @@ describe('diagnosis session event handling', () => {
     );
     expect(completed.state.answerCompleted).toBe(true);
     expect(completed.state.generating).toBe(false);
-    expect(completed.refresh).toBe(true);
+    expect(completed.refresh).toBe(false);
 
     const reportReady = reduceDiagnosisStreamEvent(
       completed.state,
       'report.ready',
       {}
     );
+    expect(reportReady.refresh).toBe(true);
     expect(reportReady.state.generating).toBe(false);
     expect(reportReady.state.answerCompleted).toBe(true);
 
@@ -473,6 +501,35 @@ describe('diagnosis session event handling', () => {
       { phase: 'analyzing' }
     );
     expect(completedPhase.state.generating).toBe(false);
+  });
+
+  it('clears stale streamed text on lease recovery and unverified cancellation', () => {
+    const stale = {
+      ...state,
+      text: '旧回答',
+      turnBase: '旧片段',
+      startedAt: 1
+    };
+    const restarted = reduceDiagnosisStreamEvent(
+      stale,
+      'execution.started',
+      {},
+      99
+    );
+    expect(restarted.state).toMatchObject({
+      text: '',
+      turnBase: '',
+      startedAt: 99,
+      generating: true
+    });
+    const stopped = reduceDiagnosisStreamEvent(stale, 'diagnosis.cancelled', {
+      answer_unverified: true
+    });
+    expect(stopped.state).toMatchObject({
+      text: '',
+      turnBase: '',
+      generating: false
+    });
   });
 
   it('keeps user cancellation distinct from ordinary failures', () => {
@@ -581,19 +638,33 @@ describe('diagnosis session event handling', () => {
           created_at: '2026-01-01T00:00:02Z'
         }
       ],
+      runs: [
+        {
+          id: 'r-old',
+          sequence: 1,
+          session_id: 'session-1',
+          answer_message_id: 'answer-1',
+          status: 'succeeded'
+        }
+      ],
       events: [
         {
           id: 1,
           session_id: 'session-1',
           type: 'execution.started',
-          payload: {},
+          payload: { run_id: 'r-old' },
           created_at: '2026-01-01T00:00:00Z'
         },
         {
           id: 2,
           session_id: 'session-1',
           type: 'tool.requested',
-          payload: { tool: 'old_tool', resource_id: 'r1', iteration: 1 },
+          payload: {
+            run_id: 'r-old',
+            tool: 'old_tool',
+            resource_id: 'r1',
+            iteration: 1
+          },
           created_at: '2026-01-01T00:00:00Z'
         },
         {
@@ -601,6 +672,7 @@ describe('diagnosis session event handling', () => {
           session_id: 'session-1',
           type: 'tool.completed',
           payload: {
+            run_id: 'r-old',
             tool: 'old_tool',
             resource_id: 'r1',
             iteration: 1,
@@ -612,28 +684,33 @@ describe('diagnosis session event handling', () => {
           id: 4,
           session_id: 'session-1',
           type: 'assistant.completed',
-          payload: { text: 'first answer' },
+          payload: { run_id: 'r-old', text: 'first answer' },
           created_at: '2026-01-01T00:00:01Z'
         },
         {
           id: 5,
           session_id: 'session-1',
           type: 'message.created',
-          payload: { message_id: 'question-2', role: 'user' },
+          payload: { run_id: 'r-new', message_id: 'question-2', role: 'user' },
           created_at: '2026-01-01T00:00:02Z'
         },
         {
           id: 6,
           session_id: 'session-1',
           type: 'execution.started',
-          payload: {},
+          payload: { run_id: 'r-new' },
           created_at: '2026-01-01T00:00:03Z'
         },
         {
           id: 7,
           session_id: 'session-1',
           type: 'tool.requested',
-          payload: { tool: 'new_tool', resource_id: 'r1', iteration: 1 },
+          payload: {
+            run_id: 'r-new',
+            tool: 'new_tool',
+            resource_id: 'r1',
+            iteration: 1
+          },
           created_at: '2026-01-01T00:00:03Z'
         },
         {
@@ -641,6 +718,7 @@ describe('diagnosis session event handling', () => {
           session_id: 'session-1',
           type: 'tool.completed',
           payload: {
+            run_id: 'r-new',
             tool: 'new_tool',
             resource_id: 'r1',
             iteration: 1,
@@ -650,7 +728,7 @@ describe('diagnosis session event handling', () => {
         }
       ]
     });
-    const previous = diagnosisAssistantTimeline(current, 0);
+    const previous = diagnosisAssistantTimeline(current, 'answer-1');
     expect(
       previous.some((item) =>
         item.actions?.some((action) => action.tool === 'old_tool')
@@ -664,6 +742,16 @@ describe('diagnosis session event handling', () => {
     const currentAnswer = diagnosisAssistantTimeline(
       {
         ...current,
+        runs: [
+          ...current.runs,
+          {
+            id: 'r-new',
+            session_id: 'session-1',
+            sequence: 2,
+            status: 'succeeded',
+            answer_message_id: 'answer-2'
+          }
+        ],
         messages: [
           ...current.messages,
           {
@@ -676,7 +764,7 @@ describe('diagnosis session event handling', () => {
         ],
         session: { ...current.session, status: 'succeeded' }
       },
-      1
+      'answer-2'
     );
     expect(
       currentAnswer.some((item) =>
@@ -776,6 +864,8 @@ describe('diagnosis session event handling', () => {
           session_id: 'session-1',
           sequence: 3,
           question_message_id: 'question-new',
+          answer_message_id: 'answer-new',
+          attempt: 2,
           status: 'succeeded',
           started_at: '2026-01-01T00:00:11Z'
         }
@@ -806,21 +896,31 @@ describe('diagnosis session event handling', () => {
           id: 4,
           session_id: 'session-1',
           type: 'tool.requested',
-          payload: { tool: 'hidden_tool', resource_id: 'r1' },
+          payload: {
+            run_id: 'run-new',
+            attempt: 1,
+            tool: 'hidden_tool',
+            resource_id: 'r1'
+          },
           created_at: '2026-01-01T00:00:04Z'
         },
         {
           id: 5,
           session_id: 'session-1',
           type: 'execution.started',
-          payload: {},
+          payload: { run_id: 'run-new', attempt: 2 },
           created_at: '2026-01-01T00:00:11Z'
         },
         {
           id: 6,
           session_id: 'session-1',
           type: 'tool.requested',
-          payload: { tool: 'new_tool', resource_id: 'r1' },
+          payload: {
+            run_id: 'run-new',
+            attempt: 2,
+            tool: 'new_tool',
+            resource_id: 'r1'
+          },
           created_at: '2026-01-01T00:00:12Z'
         },
         {
@@ -828,6 +928,8 @@ describe('diagnosis session event handling', () => {
           session_id: 'session-1',
           type: 'tool.completed',
           payload: {
+            run_id: 'run-new',
+            attempt: 2,
             tool: 'new_tool',
             resource_id: 'r1',
             output: { ok: true }
@@ -836,7 +938,7 @@ describe('diagnosis session event handling', () => {
         }
       ]
     });
-    const timeline = diagnosisAssistantTimeline(current, 1);
+    const timeline = diagnosisAssistantTimeline(current, 'answer-new');
     expect(
       timeline.some((item) =>
         item.actions?.some((action) => action.tool === 'new_tool')

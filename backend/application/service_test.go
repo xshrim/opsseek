@@ -103,7 +103,9 @@ func (s *testStore) SetInstanceEndpoints(_ context.Context, _ string, _ time.Tim
 func (s *testStore) Get(context.Context, string, string) (Application, error) {
 	return s.app, nil
 }
-func (*testStore) List(context.Context, string) ([]Application, error) { return nil, nil }
+func (*testStore) ListPage(context.Context, string, int, int) ([]Application, int64, error) {
+	return nil, 0, nil
+}
 func (s *testStore) DiagnosticCandidates(_ context.Context, scopeID string) ([]Application, error) {
 	s.candidateScope = scopeID
 	return s.candidates, nil
@@ -124,7 +126,10 @@ func (*testStore) DiagnosticContext(context.Context, string, string) (Diagnostic
 	return DiagnosticContext{}, nil
 }
 func (s *testStore) Workspace(context.Context, string) (Workspace, error) { return s.workspace, nil }
-func (*testStore) Topology(context.Context, string) (Topology, error)     { return Topology{}, nil }
+func (*testStore) WorkspaceEndpoints(context.Context, string) ([]WorkspaceEndpoint, error) {
+	return nil, nil
+}
+func (*testStore) Topology(context.Context, string) (Topology, error) { return Topology{}, nil }
 func (*testStore) SetTopologyPosition(context.Context, string, string, TopologyPositionInput) error {
 	return nil
 }

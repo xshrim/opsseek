@@ -14,6 +14,7 @@ func (r *Runtime) executeAgentAndFinalize(ctx context.Context, request Request, 
 	} else {
 		result, runErr = r.runner.Run(ctx, request)
 	}
+	lifecycle.flushDelta()
 	var persistErr error
 	result.Evidence, persistErr = lifecycle.evidenceSnapshot()
 	request.RequireEvidence = request.RequireEvidence || evidenceOnUse && (len(result.Evidence) > 0 || persistErr != nil)
@@ -140,7 +141,7 @@ func finishAgentResult(ctx context.Context, request Request, lifecycle *executio
 				return result, err
 			}
 		}
-		if err := sink(Event{Type: "execution.completed", Status: result.Status, Payload: map[string]any{"tool_call_count": result.ToolCallCount, "total_tokens": result.TotalTokens}}); err != nil {
+		if err := sink(Event{Type: "execution.completed", Status: result.Status, Payload: map[string]any{"tool_call_count": result.ToolCallCount, "prompt_tokens": result.PromptTokens, "completion_tokens": result.CompletionTokens, "total_tokens": result.TotalTokens}}); err != nil {
 			result.Status, result.ErrorCode, result.ErrorMessage = StatusFailed, "event_sink", publicError(err)
 			return result, err
 		}

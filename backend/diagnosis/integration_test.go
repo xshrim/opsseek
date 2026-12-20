@@ -1,6 +1,6 @@
 //go:build integration
 
-package diagnosis_test
+package diagnosis
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"opsseek/backend/diagnosis"
 	"opsseek/backend/llm"
 	"opsseek/backend/migrations"
 	"opsseek/backend/resource"
@@ -45,43 +44,65 @@ func TestStorePersistsTraceableEvidenceAndRejectsCrossSessionReference(t *testin
 	if err != nil {
 		t.Fatalf("create target resource: %v", err)
 	}
-	store := diagnosis.NewStore(pool)
-	first, err := store.Start(ctx, diagnosis.StartInput{ScopeID: scopeID, Question: "why", ProviderID: provider.ID, ModelName: "diagnostic-model", TargetResourceIDs: []string{target.ID}})
+	store := NewStore(pool)
+	first, err := store.Start(ctx, StartInput{ScopeID: scopeID, Question: "why", ProviderID: provider.ID, ModelName: "diagnostic-model", TargetResourceIDs: []string{target.ID}})
 	if err != nil {
 		t.Fatalf("Start(first): %v", err)
 	}
-	claimedSession, claimed, err := store.ClaimRun(ctx, first.ID)
+	claimedSession, claimed, err := store.ClaimRunLease(ctx, first.ID, "first", time.Minute)
 	if err != nil || !claimed {
 		t.Fatalf("ClaimRun() claimed=%v err=%v", claimed, err)
 	}
 	if claimedSession.ProviderID != provider.ID || claimedSession.ModelName != "diagnostic-model" {
 		t.Fatalf("ClaimRun() session provider/model = %q/%q, want %q/%q", claimedSession.ProviderID, claimedSession.ModelName, provider.ID, "diagnostic-model")
 	}
-	evidence, err := store.SaveEvidence(ctx, first.ID, diagnosis.CreateEvidenceInput{TargetResourceID: target.ID, SourceResourceID: target.ID, Capability: "query_metrics", CollectedAt: time.Now(), Summary: json.RawMessage(`{"series":1}`), Content: json.RawMessage(`{"error_rate":0.12}`), Untrusted: true})
+	evidence, err := store.SaveEvidence(claimedSession.executionContext(ctx, "first"), first.ID, CreateEvidenceInput{RunID: claimedSession.activeRun.ID, TargetResourceID: target.ID, SourceResourceID: target.ID, Capability: "query_metrics", CollectedAt: time.Now(), Summary: json.RawMessage(`{"series":1}`), Content: json.RawMessage(`{"error_rate":0.12}`), Untrusted: true})
 	if err != nil || len(evidence.ContentHash) != 64 || !evidence.Untrusted {
 		t.Fatalf("SaveEvidence() = %#v, %v", evidence, err)
 	}
-	report, err := store.SaveReport(ctx, diagnosis.Report{SessionID: first.ID, Status: "succeeded", Conclusion: "supported", Recommendations: json.RawMessage(`[]`), EvidenceIDs: []string{evidence.ID}})
+	summaries, err := store.Evidence(ctx, first.ID, "")
+	if err != nil || len(summaries) != 1 || len(summaries[0].Content) != 0 {
+		t.Fatalf("expected summary only: %+v %v", summaries, err)
+	}
+	detail, err := store.Evidence(ctx, first.ID, evidence.ID)
+	if err != nil || len(detail) != 1 || len(detail[0].Content) == 0 {
+		t.Fatalf("missing evidence detail: %+v %v", detail, err)
+	}
+	c := successfulTurn("supported")
+	c.Report.EvidenceIDs = []string{evidence.ID}
+	if err := store.Finish(claimedSession.executionContext(ctx, "first"), first.ID, c); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetScopeShared(ctx, first.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := store.Snapshot(ctx, first.ID, 0)
+	if err != nil || len(snapshot.Messages) != 2 || len(snapshot.Runs) != 1 || snapshot.Report == nil ||
+		snapshot.Report.RunID != snapshot.Runs[0].ID || snapshot.Runs[0].AnswerMessageID == nil ||
+		*snapshot.Runs[0].AnswerMessageID != snapshot.Messages[1].ID || len(snapshot.Evidence) != 1 || len(snapshot.Evidence[0].Content) != 0 {
+		t.Fatalf("inconsistent completed turn: %+v, %v", snapshot, err)
+	}
+	report, err := store.Report(ctx, first.ID)
 	if err != nil || len(report.EvidenceIDs) != 1 {
 		t.Fatalf("SaveReport() = %#v, %v", report, err)
 	}
-	second, err := store.Start(ctx, diagnosis.StartInput{ScopeID: scopeID, Question: "other", TargetResourceIDs: []string{target.ID}})
+	second, err := store.Start(ctx, StartInput{ScopeID: scopeID, Question: "other", TargetResourceIDs: []string{target.ID}})
 	if err != nil {
 		t.Fatalf("Start(second): %v", err)
 	}
-	claimedWithoutProvider, claimed, err := store.ClaimRun(ctx, second.ID)
+	claimedWithoutProvider, claimed, err := store.ClaimRunLease(ctx, second.ID, "second", time.Minute)
 	if err != nil || !claimed {
 		t.Fatalf("ClaimRun(second) claimed=%v err=%v", claimed, err)
 	}
 	if claimedWithoutProvider.ProviderID != "" || claimedWithoutProvider.ModelName != "" {
 		t.Fatalf("ClaimRun(second) provider/model = %q/%q, want empty values", claimedWithoutProvider.ProviderID, claimedWithoutProvider.ModelName)
 	}
-	third, err := store.Start(ctx, diagnosis.StartInput{ScopeID: scopeID, Question: "lease"})
+	third, err := store.Start(ctx, StartInput{ScopeID: scopeID, Question: "lease"})
 	if err != nil {
 		t.Fatalf("Start(third): %v", err)
 	}
 	leaseStore, ok := store.(interface {
-		ClaimRunLease(context.Context, string, string, time.Duration) (diagnosis.Session, bool, error)
+		ClaimRunLease(context.Context, string, string, time.Duration) (Session, bool, error)
 	})
 	if !ok {
 		t.Fatal("diagnosis store does not expose run leases")
@@ -93,7 +114,7 @@ func TestStorePersistsTraceableEvidenceAndRejectsCrossSessionReference(t *testin
 	if claimedLease.ID != third.ID || claimedLease.SkillSnapshot == nil {
 		t.Fatalf("ClaimRunLease() session = %#v, want session with skill snapshot", claimedLease)
 	}
-	if _, err := store.SaveReport(ctx, diagnosis.Report{SessionID: second.ID, Status: "warning", Conclusion: "unverified", Recommendations: json.RawMessage(`[]`), EvidenceIDs: []string{evidence.ID}}); !diagnosis.IsInvalid(err) {
+	if err := store.Finish(claimedWithoutProvider.executionContext(ctx, "second"), second.ID, c); !IsInvalid(err) {
 		t.Fatalf("cross-session evidence reference error = %v, want invalid", err)
 	}
 }
@@ -149,59 +170,58 @@ func TestFollowUpIsQueuedAcrossReplicasWithoutOverlappingExecution(t *testing.T)
 		t.Fatal(err)
 	}
 	defer replica.Close()
-	first, second := diagnosis.NewStore(pool), diagnosis.NewStore(replica)
+	first, second := NewStore(pool), NewStore(replica)
 	var scopeID string
 	if err := pool.QueryRow(ctx, `SELECT scope_id FROM platforms LIMIT 1`).Scan(&scopeID); err != nil {
 		t.Fatal(err)
 	}
-	session, err := first.Start(ctx, diagnosis.StartInput{ScopeID: scopeID, Question: "first question"})
+	session, err := first.Start(ctx, StartInput{ScopeID: scopeID, Question: "first question"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	lease := first.(diagnosis.RunLeaseStore)
-	if _, ok, err := lease.ClaimRunLease(ctx, session.ID, "first-replica", time.Minute); err != nil || !ok {
+	lease := first.(RunLeaseStore)
+	a, ok, err := lease.ClaimRunLease(ctx, session.ID, "first-replica", time.Minute)
+	if err != nil || !ok {
 		t.Fatalf("claim %v %v", ok, err)
 	}
 	messages, err := first.Messages(ctx, session.ID, 10)
 	if err != nil || len(messages) != 1 {
 		t.Fatalf("initial messages %v %v", messages, err)
 	}
-	initialRun, err := first.CreateRun(ctx, session.ID, messages[0].ID, 1)
-	if err != nil {
+	if _, err := second.AppendMessage(ctx, session.ID, AppendMessageInput{Role: "user", Content: "follow-up during first reply"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := second.AppendMessage(ctx, session.ID, diagnosis.AppendMessageInput{Role: "user", Content: "follow-up during first reply"}); err != nil {
+	if err = first.Finish(a.executionContext(ctx, "first-replica"), session.ID, successfulTurn("first answer")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := first.AppendMessage(ctx, session.ID, diagnosis.AppendMessageInput{Role: "assistant", Content: "first answer"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := first.Finish(ctx, session.ID, diagnosis.StatusSucceeded, "", ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := first.FinishRun(ctx, initialRun.ID, "succeeded"); err != nil {
+	if err = first.ReleaseRunLease(ctx, session.ID, "first-replica"); err != nil {
 		t.Fatal(err)
 	}
 	queued, err := second.Get(ctx, session.ID)
-	if err != nil || queued.Status != diagnosis.StatusQueued {
+	if err != nil || queued.Status != StatusQueued {
 		t.Fatalf("follow-up state %v %v", queued, err)
 	}
-	otherLease := second.(diagnosis.RunLeaseStore)
-	if _, ok, err := otherLease.ClaimRunLease(ctx, session.ID, "second-replica", time.Minute); err != nil || !ok {
+	otherLease := second.(RunLeaseStore)
+	b, ok, err := otherLease.ClaimRunLease(ctx, session.ID, "second-replica", time.Minute)
+	if err != nil || !ok {
 		t.Fatalf("next turn claim %v %v", ok, err)
 	}
 	if _, ok, err := lease.ClaimRunLease(ctx, session.ID, "first-replica", time.Minute); err != nil || ok {
 		t.Fatalf("overlapping claim %v %v", ok, err)
 	}
-	if _, err := second.Finish(ctx, session.ID, diagnosis.StatusSucceeded, "", ""); err != nil {
+	history, err := second.Messages(b.executionContext(ctx, "second-replica"), session.ID, 20)
+	if err != nil || len(history) != 3 || history[1].Content != "first answer" || history[2].Role != "user" {
+		t.Fatalf("history %v %v", history, err)
+	}
+	if err := second.Finish(b.executionContext(ctx, "second-replica"), session.ID, successfulTurn("second answer")); err != nil {
 		t.Fatal(err)
 	}
 	// Terminal append commits both the new message and queued state.
-	question, err := first.AppendMessage(ctx, session.ID, diagnosis.AppendMessageInput{Role: "user", Content: "third question"})
+	question, err := first.AppendMessage(ctx, session.ID, AppendMessageInput{Role: "user", Content: "third question"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := second.Get(ctx, session.ID); err != nil || got.Status != diagnosis.StatusQueued {
+	if got, err := second.Get(ctx, session.ID); err != nil || got.Status != StatusQueued {
 		t.Fatalf("atomic reopen %v %v", got, err)
 	}
 	messages, err = second.Messages(ctx, session.ID, 1)

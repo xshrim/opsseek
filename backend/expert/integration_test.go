@@ -59,11 +59,11 @@ func TestExpertCatalogAndVersionsUseCleanSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	versions, err := service.ListVersions(ctx, item.ID)
+	listed, err := service.ListVersions(ctx, item.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	version := versions[0]
+	version := listed[0]
 	if _, err := service.PublishVersion(ctx, item.ID, version.ID); err != nil {
 		t.Fatal(err)
 	}

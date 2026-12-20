@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
+	"opsseek/backend/pagination"
 	"opsseek/backend/resource"
 )
 
@@ -124,13 +125,18 @@ func (h workflowRunHandler) list(w http.ResponseWriter, r *http.Request) {
 		writeWorkflowError(w, r, err)
 		return
 	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	items, err := h.runs.ListWorkflowRuns(r.Context(), chi.URLParam(r, "workflowID"), limit)
+	limit, before, ok := historyRequest(w, r)
+	if !ok {
+		return
+	}
+	items, err := h.runs.ListWorkflowRuns(r.Context(), chi.URLParam(r, "workflowID"), limit+1, before)
 	if err != nil {
 		writeWorkflowError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeHistory(w, r, items, limit, func(item engine.WorkflowRun) pagination.Position {
+		return pagination.Position{CreatedAt: item.CreatedAt, ID: item.ID}
+	})
 }
 
 func (h workflowRunHandler) get(w http.ResponseWriter, r *http.Request) {

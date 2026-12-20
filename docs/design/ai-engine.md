@@ -113,7 +113,7 @@ Skill 不是执行运行时。Skill 只提供可选的专家指令、工具声�
 
 - `backend/engine` 持有唯一的通用 `AgentRunner` 和 `Runtime`；它不依赖 Skill、Diagnosis 或具体 Connector。
 - `backend/skill` 只实现独立 Skill/版本解析，并输出 `engine.ExecutionPlan`；不得依赖模型、Connector、执行 Store，也不得定义 Runner 或执行入口。
-- `backend/diagnosis` 只负责会话、诊断计划、Evidence 和报告，并直接依赖 `engine.Engine`。
+- `backend/diagnosis` 只负责会话、诊断轮次、Evidence 和报告，并直接依赖 `engine.Engine`。
 - `backend/inspection` 和 `backend/engine/workflow_service.go` 同样通过 `engine.Engine` 执行 Agent，不直接访问模型客户端。巡检策略可以选择一个 Expert；未选择时使用内置巡检解释契约，不再把 Skill 作为必选执行依赖。
 
 当前实现由 `engine.Runtime` 统一管理生命周期、上下文、取消和计划解析：无 Skill 的请求直接进入 Agent Runner；带 `skill_id` 或 `skill_version_id` 的请求先经 `PlanResolver` 注入执行计划，然后仍进入同一个 Runner。Diagnosis、Inspection 和 Workflow 都直接使用该路径；巡检未配置 Expert 时使用内置契约。不存在 Skill Runner 回退路径或第二套 Agent Loop。
@@ -679,6 +679,9 @@ DAG 同时最多执行 8 个已就绪的普通节点。调度器合并脱敏后�
 为 `knowledge_base_ids`、`query` 和可选 `top_k`；`parallel` 节点的配置为 `branches` 数组，
 每个分支使用同样的节点契约。Agent/Skill 节点执行结果、工具输出和检索引用都会写入
 WorkflowRun 的脱敏 `state.node_outputs` 快照。
+
+审批节点不能放在 `parallel` 分支中。审批等待状态需要记录多个并行分支的完成状态，当前
+WorkflowRun 只支持单一 `CurrentNodeID`，因此遇到这种配置会在启动任何分支前明确失败。
 
 ## 10. 流式响应和断线续读
 

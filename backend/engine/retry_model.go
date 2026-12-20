@@ -11,16 +11,16 @@ import (
 	"strings"
 	"time"
 
+	"opsseek/backend/observability"
+
 	"google.golang.org/adk/v2/model"
-	"google.golang.org/genai"
 )
 
 const emptyModelResponseRetries = 1
 const modelRetryDelay = 2 * time.Second
 const maxModelAttempts = 5
 
-// ModelRetry describes one recoverable provider request failure. Attempts are
-// intentionally unbounded; the execution context is the cancellation boundary.
+// ModelRetry describes one bounded retry before the first visible output.
 type ModelRetry struct {
 	Attempt int
 	Err     error
@@ -28,10 +28,7 @@ type ModelRetry struct {
 	Waiting bool
 }
 
-// retryingModel hides provider keep-alive/role/usage chunks from ADK and
-// retries provider request failures until the execution is cancelled. It holds
-// a streamed attempt until it completes, so a failed partial answer is never
-// duplicated when the same model turn is retried.
+// After the first meaningful response the attempt is committed and cannot be replayed.
 type retryingModel struct {
 	delegate   model.LLM
 	onRetry    func(ModelRetry) error
@@ -46,11 +43,8 @@ func (m *retryingModel) GenerateContent(ctx context.Context, request *model.LLMR
 	return func(yield func(*model.LLMResponse, error) bool) {
 		emptyRetries := 0
 		for attempt := 1; attempt <= maxModelAttempts; attempt++ {
-			meaningful := false
-			sawFinal := false
-			var partialParts []*genai.Part
-			partialHasFunctionCall := false
-			responses := make([]*model.LLMResponse, 0)
+			visible, final := false, false
+			var leading []*model.LLMResponse
 			var requestErr error
 			for response, err := range m.delegate.GenerateContent(ctx, request, stream) {
 				if err != nil {
@@ -64,41 +58,49 @@ func (m *retryingModel) GenerateContent(ctx context.Context, request *model.LLMR
 					requestErr = fmt.Errorf("%s: %s", response.ErrorCode, response.ErrorMessage)
 					break
 				}
-				responses = append(responses, response)
-				if modelResponseHasMeaningfulContent(response) {
-					meaningful = true
-					if !response.Partial {
-						sawFinal = true
+				if !modelResponseHasMeaningfulContent(response) {
+					if !response.Partial || !modelResponseHasText(response) {
+						continue
 					}
-					if response.Partial {
-						appendPartialParts(response, &partialParts, &partialHasFunctionCall)
+					if !visible {
+						if len(leading) < 32 {
+							leading = append(leading, response)
+						}
+						continue
 					}
-				} else if response.Partial && modelResponseHasText(response) {
-					appendPartialParts(response, &partialParts, &partialHasFunctionCall)
 				}
+				if !visible && response.Partial {
+					for _, prefix := range leading {
+						if !yield(prefix, nil) {
+							return
+						}
+					}
+				}
+				visible = true
+				final = !response.Partial
+				if !yield(response, nil) {
+					return
+				}
+			}
+			if requestErr == nil && visible && !final {
+				requestErr = io.ErrUnexpectedEOF
 			}
 			if requestErr != nil {
 				if ctx.Err() != nil {
 					yield(nil, ctx.Err())
 					return
 				}
-				if attempt == maxModelAttempts || !retryableModelError(requestErr) {
+				if visible || attempt == maxModelAttempts || !retryableModelError(requestErr) {
 					yield(nil, requestErr)
 					return
 				}
-				if retryErr := m.retry(ctx, attempt, requestErr); retryErr != nil {
-					yield(nil, retryErr)
+				if err := m.retry(ctx, attempt, requestErr); err != nil {
+					yield(nil, err)
 					return
 				}
 				continue
 			}
-			if stream && meaningful && !sawFinal && len(partialParts) > 0 && !partialHasFunctionCall {
-				responses = append(responses, &model.LLMResponse{Content: &genai.Content{Role: genai.RoleModel, Parts: partialParts}, TurnComplete: true})
-			}
-			if meaningful {
-				if !yieldMeaningfulResponses(responses, yield) {
-					return
-				}
+			if visible {
 				return
 			}
 			if emptyRetries >= emptyModelResponseRetries || ctx.Err() != nil {
@@ -118,6 +120,7 @@ func (m *retryingModel) GenerateContent(ctx context.Context, request *model.LLMR
 }
 
 func (m *retryingModel) retry(ctx context.Context, attempt int, cause error) error {
+	observability.RecordExecutionRetry(ctx, "model")
 	delay := m.retryDelay
 	if delay <= 0 {
 		delay = modelRetryDelay * time.Duration(1<<min(attempt-1, 4))
@@ -187,58 +190,6 @@ func retryAfter(err error) time.Duration {
 		return 0
 	}
 	return min(time.Duration(seconds)*time.Second, time.Minute)
-}
-
-func yieldMeaningfulResponses(responses []*model.LLMResponse, yield func(*model.LLMResponse, error) bool) bool {
-	meaningful := false
-	pendingWhitespace := make([]*model.LLMResponse, 0)
-	for _, response := range responses {
-		if response == nil {
-			continue
-		}
-		if modelResponseHasMeaningfulContent(response) {
-			if response.Partial {
-				for _, pending := range pendingWhitespace {
-					if !yield(pending, nil) {
-						return false
-					}
-				}
-				pendingWhitespace = nil
-			}
-			meaningful = true
-			if !yield(response, nil) {
-				return false
-			}
-			continue
-		}
-		if response.Partial && modelResponseHasText(response) {
-			if meaningful {
-				if !yield(response, nil) {
-					return false
-				}
-			} else {
-				pendingWhitespace = append(pendingWhitespace, response)
-			}
-		}
-	}
-	return true
-}
-
-func appendPartialParts(response *model.LLMResponse, parts *[]*genai.Part, hasFunctionCall *bool) {
-	if response == nil || response.Content == nil {
-		return
-	}
-	for _, part := range response.Content.Parts {
-		if part == nil {
-			continue
-		}
-		*hasFunctionCall = *hasFunctionCall || part.FunctionCall != nil
-		if part.Text == "" || part.Thought {
-			continue
-		}
-		copy := *part
-		*parts = append(*parts, &copy)
-	}
 }
 
 func modelResponseHasMeaningfulContent(response *model.LLMResponse) bool {

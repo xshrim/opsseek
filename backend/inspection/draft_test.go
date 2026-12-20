@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"opsseek/backend/authorization"
+	"opsseek/backend/pagination"
 	"opsseek/backend/resource"
 )
 
@@ -37,11 +38,8 @@ func (s *draftStore) GetTask(_ context.Context, _, id string) (Task, error) {
 	}
 	return s.task, nil
 }
-func (s *draftStore) ListTasks(context.Context, string) ([]Task, error) {
+func (s *draftStore) ListTasksPage(context.Context, string, string, int, int) (Page[Task], error) {
 	s.listReads++
-	return []Task{s.task}, nil
-}
-func (*draftStore) ListTasksPage(context.Context, string, string, int, int) (Page[Task], error) {
 	return Page[Task]{}, nil
 }
 func (s *draftStore) ResolveTargets(context.Context, Task) ([]string, error) {
@@ -52,20 +50,10 @@ func (s *draftStore) CreateManualRun(_ context.Context, task Task, _ time.Time, 
 	s.task = task
 	return "run", nil
 }
-func (s *draftStore) ListRuns(context.Context, string, int) ([]Run, error) { return nil, nil }
-func (*draftStore) ListTaskRuns(context.Context, string, string) ([]Run, error) {
-	return []Run{}, nil
-}
-func (s *draftStore) ListRunsPage(context.Context, string, int, *RunCursor) ([]Run, bool, error) {
+func (s *draftStore) ListRunsPage(context.Context, string, string, int, *RunCursor) ([]Run, bool, error) {
 	return nil, false, nil
 }
-func (s *draftStore) ListTaskRunsPage(context.Context, string, string, int, *RunCursor) ([]Run, bool, error) {
-	return nil, false, nil
-}
-func (*draftStore) ListEvents(context.Context, string, string) ([]Event, error) {
-	return []Event{}, nil
-}
-func (s *draftStore) ListEventsPage(context.Context, string, string, int, *Cursor) ([]Event, bool, error) {
+func (s *draftStore) ListEventsPage(context.Context, string, string, int, *pagination.Position) ([]Event, bool, error) {
 	return nil, false, nil
 }
 func (s *draftStore) Summary(context.Context, string) (Summary, error) { return Summary{}, nil }
@@ -73,7 +61,7 @@ func (s *draftStore) SetTaskStatus(context.Context, string, string, string, *Tas
 	s.saved++
 	return nil
 }
-func (*draftStore) ListNotificationRecordsPage(context.Context, string, string, int, *Cursor) ([]NotificationRecord, bool, error) {
+func (*draftStore) ListNotificationRecordsPage(context.Context, string, string, int, *pagination.Position) ([]NotificationRecord, bool, error) {
 	return nil, false, nil
 }
 

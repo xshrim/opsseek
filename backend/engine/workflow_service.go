@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
+
+	"go.opentelemetry.io/otel/attribute"
+	"opsseek/backend/observability"
 )
 
 // WorkflowService connects the durable workflow state machine to the
@@ -47,10 +51,14 @@ func (s *WorkflowService) ExecuteRun(ctx context.Context, workflow Workflow, run
 	})
 }
 
-func (s *WorkflowService) executeWithCancellation(ctx context.Context, runID string, execute func(context.Context) (WorkflowRun, error)) (WorkflowRun, error) {
+func (s *WorkflowService) executeWithCancellation(ctx context.Context, runID string, execute func(context.Context) (WorkflowRun, error)) (result WorkflowRun, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	traceCtx, executionTrace := observability.StartExecution(ctx, "workflow",
+		attribute.String("opsseek.workflow.run_id", runID))
+	defer executionTrace.End(err)
+	ctx = traceCtx
 	runCtx, cancel := context.WithCancel(ctx)
 	if _, loaded := s.active.LoadOrStore(runID, context.CancelFunc(cancel)); loaded {
 		cancel()
@@ -76,6 +84,11 @@ func (s *WorkflowService) WithAdmission(admission ExecutionAdmission) *WorkflowS
 }
 
 func (s *WorkflowService) node(ctx context.Context, run WorkflowRun, node WorkflowNode) (WorkflowNodeResult, error) {
+	release, err := acquireWorkflowNode(ctx, node.Type)
+	if err != nil {
+		return WorkflowNodeResult{}, err
+	}
+	defer release()
 	switch node.Type {
 	case WorkflowNodeApproval:
 		return WorkflowNodeResult{}, nil
@@ -104,19 +117,28 @@ func (s *WorkflowService) parallel(ctx context.Context, run WorkflowRun, node Wo
 	}
 	parallelCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// Validate every branch before starting work. Returning after an earlier
+	// branch was launched would leave that branch running in the background.
+	for _, branch := range config.Branches {
+		if strings.TrimSpace(branch.ID) == "" {
+			return WorkflowNodeResult{}, fmt.Errorf("parallel branch id is required")
+		}
+		if branch.Type == WorkflowNodeApproval {
+			return WorkflowNodeResult{}, fmt.Errorf("approval nodes are not supported inside parallel nodes")
+		}
+	}
 	outputs := make(map[string]any, len(config.Branches))
 	var mu sync.Mutex
 	var firstErr error
 	var wg sync.WaitGroup
 	for _, branch := range config.Branches {
 		branch := branch
-		if strings.TrimSpace(branch.ID) == "" {
-			return WorkflowNodeResult{}, fmt.Errorf("parallel branch id is required")
-		}
+		branch.path = node.path + "/" + url.QueryEscape(branch.ID)
+		branch.attempt = node.attempt
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			result, err := s.node(parallelCtx, run, branch)
+			result, err := executeWorkflowNode(parallelCtx, run, branch, s.node)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil && firstErr == nil {
@@ -149,7 +171,7 @@ func (s *WorkflowService) model(ctx context.Context, run WorkflowRun, node Workf
 		input[key] = value
 	}
 	request := Request{
-		ExecutionID:    config.ExecutionID,
+		ExecutionID:    AttemptExecutionID("workflow", run.ID, run.Attempt, node.path, node.attempt),
 		ActorID:        run.CreatedBy,
 		ScopeID:        run.ScopeID,
 		Purpose:        config.Purpose,
@@ -166,9 +188,6 @@ func (s *WorkflowService) model(ctx context.Context, run WorkflowRun, node Workf
 		Requirements:   config.Requirements,
 		Budget:         config.Budget,
 		Stream:         config.Stream,
-	}
-	if request.ExecutionID == "" {
-		request.ExecutionID = run.ExecutionID + ":" + node.ID
 	}
 	result, err := s.Engine.Execute(ctx, request)
 	if err != nil {
@@ -212,7 +231,6 @@ func (s *WorkflowService) retrieve(ctx context.Context, run WorkflowRun, node Wo
 }
 
 type workflowModelConfig struct {
-	ExecutionID    string         `json:"execution_id,omitempty"`
 	Purpose        Purpose        `json:"purpose,omitempty"`
 	ProviderID     string         `json:"provider_id,omitempty"`
 	ModelName      string         `json:"model_name,omitempty"`

@@ -88,6 +88,31 @@ func TestDispatchSharesOneRuntimePermitThroughHandler(t *testing.T) {
 	testExecutionReplicas(t, q, q)
 }
 
+func TestIdleExecutionConsumersDoNotReserveRuntimeSlots(t *testing.T) {
+	q := taskqueue.NewMemory()
+	runtime := engine.New(nil).WithMaxConcurrency(1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b := testBackground()
+	startExecutionConsumers(ctx, b, q, runtime, 1, time.Millisecond, []string{"diagnosis"}, func(context.Context, taskqueue.Task) error {
+		return nil
+	})
+	waitCtx, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	acquired, release, err := runtime.AcquireExecution(waitCtx)
+	if err != nil {
+		t.Fatalf("idle consumer reserved execution slot: %v", err)
+	}
+	release()
+	if acquired == nil {
+		t.Fatal("AcquireExecution returned a nil context")
+	}
+	cancel()
+	if err := b.wait(waitCtx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDispatchInterruptionIsRecoverable(t *testing.T) {
 	q := taskqueue.NewMemory()
 	ctx, cancel := context.WithCancel(context.Background())

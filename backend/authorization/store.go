@@ -66,10 +66,8 @@ func (s *store) resolveCached(ctx context.Context, subject Subject, permission P
 	return filter, err
 }
 
-func (s *store) resolveAccess(ctx context.Context, subject Subject, permission Permission, resource bool) (ScopeFilter, error) {
-	var filter ScopeFilter
-	filter.SubjectID, filter.Permission = subject.UserID, permission
-	err := s.pool.QueryRow(ctx, `
+// The actor is $1. A nil $2 resolves all permissions for a batch of grant checks.
+const effectiveGrants = `
 		WITH RECURSIVE active_ancestors(scope_id, ancestor_id, ancestor_status, ancestor_deleted_at) AS (
 			SELECT id, id, status, deleted_at
 			  FROM scopes
@@ -89,8 +87,8 @@ func (s *store) resolveAccess(ctx context.Context, subject Subject, permission P
 					 WHERE chain.scope_id = scope.id
 					   AND (chain.ancestor_status <> 'active' OR chain.ancestor_deleted_at IS NOT NULL)
 				)
-		), granted(scope_id) AS (
-			SELECT scope.id
+		), granted(scope_id,permission) AS (
+			SELECT scope.id,role_permission.permission
 			  FROM role_bindings binding
 			  JOIN roles role ON role.id = binding.role_id
 			  JOIN role_permissions role_permission ON role_permission.role_id = role.id
@@ -119,15 +117,20 @@ func (s *store) resolveAccess(ctx context.Context, subject Subject, permission P
 					   AND users.deleted_at IS NULL
 				)
 			   )
-			   AND role_permission.permission = $2
+			   AND ($2::text IS NULL OR role_permission.permission = $2)
 			   AND scope.status = 'active'
 			   AND scope.deleted_at IS NULL
 			 UNION
-			SELECT child.id
+			SELECT child.id,parent.permission
 			  FROM scopes child
 			  JOIN granted parent ON parent.scope_id = child.parent_scope_id
 			  JOIN eligible ON eligible.scope_id = child.id
-		), visible(scope_id) AS (
+		)`
+
+func (s *store) resolveAccess(ctx context.Context, subject Subject, permission Permission, resource bool) (ScopeFilter, error) {
+	var filter ScopeFilter
+	filter.SubjectID, filter.Permission = subject.UserID, permission
+	err := s.pool.QueryRow(ctx, effectiveGrants+`, visible(scope_id) AS (
 			SELECT scope_id FROM granted
 			 UNION
 			SELECT scope.parent_scope_id

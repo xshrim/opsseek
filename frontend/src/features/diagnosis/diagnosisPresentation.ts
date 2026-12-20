@@ -33,13 +33,23 @@ export function isLastDiagnosisUser(
 }
 
 export function diagnosisHasPersistedNewAnswer(
-  snapshot: DiagnosisSnapshot | null,
-  baseline: number
+  snapshot: DiagnosisSnapshot | null
 ) {
-  return Boolean(
-    snapshot &&
-    snapshot.messages.filter((message) => message.role === 'assistant').length >
-      baseline
+  if (!snapshot) return false;
+  const active = snapshot.runs.find(
+    (run) => run.status === 'running' || run.status === 'queued'
+  );
+  if (active) return false;
+  const question = [...snapshot.messages]
+    .reverse()
+    .find((message) => message.role === 'user');
+  if (!question) return false;
+  const run = snapshot.runs.find(
+    (item) => item.question_message_id === question.id
+  );
+  return (
+    !!run?.answer_message_id &&
+    snapshot.messages.some((message) => message.id === run.answer_message_id)
   );
 }
 

@@ -28,6 +28,7 @@
     type Project,
     type ProjectTopology,
     type ProjectWorkspace,
+    type WorkspaceEndpoint,
     type InspectionTask,
     type InspectionRun,
     type Resource,
@@ -214,7 +215,7 @@
     const resizeObserver = new ResizeObserver(() => void measureTeamFilter());
     if (teamFilterElement) resizeObserver.observe(teamFilterElement);
     void api
-      .users()
+      .userOptions()
       .then((result) => (users = result))
       .catch(() => (users = []));
     return () => resizeObserver.disconnect();
@@ -483,6 +484,13 @@
   }
   $: if (topologyMode === 'browse' || projectAreaTab !== 'topology')
     topologyComponentIntent = null;
+  $: if (
+    projectAreaTab === 'topology' &&
+    selectedProjectId &&
+    !projectTopology &&
+    !loadingTopology
+  )
+    void loadTopology();
 
   async function measureTeamFilter() {
     await tick();
@@ -730,23 +738,20 @@
     inspectionLoading = true;
     inspectionReadFailed = false;
     try {
-      const [nextWorkspace, nextTopology] = await Promise.all([
-        api.projectWorkspace(id),
-        api.projectTopology(id)
-      ]);
+      const nextWorkspace = await api.projectWorkspace(id);
       workspace = nextWorkspace;
       scheduleListeningAddressRefresh(id);
-      projectTopology = nextTopology;
+      projectTopology = null;
       workspaceProjectId = id;
       const scopeId = selectedProject?.scope.id ?? selectedScopeId;
       const inspectionResults = await Promise.allSettled([
-        api.inspectionTasks(scopeId),
+        api.inspectionTaskOptions(scopeId),
         api.inspectionRuns(scopeId)
       ]);
       if (selectedProjectId !== id) return;
       inspectionTasks =
         inspectionResults[0].status === 'fulfilled'
-          ? inspectionResults[0].value.items
+          ? inspectionResults[0].value
           : [];
       inspectionRuns =
         inspectionResults[1].status === 'fulfilled'
@@ -785,9 +790,9 @@
       listeningAddressPollTimer = undefined;
       if (selectedProjectId !== projectId) return;
       try {
-        const refreshed = await api.projectWorkspace(projectId);
+        const refreshed = await api.projectWorkspaceEndpoints(projectId);
         if (selectedProjectId !== projectId) return;
-        workspace = refreshed;
+        mergeWorkspaceEndpoints(refreshed.items);
         scheduleListeningAddressRefresh(projectId);
       } catch {
         scheduleListeningAddressRefresh(projectId);
@@ -799,13 +804,33 @@
     loadingTopology = true;
     try {
       projectTopology = await api.projectTopology(selectedProjectId);
-      workspace = await api.projectWorkspace(selectedProjectId);
-      scheduleListeningAddressRefresh(selectedProjectId);
     } catch (error) {
       onError(describeError(error, '项目拓扑刷新失败'));
     } finally {
       loadingTopology = false;
     }
+  }
+  function mergeWorkspaceEndpoints(items: WorkspaceEndpoint[]) {
+    if (!workspace || items.length === 0) return;
+    const updates = new globalThis.Map(
+      items.map((item) => [item.instance_id, item] as const)
+    );
+    workspace = {
+      ...workspace,
+      applications: workspace.applications.map((application) => ({
+        ...application,
+        instances: application.instances.map((instance) => {
+          const update = updates.get(instance.id);
+          return update
+            ? {
+                ...instance,
+                endpoints: update.endpoints,
+                endpoints_pending: update.endpoints_pending
+              }
+            : instance;
+        })
+      }))
+    };
   }
   function requestTopologyResource(kind: string) {
     const id = randomId();

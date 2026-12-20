@@ -6,11 +6,11 @@
     ChevronLeft,
     ChevronRight,
     Copy,
+    FilePenLine,
     Link2,
     MessageSquarePlus,
     Paperclip,
     Pencil,
-    FilePenLine,
     Plus,
     Send,
     Share2,
@@ -52,6 +52,8 @@
   import DiagnosisContextPanel from './DiagnosisContextPanel.svelte';
   import SearchInput from '../../components/SearchInput.svelte';
   import DiagnosisConversationMessages from './DiagnosisConversationMessages.svelte';
+  import DiagnosisGuidanceQueue from './DiagnosisGuidanceQueue.svelte';
+  import DiagnosisSessionHistory from './DiagnosisSessionHistory.svelte';
   import {
     diagnosisActionLabel,
     diagnosisCausalEvidenceIDs,
@@ -68,7 +70,7 @@
     diagnosisEvidenceSourceTools as getDiagnosisEvidenceSourceTools,
     diagnosisEvidenceSummary as getDiagnosisEvidenceSummary,
     diagnosisCitationSources,
-    diagnosisHasPersistedNewAnswer as getDiagnosisHasPersistedNewAnswer,
+    diagnosisHasPersistedNewAnswer,
     diagnosisProcessText as getDiagnosisProcessText,
     diagnosisResourceName as getDiagnosisResourceName,
     activeDiagnosisCausalChain,
@@ -115,6 +117,7 @@
   export let describeError: (error: unknown, fallback: string) => string;
   export let onError: (message: string) => void;
   let diagnosisSnapshot: DiagnosisSnapshot | null = null;
+  let diagnosisEvidenceLoading = false;
   export let scopeLabel = '当前级别';
   export let resources: Resource[] = [];
   export let contextResources: Resource[] = [];
@@ -140,11 +143,11 @@
   let diagnosisInterruptedReason = '';
   let diagnosisEditingMessageId = '';
   let diagnosisEditDraft = '';
+  let diagnosisQueuedEditMessageId = '';
   let diagnosisProcessExpanded: Record<string, boolean> = {};
   let diagnosisActionExpanded: Record<string, boolean> = {};
   let diagnosisLiveProcessExpanded = false;
   let diagnosisStreamingStartedAt = 0;
-  let diagnosisStreamingAssistantBaseline = 0;
   let diagnosisComposerText = '';
   let diagnosisComposerMenu: 'skill' | 'expert' | 'expert-group' | '' = '';
   let diagnosisComposerMenuSearch = '';
@@ -307,9 +310,6 @@
     getSnapshot: () => diagnosisSnapshot,
     setSnapshot: (snapshot) => (diagnosisSnapshot = snapshot),
     getHiddenMessageIds: () => diagnosisHiddenMessageIds,
-    getAssistantMessageBaseline: () => diagnosisStreamingAssistantBaseline,
-    setAssistantMessageBaseline: (count) =>
-      (diagnosisStreamingAssistantBaseline = count),
     resetStreamState: resetDiagnosisStreamState,
     setSubmissionPending: (pending) => (diagnosisSubmissionPending = pending),
     getStreamState: () => ({
@@ -336,7 +336,6 @@
       );
     },
     onError: (error, fallback) => onError(describeError(error, fallback)),
-    formatError: describeError,
     isSubmissionPending: () => diagnosisSubmissionPending,
     getStopRequested: () => diagnosisStopRequested,
     setStopRequested: (requested) => (diagnosisStopRequested = requested),
@@ -368,7 +367,8 @@
       interruptedReason: diagnosisInterruptedReason,
       hiddenMessageIDs: diagnosisHiddenMessageIds,
       editingMessageID: diagnosisEditingMessageId,
-      editDraft: diagnosisEditDraft
+      editDraft: diagnosisEditDraft,
+      queuedEditMessageID: diagnosisQueuedEditMessageId
     };
   }
 
@@ -406,6 +406,8 @@
     if (patch.editingMessageID !== undefined)
       diagnosisEditingMessageId = patch.editingMessageID;
     if (patch.editDraft !== undefined) diagnosisEditDraft = patch.editDraft;
+    if (patch.queuedEditMessageID !== undefined)
+      diagnosisQueuedEditMessageId = patch.queuedEditMessageID;
   }
 
   const diagnosisCommands = createDiagnosisCommands({
@@ -419,9 +421,7 @@
     resetStreamState: resetDiagnosisStreamState,
     confirm: (message) => window.confirm(message),
     prompt: (message, initialValue) => window.prompt(message, initialValue),
-    onError,
-    setAssistantMessageBaseline: (count) =>
-      (diagnosisStreamingAssistantBaseline = count)
+    onError
   });
 
   async function loadDiagnosis(
@@ -513,9 +513,6 @@
           (message) => !diagnosisHiddenMessageIds.includes(message.id)
         )
       };
-      diagnosisStreamingAssistantBaseline = diagnosisSnapshot.messages.filter(
-        (message) => message.role === 'assistant'
-      ).length;
       diagnosisCollaboration = diagnosisSnapshot.session.collaboration || 2;
       diagnosisCollaborationExplicit = false;
       diagnosisTargetIds = diagnosisSnapshot.targets.map(
@@ -535,13 +532,7 @@
       diagnosisGenerating = isDiagnosisRunning(
         diagnosisSnapshot.session.status
       );
-      diagnosisSessionController.syncCursor(diagnosisSnapshot);
-      // Reconcile a snapshot that may already contain a terminal event while
-      // its session row still reports an active phase, then subscribe for any
-      // events written after this baseline.
-      await diagnosisSessionController.refresh(id);
-      if (selectedDiagnosisId !== id) return;
-      diagnosisSessionController.open(id);
+      diagnosisSessionController.resume(diagnosisSnapshot);
     } catch (error) {
       if (selectedDiagnosisId === id)
         onError(describeError(error, '诊断详情加载失败'));
@@ -552,13 +543,46 @@
     await diagnosisSessionController.refresh(id);
   }
 
-  async function submitDiagnosisMessage() {
+  async function loadMoreDiagnosisEvidence() {
+    const snapshot = diagnosisSnapshot;
+    const cursor = snapshot?.evidence_next;
+    if (!snapshot || !cursor || diagnosisEvidenceLoading) return;
+    const sessionID = snapshot.session.id;
+    diagnosisEvidenceLoading = true;
+    try {
+      const page = await api.diagnosisEvidenceHistory(sessionID, cursor);
+      if (
+        selectedDiagnosisId !== sessionID ||
+        diagnosisSnapshot?.session.id !== sessionID
+      )
+        return;
+      const existing = new Set(
+        diagnosisSnapshot.evidence.map((item) => item.id)
+      );
+      diagnosisSnapshot = {
+        ...diagnosisSnapshot,
+        evidence: [
+          ...diagnosisSnapshot.evidence,
+          ...page.items.filter((item) => !existing.has(item.id))
+        ],
+        evidence_next: page.next ?? undefined
+      };
+    } catch (error) {
+      if (selectedDiagnosisId === sessionID)
+        onError(describeError(error, '诊断证据加载失败'));
+    } finally {
+      diagnosisEvidenceLoading = false;
+    }
+  }
+
+  async function submitDiagnosisMessage(forceGuide = false) {
     diagnosisAutoScrollEnabled = true;
     diagnosisQuestionAnchorPending = true;
     try {
       await diagnosisCommands.submitDiagnosisMessage(
         diagnosisComposerText,
-        (value) => (diagnosisComposerText = value)
+        (value) => (diagnosisComposerText = value),
+        forceGuide
       );
     } finally {
       diagnosisQuestionAnchorPending = false;
@@ -763,7 +787,7 @@
     }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      void submitDiagnosisMessage();
+      void submitDiagnosisMessage(event.ctrlKey);
     }
   }
 
@@ -1187,18 +1211,13 @@
     getIsLastDiagnosisUser(diagnosisSnapshot, index);
   const diagnosisResourceName = (resourceID?: string) =>
     getDiagnosisResourceName(resources, diagnosisTargets, resourceID);
-  const diagnosisHasPersistedNewAnswer = (snapshot: DiagnosisSnapshot | null) =>
-    getDiagnosisHasPersistedNewAnswer(
-      snapshot,
-      diagnosisStreamingAssistantBaseline
-    );
   const diagnosisLiveTimelineForDisplay = (
     snapshot: DiagnosisSnapshot | null
   ) => diagnosisLiveTimeline(snapshot);
   const diagnosisHistoryTimelineForDisplay = (
     snapshot: DiagnosisSnapshot | null,
-    assistantIndex: number
-  ) => diagnosisAssistantTimeline(snapshot, assistantIndex);
+    answerID: string
+  ) => diagnosisAssistantTimeline(snapshot, answerID);
   const diagnosisEvidenceSummary = (evidence: DiagnosisEvidence) =>
     getDiagnosisEvidenceSummary(evidence);
   const diagnosisEvidenceSourceTools = (
@@ -1299,90 +1318,21 @@
   style={`--diagnosis-history-width:${diagnosisHistoryWidth}px;--diagnosis-context-width:${diagnosisContextWidth}px`}
 >
   {#if !diagnosisHistoryCollapsed}
-    <aside class="diagnosis-history-panel">
-      <div class="diagnosis-panel-top">
-        <div>
-          <h2>会话历史 <small>HISTORY</small></h2>
-          <small>{diagnosisSessions.length} 个会话</small>
-        </div>
-        <div class="diagnosis-heading-actions">
-          <button
-            class="icon-button"
-            aria-label="清空会话历史"
-            data-tooltip="清空会话历史"
-            on:click={clearDiagnosisHistory}><Trash2 size={15} /></button
-          ><button
-            class="icon-button"
-            aria-label="新建诊断会话"
-            data-tooltip="新建诊断会话"
-            on:click={newDiagnosisSession}><Plus size={16} /></button
-          >
-        </div>
-      </div>
-      <SearchInput
-        className="diagnosis-session-search"
-        bind:value={diagnosisSessionSearch}
-        width="100%"
-        height="31px"
-        placeholder="搜索会话"
-        ariaLabel="搜索会话"
-      />
-      <div class="diagnosis-session-list-f">
-        {#each diagnosisSessions.filter((session) => !diagnosisSessionSearch.trim() || (session.title || '')
-              .toLowerCase()
-              .includes(diagnosisSessionSearch.toLowerCase())) as session}<div
-            class="diagnosis-session-item"
-          >
-            <button
-              class:active={selectedDiagnosisId === session.id}
-              class="diagnosis-session-row-f"
-              on:click={() => void openDiagnosis(session.id)}
-              ><strong class="diagnosis-session-title-f"
-                >{session.title || '未命名诊断'}</strong
-              ><span class="diagnosis-session-meta-f"
-                ><small>{formatDate(session.created_at)}</small><em
-                  class={`diagnosis-session-status-f ${session.status}`}
-                  data-tooltip={diagnosisInterruptionReason(
-                    session.status,
-                    session.error_message,
-                    ''
-                  ) || undefined}>{diagnosisStatusLabel(session.status)}</em
-                ></span
-              ></button
-            >
-            {#if session.scope_shared}<span
-                class="diagnosis-session-shared-corner"
-                aria-label="已按当前范围共享"><Share2 size={10} /></span
-              >{/if}
-            <div class="diagnosis-session-actions">
-              {#if currentUserId && session.actor_user_id === currentUserId}<button
-                  class="share-action"
-                  aria-label={session.scope_shared
-                    ? '取消按当前范围共享'
-                    : '按当前范围共享'}
-                  data-tooltip={session.scope_shared
-                    ? '取消按当前范围共享'
-                    : '按当前范围共享'}
-                  on:click|stopPropagation={() =>
-                    void toggleDiagnosisSharing(session)}
-                  ><Share2 size={13} /></button
-                >{/if}<button
-                class="edit-action"
-                aria-label="重命名会话"
-                data-tooltip="重命名会话"
-                on:click|stopPropagation={() => renameDiagnosisSession(session)}
-                ><FilePenLine size={13} /></button
-              ><button
-                class="delete-action"
-                aria-label="删除会话"
-                data-tooltip="删除会话"
-                on:click|stopPropagation={() => deleteDiagnosisSession(session)}
-                ><Trash2 size={13} /></button
-              >
-            </div>
-          </div>{:else}<p class="diagnosis-empty">还没有诊断会话。</p>{/each}
-      </div>
-    </aside>
+    <DiagnosisSessionHistory
+      sessions={diagnosisSessions}
+      bind:search={diagnosisSessionSearch}
+      selectedId={selectedDiagnosisId}
+      {currentUserId}
+      {formatDate}
+      statusLabel={diagnosisStatusLabel}
+      interruptionReason={diagnosisInterruptionReason}
+      onOpen={(id) => openDiagnosis(id)}
+      onNew={newDiagnosisSession}
+      onClear={() => clearDiagnosisHistory()}
+      onShare={(session) => toggleDiagnosisSharing(session)}
+      onRename={renameDiagnosisSession}
+      onDelete={deleteDiagnosisSession}
+    />
   {/if}
   <div
     class="diagnosis-splitter left"
@@ -1427,11 +1377,14 @@
             diagnosisSnapshot?.session.error_message,
             diagnosisInterruptedReason
           ) || undefined}
-          ><i class:running={diagnosisGenerating}></i>{diagnosisGenerating
-            ? '正在生成回答'
-            : diagnosisSnapshot
-              ? diagnosisStatusLabel(diagnosisSnapshot.session.status)
-              : '等待提问'}</span
+          ><i class:running={diagnosisGenerating}></i>{diagnosisSnapshot &&
+          isDiagnosisRunning(diagnosisSnapshot.session.status)
+            ? diagnosisStatusLabel(diagnosisSnapshot.session.status)
+            : diagnosisGenerating
+              ? '正在生成回答'
+              : diagnosisSnapshot
+                ? diagnosisStatusLabel(diagnosisSnapshot.session.status)
+                : '等待提问'}</span
         ><button
           class="icon-button"
           type="button"
@@ -1442,6 +1395,7 @@
       </div>
     </header>
     <DiagnosisConversationMessages
+      loadOlder={diagnosisSessionController.loadOlder}
       bind:diagnosisMessageListElement
       {diagnosisSnapshot}
       {busy}
@@ -1482,9 +1436,25 @@
     />
     <form
       class="diagnosis-composer-f"
-      on:submit|preventDefault={() => void submitDiagnosisMessage()}
+      on:submit|preventDefault={(event) =>
+        void submitDiagnosisMessage((event as unknown as KeyboardEvent).ctrlKey)}
     >
+        <DiagnosisGuidanceQueue
+          messages={diagnosisSnapshot?.queued_messages ?? []}
+          onGuide={(message) => diagnosisCommands.guideQueuedMessage(message.id)}
+          onEdit={(message) => diagnosisCommands.beginQueuedMessageEdit(message)}
+          onDelete={(message) => diagnosisCommands.deleteQueuedMessage(message.id)}
+        />
       <div class="diagnosis-composer-shell">
+        {#if diagnosisQueuedEditMessageId}
+          <div class="diagnosis-guidance-editing">
+            正在编辑队列消息
+            <button type="button" on:click={() => {
+              diagnosisQueuedEditMessageId = '';
+              diagnosisComposerText = '';
+            }}>取消</button>
+          </div>
+        {/if}
         <div class="diagnosis-composer-highlight" aria-hidden="true">
           {@html composerMarkup}
         </div>
@@ -1709,20 +1679,20 @@
             <button
               class="primary diagnosis-send-button"
               type="button"
-              disabled={busy ||
+              disabled={busy || diagnosisSubmissionPending ||
                 (!diagnosisComposerText.trim() &&
                   !diagnosisComposerAttachments.length &&
-                  !diagnosisComposerLinks.length &&
-                  !diagnosisGenerating)}
-              on:click={() =>
-                diagnosisGenerating
-                  ? stopDiagnosisGeneration()
-                  : void submitDiagnosisMessage()}
-              >{#if diagnosisGenerating}<Square
-                  size={14}
-                  fill="currentColor"
-                />停止{:else}<Send size={14} />发送{/if}</button
+                  !diagnosisComposerLinks.length)}
+              on:click={(event) => void submitDiagnosisMessage(event.ctrlKey)}
+              ><Send size={14} />发送</button
             >
+            {#if diagnosisGenerating}<button
+                class="diagnosis-stop-button"
+                type="button"
+                aria-label="停止回答"
+                data-tooltip="停止回答"
+                on:click={() => void stopDiagnosisGeneration()}
+              ><Square size={14} fill="currentColor" />停止</button>{/if}
           </div>
         </div>
       </div>
@@ -1770,6 +1740,8 @@
       {diagnosisEvidenceTimeline}
       {diagnosisEvidenceSourceTools}
       {diagnosisEvidenceSummary}
+      {loadMoreDiagnosisEvidence}
+      {diagnosisEvidenceLoading}
       {diagnosisResourceName}
       {formatDate}
     />{/if}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"opsseek/backend/authorization"
+	"opsseek/backend/pagination"
 )
 
 var ErrNotFound = errors.New("application not found")
@@ -31,7 +32,7 @@ type Store interface {
 	Create(context.Context, CreateInput) (Application, error)
 	CreateMany(context.Context, []CreateInput) ([]Application, error)
 	Get(context.Context, string, string) (Application, error)
-	List(context.Context, string) ([]Application, error)
+	ListPage(context.Context, string, int, int) ([]Application, int64, error)
 	Update(context.Context, string, string, UpdateInput) (Application, error)
 	Delete(context.Context, string, string) error
 	CreateInstance(context.Context, string, string, CreateInstanceInput) (Instance, error)
@@ -39,6 +40,7 @@ type Store interface {
 	ContextResourceIDs(context.Context, string, string) ([]string, error)
 	DiagnosticContext(context.Context, string, string) (DiagnosticContext, error)
 	Workspace(context.Context, string) (Workspace, error)
+	WorkspaceEndpoints(context.Context, string) ([]WorkspaceEndpoint, error)
 	Topology(context.Context, string) (Topology, error)
 	SetTopologyPosition(context.Context, string, string, TopologyPositionInput) error
 	CreateTopologyAnnotation(context.Context, string, TopologyAnnotationInput) (TopologyNode, error)
@@ -311,11 +313,11 @@ func (s *Service) Get(ctx context.Context, id string) (Application, error) {
 	}
 	return s.store.Get(ctx, "", id)
 }
-func (s *Service) List(ctx context.Context, pid string) ([]Application, error) {
-	if strings.TrimSpace(pid) == "" {
-		return nil, ErrInvalid
+func (s *Service) ListPage(ctx context.Context, pid string, page, size int) ([]Application, int64, error) {
+	if strings.TrimSpace(pid) == "" || page < 1 || size < 1 || size > pagination.MaxLimit {
+		return nil, 0, ErrInvalid
 	}
-	return s.store.List(ctx, pid)
+	return s.store.ListPage(ctx, pid, page, size)
 }
 
 // DiagnosticCandidates lists applications under the currently selected
@@ -718,6 +720,13 @@ func (s *Service) Workspace(ctx context.Context, pid string) (Workspace, error) 
 		return Workspace{}, err
 	}
 	return workspace, nil
+}
+
+func (s *Service) WorkspaceEndpoints(ctx context.Context, pid string) ([]WorkspaceEndpoint, error) {
+	if strings.TrimSpace(pid) == "" {
+		return nil, ErrInvalid
+	}
+	return s.store.WorkspaceEndpoints(ctx, strings.TrimSpace(pid))
 }
 
 func (s *Service) Topology(ctx context.Context, pid string) (Topology, error) {
