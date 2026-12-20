@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -39,9 +40,8 @@ func (h observabilityHandler) list(stream bool) http.HandlerFunc {
 			writeError(w, r, http.StatusForbidden, "forbidden", "Execution visibility is unavailable")
 			return
 		}
-		page, size, err := observabilityPage(r)
-		if err != nil {
-			writeError(w, r, http.StatusBadRequest, "invalid_request", err.Error())
+		limit, after, ok := historyRequest(w, r)
+		if !ok {
 			return
 		}
 		actorID := currentUser(r).ID
@@ -50,11 +50,55 @@ func (h observabilityHandler) list(stream bool) http.HandlerFunc {
 			writeError(w, r, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
-		serveObservation(w, r, stream, time.Second, func() (any, bool, error) {
-			result, err := h.query.List(r.Context(), filter, actorID, listFilter, page, size)
-			return result, false, err
+		if through := r.URL.Query().Get("through"); through != "" {
+			pos, err := pagination.DecodeCursor[pagination.Position](through)
+			if !stream || err != nil || pos.CreatedAt.IsZero() || pos.ID == "" {
+				writeError(w, r, http.StatusBadRequest, "invalid_request", "invalid live window")
+				return
+			}
+			listFilter.Through = &pos
+		}
+		var previous *observability.TracePage
+		interval := 15 * time.Second
+		if listFilter.Recent > 0 {
+			interval = time.Second
+		}
+		h.serve(w, r, stream, &listFilter.ScopeID, false, interval, func() (any, bool, error) {
+			result, err := h.query.List(r.Context(), filter, actorID, listFilter, after, limit)
+			if err != nil {
+				return nil, false, err
+			}
+			delta := listDelta(previous, result)
+			previous = &result
+			return delta, false, nil
 		})
 	}
+}
+
+func listDelta(prev *observability.TracePage, page observability.TracePage) any {
+	if prev == nil {
+		return page
+	}
+	if reflect.DeepEqual(*prev, page) {
+		return nil
+	}
+	old := make(map[string]observability.TraceRecord, len(prev.Items))
+	for _, row := range prev.Items {
+		old[row.ID] = row
+	}
+	changed := make([]observability.TraceRecord, 0)
+	order := make([]string, 0, len(page.Items))
+	for _, row := range page.Items {
+		order = append(order, row.ID)
+		if !reflect.DeepEqual(old[row.ID], row) {
+			changed = append(changed, row)
+		}
+	}
+	page.Items = changed
+	return struct {
+		observability.TracePage
+		Order []string `json:"order"`
+	}{page, order}
 }
 
 func observabilityListFilter(r *http.Request) (observability.ListFilter, error) {
@@ -124,36 +168,36 @@ func (h observabilityHandler) detail(stream bool) http.HandlerFunc {
 		}
 		id := kind + ":" + strings.TrimSpace(chi.URLParam(r, "id"))
 		actorID := currentUser(r).ID
-		serveObservation(w, r, stream, 500*time.Millisecond, func() (any, bool, error) {
-			record, steps, err := h.query.Get(r.Context(), filter, actorID, kind, id)
-			return map[string]any{"record": record, "steps": steps}, terminalObservationStatus(record.Status), err
+		after := make(map[string]int64)
+		var previous *observability.TraceRecord
+		var detailScope string
+		h.serve(w, r, stream, &detailScope, true, 15*time.Second, func() (any, bool, error) {
+			record, steps, err := h.query.Get(r.Context(), filter, actorID, kind, id, after)
+			if err != nil {
+				return nil, false, err
+			}
+			detailScope = record.ScopeID
+			done := terminalObservationStatus(record.Status)
+			if previous != nil && len(steps) == 0 && reflect.DeepEqual(record, *previous) {
+				return nil, done, nil
+			}
+			previous = &record
+			return map[string]any{"record": record, "steps": steps}, done, nil
 		})
 	}
 }
 
-func observabilityPage(r *http.Request) (int, int, error) {
-	values := r.URL.Query()
-	if !values.Has("page") {
-		values.Set("page", "1")
+func (h observabilityHandler) serve(w http.ResponseWriter, r *http.Request, stream bool, scope *string, detail bool, interval time.Duration, read func() (any, bool, error)) {
+	var changes <-chan struct{}
+	if stream && !detail {
+		ch, closeSubscription := h.query.Subscribe(*scope, detail)
+		defer closeSubscription()
+		changes = ch
 	}
-	if !values.Has("page_size") {
-		values.Set("page_size", "30")
-	}
-	req, err := pagination.Parse(values)
-	if err != nil {
-		return 0, 0, err
-	}
-	if req.PageSize > 100 {
-		return 0, 0, errors.New("page_size must not exceed 100")
-	}
-	return req.Page, req.PageSize, nil
-}
-
-func serveObservation(w http.ResponseWriter, r *http.Request, stream bool, interval time.Duration, read func() (any, bool, error)) {
 	value, done, err := read()
 	switch {
 	case errors.Is(err, authorization.ErrForbidden):
-		writeError(w, r, http.StatusForbidden, "forbidden", "You do not have permission for these executions")
+		writeError(w, r, http.StatusForbidden, "forbidden", "Execution is unavailable")
 		return
 	case errors.Is(err, pgx.ErrNoRows):
 		writeError(w, r, http.StatusNotFound, "not_found", "Execution not found")
@@ -165,46 +209,59 @@ func serveObservation(w http.ResponseWriter, r *http.Request, stream bool, inter
 		writeJSON(w, http.StatusOK, value)
 		return
 	}
+	if detail && !done {
+		ch, closeSubscription := h.query.Subscribe(*scope, true)
+		defer closeSubscription()
+		changes = ch
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
 	controller := http.NewResponseController(w)
-	last := ""
+	timer := time.NewTicker(interval)
+	defer timer.Stop()
+	event := "snapshot"
 	for {
-		if err := writeObservationSnapshot(w, controller, value, &last); err != nil || done {
+		if value != nil {
+			payload, err := json.Marshal(value)
+			if err != nil {
+				return
+			}
+			if _, err = w.Write([]byte("event: " + event + "\ndata: " + string(payload) + "\n\n")); err != nil {
+				return
+			}
+			if controller.Flush() != nil {
+				return
+			}
+			event = "delta"
+		}
+		if done {
 			return
 		}
 		select {
 		case <-r.Context().Done():
 			return
-		case <-time.After(interval):
+		case <-timer.C:
+			if _, err = w.Write([]byte(": keep-alive\n\n")); err != nil || controller.Flush() != nil {
+				return
+			}
+		case <-changes:
+			// Coalesce bursts from parallel agents and streamed text fragments.
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(150 * time.Millisecond):
+			}
+			select {
+			case <-changes:
+			default:
+			}
 		}
 		value, done, err = read()
 		if err != nil {
 			return
 		}
 	}
-}
-
-func writeObservationSnapshot(w http.ResponseWriter, controller *http.ResponseController, value any, last *string) error {
-	payload, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	encoded := string(payload)
-	if encoded == *last {
-		if _, err := w.Write([]byte(": keep-alive\n\n")); err != nil {
-			return err
-		}
-		return controller.Flush()
-	}
-	if _, err := w.Write([]byte("event: snapshot\ndata: " + encoded + "\n\n")); err != nil {
-		return err
-	}
-	if err := controller.Flush(); err != nil {
-		return err
-	}
-	*last = encoded
-	return nil
 }
 
 func terminalObservationStatus(status string) bool {

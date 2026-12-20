@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"opsseek/backend/authorization"
 	"opsseek/backend/pagination"
+	"opsseek/backend/version"
 )
 
 type EventStore interface {
@@ -163,8 +164,17 @@ func (s *PostgresStore) EnsureExecution(ctx context.Context, request Request) er
 	if s == nil || s.pool == nil {
 		return fmt.Errorf("Engine execution store is unavailable")
 	}
-	tag, err := s.pool.Exec(ctx, `INSERT INTO engine_executions (execution_id, scope_id, actor_id, purpose, status)
-		VALUES ($1, $2, $3, $4, 'running') ON CONFLICT (execution_id) DO NOTHING`, request.ExecutionID, request.ScopeID, request.ActorID, request.Purpose)
+	tag, err := s.pool.Exec(ctx, `WITH RECURSIVE chain AS (
+ SELECT id,parent_scope_id,0 AS depth FROM scopes WHERE id=$2 AND deleted_at IS NULL
+ UNION ALL SELECT p.id,p.parent_scope_id,c.depth+1 FROM scopes p JOIN chain c ON p.id=c.parent_scope_id WHERE p.deleted_at IS NULL
+ ), binding AS (
+ SELECT e.id,e.name,e.updated_at FROM chain c JOIN engine_scope_bindings b ON b.scope_id=c.id
+ JOIN engines e ON e.id=b.engine_id AND e.deleted_at IS NULL AND e.status='active'
+ WHERE b.tag IN ($4,'general') ORDER BY (b.tag=$4) DESC,c.depth LIMIT 1
+ )
+ INSERT INTO engine_executions (execution_id,scope_id,actor_id,purpose,engine_id,engine_name,engine_revision,build_version,build_commit)
+ SELECT $1,$2,$3,$4,b.id,b.name,b.updated_at,$5,$6 FROM (SELECT 1) seed LEFT JOIN binding b ON true
+ ON CONFLICT (execution_id) DO NOTHING`, request.ExecutionID, request.ScopeID, request.ActorID, request.Purpose, version.Value, version.Commit)
 	if err != nil {
 		return err
 	}
@@ -261,6 +271,15 @@ func (s *PostgresStore) AppendEvent(ctx context.Context, event Event) error {
 	}
 	if err = recordCapabilityUse(ctx, tx, event); err != nil {
 		return err
+	}
+	if event.Type == "model.started" {
+		_, err = tx.Exec(ctx, `INSERT INTO engine_execution_models(execution_id,provider_id,provider_name,provider_revision,model_name)
+ SELECT $1,p->>'provider_id',COALESCE(p->>'provider_name',''),NULLIF(p->>'provider_revision','0001-01-01T00:00:00Z')::timestamptz,p->>'model_name'
+ FROM (SELECT $2::jsonb p) model
+ WHERE p->>'provider_id'<>'' AND p->>'model_name'<>'' AND p->>'iteration'='1' ON CONFLICT DO NOTHING`, event.ExecutionID, payload)
+		if err != nil {
+			return err
+		}
 	}
 	if terminal != "" {
 		if _, err := tx.Exec(ctx, `UPDATE engine_executions SET status=$2, updated_at=$3 WHERE execution_id=$1 AND status='running'`, event.ExecutionID, terminal, event.Timestamp); err != nil {

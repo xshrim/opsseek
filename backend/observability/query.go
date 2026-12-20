@@ -37,7 +37,7 @@ type TraceStep struct {
 	Status      string         `json:"status,omitempty"`
 	StartedAt   *time.Time     `json:"started_at,omitempty"`
 	CompletedAt *time.Time     `json:"completed_at,omitempty"`
-	DurationMS  int64          `json:"duration_ms,omitempty"`
+	DurationMS  *int64         `json:"duration_ms,omitempty"`
 	Input       any            `json:"input,omitempty"`
 	Output      any            `json:"output,omitempty"`
 	Error       string         `json:"error,omitempty"`
@@ -46,7 +46,8 @@ type TraceStep struct {
 
 type TracePage struct {
 	pagination.Result[TraceRecord]
-	Summary TraceSummary `json:"summary"`
+	Summary  TraceSummary `json:"summary"`
+	Boundary string       `json:"boundary,omitempty"`
 }
 
 type TraceSummary struct {
@@ -68,6 +69,7 @@ type ListFilter struct {
 	From    *time.Time
 	To      *time.Time
 	Recent  time.Duration
+	Through *pagination.Position
 }
 
 func (f ListFilter) bounds(now time.Time) (*time.Time, *time.Time) {
@@ -78,16 +80,19 @@ func (f ListFilter) bounds(now time.Time) (*time.Time, *time.Time) {
 	return f.From, f.To
 }
 
-type Query struct{ pool *pgxpool.Pool }
+type Query struct {
+	pool    *pgxpool.Pool
+	changes changeFeed
+}
 
 func NewQuery(pool *pgxpool.Pool) *Query { return &Query{pool: pool} }
 
-func (q *Query) List(ctx context.Context, filter authorization.ScopeFilter, actorID string, query ListFilter, page, pageSize int) (TracePage, error) {
+func (q *Query) List(ctx context.Context, filter authorization.ScopeFilter, actorID string, query ListFilter, after *pagination.Position, limit int) (TracePage, error) {
 	if q == nil || q.pool == nil {
 		return TracePage{}, errors.New("observability query is unavailable")
 	}
-	if page < 1 || pageSize < 1 || pageSize > 100 {
-		return TracePage{}, errors.New("page must be positive and page_size must be between 1 and 100")
+	if limit < 1 || limit > pagination.MaxLimit {
+		return TracePage{}, errors.New("invalid observation limit")
 	}
 	if strings.TrimSpace(query.ScopeID) != "" && !filter.Allows(query.ScopeID) {
 		return TracePage{}, authorization.ErrForbidden
@@ -114,17 +119,21 @@ func (q *Query) List(ctx context.Context, filter authorization.ScopeFilter, acto
 		args = append(args, "%"+search+"%")
 		where = append(where, fmt.Sprintf("(title ILIKE $%d OR id ILIKE $%d OR status ILIKE $%d)", len(args), len(args), len(args)))
 	}
-	if channel := strings.TrimSpace(query.Channel); channel != "" {
-		args = append(args, "%"+channel+"%")
-		where = append(where, fmt.Sprintf(`(records.provider_id ILIKE $%d OR EXISTS (SELECT 1 FROM providers p WHERE p.id=records.provider_id AND p.name ILIKE $%d) OR EXISTS (SELECT 1 FROM engine_execution_tool_calls tc LEFT JOIN providers p ON p.id=tc.provider_id WHERE tc.execution_id=ANY(records.execution_ids) AND (tc.provider_id ILIKE $%d OR p.name ILIKE $%d)))`, len(args), len(args), len(args), len(args)))
+	// All fields must describe the same execution and model selection.
+	var match []string
+	for _, field := range []struct{ value, condition string }{
+		{query.Channel, "(m.provider_id ILIKE $%[1]d OR m.provider_name ILIKE $%[1]d)"},
+		{query.Model, "m.model_name ILIKE $%d"},
+		{query.Engine, "(x.engine_id ILIKE $%[1]d OR x.engine_name ILIKE $%[1]d)"},
+	} {
+		if term := strings.TrimSpace(field.value); term != "" {
+			args = append(args, "%"+term+"%")
+			match = append(match, fmt.Sprintf(field.condition, len(args)))
+		}
 	}
-	if model := strings.TrimSpace(query.Model); model != "" {
-		args = append(args, "%"+model+"%")
-		where = append(where, fmt.Sprintf(`(records.model_name ILIKE $%d OR EXISTS (SELECT 1 FROM engine_execution_tool_calls tc WHERE tc.execution_id=ANY(records.execution_ids) AND tc.model_name ILIKE $%d))`, len(args), len(args)))
-	}
-	if engine := strings.TrimSpace(query.Engine); engine != "" {
-		args = append(args, "%"+engine+"%")
-		where = append(where, fmt.Sprintf(`EXISTS (SELECT 1 FROM engine_executions x LEFT JOIN engine_scope_bindings b ON b.scope_id=x.scope_id AND b.tag=x.purpose LEFT JOIN engines en ON en.id=b.engine_id WHERE x.execution_id=ANY(records.execution_ids) AND (en.name ILIKE $%d OR en.id ILIKE $%d OR x.purpose ILIKE $%d))`, len(args), len(args), len(args)))
+	if len(match) > 0 {
+		where = append(where, `EXISTS(SELECT 1 FROM engine_executions x LEFT JOIN engine_execution_models m USING(execution_id)
+ WHERE x.scope_id=records.scope_id AND x.execution_id=ANY(records.execution_ids) AND `+strings.Join(match, " AND ")+")")
 	}
 	from, to := query.bounds(time.Now())
 	if from != nil {
@@ -138,59 +147,70 @@ func (q *Query) List(ctx context.Context, filter authorization.ScopeFilter, acto
 	base := `WITH records AS (
 		SELECT 'diagnosis'::text kind, 'diagnosis:'||s.id id, s.scope_id, s.title,
 			s.status, s.created_at, s.started_at, s.completed_at,
-			COALESCE((SELECT e.execution_id FROM engine_executions e JOIN diagnosis_runs r ON e.execution_id LIKE 'diagnosis:'||r.id||':%' WHERE r.session_id=s.id ORDER BY r.sequence DESC LIMIT 1),'') execution_id,
-			COALESCE((SELECT array_agg(DISTINCT e.execution_id) FROM engine_executions e JOIN diagnosis_runs r ON e.execution_id LIKE 'diagnosis:'||r.id||':%' WHERE r.session_id=s.id), ARRAY[]::text[]) execution_ids,
-			COALESCE(s.provider_id,'') provider_id, COALESCE(s.model_name,'') model_name
+			COALESCE((SELECT e.execution_id FROM engine_executions e JOIN diagnosis_runs r ON split_part(e.execution_id,':',1)='diagnosis' AND split_part(e.execution_id,':',2)=r.id AND e.scope_id=s.scope_id WHERE r.session_id=s.id ORDER BY r.sequence DESC,e.created_at DESC,e.execution_id DESC LIMIT 1),'') execution_id,
+			COALESCE((SELECT array_agg(DISTINCT e.execution_id) FROM engine_executions e JOIN diagnosis_runs r ON split_part(e.execution_id,':',1)='diagnosis' AND split_part(e.execution_id,':',2)=r.id AND e.scope_id=s.scope_id WHERE r.session_id=s.id), ARRAY[]::text[]) execution_ids
 		FROM diagnosis_sessions s
 		WHERE s.scope_id=ANY($1::text[]) AND (s.scope_shared OR s.actor_user_id=$2::text)
 		UNION ALL
 		SELECT 'inspection', 'inspection:'||r.id, r.scope_id,
 			COALESCE(r.task_snapshot->>'name','巡检运行'), r.status, r.created_at, r.started_at, r.completed_at,
-			COALESCE(r.execution_ids[1],''), r.execution_ids,
-			''::text, ''::text
+			COALESCE(r.execution_ids[1],''), r.execution_ids
 		FROM inspection_runs r WHERE r.scope_id=ANY($1::text[])
 		UNION ALL
 		SELECT 'workflow', 'workflow:'||r.id, r.scope_id,
 			COALESCE(res.name,'工作流运行'), r.status, r.created_at,
 			CASE WHEN r.status='pending' OR r.status='queued' THEN NULL ELSE r.created_at END,
 			r.completed_at, r.execution_id,
-			COALESCE((SELECT array_agg(DISTINCT e.execution_id) FROM engine_executions e WHERE e.execution_id=r.execution_id OR e.execution_id LIKE 'workflow:'||r.id||':%'), ARRAY[]::text[]),
-			''::text, ''::text
+			COALESCE((SELECT array_agg(DISTINCT e.execution_id) FROM engine_executions e WHERE e.execution_id=r.execution_id OR (split_part(e.execution_id,':',1)='workflow' AND split_part(e.execution_id,':',2)=r.id)), ARRAY[]::text[])
 		FROM ai_workflow_runs r LEFT JOIN resources res ON res.id=r.workflow_resource_id AND res.deleted_at IS NULL
 		WHERE r.scope_id=ANY($1::text[])
-	) SELECT kind,id,scope_id,title,status,created_at,started_at,completed_at,execution_id FROM records WHERE ` + strings.Join(where, " AND ")
+	), visible AS MATERIALIZED (SELECT kind,id,scope_id,title,status,created_at,started_at,completed_at,execution_id FROM records WHERE ` + strings.Join(where, " AND ")
+	at, id := after.Values()
+	throughAt, throughID := query.Through.Values()
+	n := len(args)
+	args = append(args, at, id, limit, throughAt, throughID, pagination.MaxLimit)
+	stmt := base + fmt.Sprintf(`), bounds AS (
+ SELECT least($%[6]d::int,greatest($%[3]d::int,count(*) FILTER(WHERE $%[4]d::timestamptz IS NOT NULL
+ AND (created_at,id)>=($%[4]d,$%[5]d::text) AND ($%[1]d::timestamptz IS NULL OR (created_at,id)<($%[1]d,$%[2]d::text))))) AS size,
+ count(*) AS total,
+ count(*) FILTER(WHERE status='succeeded') AS succeeded,
+ count(*) FILTER(WHERE status='failed') AS failed,
+ count(*) FILTER(WHERE status IN ('queued','pending','running','planning','collecting','analyzing','waiting_approval')) AS active,
+ COALESCE(AVG(EXTRACT(EPOCH FROM (completed_at-started_at))*1000),0)::bigint AS duration
+ FROM visible
+ ), batch AS (
+ SELECT * FROM visible WHERE $%[1]d::timestamptz IS NULL OR (created_at,id)<($%[1]d,$%[2]d::text)
+ ORDER BY created_at DESC,id DESC LIMIT (SELECT size+1 FROM bounds)
+ )
+ SELECT total,succeeded,failed,active,duration,size,
+ COALESCE((SELECT jsonb_agg(batch ORDER BY created_at DESC,id DESC) FROM batch),'[]'::jsonb) FROM bounds`, n+1, n+2, n+3, n+4, n+5, n+6)
 	var summary TraceSummary
-	if err := q.pool.QueryRow(ctx, `SELECT count(*),
-		count(*) FILTER (WHERE status='succeeded'),
-		count(*) FILTER (WHERE status='failed'),
-		count(*) FILTER (WHERE status IN ('queued','pending','running','planning','collecting','analyzing','waiting_approval')),
-		COALESCE(AVG(EXTRACT(EPOCH FROM (completed_at-started_at))*1000)
-			FILTER (WHERE started_at IS NOT NULL AND completed_at IS NOT NULL),0)::bigint
-		FROM (`+base+`) visible`, args...).Scan(&summary.Total, &summary.Succeeded, &summary.Failed, &summary.Active, &summary.AverageDurationMS); err != nil {
+	var items []TraceRecord
+	var size int
+	if err := q.pool.QueryRow(ctx, stmt, args...).Scan(&summary.Total, &summary.Succeeded, &summary.Failed, &summary.Active, &summary.AverageDurationMS, &size, &items); err != nil {
 		return TracePage{}, err
 	}
-	args = append(args, pageSize, (page-1)*pageSize)
-	rows, err := q.pool.Query(ctx, base+fmt.Sprintf(" ORDER BY created_at DESC,id DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args)), args...)
-	if err != nil {
-		return TracePage{}, err
+	var next *string
+	var boundary string
+	more := len(items) > size
+	if more {
+		items = items[:size]
 	}
-	defer rows.Close()
-	items := make([]TraceRecord, 0, pageSize)
-	for rows.Next() {
-		var item TraceRecord
-		if err := rows.Scan(&item.Kind, &item.ID, &item.ScopeID, &item.Title, &item.Status, &item.CreatedAt, &item.StartedAt, &item.CompletedAt, &item.ExecutionID); err != nil {
+	if len(items) > 0 {
+		last := items[len(items)-1]
+		var err error
+		boundary, err = pagination.EncodeCursor(pagination.Position{CreatedAt: last.CreatedAt, ID: last.ID})
+		if err != nil {
 			return TracePage{}, err
 		}
-		items = append(items, item)
+		if more {
+			next = &boundary
+		}
 	}
-	if err := rows.Err(); err != nil {
-		return TracePage{}, err
-	}
-	request := pagination.Request{Mode: pagination.Page, Page: page, PageSize: pageSize}
-	return TracePage{Result: pagination.PageResult(items, summary.Total, request), Summary: summary}, nil
+	return TracePage{Result: pagination.NewResult(items, &summary.Total, more, next), Summary: summary, Boundary: boundary}, nil
 }
 
-func (q *Query) Get(ctx context.Context, filter authorization.ScopeFilter, actorID, kind, id string) (TraceRecord, []TraceStep, error) {
+func (q *Query) Get(ctx context.Context, filter authorization.ScopeFilter, actorID, kind, id string, after map[string]int64) (TraceRecord, []TraceStep, error) {
 	needle := strings.TrimSpace(id)
 	prefix := kind + ":"
 	if !strings.HasPrefix(needle, prefix) {
@@ -207,7 +227,7 @@ func (q *Query) Get(ctx context.Context, filter authorization.ScopeFilter, actor
 	case "diagnosis":
 		err = q.pool.QueryRow(ctx, `SELECT 'diagnosis', 'diagnosis:'||s.id, s.scope_id, s.title,
 			s.status, s.created_at, s.started_at, s.completed_at,
-			COALESCE((SELECT e.execution_id FROM engine_executions e JOIN diagnosis_runs r ON e.execution_id LIKE 'diagnosis:'||r.id||':%' WHERE r.session_id=s.id ORDER BY r.sequence DESC LIMIT 1),'')
+			COALESCE((SELECT e.execution_id FROM engine_executions e JOIN diagnosis_runs r ON split_part(e.execution_id,':',1)='diagnosis' AND split_part(e.execution_id,':',2)=r.id AND e.scope_id=s.scope_id WHERE r.session_id=s.id ORDER BY r.sequence DESC,e.created_at DESC,e.execution_id DESC LIMIT 1),'')
 			FROM diagnosis_sessions s
 			WHERE s.id=$1 AND s.scope_id=ANY($2::text[]) AND (s.scope_shared OR s.actor_user_id=$3::text)`, rawID, filter.ScopeIDs, actorID).
 			Scan(&item.Kind, &item.ID, &item.ScopeID, &item.Title, &item.Status, &item.CreatedAt, &item.StartedAt, &item.CompletedAt, &item.ExecutionID)
@@ -233,41 +253,41 @@ func (q *Query) Get(ctx context.Context, filter authorization.ScopeFilter, actor
 	if err != nil {
 		return TraceRecord{}, nil, err
 	}
-	steps, err := q.steps(ctx, filter, actorID, item)
+	steps, err := q.steps(ctx, filter, actorID, item, rawID, after)
 	return item, steps, err
 }
 
-func (q *Query) steps(ctx context.Context, filter authorization.ScopeFilter, actorID string, record TraceRecord) ([]TraceStep, error) {
-	if record.Kind == "diagnosis" {
-		var sessionID string
-		_, _ = fmt.Sscanf(record.ID, "diagnosis:%s", &sessionID)
-		if sessionID == "" || !filter.Allows(record.ScopeID) {
+func (q *Query) steps(ctx context.Context, filter authorization.ScopeFilter, actorID string, record TraceRecord, runID string, after map[string]int64) ([]TraceStep, error) {
+	var source string
+	args := []any{runID, record.ScopeID, after}
+	switch record.Kind {
+	case "diagnosis":
+		if !filter.Allows(record.ScopeID) {
 			return nil, authorization.ErrForbidden
 		}
-		rows, err := q.pool.Query(ctx, `SELECT e.execution_id,e.sequence,e.type,COALESCE(e.status,''),e.occurred_at,e.payload
-			FROM engine_execution_events e JOIN diagnosis_runs r ON e.execution_id LIKE 'diagnosis:'||r.id||':%'
-			JOIN diagnosis_sessions s ON s.id=r.session_id
-			WHERE s.id=$1 AND s.scope_id=ANY($2::text[]) AND (s.scope_shared OR s.actor_user_id=$3)
-			ORDER BY e.occurred_at,e.sequence`, sessionID, filter.ScopeIDs, actorID)
-		return scanEventSteps(rows, err)
+		source = `SELECT x.* FROM diagnosis_sessions s JOIN diagnosis_runs r ON r.session_id=s.id
+ JOIN engine_executions x ON x.scope_id=s.scope_id AND split_part(x.execution_id,':',1)='diagnosis' AND split_part(x.execution_id,':',2)=r.id
+ WHERE s.id=$1 AND s.scope_id=$2 AND (s.scope_shared OR s.actor_user_id=$4)`
+		args = append(args, actorID)
+	case "inspection":
+		source = `SELECT x.* FROM inspection_runs r JOIN engine_executions x ON x.execution_id=ANY(r.execution_ids) AND x.scope_id=r.scope_id WHERE r.id=$1 AND r.scope_id=$2`
+	case "workflow":
+		source = `SELECT x.* FROM ai_workflow_runs r JOIN engine_executions x ON x.scope_id=r.scope_id AND (x.execution_id=r.execution_id OR (split_part(x.execution_id,':',1)='workflow' AND split_part(x.execution_id,':',2)=r.id)) WHERE r.id=$1 AND r.scope_id=$2`
+	default:
+		return nil, pgx.ErrNoRows
 	}
-	if record.Kind == "inspection" {
-		var runID string
-		_, _ = fmt.Sscanf(record.ID, "inspection:%s", &runID)
-		rows, err := q.pool.Query(ctx, `SELECT e.execution_id,e.sequence,e.type,COALESCE(e.status,''),e.occurred_at,e.payload
-			FROM engine_execution_events e JOIN inspection_runs r ON e.execution_id=ANY(r.execution_ids)
-			WHERE r.id=$1 AND r.scope_id=ANY($2::text[]) ORDER BY e.occurred_at,e.sequence`, runID, filter.ScopeIDs)
-		return scanEventSteps(rows, err)
-	}
-	var runID string
-	_, _ = fmt.Sscanf(record.ID, "workflow:%s", &runID)
-	rows, err := q.pool.Query(ctx, `SELECT e.execution_id,e.sequence,e.type,COALESCE(e.status,''),e.occurred_at,e.payload
-		FROM engine_execution_events e JOIN ai_workflow_runs r ON (e.execution_id=r.execution_id OR e.execution_id LIKE 'workflow:'||r.id||':%')
-		WHERE r.id=$1 AND r.scope_id=ANY($2::text[]) ORDER BY e.occurred_at,e.sequence`, runID, filter.ScopeIDs)
-	return scanEventSteps(rows, err)
+	rows, err := q.pool.Query(ctx, `WITH runs AS (`+source+`)
+ SELECT e.execution_id,e.sequence,e.type,COALESCE(e.status,''),e.occurred_at,
+ CASE WHEN e.type IN ('model.started','execution.started') THEN COALESCE(NULLIF(e.payload,'null'::jsonb),'{}'::jsonb) ||
+ jsonb_strip_nulls(jsonb_build_object('engine_id',x.engine_id,'engine_name',x.engine_name,'engine_revision',x.engine_revision,'build_version',x.build_version,'build_commit',x.build_commit))
+ ELSE e.payload END
+ FROM runs x JOIN engine_execution_events e ON e.execution_id=x.execution_id
+ WHERE e.sequence > COALESCE(($3::jsonb->>x.execution_id)::bigint,0)
+ ORDER BY e.occurred_at,e.execution_id,e.sequence`, args...)
+	return scanEventSteps(rows, err, after)
 }
 
-func scanEventSteps(rows pgx.Rows, err error) ([]TraceStep, error) {
+func scanEventSteps(rows pgx.Rows, err error, after map[string]int64) ([]TraceStep, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -280,6 +300,9 @@ func scanEventSteps(rows pgx.Rows, err error) ([]TraceStep, error) {
 		var raw []byte
 		if err := rows.Scan(&executionID, &sequence, &typ, &status, &occurred, &raw); err != nil {
 			return nil, err
+		}
+		if after != nil {
+			after[executionID] = max(after[executionID], sequence)
 		}
 		var payload map[string]any
 		if json.Unmarshal(raw, &payload) != nil {
@@ -302,7 +325,8 @@ func scanEventSteps(rows pgx.Rows, err error) ([]TraceStep, error) {
 			step.Error = fmt.Sprint(value)
 		}
 		if value, ok := payload["duration_ms"].(float64); ok {
-			step.DurationMS = int64(value)
+			duration := int64(value)
+			step.DurationMS = &duration
 		}
 		steps = append(steps, step)
 	}

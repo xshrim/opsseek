@@ -6,16 +6,10 @@ import (
 	"time"
 )
 
-func TestObservabilityPage(t *testing.T) {
-	for _, tc := range []struct {
-		query      string
-		page, size int
-	}{
-		{"", 1, 30}, {"page=2", 2, 30}, {"page_size=100", 1, 100}, {"page=0", 0, 0}, {"page=999999999999999999", 0, 0}, {"page_size=101", 0, 0}, {"page=1&page=2", 0, 0}, {"limit=2", 0, 0}, {"cursor=bad", 0, 0},
-	} {
-		page, size, err := observabilityPage(httptest.NewRequest("GET", "/?"+tc.query, nil))
-		if page != tc.page || size != tc.size || (err != nil) != (tc.page == 0) {
-			t.Errorf("query %q: %d %d %v", tc.query, page, size, err)
+func TestObservationCursor(t *testing.T) {
+	for _, query := range []string{"page=2&page_size=10", "limit=201", "cursor=bad&limit=30", "limit=20&limit=30"} {
+		if _, _, ok := historyRequest(httptest.NewRecorder(), httptest.NewRequest("GET", "/?"+query, nil)); ok {
+			t.Errorf("accepted %q", query)
 		}
 	}
 }

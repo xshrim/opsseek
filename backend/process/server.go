@@ -235,7 +235,7 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 		if err != nil {
 			return engine.ModelBuildResult{}, err
 		}
-		return engine.ModelBuildResult{Client: client, ProviderID: resolved.Provider.ID, ModelName: resolved.Model.Name, Capabilities: resolved.Model.Tags, ContextWindowTokens: resolved.Model.ContextWindowTokens, MaxOutputTokens: resolved.Model.MaxOutputTokens, Temperature: resolved.Model.Temperature}, nil
+		return engine.ModelBuildResult{Client: client, ProviderID: resolved.Provider.ID, ProviderName: resolved.Provider.Name, ProviderRevision: resolved.Provider.UpdatedAt, ModelName: resolved.Model.Name, Capabilities: resolved.Model.Tags, ContextWindowTokens: resolved.Model.ContextWindowTokens, MaxOutputTokens: resolved.Model.MaxOutputTokens, Temperature: resolved.Model.Temperature}, nil
 	}
 	engineRuntime := engine.NewWithContextAndStore(engine.NewAgentRunner(modelBuilder), contextTooling.Resolver, contextTooling.Gateway, aiStore).
 		WithMaxConcurrency(cfg.EngineMaxConcurrency).

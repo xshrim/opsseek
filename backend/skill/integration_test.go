@@ -292,6 +292,9 @@ func TestSkillPackageLifecycle(t *testing.T) {
 	if _, err = pool.Exec(ctx, "UPDATE skills SET source='built-in' WHERE id=$1::text", v.SkillID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = pool.Exec(ctx, `INSERT INTO builtin_skill_catalog(build_id,skill_id,version_id,name,description,tags) SELECT $1,id,$2,name,description,tags FROM skills WHERE id=$3`, builtinBuildID(nil), v.ID, v.SkillID); err != nil {
+		t.Fatal(err)
+	}
 	for name, change := range map[string]func() error{
 		"import":  func() error { _, e := service.Import(ctx, "", input); return e },
 		"edit":    func() error { _, e := service.CreateVersion(ctx, "", CreateVersionInput{SkillID: v.SkillID}); return e },
@@ -360,6 +363,9 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 		t.Fatalf("same install: %d %v", installed, err)
 	}
 	updated := builtinTestPackage(t, "builtin-example-builtin", "changed")
+	updated.Document.FrontMatter.Metadata["display"] = "changed title"
+	updated.Document.FrontMatter.Metadata["tags"] = "newtag"
+	updated.Document.FrontMatter.Description = "new description"
 	if installed, err := store.InstallBuiltins(ctx, []Package{updated}); err != nil || installed != 1 {
 		t.Fatalf("changed install: %d %v", installed, err)
 	}
@@ -390,6 +396,16 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 			t.Fatalf("build default %s = %s: %v", build.SHA256, resolved.ContentSHA256, err)
 		}
 		svc := NewService(store, catalog, nil)
+		isNew := build.SHA256 == updated.SHA256
+		if (item.Name == "changed title") != isNew || (item.Description == "new description") != isNew || (len(item.Tags) == 1 && item.Tags[0] == "newtag") != isNew {
+			t.Fatalf("wrong build metadata: %+v", item)
+		}
+		for _, search := range []string{"changed", "newtag"} {
+			result, err := svc.ListSkillsPage(ctx, scopeID, search, nil, 1, 10)
+			if err != nil || (len(result.Items) == 1) != isNew {
+				t.Fatalf("build search %q: %+v %v", search, result, err)
+			}
+		}
 		page, err := svc.ListSkillsPage(ctx, scopeID, item.ID, nil, 1, 10)
 		if err != nil || len(page.Items) != 1 || page.Items[0].DefaultVersionID != item.DefaultVersionID {
 			t.Fatalf("paged catalog for %s: %+v %v", build.SHA256, page, err)

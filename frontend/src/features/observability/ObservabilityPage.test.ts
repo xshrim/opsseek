@@ -153,8 +153,7 @@ it('keeps clear before search, applies exactly one time mode and clears every fi
   expect(list.mock.lastCall?.[1]).toEqual({
     q: '',
     kinds: [],
-    status: '',
-    page: 1
+    status: ''
   });
   expect(button('.clear-filter')?.disabled).toBe(true);
 });

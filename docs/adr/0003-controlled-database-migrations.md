@@ -16,7 +16,7 @@
 
 ## 决定
 
-采用方案 1，并随统一角色入口扩展到所有服务角色。`cmd/server` 在启动后台循环和监听 HTTP 端口前自动执行迁移；不再构建、部署或调用独立的 migrate/Migration 程序。初始 Schema 由唯一的 `0001_initial.sql` 建立；新安装无需顺序重放历史增量脚本。历史 SQL 保存在 `sql/archive/`，迁移器仅嵌入已明确支持的旧基线链路，不将任意历史结构视为兼容。迁移器记录版本、名称和前滚 SQL SHA-256，并使用 PostgreSQL session advisory lock 串行执行。每条迁移在独立事务中完成 SQL 和历史记录写入。
+采用方案 1，并随统一角色入口扩展到所有服务角色。`cmd/server` 在启动后台循环和监听 HTTP 端口前自动执行迁移；不再构建、部署或调用独立的 migrate/Migration 程序。初始 Schema 由唯一的 `0001_initial.sql` 建立；新安装无需顺序重放历史增量脚本。历史脚本仅通过 Git 查阅。新基线不自动升级旧库。迁移器记录版本、名称和前滚 SQL SHA-256，并使用 PostgreSQL session advisory lock 串行执行。每条迁移在独立事务中完成 SQL 和历史记录写入。
 
 Server、Worker、Scheduler 或任意角色组合启动迁移失败时均不监听 HTTP 端口、不启动任务循环并退出；启动顺序不再依赖 Server 先建表。未来已部署版本的 Schema 演进应采用 Expand/Contract，应用回滚不自动执行 `down`，数据问题优先通过新的前滚迁移修复。
 

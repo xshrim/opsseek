@@ -622,8 +622,8 @@ POST /api/v1/workflow-runs/{id}/cancel
 ```
 
 KnowledgeBase 和 Workflow 本体使用 Resource API 管理；当前初始化 Schema 位于
-`0001_initial`，巡检目标状态、Engine 执行证据、知识索引和知识库源元数据分别由
-`0002` 至 `0008` 维护。知识库源哈希、Provider、模型、来源类型和文档数在配置写入时由数据库触发器
+`0001_initial.sql`，包含巡检目标状态、Engine 执行证据、知识索引和知识库源元数据。
+知识库源哈希、Provider、模型、来源类型和文档数在配置写入时由数据库触发器
 更新；查询索引状态仅读取这些元数据，Worker 重建时才加载文档配置。WorkflowRun 保存
 工作流版本、执行 ID、当前节点、尝试次数、
 输入和状态快照。运行 API 在每次操作前重新读取 Workflow Resource 并检查资源权限，

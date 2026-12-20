@@ -31,9 +31,19 @@ trace view. The left column indexes executions, the middle column shows the
 ordered model, tool, retrieval, evidence, and workflow-node steps, and the
 right column exposes the selected step's input, output, error, and metadata.
 The view is backed by the same PostgreSQL event store used for SSE and
-permission checks. The list uses a live server-sent snapshot stream, and the
-selected execution uses a second stream that refreshes its steps and payloads
-until the execution reaches a terminal state. Langfuse, Phoenix, and other
+permission checks. Lists use `limit` and an opaque `cursor` ordered by creation time and ID. Pass the
+last page's `boundary` as `through` to keep the loaded window live (maximum 200 records).
+Each stream starts with a `snapshot`. List `delta` events contain changed items,
+the complete ordered ID list, summary and continuation. Detail deltas carry only
+new steps per execution sequence. A reconnect replaces local state with a fresh snapshot.
+PostgreSQL LISTEN requires a session connection. Notifications wake readers on each
+replica and periodic reads recover missed changes. Relative windows refresh every second.
+
+The database baseline records the effective scope binding, build, resolved provider
+and model for new executions. Historical filters use captured values. Records
+without snapshots remain unclassified. The built-in skill directory is pinned
+to the embedded package set.
+Langfuse, Phoenix, and other
 OTLP systems remain useful for cross-service trace analysis and long-term
 metrics.
 

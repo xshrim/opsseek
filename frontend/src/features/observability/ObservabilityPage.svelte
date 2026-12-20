@@ -7,46 +7,34 @@
   import SearchInput from '../../components/SearchInput.svelte';
   import { freeSearchQuery } from '../../components/searchInput';
   import {
-    api,
-    type ObservabilityDetail,
-    type ObservabilityExecutionPage,
-    type ObservabilityRecord,
-    type ObservabilityStep
-  } from '../../lib/api';
-
+    createObservationController,
+    formatDuration
+  } from './observationController';
   export let scopeId = '';
-
-  let records: ObservabilityRecord[] = [];
-  let selected: ObservabilityRecord | null = null;
-  let steps: ObservabilityStep[] = [];
-  let selectedStep: ObservabilityStep | null = null;
+  const controller = createObservationController();
+  $: ({
+    records,
+    selected,
+    steps,
+    summary,
+    next,
+    full,
+    loading,
+    detailLoading,
+    error,
+    detailError
+  } = $controller);
+  let stepID = '';
+  $: selectedStep =
+    steps.find((step) => step.id === stepID) ?? steps[0] ?? null;
   let query = '';
   let searchFields: Record<string, string> = {};
   let selectedKinds: string[] = [];
   let status = '';
   let timeRange: TimeRange = null;
   $: hasFilters = Boolean(query || selectedKinds.length || status || timeRange);
-  let page = 1;
-  let total = 0;
-  const emptySummary: ObservabilityExecutionPage['summary'] = {
-    total: 0,
-    succeeded: 0,
-    failed: 0,
-    active: 0,
-    average_duration_ms: 0
-  };
-  let summary = emptySummary;
-  let loading = false;
-  let detailVersion = 0;
-  let detailError = '';
-  let detailLoading = false;
-  let error = '';
-  let requestVersion = 0;
   let loadedScope = '';
-  let searchTimer: ReturnType<typeof setTimeout> | null = null;
-  let listStream: EventSource | null = null;
-  let detailStream: EventSource | null = null;
-
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
   const kindLabels: Record<string, string> = {
     diagnosis: '诊断',
     inspection: '巡检',
@@ -84,12 +72,6 @@
       second: '2-digit'
     }).format(new Date(value));
   }
-  function formatDuration(step: ObservabilityStep) {
-    if (step.duration_ms) return `${step.duration_ms} ms`;
-    if (step.started_at && step.completed_at)
-      return `${Math.max(0, new Date(step.completed_at).getTime() - new Date(step.started_at).getTime())} ms`;
-    return '进行中';
-  }
   function formatAverageDuration(value: number) {
     if (value <= 0) return '—';
     return value < 1000
@@ -107,43 +89,6 @@
     if (searchTimer) clearTimeout(searchTimer);
     searchTimer = setTimeout(() => void load(), 240);
   }
-  function closeListStream() {
-    listStream?.close();
-    listStream = null;
-  }
-  function closeDetailStream() {
-    detailStream?.close();
-    detailStream = null;
-  }
-  function resetDetail() {
-    detailVersion++;
-    closeDetailStream();
-    detailLoading = false;
-    detailError = '';
-    selected = null;
-    selectedStep = null;
-    steps = [];
-  }
-  function applyListSnapshot(result: ObservabilityExecutionPage) {
-    // The live window is capped at 100. Keep older pages past the last
-    // overlapping row when new executions push the previous boundary down.
-    const boundary = result.items.at(-1)?.id;
-    const index = records.findIndex((item) => item.id === boundary);
-    const tail =
-      page * 30 > 100 && result.has_more && index >= 0
-        ? records.slice(index + 1)
-        : [];
-    records = [...result.items, ...tail].slice(0, page * 30);
-    total = result.total;
-    summary = result.summary;
-    if (selected) {
-      const current = result.items.find((item) => item.id === selected?.id);
-      if (current) selected = current;
-      else if (!records.some((item) => item.id === selected?.id)) {
-        resetDetail();
-      }
-    }
-  }
   function listFilters() {
     return {
       q: freeSearchQuery(query, searchOptions),
@@ -155,133 +100,9 @@
       ...timeRangeParams(timeRange)
     };
   }
-  function openListStream() {
-    closeListStream();
-    if (!scopeId) return;
-    const stream = new EventSource(
-      api.observabilityExecutionsStream(scopeId, {
-        ...listFilters(),
-        pageSize: Math.min(page * 30, 100)
-      })
-    );
-    listStream = stream;
-    stream.addEventListener('snapshot', (event) => {
-      if (listStream !== stream) return;
-      try {
-        applyListSnapshot(
-          JSON.parse((event as MessageEvent).data) as ObservabilityExecutionPage
-        );
-        error = '';
-      } catch {
-        error = '观测实时数据格式无效';
-      }
-    });
-  }
-  function applyDetailSnapshot(
-    record: ObservabilityRecord,
-    detail: ObservabilityDetail
-  ) {
-    if (selected?.id !== record.id) return;
-    selected = detail.record;
-    steps = detail.steps;
-    const selectedID = selectedStep?.id;
-    selectedStep =
-      steps.find((step) => step.id === selectedID) ?? steps[0] ?? null;
-    detailError = '';
-  }
-  function openDetailStream(record: ObservabilityRecord) {
-    closeDetailStream();
-    const stream = new EventSource(
-      api.observabilityExecutionStream(
-        record.kind,
-        record.id.replace(`${record.kind}:`, '')
-      )
-    );
-    detailStream = stream;
-    stream.addEventListener('snapshot', (event) => {
-      if (detailStream !== stream) return;
-      try {
-        const detail = JSON.parse(
-          (event as MessageEvent).data
-        ) as ObservabilityDetail;
-        applyDetailSnapshot(record, detail);
-        if (terminalStatus(detail.record.status)) {
-          stream.close();
-          if (detailStream === stream) detailStream = null;
-        }
-      } catch {
-        detailError = '执行实时数据格式无效';
-      }
-    });
-  }
-  function terminalStatus(value: string) {
-    return value === 'succeeded' || value === 'failed' || value === 'cancelled';
-  }
-  async function load(reset = true) {
-    const version = ++requestVersion;
-    if (searchTimer) clearTimeout(searchTimer);
-    closeListStream();
-    if (reset) {
-      resetDetail();
-      records = [];
-      total = 0;
-      summary = emptySummary;
-      page = 1;
-    }
-    if (!scopeId) {
-      loading = false;
-      error = '';
-      return;
-    }
-    const nextPage = reset ? 1 : page + 1;
-    loading = true;
-    error = '';
-    try {
-      const result = await api.observabilityExecutions(scopeId, {
-        ...listFilters(),
-        page: nextPage
-      });
-      if (version !== requestVersion) return;
-      page = nextPage;
-      records = reset
-        ? result.items
-        : [
-            ...new Map(
-              [...records, ...result.items].map((item) => [item.id, item])
-            ).values()
-          ];
-      total = result.total;
-      summary = result.summary;
-      if (reset && records.length) void loadDetail(records[0]);
-      openListStream();
-    } catch (cause) {
-      if (version === requestVersion)
-        error = cause instanceof Error ? cause.message : '观测记录加载失败';
-    } finally {
-      if (version === requestVersion) loading = false;
-    }
-  }
-  async function loadDetail(record: ObservabilityRecord) {
-    resetDetail();
-    const version = detailVersion;
-    selected = record;
-    detailLoading = true;
-    try {
-      const detail = await api.observabilityExecution(
-        record.kind,
-        record.id.replace(`${record.kind}:`, '')
-      );
-      if (version !== detailVersion) return;
-      applyDetailSnapshot(record, detail);
-      if (!terminalStatus(detail.record.status))
-        openDetailStream(detail.record);
-    } catch (cause) {
-      if (version === detailVersion)
-        detailError =
-          cause instanceof Error ? cause.message : '执行详情加载失败';
-    } finally {
-      if (version === detailVersion) detailLoading = false;
-    }
+  function load() {
+    clearTimeout(searchTimer);
+    controller.load(scopeId, listFilters());
   }
   function clearFilters() {
     query = '';
@@ -298,7 +119,7 @@
     void load();
   }
   function refreshSelected() {
-    if (selected) void loadDetail(selected);
+    if (selected) controller.select(selected);
     else void load();
   }
   $: if (scopeId !== loadedScope) {
@@ -306,11 +127,8 @@
     void load();
   }
   onDestroy(() => {
-    requestVersion++;
-    detailVersion++;
-    if (searchTimer) clearTimeout(searchTimer);
-    closeListStream();
-    closeDetailStream();
+    clearTimeout(searchTimer);
+    controller.destroy();
   });
 </script>
 
@@ -409,7 +227,7 @@
     <aside class="trace-list panel">
       <div class="trace-list-heading">
         <h3>执行记录</h3>
-        <span class="trace-list-count">{total} 条</span><button
+        <span class="trace-list-count">{summary.total} 条</span><button
           class="icon-action"
           type="button"
           aria-label="刷新执行记录"
@@ -425,7 +243,7 @@
             class="trace-record"
             class:selected={selected?.id === record.id}
             type="button"
-            on:click={() => void loadDetail(record)}
+            on:click={() => controller.select(record)}
           >
             <span class={`trace-kind ${kindClass(record.kind)}`}
               >{label(record.kind, kindLabels)}</span
@@ -445,11 +263,12 @@
           >
         {/each}
       </div>
-      {#if records.length < total}<button
+      {#if next}<button
           class="trace-load-more"
           type="button"
-          on:click={() => void load(false)}
-          disabled={loading}>{loading ? '加载中…' : '加载更多'}</button
+          on:click={() => controller.more()}
+          disabled={loading}
+          >{loading ? '加载中…' : full ? '查看更早记录' : '加载更多'}</button
         >{/if}
     </aside>
 
@@ -494,7 +313,7 @@
                   class="trace-node"
                   class:selected={selectedStep?.id === step.id}
                   type="button"
-                  on:click={() => (selectedStep = step)}
+                  on:click={() => (stepID = step.id)}
                   ><span class="trace-node-index">{index + 1}</span><span
                     class="trace-node-copy"
                     ><strong>{step.name}</strong><small

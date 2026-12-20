@@ -166,7 +166,7 @@ curl --fail --silent https://ops.example.com/opsseek/health/ready
 
 所有角色在运行循环和监听端口前自动迁移，并通过 PostgreSQL advisory lock 防止并发执行；单独先启动 Scheduler/Worker 也可初始化空库。运行账号只需要本平台业务数据库的迁移权限，不需要 PostgreSQL 实例级超级用户权限，也不需要独立 Migration Job。
 
-`backend/migrations/sql/0001_initial.sql` 直接定义当前完整结构和内置数据，新库仅执行此文件。`archive/` 下的历史 SQL 仅供查阅，不参与自动迁移。此基线收敛不提供旧库自动升级；已有库必须先备份，再另行迁移或经确认重建。迁移器仍校验已执行版本的名称与校验和，不要手工删除迁移记录或修改校验和来强行启动。
+`backend/migrations/sql/0001_initial.sql` 直接定义当前完整结构和内置数据，新库仅执行此文件。旧增量和回退脚本已清理，历史版本可从 Git 查阅。此基线收敛不提供旧库自动升级；已有库必须先备份，再另行迁移或经确认重建。迁移器仍校验已执行版本的名称与校验和，不要手工删除迁移记录或修改校验和来强行启动。
 
 以后正式部署的结构演进应采用前向兼容的 Expand/Contract 方式。建议发布顺序为（同版空库部署不依赖该启动顺序）：
 

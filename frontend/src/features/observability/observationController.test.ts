@@ -1,0 +1,129 @@
+import { get } from 'svelte/store';
+import { it, expect, vi, afterEach } from 'vitest';
+import { api } from '../../lib/api';
+import {
+  createObservationController,
+  formatDuration
+} from './observationController';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it('distinguishes zero duration from unrecorded and active events', () => {
+  const step = {
+    id: '1',
+    name: 'tool.completed',
+    kind: 'tool',
+    status: 'succeeded'
+  };
+  expect(formatDuration({ ...step, duration_ms: 0 })).toBe('0 ms');
+  expect(formatDuration(step)).toBe('未记录');
+  expect(
+    formatDuration({ ...step, status: 'running', name: 'model.started' })
+  ).toBe('进行中');
+});
+
+it('keeps the current stream live when continuation fails', async () => {
+  const stream = new EventTarget();
+  vi.stubGlobal(
+    'EventSource',
+    class {
+      constructor() {
+        return stream;
+      }
+    }
+  );
+  const page = {
+    items: [],
+    total: 2,
+    next: 'cursor-1',
+    has_more: true,
+    summary: {
+      total: 2,
+      active: 1,
+      failed: 0,
+      succeeded: 1,
+      average_duration_ms: 0
+    }
+  };
+  const list = vi
+    .spyOn(api, 'observabilityExecutions')
+    .mockResolvedValueOnce(page)
+    .mockRejectedValueOnce(new Error('retry'));
+  vi.spyOn(api, 'observabilityExecutionsStream').mockReturnValue('list');
+  const c = createObservationController();
+  c.load('s', {});
+  await vi.waitFor(() => expect(get(c).next).toBe('cursor-1'));
+  c.more();
+  await vi.waitFor(() => expect(get(c).error).toBe('retry'));
+  expect(list.mock.lastCall?.[1]?.cursor).toBe('cursor-1');
+  stream.dispatchEvent(
+    new MessageEvent('delta', {
+      data: JSON.stringify({ ...page, order: [], next: 'cursor-2' })
+    })
+  );
+  expect(get(c).next).toBe('cursor-2');
+  expect(get(c).loading).toBe(false);
+  c.destroy();
+});
+
+it('resumes detail on follow-up and replaces steps on reconnect', async () => {
+  const streams: EventTarget[] = [];
+  class Source extends EventTarget {
+    constructor() {
+      super();
+      streams.push(this);
+    }
+    close() {}
+  }
+  vi.stubGlobal('EventSource', Source);
+  const record = {
+    id: 'diagnosis:a',
+    scope_id: 's',
+    kind: 'diagnosis',
+    title: 'a',
+    created_at: '2026-01-01',
+    status: 'succeeded'
+  };
+  const page = {
+    items: [record],
+    total: 1,
+    next: null,
+    has_more: false,
+    summary: {
+      total: 1,
+      active: 0,
+      succeeded: 1,
+      failed: 0,
+      average_duration_ms: 1
+    }
+  };
+  vi.spyOn(api, 'observabilityExecutions').mockResolvedValue(page);
+  vi.spyOn(api, 'observabilityExecution').mockResolvedValue({
+    record,
+    steps: []
+  });
+  vi.spyOn(api, 'observabilityExecutionsStream').mockReturnValue('list');
+  vi.spyOn(api, 'observabilityExecutionStream').mockReturnValue('detail');
+  const c = createObservationController();
+  c.load('s', {});
+  await vi.waitFor(() => expect(get(c).selected?.status).toBe('succeeded'));
+  const updated = { ...record, status: 'collecting' };
+  const send = (i: number, name: string, value: unknown) =>
+    streams[i].dispatchEvent(
+      new MessageEvent(name, { data: JSON.stringify(value) })
+    );
+  send(0, 'delta', { ...page, items: [updated], order: [updated.id] });
+  expect(streams.length).toBe(2);
+  const steps = [{ id: 'a', name: 'model.started', kind: 'model' }];
+  send(1, 'snapshot', { record: updated, steps });
+  send(1, 'delta', { record: updated, steps: [{ ...steps[0], id: 'b' }] });
+  expect(get(c).steps.map((s) => s.id)).toEqual(['a', 'b']);
+  send(1, 'snapshot', { record: updated, steps });
+  expect(get(c).steps).toEqual(steps);
+  send(0, 'delta', { ...page, items: [], order: [] });
+  expect(get(c).selected).toBeNull();
+  c.destroy();
+});

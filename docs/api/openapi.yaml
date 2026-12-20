@@ -84,8 +84,8 @@ paths:
       operationId: listObservableExecutions
       parameters:
         - $ref: '#/components/parameters/ScopeId'
-        - $ref: '#/components/parameters/Page'
-        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Search'
         - $ref: '#/components/parameters/ExecutionKind'
         - $ref: '#/components/parameters/ExecutionStatus'
@@ -105,11 +105,15 @@ paths:
   /observability/executions/stream:
     get:
       operationId: streamObservableExecutions
-      description: Server-sent snapshots of the visible execution list. A snapshot is emitted when the list changes.
+      description: The initial snapshot contains the visible window. Delta events carry changed items, ordered visible IDs in order, totals and the next cursor.
       parameters:
+        - name: through
+          in: query
+          description: Inclusive boundary returned by the last page, capped at 200 rows.
+          schema: { type: string }
         - $ref: '#/components/parameters/ScopeId'
-        - $ref: '#/components/parameters/Page'
-        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Search'
         - $ref: '#/components/parameters/ExecutionKind'
         - $ref: '#/components/parameters/ExecutionStatus'
@@ -142,7 +146,7 @@ paths:
   /observability/executions/{kind}/{id}/stream:
     get:
       operationId: streamObservableExecution
-      description: Server-sent snapshots of one visible execution and its steps until the execution reaches a terminal state.
+      description: An initial snapshot followed by delta events with the latest record and newly appended steps until termination.
       parameters:
         - $ref: '#/components/parameters/ExecutionKindPath'
         - $ref: '#/components/parameters/ExecutionId'
@@ -285,6 +289,7 @@ components:
           required: [summary]
           properties:
             total: { type: integer, format: int64 }
+            boundary: { type: string }
             summary:
               type: object
               required: [total, succeeded, failed, active, average_duration_ms]

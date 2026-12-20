@@ -40,7 +40,7 @@ func (state *agentLoopState) partialResult(request Request, toolCalls int64, str
 	}
 }
 
-func (state *agentLoopState) beginTurn(request Request, sharedBudget *executionBudget, sink EventSink, iteration *atomic.Int64) bool {
+func (state *agentLoopState) beginTurn(request Request, sharedBudget *executionBudget, sink EventSink, iteration *atomic.Int64, model ModelBuildResult) bool {
 	state.iterations++
 	if sharedBudget != nil {
 		sharedBudget.addIteration()
@@ -54,7 +54,7 @@ func (state *agentLoopState) beginTurn(request Request, sharedBudget *executionB
 		return false
 	}
 	if sink != nil {
-		_ = sink(Event{ExecutionID: request.ExecutionID, Type: "model.started", Status: StatusRunning, Payload: map[string]any{"iteration": state.iterations, "detail": "正在分析当前目标并评估下一步"}})
+		_ = sink(Event{ExecutionID: request.ExecutionID, Type: "model.started", Status: StatusRunning, Payload: map[string]any{"iteration": state.iterations, "provider_id": model.ProviderID, "provider_name": model.ProviderName, "provider_revision": model.ProviderRevision, "model_name": model.ModelName, "detail": "正在分析当前目标并评估下一步"}})
 	}
 	return true
 }
@@ -109,7 +109,7 @@ func (execution *agentExecution) run(prompt string) (Result, error) {
 	// Emit the first model-turn boundary before entering ADK. This makes model
 	// queue/network latency visible to streaming clients; subsequent turns are
 	// opened when ADK yields the next model response.
-	if !state.beginTurn(request, sharedBudget, sink, modelIteration) {
+	if !state.beginTurn(request, sharedBudget, sink, modelIteration, callbacks.model) {
 		return state.partialResult(request, toolCalls.Load(), sink != nil, StatusFailed, "iteration_budget", "iteration budget exceeded"), errors.New("iteration budget exceeded")
 	}
 	for event, eventErr := range adkRunner.Run(ctx, request.ActorID, request.ExecutionID, genai.NewContentFromText(prompt, genai.RoleUser), agent.RunConfig{StreamingMode: streamingMode(request.Stream)}) {
@@ -143,7 +143,7 @@ func (execution *agentExecution) run(prompt string) (Result, error) {
 			return state.partialResult(request, toolCalls.Load(), sink != nil, StatusFailed, code, publicError(errors.New(message))), errors.New(message)
 		}
 		if event.Content != nil && event.Content.Role == genai.RoleModel && !state.turn.open {
-			if !state.beginTurn(request, sharedBudget, sink, modelIteration) {
+			if !state.beginTurn(request, sharedBudget, sink, modelIteration, callbacks.model) {
 				return state.partialResult(request, toolCalls.Load(), sink != nil, StatusFailed, "iteration_budget", "iteration budget exceeded"), errors.New("iteration budget exceeded")
 			}
 		}

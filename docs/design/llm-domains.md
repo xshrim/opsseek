@@ -15,7 +15,7 @@ Provider（厂商）、Skill（技能）和 Expert（专家）是独立于通用
 
 Provider、Skill、Expert 都使用 `scope_id` 归属平台、团队或项目，并沿用 Scope RBAC 的继承和可见性规则；不增加专用 `resource_level` 字段，也不把级别或归属编码进 `id`。对象身份统一规则见[资源与对象模型](resource-model.md#对象身份字段)。
 
-通用资源页面不包含 Provider、Skill 或 Expert。历史资源行由 0067 硬切迁移清理；新的管理入口分别位于“大模型”（渠道、引擎）、“技能”和“专家”页面。
+通用资源页面不包含 Provider、Skill 或 Expert。管理入口分别位于“模型”（渠道、引擎）、“技能”和“专家”页面。
 
 ## 权限
 
@@ -88,7 +88,7 @@ SSE 可连接任意 Server。服务端按事件 ID 读取，每批最多 200 条
 
 ### 部署顺序
 
-先暂停新任务并排空旧执行副本，依次应用 `0023_diagnosis_turns.sql` 和 `0024_diagnosis_run_state.sql`，再部署配套的 Server、Worker 和前端。第二个迁移会删除固定计划表 `diagnosis_plans`、`diagnosis_plan_steps` 及其数据。迁移不回填旧轮次的消息和报告关联，旧会话历史可能展示不完整。避免旧执行副本继续写入。
+诊断轮次、消息和报告关联已包含在 `0001_initial.sql` 中。基线仅支持新库初始化。切换旧部署前需先暂停新任务、排空旧执行副本并备份数据库，具体要求见[部署指南](../guides/deployment.md)。
 
 业务数据库始终是执行状态、消息和结果的共享存储。切换消息后端不会移除这一依赖。分布式租约依赖执行器响应 Go context 取消，已经提交到外部系统的操作仍需要工具自身提供幂等或取消能力，不能承诺外部副作用恰好执行一次。缓存后端继续由独立的 `OPSK_CACHE_BACKEND` 决定。
 
@@ -108,4 +108,4 @@ SSE 可连接任意 Server。服务端按事件 ID 读取，每批最多 200 条
 
 Provider 的创建和更新接口为 `POST/PATCH /api/v1/providers`，凭据单独加密保存；Engine 的创建和更新接口为 `POST/PATCH /api/v1/engines`。
 
-统一运行时审计表为 `engine_execution_events` 和 `engine_execution_tool_calls`。历史迁移文件和已经应用的迁移名称保留原名，0060 迁移负责把运行数据和版本关系迁移到独立领域表。
+统一运行时审计表为 `engine_execution_events` 和 `engine_execution_tool_calls`。执行时的引擎绑定和实际解析出的模型分别记录在 `engine_executions` 和 `engine_execution_models` 中。

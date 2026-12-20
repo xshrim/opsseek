@@ -500,6 +500,8 @@ type ExecutionAdmission interface {
 type ModelBuildResult struct {
 	Client              model.LLM
 	ProviderID          string
+	ProviderName        string
+	ProviderRevision    time.Time
 	ModelName           string
 	Capabilities        []string
 	ContextWindowTokens int
