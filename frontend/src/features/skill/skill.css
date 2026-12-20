@@ -1,7 +1,7 @@
 .skill-page {
   display: grid;
   gap: 16px;
-  margin-top: 20px;
+  margin-top: var(--page-content-top-gap);
   min-width: 0;
   color: var(--theme-fg);
 }

@@ -2794,8 +2794,9 @@
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
   gap: 14px;
-  width: calc(100% + 84px);
-  margin: 0 -42px;
+  width: 100%;
+  margin: 0;
+  padding-top: var(--page-content-top-gap);
 }
 .subtype-icon {
   width: 15px;
@@ -2913,17 +2914,11 @@
 
 @media (max-width: 980px) {
   .resources-layout {
-    width: calc(100% + 48px);
-    margin-inline: -24px;
-  }
-  .resources-layout {
     grid-template-columns: 280px minmax(0, 1fr);
   }
 }
 @media (max-width: 720px) {
   .resources-layout {
-    width: calc(100% + 32px);
-    margin-inline: -16px;
     display: flex;
     flex-direction: column;
   }

@@ -1,7 +1,7 @@
 .expert-page {
   display: grid;
   gap: 16px;
-  margin-top: 20px;
+  margin-top: var(--page-content-top-gap);
   color: var(--theme-fg);
 }
 .expert-directory-toolbar,

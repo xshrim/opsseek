@@ -366,14 +366,13 @@
           ariaLabel="每页显示条目数"
         />
       </FormField>
-      <FormField label="自动滚动">
+      <FormField label="触底自动加载">
         <div class="profile-preference-switch">
           <Switch
             checked={autoLoadMoreSelection}
-            ariaLabel="自动滚动加载更多条目"
+            ariaLabel="触底自动加载"
             on:change={(event) => (autoLoadMoreSelection = event.detail)}
           />
-          <span>触底自动加载更多</span>
         </div>
       </FormField>
     </div>

@@ -17,7 +17,6 @@
   import TextInput from '../../components/TextInput.svelte';
   import { providerTypeOptions } from './providerCatalog';
   import ProviderBrandIcon from './ProviderBrandIcon.svelte';
-  import ObservabilityPanel from './ObservabilityPanel.svelte';
   import { providerBrandIconValue } from '../../lib/iconifyIcons';
   import {
     api,
@@ -432,7 +431,10 @@
       maxConcurrency: config.max_concurrency || 5,
       rateLimitPerMinute: config.rate_limit_per_minute || 0,
       defaultModel: config.default_model || config.models?.[0]?.name || '',
-      models: config.models.map((model) => ({ ...model, tags: [...model.tags] }))
+      models: config.models.map((model) => ({
+        ...model,
+        tags: [...model.tags]
+      }))
     };
   }
   function openNewProvider() {
@@ -614,7 +616,10 @@
       default_model:
         providerDraft.defaultModel || providerDraft.models[0]?.name,
       icon: providerDraft.icon,
-      models: providerDraft.models.map((model) => ({ ...model, tags: [...model.tags] }))
+      models: providerDraft.models.map((model) => ({
+        ...model,
+        tags: [...model.tags]
+      }))
     };
   }
   function providerTypeLabel(value: string) {
@@ -2025,13 +2030,11 @@
   </section>
 </section>
 
-<ObservabilityPanel {scopeId} />
-
 <style>
   .llm-page {
     display: grid;
     gap: 28px;
-    padding-top: 20px;
+    padding-top: var(--page-content-top-gap);
   }
   .section-heading,
   .drawer-heading,

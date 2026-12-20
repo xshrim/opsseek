@@ -124,7 +124,6 @@
   export let projectId = '';
   export let applicationProjects: Project[] = [];
   export let applicationTeams: Team[] = [];
-  export let platformName = '平台';
   export let activeScopeType = '';
   export let platformScopeId = '';
   export let resourceInActiveWorkspace: (resource: Resource) => boolean;
@@ -149,7 +148,7 @@
   let diagnosisLiveProcessExpanded = false;
   let diagnosisStreamingStartedAt = 0;
   let diagnosisComposerText = '';
-  let diagnosisComposerMenu: 'skill' | 'expert' | 'expert-group' | '' = '';
+  let diagnosisComposerMenu: 'skill' | 'expert' | '' = '';
   let diagnosisComposerMenuSearch = '';
   let diagnosisComposerTokenStart = -1;
   let diagnosisComposerTextarea: HTMLTextAreaElement | null = null;
@@ -251,10 +250,7 @@
     );
   }
 
-  function toggleComposerMenu(
-    kind: 'skill' | 'expert' | 'expert-group',
-    event: MouseEvent
-  ) {
+  function toggleComposerMenu(kind: 'skill' | 'expert', event: MouseEvent) {
     diagnosisComposerMenu = diagnosisComposerMenu === kind ? '' : kind;
     diagnosisComposerMenuSearch = '';
     diagnosisComposerTokenStart =
@@ -595,15 +591,14 @@
   ) {
     diagnosisComposerText = value;
     const before = value.slice(0, element.selectionStart);
-    const match = before.match(/(?:^|\s)([\/@#])([^\s]*)$/);
+    const match = before.match(/(?:^|\s)([\/@])([^\s]*)$/);
     if (!match) {
       diagnosisComposerMenu = '';
       diagnosisComposerMenuSearch = '';
       diagnosisComposerTokenStart = -1;
       return;
     }
-    diagnosisComposerMenu =
-      match[1] === '/' ? 'skill' : match[1] === '#' ? 'expert-group' : 'expert';
+    diagnosisComposerMenu = match[1] === '/' ? 'skill' : 'expert';
     diagnosisComposerMenuSearch = match[2];
     diagnosisComposerMenuAnchorElement = null;
     diagnosisComposerTokenStart =
@@ -626,7 +621,12 @@
     const tokenName = skill?.name ?? expert?.name ?? '';
     const groupTokenValue = expertGroup?.id ?? '';
     const groupTokenName = expertGroup?.name ?? '';
-    const token = `${kind === 'skill' ? '/' : kind === 'expert-group' ? '#' : '@'}${kind === 'expert-group' ? groupTokenValue : tokenValue}(${kind === 'expert-group' ? groupTokenName : tokenName})`;
+    const token =
+      kind === 'skill'
+        ? `/${tokenValue}(${tokenName})`
+        : expertGroup
+          ? `@group:${groupTokenValue}(${groupTokenName})`
+          : `@${tokenValue}(${tokenName})`;
     const cursor = textarea.selectionStart;
     const selectedID =
       kind === 'skill'
@@ -647,7 +647,7 @@
           : ''
         : kind === 'expert-group'
           ? previous
-            ? `#${(previous as ExpertGroupCatalogItem).id}(${(previous as ExpertGroupCatalogItem).name})`
+            ? `@group:${(previous as ExpertGroupCatalogItem).id}(${(previous as ExpertGroupCatalogItem).name})`
             : ''
           : previous
             ? `@${(previous as ExpertCatalogItem).id}(${(previous as ExpertCatalogItem).name})`
@@ -658,7 +658,7 @@
             const group = expertGroups.find(
               (candidate) => candidate.id === diagnosisComposerExpertGroupID
             );
-            return group ? `#${group.id}(${group.name})` : '';
+            return group ? `@group:${group.id}(${group.name})` : '';
           })()
         : kind === 'expert-group'
           ? (() => {
@@ -1437,22 +1437,28 @@
     <form
       class="diagnosis-composer-f"
       on:submit|preventDefault={(event) =>
-        void submitDiagnosisMessage((event as unknown as KeyboardEvent).ctrlKey)}
+        void submitDiagnosisMessage(
+          (event as unknown as KeyboardEvent).ctrlKey
+        )}
     >
-        <DiagnosisGuidanceQueue
-          messages={diagnosisSnapshot?.queued_messages ?? []}
-          onGuide={(message) => diagnosisCommands.guideQueuedMessage(message.id)}
-          onEdit={(message) => diagnosisCommands.beginQueuedMessageEdit(message)}
-          onDelete={(message) => diagnosisCommands.deleteQueuedMessage(message.id)}
-        />
+      <DiagnosisGuidanceQueue
+        messages={diagnosisSnapshot?.queued_messages ?? []}
+        onGuide={(message) => diagnosisCommands.guideQueuedMessage(message.id)}
+        onEdit={(message) => diagnosisCommands.beginQueuedMessageEdit(message)}
+        onDelete={(message) =>
+          diagnosisCommands.deleteQueuedMessage(message.id)}
+      />
       <div class="diagnosis-composer-shell">
         {#if diagnosisQueuedEditMessageId}
           <div class="diagnosis-guidance-editing">
             正在编辑队列消息
-            <button type="button" on:click={() => {
-              diagnosisQueuedEditMessageId = '';
-              diagnosisComposerText = '';
-            }}>取消</button>
+            <button
+              type="button"
+              on:click={() => {
+                diagnosisQueuedEditMessageId = '';
+                diagnosisComposerText = '';
+              }}>取消</button
+            >
           </div>
         {/if}
         <div class="diagnosis-composer-highlight" aria-hidden="true">
@@ -1467,7 +1473,7 @@
               event.currentTarget as HTMLTextAreaElement
             )}
           on:keydown={handleDiagnosisComposerKeydown}
-          placeholder="描述问题，Enter 发送 · Shift + Enter 换行 · @选择专家 · /选择技能"
+          placeholder="描述问题，Enter 发送 · Shift + Enter 换行 · @选择专家或专家组 · /选择技能"
           aria-label="输入诊断问题"
           rows="3"
           maxlength="16000"
@@ -1492,14 +1498,10 @@
               height="28px"
               placeholder={diagnosisComposerMenu === 'skill'
                 ? '搜索技能'
-                : diagnosisComposerMenu === 'expert-group'
-                  ? '搜索专家组'
-                  : '搜索专家'}
+                : '搜索专家或专家组'}
               ariaLabel={diagnosisComposerMenu === 'skill'
                 ? '搜索技能'
-                : diagnosisComposerMenu === 'expert-group'
-                  ? '搜索专家组'
-                  : '搜索专家'}
+                : '搜索专家或专家组'}
             />
             <div class="diagnosis-composer-token-list">
               {#if diagnosisComposerMenu === 'skill'}
@@ -1514,30 +1516,30 @@
                         : item.tags.join(' · ')}</span
                     ></button
                   >{:else}<span>暂无可用技能</span>{/each}
-              {:else if diagnosisComposerMenu === 'expert'}
+              {:else}
                 {#each filteredComposerExperts as item}<button
                     type="button"
                     role="option"
                     aria-selected={diagnosisComposerExpertID === item.id}
                     on:click={() => chooseComposerItem('expert', item)}
                     ><strong>@{item.id}({item.name})</strong><span
-                      >{diagnosisComposerExpertID === item.id
-                        ? '已选择'
-                        : item.description || '专家'}</span
+                      >{item.description || '—'}</span
+                    ><em class="diagnosis-composer-token-type expert">专家</em
                     ></button
-                  >{:else}<span>暂无可用专家</span>{/each}
-              {:else}
+                  >{/each}
                 {#each filteredComposerExpertGroups as item}<button
                     type="button"
                     role="option"
                     aria-selected={diagnosisComposerExpertGroupID === item.id}
                     on:click={() => chooseComposerItem('expert-group', item)}
-                    ><strong>#{item.id}({item.name})</strong><span
-                      >{diagnosisComposerExpertGroupID === item.id
-                        ? '已选择'
-                        : item.description || '专家组'}</span
+                    ><strong>@group:{item.id}({item.name})</strong><span
+                      >{item.description || '—'}</span
+                    ><em class="diagnosis-composer-token-type group">专家组</em
                     ></button
-                  >{:else}<span>暂无可用专家组</span>{/each}
+                  >{/each}
+                {#if !filteredComposerExperts.length && !filteredComposerExpertGroups.length}
+                  <span>暂无可用专家或专家组</span>
+                {/if}
               {/if}
             </div>
           </div>{/if}
@@ -1574,12 +1576,6 @@
               data-tooltip="选择专家"
               on:click={(event) => toggleComposerMenu('expert', event)}
               ><Bot size={15} />专家</button
-            ><button
-              type="button"
-              class="diagnosis-tool"
-              data-tooltip="选择专家组"
-              on:click={(event) => toggleComposerMenu('expert-group', event)}
-              ><UsersRound size={15} />专家组</button
             >
             <div
               class="diagnosis-collaboration-picker"
@@ -1679,7 +1675,8 @@
             <button
               class="primary diagnosis-send-button"
               type="button"
-              disabled={busy || diagnosisSubmissionPending ||
+              disabled={busy ||
+                diagnosisSubmissionPending ||
                 (!diagnosisComposerText.trim() &&
                   !diagnosisComposerAttachments.length &&
                   !diagnosisComposerLinks.length)}
@@ -1692,7 +1689,8 @@
                 aria-label="停止回答"
                 data-tooltip="停止回答"
                 on:click={() => void stopDiagnosisGeneration()}
-              ><Square size={14} fill="currentColor" />停止</button>{/if}
+                ><Square size={14} fill="currentColor" />停止</button
+              >{/if}
           </div>
         </div>
       </div>
@@ -1720,7 +1718,6 @@
       {diagnosisApplications}
       {applicationProjects}
       {applicationTeams}
-      {platformName}
       {diagnosisApplicationIds}
       {diagnosisTargetIds}
       bind:diagnosisContextTab

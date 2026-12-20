@@ -107,7 +107,6 @@ function mountPanel(props: {
       diagnosisApplications: props.applications,
       applicationProjects: props.projects ?? [],
       applicationTeams: props.teams ?? [],
-      platformName: 'OpsSeek',
       diagnosisApplicationIds: props.applicationIds,
       diagnosisTargetIds: props.targetIds,
       diagnosisContextTab: 'context',
@@ -157,7 +156,62 @@ it('renders the context list inside a scroll container so long lists stay reacha
   expect(scroll!.contains(resourceList!)).toBe(true);
 });
 
-it('groups resources by domain with selection counts and collapsible groups', () => {
+it('presents context layouts as compact selectable tabs', () => {
+  mountPanel({
+    targets: [resource('r1', 'Host', '主机一')],
+    applications: [application('a1', '应用一')],
+    targetIds: [],
+    applicationIds: []
+  });
+  const layoutTabs = document.querySelectorAll<HTMLButtonElement>(
+    '.diagnosis-context-layout-tabs [role="tab"]'
+  );
+  expect(layoutTabs).toHaveLength(2);
+  expect(
+    document.querySelectorAll(
+      '.diagnosis-context-layout-tabs svg, .diagnosis-context-layout-tabs small'
+    )
+  ).toHaveLength(0);
+  expect(layoutTabs[0].textContent).toContain('分层导航');
+  expect(layoutTabs[0].getAttribute('aria-selected')).toBe('true');
+  expect(
+    [...document.querySelectorAll('.diagnosis-context-section-title')]
+      .find((title) => title.querySelector('strong')?.textContent === '应用')
+      ?.querySelector('small')?.textContent
+  ).toBe('0 / 1');
+  expect(
+    [...document.querySelectorAll('.diagnosis-context-section-title')]
+      .find((title) => title.querySelector('strong')?.textContent === '资源')
+      ?.querySelector('small')?.textContent
+  ).toBe('0 / 1');
+  expect(layoutTabs[1].textContent).toContain('紧凑表格');
+  layoutTabs[1].click();
+  flushSync();
+  expect(layoutTabs[1].getAttribute('aria-selected')).toBe('true');
+  expect(document.querySelector('.diagnosis-context-table')).not.toBeNull();
+  expect(
+    document.querySelector('.diagnosis-context-table-toolbar > strong')
+      ?.textContent
+  ).toBe('全部');
+  expect(
+    document
+      .querySelector('.diagnosis-context-table-toolbar')
+      ?.classList.contains('diagnosis-context-section-title')
+  ).toBe(true);
+  layoutTabs[0].click();
+  flushSync();
+  expect(
+    document.querySelector('.diagnosis-context-section-title > strong')
+      ?.textContent
+  ).toBe('应用');
+  expect(
+    document
+      .querySelector('.diagnosis-context-section-title')
+      ?.classList.contains('diagnosis-context-table-toolbar')
+  ).toBe(false);
+});
+
+it('uses scheme 04 domain groups with visible type-level selection lists', () => {
   mountPanel({
     targets: [
       resource('r1', 'Host', '主机一'),
@@ -179,14 +233,17 @@ it('groups resources by domain with selection counts and collapsible groups', ()
   );
   // 按域分组：运行时（Host+Kubernetes）、数据库（PostgreSQL+MySQL）
   expect(names).toEqual(['运行时', '数据库']);
-  // 默认只展开第一个资源分组及其第一个类型
-  expect(groups[0].hasAttribute('open')).toBe(true);
+  // Scheme 04 leaves resource domains collapsed and shows types as list sections inside them.
+  expect(groups[0].hasAttribute('open')).toBe(false);
   expect(groups[1].hasAttribute('open')).toBe(false);
   const runtimeTypes = [
     ...groups[0].querySelectorAll<HTMLElement>('[data-context-type]')
   ];
-  expect(runtimeTypes[0].hasAttribute('open')).toBe(true);
-  expect(runtimeTypes[1].hasAttribute('open')).toBe(false);
+  expect(runtimeTypes).toHaveLength(2);
+  expect(runtimeTypes.every((type) => type.tagName === 'SECTION')).toBe(true);
+  expect(
+    runtimeTypes[0].querySelector('input[aria-label^="全选"]')
+  ).not.toBeNull();
 
   // 已选资源计入组头
   const databaseGroup = groups.find(
@@ -207,13 +264,13 @@ it('groups resources by domain with selection counts and collapsible groups', ()
   flushSync();
   expect(databaseGroup!.hasAttribute('open')).toBe(true);
 
-  // 折叠不影响其他组
+  // Expanding one domain leaves the other domain collapsed.
   const runtimeGroup = groups.find(
     (group) =>
       group.querySelector('.diagnosis-resource-group-name strong')
         ?.textContent === '运行时'
   );
-  expect(runtimeGroup!.hasAttribute('open')).toBe(true);
+  expect(runtimeGroup!.hasAttribute('open')).toBe(false);
   expect(document.body.textContent).toContain('集群一');
 });
 
@@ -232,7 +289,7 @@ it('shows empty hints when there are no applications or resources', () => {
   expect(document.querySelector('.diagnosis-resource-group')).toBeNull();
 });
 
-it('shows all visible applications and resources in both linked layouts', () => {
+it('uses scheme 04 team and project groups and shows all visible objects in both layouts', () => {
   const applications = [
     application('a1', '应用一', 'p1'),
     application('a2', '应用二', 'p2')
@@ -260,13 +317,17 @@ it('shows all visible applications and resources in both linked layouts', () => 
   const teams = [
     ...document.querySelectorAll<HTMLElement>('[data-context-team]')
   ];
-  expect(teams[0].hasAttribute('open')).toBe(true);
-  expect(teams[1].hasAttribute('open')).toBe(false);
+  expect(
+    teams[0].querySelector('.diagnosis-context-layer-select input')
+  ).not.toBeNull();
+  expect(teams.every((team) => team.hasAttribute('open'))).toBe(true);
   const projects = [
     ...document.querySelectorAll<HTMLElement>('[data-context-project]')
   ];
-  expect(projects[0].hasAttribute('open')).toBe(true);
-  expect(projects[1].hasAttribute('open')).toBe(false);
+  expect(
+    projects[0].querySelector('.diagnosis-context-layer-select input')
+  ).not.toBeNull();
+  expect(projects.every((project) => project.hasAttribute('open'))).toBe(true);
 
   document
     .querySelector<HTMLButtonElement>(
@@ -327,6 +388,8 @@ it('filters and sorts compact rows and can prioritize selected objects', () => {
       .querySelector('.diagnosis-context-table th:nth-child(3)')
       ?.getAttribute('aria-sort')
   ).toBe('ascending');
+  expect(typeHeader.textContent?.trim()).toBe('类型');
+  expect(typeHeader.querySelector('svg')).not.toBeNull();
   const ownershipHeader = document.querySelector<HTMLButtonElement>(
     '.diagnosis-context-table th:nth-child(4) button'
   )!;

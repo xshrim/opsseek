@@ -630,7 +630,7 @@
     --overview-danger: var(--theme-overview-danger);
     display: grid;
     gap: 14px;
-    padding-top: 18px;
+    padding-top: var(--page-content-top-gap);
   }
   .overview-metrics {
     display: grid;
@@ -1145,7 +1145,7 @@
   }
   @media (max-width: 720px) {
     .overview-dashboard {
-      padding-top: 12px;
+      padding-top: var(--page-content-top-gap);
     }
     .overview-metrics {
       grid-template-columns: repeat(2, minmax(0, 1fr));

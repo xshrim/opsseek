@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { freeSearchQuery } from '../../components/searchInput';
   import { onDestroy } from 'svelte';
   import MarkdownEditor from '../../components/MarkdownEditor.svelte';
   import ModalDialog from '../../components/ModalDialog.svelte';
@@ -213,17 +214,10 @@
     { key: 'status', label: '状态', placeholder: '输入任务状态' }
   ];
 
-  $: taskSearchPattern = taskSearchOptions.map((field) => field.key).join('|');
-  $: freeTaskQuery = taskQuery
-    .replace(
-      new RegExp(
-        `(?:^|\\s)(?:${taskSearchPattern}):(?:"[^"]*"|'[^']*'|\\S*)`,
-        'g'
-      ),
-      ' '
-    )
-    .trim()
-    .toLocaleLowerCase();
+  $: freeTaskQuery = freeSearchQuery(
+    taskQuery,
+    taskSearchOptions
+  ).toLocaleLowerCase();
   $: filteredTasks = tasks;
   let taskPage = 1;
   $: taskPageSize = $pageSizePreference;
@@ -982,7 +976,7 @@
 
 <section class="content-grid">
   <section class="inspection-list-grid wide-panel">
-    <section class="panel">
+    <section class="panel inspection-task-panel">
       <div class="panel-heading inspection-task-heading">
         <div class="inspection-heading-copy">
           <h2>巡检任务 <small>TASKS</small></h2>
@@ -1021,6 +1015,7 @@
         rows={pagedTasks}
         rowKey={(task) => task.id}
         expandable
+        emptyRowBorder={false}
         onRowToggle={handleTaskRowToggle}
         emptyText={taskPageLoading
           ? '正在加载巡检任务…'
@@ -1298,6 +1293,13 @@
     padding: 10px 15px;
     border-bottom: 1px solid var(--theme-divider);
   }
+  .inspection-task-panel {
+    display: flex;
+    flex-direction: column;
+  }
+  .inspection-task-panel :global(.pagination) {
+    margin-top: auto;
+  }
   .inspection-event-heading {
     align-items: center;
     height: 60px;
@@ -1353,7 +1355,7 @@
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 12px;
-    margin-top: 18px;
+    margin-top: var(--page-content-top-gap);
   }
   .inspection-metric {
     min-width: 0;

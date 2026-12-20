@@ -18,13 +18,28 @@
       <div class="diagnosis-guidance-item">
         <div class="diagnosis-guidance-content">{message.content}</div>
         <div class="diagnosis-guidance-actions">
-          <button type="button" aria-label="立即引导" data-tooltip="立即引导" on:click={() => void onGuide(message)}>
+          <button
+            type="button"
+            aria-label="立即引导"
+            data-tooltip="立即引导"
+            on:click={() => void onGuide(message)}
+          >
             <Send size={14} />
           </button>
-          <button type="button" aria-label="编辑引导消息" data-tooltip="编辑" on:click={() => onEdit(message)}>
+          <button
+            type="button"
+            aria-label="编辑引导消息"
+            data-tooltip="编辑"
+            on:click={() => onEdit(message)}
+          >
             <FilePenLine size={14} />
           </button>
-          <button type="button" aria-label="删除引导消息" data-tooltip="删除" on:click={() => void onDelete(message)}>
+          <button
+            type="button"
+            aria-label="删除引导消息"
+            data-tooltip="删除"
+            on:click={() => void onDelete(message)}
+          >
             <Trash2 size={14} />
           </button>
         </div>

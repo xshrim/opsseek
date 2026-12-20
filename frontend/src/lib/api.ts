@@ -703,11 +703,15 @@ export interface ObservabilityDetail {
   steps: ObservabilityStep[];
 }
 
-export interface ObservabilityExecutionPage {
-  items: ObservabilityRecord[];
+export interface ObservabilityExecutionPage extends ListResult<ObservabilityRecord> {
   total: number;
-  has_more: boolean;
-  next?: number;
+  summary: {
+    total: number;
+    succeeded: number;
+    failed: number;
+    active: number;
+    average_duration_ms: number;
+  };
 }
 
 export interface InspectionRuleCondition {
@@ -1507,6 +1511,39 @@ interface DraftConnectionInputs {
 
 async function requestItems<T>(path: string, init?: RequestInit): Promise<T[]> {
   return (await request<ListResult<T>>(path, init)).items;
+}
+
+interface ExecutionFilters {
+  q?: string;
+  channel?: string;
+  model?: string;
+  engine?: string;
+  kinds?: string[];
+  status?: string;
+  from?: string;
+  to?: string;
+  recentSeconds?: number;
+  page?: number;
+  pageSize?: number;
+}
+
+function executionSearchParams(scopeId: string, options: ExecutionFilters) {
+  const params = new URLSearchParams({
+    scope_id: scopeId,
+    page: String(options.page ?? 1),
+    page_size: String(options.pageSize ?? 30)
+  });
+  if (options.q?.trim()) params.set('q', options.q.trim());
+  for (const kind of options.kinds ?? []) params.append('kind', kind);
+  if (options.status) params.set('status', options.status);
+  if (options.channel?.trim()) params.set('channel', options.channel.trim());
+  if (options.model?.trim()) params.set('model', options.model.trim());
+  if (options.engine?.trim()) params.set('engine', options.engine.trim());
+  if (options.from) params.set('from', options.from);
+  if (options.to) params.set('to', options.to);
+  if (options.recentSeconds)
+    params.set('recent_seconds', String(options.recentSeconds));
+  return params;
 }
 
 export const api = {
@@ -2373,40 +2410,21 @@ export const api = {
       `api/v1/inspection-events?${params}`
     );
   },
-  observabilityExecutions: (
-    scopeId: string,
-    options: { q?: string; kind?: string; status?: string; page?: number; pageSize?: number } = {}
-  ) => {
-    const params = new URLSearchParams({
-      scope_id: scopeId,
-      page: String(options.page ?? 1),
-      page_size: String(options.pageSize ?? 30)
-    });
-    if (options.q?.trim()) params.set('q', options.q.trim());
-    if (options.kind) params.set('kind', options.kind);
-    if (options.status) params.set('status', options.status);
-    return request<ObservabilityExecutionPage>(
-      `api/v1/observability/executions?${params}`
-    );
-  },
+  observabilityExecutions: (scopeId: string, options: ExecutionFilters = {}) =>
+    request<ObservabilityExecutionPage>(
+      `api/v1/observability/executions?${executionSearchParams(scopeId, options)}`
+    ),
   observabilityExecution: (kind: string, id: string) =>
     request<ObservabilityDetail>(
       `api/v1/observability/executions/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`
     ),
   observabilityExecutionsStream: (
     scopeId: string,
-    options: { q?: string; kind?: string; status?: string; page?: number; pageSize?: number } = {}
-  ) => {
-    const params = new URLSearchParams({
-      scope_id: scopeId,
-      page: String(options.page ?? 1),
-      page_size: String(options.pageSize ?? 30)
-    });
-    if (options.q?.trim()) params.set('q', options.q.trim());
-    if (options.kind) params.set('kind', options.kind);
-    if (options.status) params.set('status', options.status);
-    return appURL(`api/v1/observability/executions/stream?${params}`).toString();
-  },
+    options: ExecutionFilters = {}
+  ) =>
+    appURL(
+      `api/v1/observability/executions/stream?${executionSearchParams(scopeId, options)}`
+    ).toString(),
   observabilityExecutionStream: (kind: string, id: string) =>
     appURL(
       `api/v1/observability/executions/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/stream`

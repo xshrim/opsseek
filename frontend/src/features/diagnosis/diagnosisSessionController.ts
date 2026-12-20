@@ -551,15 +551,27 @@ export function createDiagnosisSessionController(
     messageID: string,
     content: string
   ) {
-    return options.api.updateDiagnosisQueuedMessage?.(sessionID, messageID, content) ?? Promise.reject(new Error('queued message editing is unavailable'));
+    return (
+      options.api.updateDiagnosisQueuedMessage?.(
+        sessionID,
+        messageID,
+        content
+      ) ?? Promise.reject(new Error('queued message editing is unavailable'))
+    );
   }
 
   function deleteDiagnosisQueuedMessage(sessionID: string, messageID: string) {
-    return options.api.deleteDiagnosisQueuedMessage?.(sessionID, messageID) ?? Promise.reject(new Error('queued message deletion is unavailable'));
+    return (
+      options.api.deleteDiagnosisQueuedMessage?.(sessionID, messageID) ??
+      Promise.reject(new Error('queued message deletion is unavailable'))
+    );
   }
 
   function guideDiagnosisQueuedMessage(sessionID: string, messageID: string) {
-    return options.api.guideDiagnosisQueuedMessage?.(sessionID, messageID) ?? Promise.reject(new Error('queued message guidance is unavailable'));
+    return (
+      options.api.guideDiagnosisQueuedMessage?.(sessionID, messageID) ??
+      Promise.reject(new Error('queued message guidance is unavailable'))
+    );
   }
 
   function addDiagnosisTarget(sessionID: string, resourceID: string) {

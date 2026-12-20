@@ -48,6 +48,14 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 11px 12px;
 }
+.profile-preferences {
+  column-gap: 10px;
+  align-items: end;
+}
+.profile-preferences,
+.profile-password-row {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(94px, max-content);
+}
 .profile-dialog .profile-fields .form-field,
 .profile-dialog .profile-preferences .form-field,
 .profile-dialog .profile-password-row .form-field {
@@ -55,7 +63,6 @@
 }
 .profile-password-row {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
   align-items: end;
   gap: 10px;
 }
@@ -122,9 +129,11 @@
     padding-inline: 16px;
   }
   .profile-fields,
-  .profile-preferences,
   .profile-password-row {
     grid-template-columns: 1fr;
+  }
+  .profile-preferences {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .profile-password-row button {
     width: 100%;

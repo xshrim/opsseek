@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { freeSearchQuery } from '../../components/searchInput';
   import {
     AppWindow,
     AlertTriangle,
@@ -160,6 +161,12 @@
   let teamFilterHasOverflow = false;
   let measuredTeamFilterKey = '';
   let projectSearch = '';
+  let projectSearchFields: Record<string, string> = {};
+  const projectSearchOptions = [
+    { key: 'name', label: '名称', placeholder: '输入项目名称' },
+    { key: 'id', label: '编号', placeholder: '输入项目编号' },
+    { key: 'team', label: '团队', placeholder: '输入团队名称' }
+  ];
   let workspaceSearch = '';
   let workspaceSearchFields: Record<string, string> = {};
   let relationTab: 'resources' | 'applications' = 'resources';
@@ -266,19 +273,10 @@
         : (workspace?.applications.find(
             (application) => application.id === inspectedApplicationID
           ) ?? null);
-  $: workspaceSearchPattern = workspaceSearchOptions
-    .map((field) => field.key)
-    .join('|');
-  $: workspaceFreeSearch = workspaceSearch
-    .replace(
-      new RegExp(
-        `(?:^|\\s)(?:${workspaceSearchPattern}):(?:"[^"]*"|'[^']*'|\\S*)`,
-        'g'
-      ),
-      ' '
-    )
-    .trim()
-    .toLocaleLowerCase();
+  $: workspaceFreeSearch = freeSearchQuery(
+    workspaceSearch,
+    workspaceSearchOptions
+  ).toLocaleLowerCase();
   $: visibleWorkspaceApplications = (workspace?.applications ?? []).filter(
     (application) => {
       const searchable = {
@@ -444,14 +442,35 @@
       (counts[event.target_resource_id] ?? 0) + 1;
     return counts;
   }, {});
-  $: normalizedProjectSearch = projectSearch.trim().toLocaleLowerCase();
-  $: filteredProjects = normalizedProjectSearch
-    ? visibleProjects.filter((project) =>
-        [project.name, project.id].some((value) =>
-          value.toLocaleLowerCase().includes(normalizedProjectSearch)
+  $: normalizedProjectSearch = freeSearchQuery(
+    projectSearch,
+    projectSearchOptions
+  ).toLocaleLowerCase();
+  $: projectSearchActive =
+    Boolean(projectSearch.trim()) ||
+    Object.values(projectSearchFields).some(Boolean);
+  $: filteredProjects = visibleProjects.filter((project) => {
+    const searchable = {
+      name: project.name.toLocaleLowerCase(),
+      id: project.id.toLocaleLowerCase(),
+      team: (
+        teams.find((team) => team.id === project.team_id)?.name ?? ''
+      ).toLocaleLowerCase()
+    };
+    const freeQueryMatches =
+      !normalizedProjectSearch ||
+      Object.values(searchable).some((value) =>
+        value.includes(normalizedProjectSearch)
+      );
+    const fieldQueriesMatch = Object.entries(projectSearchFields).every(
+      ([field, value]) =>
+        !value ||
+        searchable[field as keyof typeof searchable].includes(
+          value.toLocaleLowerCase()
         )
-      )
-    : visibleProjects;
+    );
+    return freeQueryMatches && fieldQueriesMatch;
+  });
   $: groupedProjects = teams.map((team) => ({
     team,
     projects: filteredProjects.filter((project) => project.team_id === team.id)
@@ -1417,9 +1436,13 @@
         <SearchInput
           bind:value={projectSearch}
           className="project-overview-search"
-          width="160px"
-          placeholder="搜索项目名称或编号"
-          ariaLabel="搜索项目名称或编号"
+          width="min(320px, 100%)"
+          height="34px"
+          fieldSearchable
+          fieldOptions={projectSearchOptions}
+          placeholder="搜索项目或输入 name:、id:、team:"
+          ariaLabel="搜索项目"
+          on:fields={(event) => (projectSearchFields = event.detail)}
         /><button
           class="primary"
           type="button"
@@ -1482,21 +1505,24 @@
         >
       </div>
     </nav>
-    {#if normalizedProjectSearch && filteredProjects.length === 0}<div
+    {#if projectSearchActive && filteredProjects.length === 0}<div
         class="map-empty project-search-empty"
       >
         <Search size={28} />
         <h2>没有匹配项目</h2>
-        <p>未找到名称或编号包含“{projectSearch.trim()}”的项目。</p>
+        <p>没有项目符合当前搜索条件。</p>
         <button
           class="secondary"
           type="button"
-          on:click={() => (projectSearch = '')}>清除搜索</button
+          on:click={() => {
+            projectSearch = '';
+            projectSearchFields = {};
+          }}>清除搜索</button
         >
       </div>{:else}<div class="team-project-groups">
-        {#each groupedProjects as group}{#if group.projects.length || (!selectedScopeId && !normalizedProjectSearch)}{@const teamSelected =
+        {#each groupedProjects as group}{#if group.projects.length || (!selectedScopeId && !projectSearchActive)}{@const teamSelected =
               selectedScopeId === group.team.scope.id}{@const teamCollapsed =
-              !normalizedProjectSearch &&
+              !projectSearchActive &&
               collapsedTeams.has(group.team.id) &&
               !teamSelected}
             <section class="team-project-group">

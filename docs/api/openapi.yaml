@@ -89,6 +89,12 @@ paths:
         - $ref: '#/components/parameters/Search'
         - $ref: '#/components/parameters/ExecutionKind'
         - $ref: '#/components/parameters/ExecutionStatus'
+        - $ref: '#/components/parameters/ExecutionChannel'
+        - $ref: '#/components/parameters/ExecutionModel'
+        - $ref: '#/components/parameters/ExecutionEngine'
+        - $ref: '#/components/parameters/ExecutionRecent'
+        - $ref: '#/components/parameters/ExecutionFrom'
+        - $ref: '#/components/parameters/ExecutionTo'
       responses:
         '200':
           description: Visible diagnosis, inspection, and workflow executions
@@ -107,6 +113,12 @@ paths:
         - $ref: '#/components/parameters/Search'
         - $ref: '#/components/parameters/ExecutionKind'
         - $ref: '#/components/parameters/ExecutionStatus'
+        - $ref: '#/components/parameters/ExecutionChannel'
+        - $ref: '#/components/parameters/ExecutionModel'
+        - $ref: '#/components/parameters/ExecutionEngine'
+        - $ref: '#/components/parameters/ExecutionRecent'
+        - $ref: '#/components/parameters/ExecutionFrom'
+        - $ref: '#/components/parameters/ExecutionTo'
       responses:
         '200':
           description: Server-sent execution list snapshots
@@ -193,6 +205,33 @@ components:
       name: status
       in: query
       schema: { type: string }
+    ExecutionChannel:
+      name: channel
+      in: query
+      schema: { type: string }
+    ExecutionModel:
+      name: model
+      in: query
+      schema: { type: string }
+    ExecutionEngine:
+      name: engine
+      in: query
+      schema: { type: string }
+    ExecutionRecent:
+      name: recent_seconds
+      in: query
+      description: Rolling window in seconds. Cannot be combined with from or to.
+      schema: { type: integer, minimum: 1, maximum: 4294967295 }
+    ExecutionFrom:
+      name: from
+      in: query
+      description: Inclusive creation time as an RFC3339 timestamp or UTC date.
+      schema: { type: string }
+    ExecutionTo:
+      name: to
+      in: query
+      description: Inclusive final second of an RFC3339 timestamp or entire UTC date.
+      schema: { type: string }
     ExecutionKindPath:
       name: kind
       in: path
@@ -242,6 +281,19 @@ components:
     ExecutionList:
       allOf:
         - $ref: '#/components/schemas/ListResult'
+        - type: object
+          required: [summary]
+          properties:
+            total: { type: integer, format: int64 }
+            summary:
+              type: object
+              required: [total, succeeded, failed, active, average_duration_ms]
+              properties:
+                total: { type: integer, format: int64 }
+                succeeded: { type: integer, format: int64 }
+                failed: { type: integer, format: int64 }
+                active: { type: integer, format: int64 }
+                average_duration_ms: { type: integer, format: int64 }
     ExecutionDetail:
       type: object
       required: [record, steps]

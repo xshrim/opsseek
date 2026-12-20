@@ -265,7 +265,7 @@
   min-height: 0;
   height: auto;
   flex: 1 1 auto;
-  margin-top: 25px;
+  margin-top: var(--page-content-top-gap);
 }
 @media (max-width: 720px) {
   .main-content.diagnosis-main-content {
@@ -2104,6 +2104,22 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.diagnosis-composer-token-type {
+  flex: 0 0 auto;
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 650;
+}
+.diagnosis-composer-token-type.expert {
+  color: var(--diagnosis-accent);
+  background: var(--diagnosis-accent-soft);
+}
+.diagnosis-composer-token-type.group {
+  color: var(--theme-warning);
+  background: var(--theme-bg-subtle);
+}
 .diagnosis-composer-token-list small,
 .diagnosis-composer-token-list > span {
   color: var(--diagnosis-muted);
@@ -2371,27 +2387,128 @@
   border-top: 1px solid var(--diagnosis-line);
 }
 .diagnosis-context-section-title {
+  box-sizing: border-box;
+  height: 31px;
   margin-bottom: 6px;
   color: var(--diagnosis-muted);
   font-size: 10px;
 }
+.diagnosis-context-section-title > strong {
+  color: var(--diagnosis-muted);
+  font-size: 10px;
+  font-weight: 600;
+}
 .diagnosis-context-layout-tabs {
+  display: flex;
   flex: 0 0 auto;
+  align-self: flex-start;
+  gap: 0;
   margin: 0 0 11px;
 }
-.diagnosis-context-tree-root > summary {
-  min-height: 32px;
+.diagnosis-context-layout-tabs button {
+  min-width: 0;
+  min-height: 27px;
+  padding: 3px 9px;
+  color: var(--diagnosis-muted);
+  background: var(--diagnosis-surface);
+  border: 1px solid var(--diagnosis-line-strong);
+  border-radius: 0;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
 }
-.diagnosis-context-tree-children {
+.diagnosis-context-layout-tabs button:hover {
+  color: var(--diagnosis-ink);
+  background: var(--diagnosis-surface-2);
+}
+.diagnosis-context-layout-tabs button + button {
+  border-left: 0;
+}
+.diagnosis-context-layout-tabs button:first-child {
+  border-radius: 5px 0 0 5px;
+}
+.diagnosis-context-layout-tabs button:last-child {
+  border-radius: 0 5px 5px 0;
+}
+.diagnosis-context-layout-tabs button.active {
+  color: var(--theme-accent-contrast);
+  background: var(--theme-action);
+  border-color: var(--theme-action);
+}
+.diagnosis-context-layout-tabs button.active:hover {
+  background: var(--theme-action-hover);
+  border-color: var(--theme-action-hover);
+}
+.diagnosis-context-layout-tabs button:focus-visible {
+  outline: 2px solid var(--theme-action);
+  outline-offset: 2px;
+}
+.diagnosis-context-cascade-team {
+  margin-bottom: 6px;
+  background: var(--diagnosis-surface);
+}
+.diagnosis-context-cascade-team > summary,
+.diagnosis-context-cascade-project > summary,
+.diagnosis-context-cascade-domain > summary {
+  min-height: 31px;
+  padding: 5px 7px;
+}
+.diagnosis-context-layer-select {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  cursor: pointer;
+}
+.diagnosis-context-layer-select input {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+  margin: 0;
+  accent-color: var(--diagnosis-teal);
+}
+.diagnosis-context-layer-select .diagnosis-resource-group-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diagnosis-context-layer-select > small {
+  margin-left: auto;
+  color: var(--diagnosis-subtle);
+  font-size: 8px;
+  white-space: nowrap;
+}
+.diagnosis-context-layer-projects {
   display: grid;
   gap: 5px;
   margin-left: 9px;
-  padding: 4px 4px 6px 7px;
+  padding: 5px 5px 6px 7px;
   border-left: 1px solid var(--diagnosis-line);
 }
-.diagnosis-context-tree-node > summary {
-  min-height: 29px;
-  padding: 5px 7px;
+.diagnosis-context-cascade-project > summary {
+  background: var(--diagnosis-surface-2);
+}
+.diagnosis-context-cascade-project .diagnosis-resource-list-f,
+.diagnosis-context-cascade-domain .diagnosis-resource-list-f {
+  padding: 4px 3px 6px;
+  border-top: 1px solid var(--diagnosis-line);
+}
+.diagnosis-context-domain-types {
+  display: grid;
+  gap: 5px;
+  padding: 5px 5px 6px 7px;
+  border-top: 1px solid var(--diagnosis-line);
+}
+.diagnosis-context-cascade-type {
+  min-width: 0;
+  padding: 4px 5px 2px;
+  background: var(--diagnosis-surface-2);
+  border: 1px solid var(--diagnosis-line);
+  border-radius: 5px;
+}
+.diagnosis-context-cascade-type > .diagnosis-context-layer-select {
+  min-height: 23px;
 }
 .diagnosis-context-table-panel {
   display: flex;
@@ -2403,14 +2520,9 @@
 .diagnosis-context-table-toolbar {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
+  flex: 0 0 31px;
   align-items: center;
   gap: 8px;
-  margin: 0 0 6px;
-}
-.diagnosis-context-table-toolbar > strong {
-  min-width: 0;
-  color: var(--diagnosis-ink);
-  font-size: 10px;
   white-space: nowrap;
 }
 .diagnosis-context-table-count {
@@ -2426,16 +2538,19 @@
   font-size: 10px;
 }
 .diagnosis-context-table-scroll {
+  width: 100%;
+  min-width: 0;
   min-height: 0;
   flex: 1 1 auto;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--diagnosis-line);
   border-radius: 5px;
 }
 .diagnosis-context-table {
   width: 100%;
-  min-width: 270px;
+  min-width: 0;
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
@@ -2462,26 +2577,26 @@
   font-weight: 650;
 }
 .diagnosis-context-table th:nth-child(2) {
-  width: 34%;
+  width: 38%;
 }
 .diagnosis-context-table th:nth-child(3) {
-  width: 23%;
+  width: 22%;
 }
 .diagnosis-context-table th:nth-child(4) {
-  width: 34%;
+  width: 30%;
 }
 .diagnosis-context-table th.diagnosis-context-table-selection-column,
 .diagnosis-context-table td.diagnosis-context-table-selection-column {
-  width: 25px;
-  padding-right: 2px;
-  padding-left: 4px;
+  width: 10%;
+  padding-right: 1px;
+  padding-left: 1px;
   text-align: center;
 }
 .diagnosis-context-table th button {
   display: flex;
   width: 100%;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 3px;
   padding: 0;
   color: inherit;
@@ -2494,10 +2609,14 @@
 .diagnosis-context-table th button:hover {
   color: var(--diagnosis-ink);
 }
-.diagnosis-context-table th button small {
+.diagnosis-context-table th button svg {
+  flex: 0 0 auto;
+  margin-left: 2px;
   color: var(--diagnosis-subtle);
-  font-size: 7px;
-  font-weight: 450;
+}
+.diagnosis-context-table th[aria-sort='ascending'] button svg,
+.diagnosis-context-table th[aria-sort='descending'] button svg {
+  color: var(--theme-action);
 }
 .diagnosis-context-table th.diagnosis-context-table-selection-column button {
   display: grid;
@@ -2543,7 +2662,7 @@
   vertical-align: middle;
 }
 .diagnosis-context-table td.diagnosis-context-table-empty {
-  height: 60px;
+  height: 31px;
   color: var(--diagnosis-subtle);
   text-align: center;
 }

@@ -1,4 +1,8 @@
 /* Shared layout styles migrated from app.css. */
+:root {
+  --page-content-top-gap: 25px;
+}
+
 .app-shell {
   min-height: 100vh;
   display: grid;
@@ -360,7 +364,7 @@
 .sidebar-footer {
   position: relative;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: 6px;
   padding: 12px 0 0;
   color: var(--theme-fg-muted);
@@ -395,7 +399,7 @@
 .sidebar-toggle {
   position: absolute;
   right: -34px;
-  bottom: 12px;
+  top: 12px;
   z-index: 6;
   justify-content: center;
   width: 50px;

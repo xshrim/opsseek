@@ -198,6 +198,44 @@ describe('request', () => {
     document.querySelector('base')?.remove();
   });
 
+  it('sends observation search fields, type selections and date range to the server', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json({
+        items: [],
+        total: 0,
+        summary: {
+          total: 0,
+          succeeded: 0,
+          failed: 0,
+          active: 0,
+          average_duration_ms: 0
+        },
+        has_more: false,
+        next: null
+      })
+    );
+    await api.observabilityExecutions('scope-1', {
+      q: 'slow query',
+      channel: 'Pager',
+      model: 'gpt',
+      engine: 'diagnostic',
+      kinds: ['diagnosis', 'workflow'],
+      status: 'failed',
+      from: '2026-12-01',
+      to: '2026-12-17'
+    });
+    const params = new URL(String(fetchMock.mock.calls[0][0])).searchParams;
+    expect(params.get('q')).toBe('slow query');
+    expect(params.get('channel')).toBe('Pager');
+    expect(params.get('model')).toBe('gpt');
+    expect(params.get('engine')).toBe('diagnostic');
+    expect(params.getAll('kind')).toEqual(['diagnosis', 'workflow']);
+    expect(params.get('status')).toBe('failed');
+    expect(params.get('from')).toBe('2026-12-01');
+    expect(params.get('to')).toBe('2026-12-17');
+    document.querySelector('base')?.remove();
+  });
+
   it('sends inspection run window cursor to the server page query', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(

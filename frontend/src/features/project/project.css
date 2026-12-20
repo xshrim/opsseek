@@ -1,6 +1,6 @@
 .resource-map-page {
   min-width: 0;
-  padding-top: 25px;
+  padding-top: var(--page-content-top-gap);
   color: var(--theme-fg);
 }
 
@@ -26,11 +26,19 @@
   justify-content: flex-end;
   align-items: center;
 }
+.project-overview-header .resource-map-actions > .search-input-shell {
+  min-width: 0;
+  flex: 1 1 320px;
+}
+.project-overview-header .resource-map-actions > button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
 
 .project-overview-search {
-  flex: 0 0 160px;
-  width: 160px;
-  max-width: 160px;
+  flex: 0 1 auto;
+  width: min(320px, 100%);
+  max-width: 320px;
 }
 
 .project-page-heading,
@@ -2588,15 +2596,18 @@
   }
 
   .project-overview-search {
-    flex: 0 1 160px;
-    width: min(160px, 100%);
-    max-width: 160px;
+    flex: 1 1 180px;
+    width: min(320px, 100%);
+    max-width: 320px;
   }
 
   .project-overview-header .resource-map-actions {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     justify-content: flex-start;
     margin-top: 15px;
+  }
+  .project-overview-header .resource-map-actions > .search-input-shell {
+    flex-basis: 100%;
   }
 
   .project-card-grid,

@@ -90,6 +90,10 @@
   .page-size-control select {
     padding: 0 6px;
   }
+  .page-size-control select,
+  .page-size-control option {
+    color: var(--theme-fg-muted);
+  }
   @media (max-width: 520px) {
     .pagination {
       gap: 6px;

@@ -10,6 +10,7 @@
     Eye,
     EyeOff,
     FolderKanban,
+    Gauge,
     LayoutDashboard,
     LogOut,
     Network,
@@ -66,6 +67,7 @@
   import type ProjectPageComponent from './features/project/ProjectPage.svelte';
   import type ResourcePageComponent from './features/resource/ResourcePage.svelte';
   import type LLMPageComponent from './features/llm/LLMPage.svelte';
+  import type ObservabilityPageComponent from './features/observability/ObservabilityPage.svelte';
   import type SkillRegistryPageComponent from './features/skill/SkillRegistryPage.svelte';
   import type ExpertsPageComponent from './features/expert/ExpertsPage.svelte';
   import type DiagnosisPageComponent from './features/diagnosis/DiagnosisPage.svelte';
@@ -115,6 +117,7 @@
     | 'project'
     | 'resource'
     | 'llm'
+    | 'observability'
     | 'skill'
     | 'expert'
     | 'diagnosis'
@@ -129,6 +132,7 @@
   let ProjectPage: typeof ProjectPageComponent | null = null;
   let ResourcePage: typeof ResourcePageComponent | null = null;
   let LLMPage: typeof LLMPageComponent | null = null;
+  let ObservabilityPage: typeof ObservabilityPageComponent | null = null;
   let SkillRegistryPage: typeof SkillRegistryPageComponent | null = null;
   let ExpertsPage: typeof ExpertsPageComponent | null = null;
   let DiagnosisPage: typeof DiagnosisPageComponent | null = null;
@@ -141,6 +145,8 @@
     project: () => import('./features/project/ProjectPage.svelte'),
     resource: () => import('./features/resource/ResourcePage.svelte'),
     llm: () => import('./features/llm/LLMPage.svelte'),
+    observability: () =>
+      import('./features/observability/ObservabilityPage.svelte'),
     skill: () => import('./features/skill/SkillRegistryPage.svelte'),
     expert: () => import('./features/expert/ExpertsPage.svelte'),
     diagnosis: () => import('./features/diagnosis/DiagnosisPage.svelte'),
@@ -429,6 +435,7 @@
       project: ProjectPage,
       resource: ResourcePage,
       llm: LLMPage,
+      observability: ObservabilityPage,
       skill: SkillRegistryPage,
       expert: ExpertsPage,
       diagnosis: DiagnosisPage,
@@ -443,6 +450,7 @@
     else if (nextView === 'project') ProjectPage = component;
     else if (nextView === 'resource') ResourcePage = component;
     else if (nextView === 'llm') LLMPage = component;
+    else if (nextView === 'observability') ObservabilityPage = component;
     else if (nextView === 'skill') SkillRegistryPage = component;
     else if (nextView === 'expert') ExpertsPage = component;
     else if (nextView === 'diagnosis') DiagnosisPage = component;
@@ -1269,6 +1277,16 @@
             class="nav-item-label">通知</span
           ></button
         >
+        <button
+          aria-label="观测"
+          class:active={view === 'observability'}
+          class="nav-item"
+          on:click={() => chooseView('observability')}
+          data-tooltip={sidebarCompact ? '观测' : undefined}
+          ><Gauge size={18} strokeWidth={1.8} aria-hidden="true" /><span
+            class="nav-item-label">观测</span
+          ></button
+        >
         <div class="nav-group">
           <button
             aria-label="权限"
@@ -1617,6 +1635,12 @@
           />{:else}<div class="page-loading" aria-busy="true">
             正在加载页面…
           </div>{/if}
+      {:else if view === 'observability'}
+        {#if ObservabilityPage}<ObservabilityPage
+            scopeId={selectedScopeId}
+          />{:else}<div class="page-loading" aria-busy="true">
+            正在加载页面…
+          </div>{/if}
       {:else if view === 'inspection'}
         {#if InspectionPage}<InspectionPage
             scopeId={selectedScopeId}
@@ -1652,7 +1676,6 @@
                   ? [selectedProject]
                   : []}
             applicationTeams={teams}
-            platformName={platform?.name ?? '平台'}
             activeScopeType={activeScope?.type ?? ''}
             platformScopeId={platform?.scope.id ?? ''}
             applicationId={selectedApplicationId}
@@ -1717,7 +1740,6 @@
               );
               if (selectedTeamId === team.id) chooseTeam('');
             }}
-            platformName={platform?.name ?? '平台'}
             {resources}
             {scopeChoices}
             preferredScopeId={selectedScopeId}

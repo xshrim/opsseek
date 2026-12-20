@@ -405,8 +405,11 @@
   function auditTime(value: string) {
     return value ? new Date(value).toLocaleString() : '—';
   }
-  function auditDetails(details: Record<string, unknown> | undefined) {
-    return JSON.stringify(details ?? {}, null, 2);
+  function auditDetailValue(value: unknown) {
+    if (typeof value === 'string') return value;
+    if (value === null) return 'null';
+    if (value === undefined) return '—';
+    return JSON.stringify(value, null, 2) ?? String(value);
   }
   // The parent clears the request after it is consumed, so remounting this
   // page cannot replay a dialog that was already opened and closed.
@@ -1354,17 +1357,27 @@
                   tone={event.result === 'success' ? 'active' : 'disabled'}
                   label={event.result || '—'}
                 />
-                >
-                <details class="access-audit-details">
-                  <summary
-                    >{Object.keys(event.details ?? {}).length
-                      ? '查看详情'
-                      : '—'}</summary
+                {#if Object.keys(event.details ?? {}).length}<details
+                    class="access-audit-details"
                   >
-                  {#if Object.keys(event.details ?? {}).length}<pre>{auditDetails(
-                        event.details
-                      )}</pre>{/if}
-                </details>
+                    <summary
+                      ><span>查看详情</span><small
+                        >{Object.keys(event.details ?? {}).length} 项</small
+                      ></summary
+                    >
+                    <div class="access-audit-detail-panel">
+                      <h3>审计详情</h3>
+                      <dl>
+                        {#each Object.entries(event.details ?? {}) as [key, value]}
+                          <div>
+                            <dt>{key}</dt>
+                            <dd>{auditDetailValue(value)}</dd>
+                          </div>
+                        {/each}
+                      </dl>
+                    </div>
+                  </details>{:else}<span class="access-audit-no-details">—</span
+                  >{/if}
               </article>
             {:else}<div class="access-state">暂无可查看的审计记录。</div>{/each}
             {#if auditLoadMoreError}<div class="access-state access-error">

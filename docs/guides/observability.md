@@ -24,7 +24,7 @@ the existing event and evidence stores and can be opened from the execution
 identifier. This keeps secrets and large responses out of telemetry while
 preserving an exact debugging record.
 
-The model page also provides a built-in `观测` view. It searches the current
+The top-level `观测` page searches the current
 user's visible diagnosis sessions, inspection runs, and workflow runs, then
 loads the durable Engine events for the selected record into a three-column
 trace view. The left column indexes executions, the middle column shows the
@@ -36,6 +36,12 @@ selected execution uses a second stream that refreshes its steps and payloads
 until the execution reaches a terminal state. Langfuse, Phoenix, and other
 OTLP systems remain useful for cross-service trace analysis and long-term
 metrics.
+
+The execution list and its live stream accept the same creation-time filter.
+Use `recent_seconds` for a rolling window recalculated on each snapshot, or
+`from` and `to` for fixed RFC3339 timestamps. The picker uses local time
+and includes both selected seconds. A relative day means 24 hours.
+Free text can be combined with fields such as `slow provider:"Acme Cloud" model:gpt`.
 
 For a controlled non-production debugging session, set
 `OPSK_OTEL_CAPTURE_CONTENT=full`. Content is still replaced with `[redacted]`

@@ -140,16 +140,26 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
   ) {
     if (!options.session.updateDiagnosisQueuedMessage)
       throw new Error('queued message editing is unavailable');
-    return options.session.updateDiagnosisQueuedMessage(sessionID, messageID, content);
+    return options.session.updateDiagnosisQueuedMessage(
+      sessionID,
+      messageID,
+      content
+    );
   }
 
-  async function guideQueuedMessageRequest(sessionID: string, messageID: string) {
+  async function guideQueuedMessageRequest(
+    sessionID: string,
+    messageID: string
+  ) {
     if (!options.session.guideDiagnosisQueuedMessage)
       throw new Error('queued message guidance is unavailable');
     return options.session.guideDiagnosisQueuedMessage(sessionID, messageID);
   }
 
-  async function deleteQueuedMessageRequest(sessionID: string, messageID: string) {
+  async function deleteQueuedMessageRequest(
+    sessionID: string,
+    messageID: string
+  ) {
     if (!options.session.deleteDiagnosisQueuedMessage)
       throw new Error('queued message deletion is unavailable');
     return options.session.deleteDiagnosisQueuedMessage(sessionID, messageID);
@@ -281,7 +291,10 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       if (activeExecution && !forceGuide) {
         await options.session.refresh(state.selectedSessionID);
       } else {
-        await options.session.followQuestion(state.selectedSessionID, created.id);
+        await options.session.followQuestion(
+          state.selectedSessionID,
+          created.id
+        );
       }
       if (options.getState().selectedSessionID !== state.selectedSessionID)
         return;
@@ -316,7 +329,10 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
         await updateQueuedMessage(state.selectedSessionID, messageID, content);
         if (forceGuide) {
           await guideQueuedMessageRequest(state.selectedSessionID, messageID);
-          await options.session.followQuestion(state.selectedSessionID, messageID);
+          await options.session.followQuestion(
+            state.selectedSessionID,
+            messageID
+          );
         } else {
           await options.refreshDiagnosis(state.selectedSessionID);
         }

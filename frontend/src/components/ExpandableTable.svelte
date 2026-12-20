@@ -25,6 +25,7 @@
   export let className = '';
   export let togglePlacement: 'column' | 'cell' = 'column';
   export let emptyText = '';
+  export let emptyRowBorder = true;
 
   let expandedIds = new Set<string>();
   let selectAllInput: HTMLInputElement;
@@ -198,6 +199,7 @@
           {#if emptyText}<tr
               ><td
                 class="expandable-table-empty"
+                class:no-border={!emptyRowBorder}
                 colspan={Math.max(
                   columns.length +
                     Number(selectable) +
@@ -341,5 +343,9 @@
   .expandable-table td.expandable-table-empty {
     color: var(--theme-fg-muted);
     text-align: center;
+  }
+
+  .expandable-table td.expandable-table-empty.no-border {
+    border-bottom: 0;
   }
 </style>
