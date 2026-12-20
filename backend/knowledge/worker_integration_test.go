@@ -92,12 +92,8 @@ func TestIndexWorkerResumesAndPublishesGeneration(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE resources SET config=$1::jsonb WHERE id='knowledge-1'`, config); err != nil {
 		t.Fatal(err)
 	}
-	lookup := resourceLookup{"knowledge-1": {
-		ID: "knowledge-1", ScopeID: "team-1", Kind: "KnowledgeBase", Status: "active",
-		Config: map[string]any{"embedding_provider_id": "provider-1", "embedding_model": "embed-test", "documents": documents},
-	}}
 	embedder := &integrationEmbedder{failCall: 2}
-	retriever := ResourceRetriever{Resources: lookup, Pool: pool, Embedder: embedder}
+	retriever := ResourceRetriever{Resources: resourceService, Sources: resourceService, Pool: pool, Embedder: embedder}
 	worker := IndexWorker{Retriever: retriever, Owner: "index-test", LeaseDuration: time.Minute, BatchSize: 1}
 	allowed := authorization.WithResourceUseFilter(ctx, authorization.ResourceFilter{ScopeIDs: []string{"team-1"}})
 	query := engine.KnowledgeQuery{ScopeID: "team-1", KnowledgeBaseIDs: []string{"knowledge-1"}, Query: "connection timeout", MetadataFilters: map[string]string{"env": "prod"}, TopK: 3}

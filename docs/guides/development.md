@@ -77,7 +77,7 @@ make test                        # 集中运行 Go 和前端单元测试
 make backend-test                # 只运行 Go 单元测试
 make frontend-test               # 只运行前端单元测试
 make backend-embedded-test       # 构建前端资源并验证嵌入式 Web UI 和 HTTP API
-make backend-integration-test    # 使用 .env 中的测试数据库配置执行集成测试，需先准备测试数据库
+make backend-integration-test    # 使用 OPSK_TEST_DATABASE_URL（优先环境变量，其次 .env），测试库需预先启用 vector 扩展
 
 make lint                        # 集中执行 Go、前端、部署脚本和 Helm 静态检查，需安装 Helm
 make backend-lint                # 只运行 go vet

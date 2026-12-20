@@ -280,7 +280,11 @@ backend-embedded-test: webui-assets ## Test embedded Web UI and HTTP API.
 	cd backend && go test -tags=embed_webui ./webui ./httpapi
 
 backend-integration-test: ## Run PostgreSQL-backed integration tests.
-	set -a; source .env; set +a; cd backend && go test -tags=integration ./migrations ./engine ./organization ./identity ./authorization ./resource ./connector ./diagnosis ./inspection ./process
+	@if [[ -z "$$OPSK_TEST_DATABASE_URL" && -f .env ]]; then set -a; source .env; set +a; fi; \
+	: "$${OPSK_TEST_DATABASE_URL:?Configure a PostgreSQL test database with pgvector}"; \
+	cd backend && go test -tags=integration -count=1 ./audit ./authorization ./connector ./diagnosis \
+		./engine ./expert ./identity ./inspection ./knowledge ./migrations ./observability ./organization \
+		./process ./repository ./resource ./skill ./taskqueue ./tool/postgresql
 
 # MCP artifacts
 mcp-build: docker-mcp-build host-mcp-build kubernetes-mcp-build nats-mcp-build ## Build all MCP binaries.
@@ -354,7 +358,8 @@ frontend-lint: ## Run frontend static checks.
 	cd frontend && npm run check
 
 deploy-lint: ## Validate deployment shell scripts.
-	sh -n deploy/compose/postgres/check-ready.sh deploy/compose/postgres/init/001-create-opsseek.sh
+	sh -n deploy/compose/postgres/check-ready.sh
+	sh -n deploy/compose/postgres/init/001-create-opsseek.sh
 
 helm-lint: ## Validate and render the production Helm chart.
 	helm lint deploy/helm/opsseek
