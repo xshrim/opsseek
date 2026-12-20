@@ -681,7 +681,7 @@ func (s *Service) ResolveBuiltinPlan(ctx context.Context, scopeID, name string) 
 	if scopeID == "" || name == "" || !allowsScope(ctx, scopeID) {
 		return engine.ExecutionPlan{}, authorization.ErrForbidden
 	}
-	finder, ok := s.store.(builtinSkillFinder)
+	finder, ok := s.catalog.(builtinSkillFinder)
 	if !ok {
 		return engine.ExecutionPlan{}, fmt.Errorf("built-in skill lookup is unavailable")
 	}
@@ -707,7 +707,7 @@ func (s *Service) ResolveBuiltinPlanVersion(ctx context.Context, scopeID, name, 
 	if scopeID == "" || name == "" || versionID == "" || !allowsScope(ctx, scopeID) {
 		return engine.ExecutionPlan{}, authorization.ErrForbidden
 	}
-	finder, ok := s.store.(builtinSkillFinder)
+	finder, ok := s.catalog.(builtinSkillFinder)
 	if !ok {
 		return engine.ExecutionPlan{}, fmt.Errorf("built-in skill lookup is unavailable")
 	}

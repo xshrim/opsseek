@@ -202,7 +202,7 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 	if _, err = skillStore.InstallBuiltins(ctx, builtInPackages); err != nil {
 		return fmt.Errorf("install built-in skills: %w", err)
 	}
-	skillService := skill.NewService(skillStore, skill.NewCatalog(pool), resourceService)
+	skillService := skill.NewService(skillStore, skill.NewCatalog(pool, builtInPackages...), resourceService)
 	expertVersions := expert.NewVersionStore(pool)
 	expertCatalog := expert.NewExpertCatalog(pool)
 	expertGroupCatalog := expert.NewExpertGroupCatalog(pool)

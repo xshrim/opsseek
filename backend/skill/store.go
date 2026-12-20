@@ -41,17 +41,36 @@ type PagedSkillReader interface {
 type builtinSkillFinder interface {
 	FindBuiltin(context.Context, string, string) (Skill, error)
 }
-type store struct{ pool *pgxpool.Pool }
+type store struct {
+	pool          *pgxpool.Pool
+	builtinHashes map[string]string
+}
 
-func NewStore(pool *pgxpool.Pool) Store         { return &store{pool} }
-func NewCatalog(pool *pgxpool.Pool) SkillReader { return &store{pool} }
+func NewStore(pool *pgxpool.Pool) Store { return &store{pool: pool} }
 
-const skillSelect = `SELECT s.id::text,s.scope_id::text,s.name,s.description,
- COALESCE((SELECT v.document #>> '{frontmatter,metadata,objects}' FROM skill_versions v WHERE v.skill_id=s.id AND v.deleted_at IS NULL ORDER BY (v.status='published') DESC,v.version DESC LIMIT 1),''),
- COALESCE((SELECT v.document #>> '{frontmatter,metadata,version}' FROM skill_versions v WHERE v.skill_id=s.id AND v.deleted_at IS NULL ORDER BY (v.status='published') DESC,v.version DESC LIMIT 1),''),s.source,
- COALESCE((SELECT id::text FROM skill_versions WHERE skill_id=s.id AND status='published' AND deleted_at IS NULL ORDER BY version DESC LIMIT 1),''),
-	 s.tags,s.maintainer,s.status,s.created_at,s.updated_at,COALESCE(s.created_by,''),COALESCE(s.updated_by,''),
- (SELECT count(*) FROM capability_references('skill',s.id,NULL)) FROM skills s`
+// Each replica resolves built-ins against its own build during rolling deployments.
+func NewCatalog(pool *pgxpool.Pool, packages ...Package) SkillReader {
+	hashes := make(map[string]string, len(packages))
+	for _, pkg := range packages {
+		hashes[pkg.Document.FrontMatter.Name] = pkg.SHA256
+	}
+	return &store{pool: pool, builtinHashes: hashes}
+}
+
+func skillSelect(hashArg int) string {
+	return fmt.Sprintf(`SELECT s.id,s.scope_id,s.name,s.description,
+ COALESCE(selected.document #>> '{frontmatter,metadata,objects}',''),
+ COALESCE(selected.document #>> '{frontmatter,metadata,version}',''),s.source,
+ CASE WHEN selected.status='published' THEN selected.id ELSE '' END,
+ s.tags,s.maintainer,s.status,s.created_at,s.updated_at,COALESCE(s.created_by,''),COALESCE(s.updated_by,''),
+ (SELECT count(*) FROM capability_references('skill',s.id,NULL)) FROM skills s
+ LEFT JOIN LATERAL (
+   SELECT v.id,v.status,v.document FROM skill_versions v
+   WHERE v.skill_id=s.id AND v.deleted_at IS NULL
+     AND (s.source<>'built-in' OR v.content_sha256=($%d::jsonb->>s.id))
+   ORDER BY (v.status='published') DESC,v.version DESC LIMIT 1
+ ) selected ON true`, hashArg)
+}
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -71,10 +90,10 @@ func scanSkill(row rowScanner) (Skill, error) {
 	return s, nil
 }
 func (s *store) GetSkill(ctx context.Context, id string) (Skill, error) {
-	return scanSkill(s.pool.QueryRow(ctx, skillSelect+` WHERE s.id=$1::text AND s.deleted_at IS NULL`, id))
+	return scanSkill(s.pool.QueryRow(ctx, skillSelect(2)+` WHERE s.id=$1::text AND s.deleted_at IS NULL`, id, s.builtinHashes))
 }
 func (s *store) ListSkills(ctx context.Context, scopeID string) ([]Skill, error) {
-	rows, err := s.pool.Query(ctx, skillSelect+` WHERE s.deleted_at IS NULL AND resource_scope_contains(s.scope_id,$1::text) ORDER BY s.name,s.id`, scopeID)
+	rows, err := s.pool.Query(ctx, skillSelect(2)+` WHERE s.deleted_at IS NULL AND resource_scope_contains(s.scope_id,$1::text) ORDER BY s.name,s.id`, scopeID, s.builtinHashes)
 	if err != nil {
 		return nil, fmt.Errorf("list skills: %w", err)
 	}
@@ -110,10 +129,10 @@ func (s *store) ListSkillsPage(ctx context.Context, scopeID, query string, tags 
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM skills s`+where, args...).Scan(&total); err != nil {
 		return SkillPage{}, fmt.Errorf("count skills: %w", err)
 	}
-	queryText := skillSelect + where + ` ORDER BY s.name,s.id`
-	queryArgs := append([]any{}, args...)
+	queryText := skillSelect(len(args)+1) + where + ` ORDER BY s.name,s.id`
+	queryArgs := append(args, s.builtinHashes)
 	if paged {
-		queryText += ` LIMIT $` + fmt.Sprint(len(args)+1) + ` OFFSET $` + fmt.Sprint(len(args)+2)
+		queryText += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(queryArgs)+1, len(queryArgs)+2)
 		queryArgs = append(queryArgs, pageSize, (page-1)*pageSize)
 	}
 	rows, err := s.pool.Query(ctx, queryText, queryArgs...)
@@ -141,9 +160,9 @@ func (s *store) ListSkillsPage(ctx context.Context, scopeID, query string, tags 
 // FindBuiltin resolves a platform package visible from an execution scope.
 // It intentionally does not require the caller to manage the platform scope.
 func (s *store) FindBuiltin(ctx context.Context, scopeID, id string) (Skill, error) {
-	return scanSkill(s.pool.QueryRow(ctx, skillSelect+` WHERE s.deleted_at IS NULL
+	return scanSkill(s.pool.QueryRow(ctx, skillSelect(2)+` WHERE s.deleted_at IS NULL
 	 AND s.source='built-in' AND s.status='active' AND lower(s.id)=lower($1)
-	 AND resource_scope_contains(s.scope_id,$2::text)`, id, scopeID))
+	 AND resource_scope_contains(s.scope_id,$3::text)`, id, s.builtinHashes, scopeID))
 }
 
 // Import creates all selected directories/versions atomically. Locking the
@@ -178,7 +197,7 @@ func (s *store) Import(ctx context.Context, scopeID, actorID, origin string, imp
 				return nil, err
 			}
 			if exists {
-				return nil, invalid("a skill with this name already exists")
+				return nil, fmt.Errorf("%w: a skill with this ID already exists", ErrConflict)
 			}
 			source := input.Source
 			if source == "" {

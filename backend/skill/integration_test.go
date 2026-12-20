@@ -233,7 +233,7 @@ func TestSkillPackageLifecycle(t *testing.T) {
 	if err != nil || len(items) != 2 || !found || len(original.Tags) != 1 || original.Tags[0] != "published" {
 		t.Fatalf("draft changed published catalog tags: %+v %v", items, err)
 	}
-	editedDocument := []byte(strings.Replace(testSkillDocument, "Inspect evidence.", "Inspect updated evidence.", 1))
+	editedDocument := []byte(strings.NewReplacer("Inspect application evidence.", "Inspect updated evidence.", "1.0.0", "1.1.0", "metadata:\n", "license: MIT\nmetadata:\n  tags: draft\n").Replace(testSkillDocument))
 	edited, err := service.UpdateVersion(ctx, "", CreateVersionInput{SkillID: v.SkillID, VersionID: updated[0].ID, SourceVersionID: v.ID, ReleaseNote: "补充调查边界", Files: []FileInput{{Path: "SKILL.md", Content: editedDocument}}})
 	if err != nil || edited.ID != updated[0].ID || edited.ReleaseNote != "补充调查边界" {
 		t.Fatalf("edit draft: %+v %v", edited, err)
@@ -371,14 +371,35 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 	if err = pool.QueryRow(ctx, `SELECT source,(SELECT content_sha256 FROM skill_versions v WHERE v.skill_id=s.id AND v.status='published' ORDER BY v.version DESC LIMIT 1),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id AND v.status='published') FROM skills s WHERE name='builtin-example-builtin'`).Scan(&source, &currentHash, &versions, &published); err != nil {
 		t.Fatal(err)
 	}
-	if source != "built-in" || currentHash != pkg.SHA256 || versions != 2 || published != 2 {
+	if source != "built-in" || currentHash != updated.SHA256 || versions != 2 || published != 2 {
 		t.Fatalf("unexpected built-in persistence: source=%q hash=%q versions=%d published=%d", source, currentHash, versions, published)
 	}
 	var scopeID string
 	if err = pool.QueryRow(ctx, `SELECT id::text FROM scopes WHERE scope_type='platform'`).Scan(&scopeID); err != nil {
 		t.Fatal(err)
 	}
-	service := NewService(store, NewCatalog(pool), nil)
+	ctx = authorization.WithScopeFilter(ctx, authorization.ScopeFilter{ScopeIDs: []string{scopeID}})
+	for _, build := range []Package{updated, pkg} {
+		catalog := NewCatalog(pool, build)
+		item, err := catalog.GetSkill(ctx, build.Document.FrontMatter.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolved, err := store.GetVersion(ctx, item.DefaultVersionID)
+		if err != nil || resolved.ContentSHA256 != build.SHA256 {
+			t.Fatalf("build default %s = %s: %v", build.SHA256, resolved.ContentSHA256, err)
+		}
+		svc := NewService(store, catalog, nil)
+		page, err := svc.ListSkillsPage(ctx, scopeID, item.ID, nil, 1, 10)
+		if err != nil || len(page.Items) != 1 || page.Items[0].DefaultVersionID != item.DefaultVersionID {
+			t.Fatalf("paged catalog for %s: %+v %v", build.SHA256, page, err)
+		}
+		plan, err := svc.ResolveBuiltinPlan(ctx, scopeID, item.ID)
+		if err != nil || plan.SourceVersionID != item.DefaultVersionID {
+			t.Fatalf("execution plan for %s: %+v %v", build.SHA256, plan, err)
+		}
+	}
+	service := NewService(store, NewCatalog(pool, pkg), nil)
 	var builtInID, builtInVersionID string
 	if err = pool.QueryRow(ctx, `SELECT s.id::text,v.id::text FROM skills s JOIN skill_versions v ON v.skill_id=s.id WHERE s.name='builtin-example-builtin' ORDER BY v.version DESC LIMIT 1`).Scan(&builtInID, &builtInVersionID); err != nil {
 		t.Fatal(err)
@@ -394,7 +415,7 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 	if err = pool.QueryRow(ctx, `SELECT source FROM skills WHERE id=$1::text`, copy.SkillID).Scan(&copySource); err != nil || copySource != "user" {
 		t.Fatalf("built-in copy: source=%q err=%v", copySource, err)
 	}
-	if _, err = pool.Exec(ctx, `INSERT INTO skills(id,scope_id,name,description,source,maintainer) VALUES(gen_random_uuid(),$1::text,'builtin-collision-builtin','test','user','')`, scopeID); err != nil {
+	if _, err = pool.Exec(ctx, `INSERT INTO skills(id,scope_id,name,description,source,maintainer) VALUES('builtin-collision-builtin',$1::text,'user skill','test','user','')`, scopeID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = store.InstallBuiltins(ctx, []Package{builtinTestPackage(t, "builtin-collision-builtin", "body")}); err == nil || !strings.Contains(err.Error(), "conflicts") {
@@ -404,7 +425,7 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 
 func builtinTestPackage(t *testing.T, name, body string) Package {
 	t.Helper()
-	packages, err := ParsePackages("skill.zip", zipSkills(t, archiveEntry{name + "/SKILL.md", "---\nname: " + name + "\ndescription: built-in test\n---\n" + body, 0}))
+	packages, err := ParsePackages("skill.zip", zipSkills(t, archiveEntry{name + "/SKILL.md", "---\nname: " + name + "\ndescription: built-in test\nmetadata:\n  version: 1.0.0\n---\n" + body, 0}))
 	if err != nil || len(packages) != 1 || packages[0].HasErrors() {
 		t.Fatalf("build package: %#v %v", packages, err)
 	}

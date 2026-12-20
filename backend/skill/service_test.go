@@ -97,7 +97,6 @@ func TestApplyImportSelectionAddsLicenseAndAllowedToolsDefaults(t *testing.T) {
 type planStore struct {
 	Store
 	version Version
-	builtin Skill
 }
 
 type draftStore struct {
@@ -185,11 +184,11 @@ func (s planStore) GetVersions(_ context.Context, ids []string) ([]Version, erro
 	}
 	return []Version{s.version}, nil
 }
-func (s planStore) FindBuiltin(context.Context, string, string) (Skill, error) {
-	if s.builtin.ID == "" {
+func (s planCatalog) FindBuiltin(context.Context, string, string) (Skill, error) {
+	if s.item.ID == "" {
 		return Skill{}, ErrNotFound
 	}
-	return s.builtin, nil
+	return s.item, nil
 }
 
 type planCatalog struct{ item Skill }
@@ -226,7 +225,7 @@ func TestResolveBuiltinPlanUsesOnlyVisibleBuiltinSkill(t *testing.T) {
 	for _, source := range []string{"built-in", "user"} {
 		t.Run(source, func(t *testing.T) {
 			catalog := planCatalog{Skill{ID: "builtin", ScopeID: "scope", Name: "application-diagnosis-builtin", Source: source, Status: "active", DefaultVersionID: "version"}}
-			service := NewService(planStore{version: version, builtin: catalog.item}, catalog, nil)
+			service := NewService(planStore{version: version}, catalog, nil)
 			ctx := authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{ScopeIDs: []string{"scope"}})
 			plan, resolveErr := service.ResolveBuiltinPlan(ctx, "scope", "application-diagnosis-builtin")
 			if source == "built-in" {
