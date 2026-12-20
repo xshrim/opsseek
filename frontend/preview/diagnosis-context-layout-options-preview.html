@@ -1,0 +1,747 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>诊断工作台布局切换样式提案</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --page: #f3f5f7;
+        --surface: #fff;
+        --surface-2: #f7f8fa;
+        --ink: #26313d;
+        --muted: #707d89;
+        --subtle: #98a2ac;
+        --line: #e2e7eb;
+        --line-strong: #cbd3da;
+        --accent: #0d8b86;
+        --accent-soft: #e4f3f1;
+        --blue: #426f9d;
+        --blue-soft: #edf3f9;
+        --shadow: 0 8px 24px #26313d0b;
+        font-family:
+          Inter, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: var(--page);
+      }
+      button {
+        font: inherit;
+      }
+      .page {
+        width: min(1440px, calc(100% - 40px));
+        margin: 28px auto 60px;
+      }
+      .page-head {
+        display: flex;
+        align-items: end;
+        justify-content: space-between;
+        gap: 24px;
+        margin-bottom: 20px;
+      }
+      .eyebrow {
+        margin: 0 0 7px;
+        color: var(--accent);
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.13em;
+      }
+      h1 {
+        margin: 0;
+        font-size: 23px;
+        letter-spacing: -0.02em;
+      }
+      .intro {
+        max-width: 670px;
+        margin: 8px 0 0;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.65;
+      }
+      .page-count {
+        flex: 0 0 auto;
+        padding: 7px 10px;
+        color: var(--muted);
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        font-size: 11px;
+      }
+      .options {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+      }
+      .option {
+        min-width: 0;
+        padding: 13px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 11px;
+        box-shadow: var(--shadow);
+      }
+      .option-head {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        margin-bottom: 10px;
+      }
+      .option-number {
+        display: grid;
+        width: 24px;
+        height: 24px;
+        flex: 0 0 auto;
+        place-items: center;
+        color: var(--accent);
+        background: var(--accent-soft);
+        border-radius: 7px;
+        font-size: 10px;
+        font-weight: 800;
+      }
+      .option-head h2 {
+        margin: 0;
+        font-size: 12px;
+      }
+      .option-head p {
+        margin: 3px 0 0;
+        color: var(--muted);
+        font-size: 9px;
+      }
+      .workbench {
+        display: grid;
+        min-height: 246px;
+        grid-template-columns: 19% 42% minmax(0, 1fr);
+        overflow: hidden;
+        background: var(--surface-2);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
+      .history {
+        min-width: 0;
+        padding: 9px 7px;
+        background: #f6f8fa;
+        border-right: 1px solid var(--line);
+      }
+      .history-title {
+        margin: 0 0 8px;
+        color: var(--muted);
+        font-size: 9px;
+        font-weight: 700;
+      }
+      .history-row {
+        overflow: hidden;
+        margin: 0 0 4px;
+        padding: 6px 5px;
+        color: var(--muted);
+        border-radius: 4px;
+        font-size: 8px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .history-row.active {
+        color: var(--ink);
+        background: #e7eeef;
+        font-weight: 650;
+      }
+      .conversation {
+        min-width: 0;
+        padding: 10px;
+        background: var(--surface);
+        border-right: 1px solid var(--line);
+      }
+      .conversation-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-bottom: 7px;
+        border-bottom: 1px solid var(--line);
+      }
+      .conversation-top strong {
+        font-size: 9px;
+      }
+      .conversation-top small {
+        color: var(--subtle);
+        font-size: 7px;
+      }
+      .bubble {
+        width: 88%;
+        margin: 13px 0 0 auto;
+        padding: 8px;
+        color: #fff;
+        background: #397e83;
+        border-radius: 7px 7px 2px 7px;
+        font-size: 8px;
+        line-height: 1.6;
+      }
+      .answer {
+        width: 94%;
+        margin-top: 9px;
+        padding: 8px;
+        background: var(--surface-2);
+        border: 1px solid var(--line);
+        border-radius: 7px 7px 7px 2px;
+        font-size: 8px;
+        line-height: 1.6;
+      }
+      .answer strong {
+        display: block;
+        margin-bottom: 3px;
+        font-size: 8px;
+      }
+      .context {
+        display: flex;
+        min-width: 0;
+        flex-direction: column;
+        padding: 9px 8px;
+        background: var(--surface);
+      }
+      .context-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+      .context-head strong {
+        font-size: 9px;
+      }
+      .context-head small {
+        color: var(--subtle);
+        font-size: 7px;
+      }
+      .context-primary-tabs {
+        display: flex;
+        gap: 3px;
+        margin: 7px 0 8px;
+        padding: 2px;
+        background: #f2f4f6;
+        border-radius: 5px;
+      }
+      .context-primary-tabs span {
+        flex: 1;
+        padding: 4px 2px;
+        color: var(--muted);
+        border-radius: 3px;
+        text-align: center;
+        font-size: 7px;
+      }
+      .context-primary-tabs .on {
+        color: var(--ink);
+        background: var(--surface);
+        box-shadow: 0 1px 2px #26313d15;
+      }
+      .budget {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin: 0 0 5px;
+        color: var(--muted);
+        font-size: 7px;
+      }
+      .budget-bar {
+        height: 4px;
+        margin-bottom: 9px;
+        overflow: hidden;
+        background: #e9edef;
+        border-radius: 9px;
+      }
+      .budget-bar i {
+        display: block;
+        width: 46%;
+        height: 100%;
+        background: var(--accent);
+        border-radius: inherit;
+      }
+      .mode-tabs {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        min-height: 29px;
+        margin-bottom: 8px;
+      }
+      .mode-tabs button {
+        min-width: 0;
+        padding: 5px 7px;
+        color: var(--muted);
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 5px;
+        cursor: pointer;
+        font-size: 8px;
+        font-weight: 650;
+        white-space: nowrap;
+      }
+      .mode-tabs button.active {
+        color: var(--accent);
+        background: var(--surface);
+        border-color: var(--accent);
+      }
+      .mode-tabs button:focus-visible {
+        outline: 2px solid var(--blue);
+        outline-offset: 1px;
+      }
+      .sample-view {
+        min-width: 0;
+      }
+      .group {
+        margin-bottom: 5px;
+        padding: 5px 6px;
+        background: #fbfcfc;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+      }
+      .group-title {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 4px;
+        font-size: 8px;
+        font-weight: 650;
+      }
+      .group-title small {
+        color: var(--subtle);
+        font-size: 7px;
+        font-weight: 400;
+      }
+      .group-child {
+        margin: 5px 0 0 6px;
+        padding: 4px 5px;
+        color: var(--muted);
+        border-left: 1px solid var(--line-strong);
+        font-size: 7px;
+      }
+      .cascade-team,
+      .cascade-domain {
+        margin: 0 0 4px;
+        overflow: hidden;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+      }
+      .cascade-team > summary,
+      .cascade-projects > details > summary,
+      .cascade-domain > summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 4px;
+        min-height: 21px;
+        padding: 3px 5px;
+        cursor: pointer;
+        list-style: none;
+        font-size: 7px;
+      }
+      .cascade-team > summary::-webkit-details-marker,
+      .cascade-projects > details > summary::-webkit-details-marker,
+      .cascade-domain > summary::-webkit-details-marker {
+        display: none;
+      }
+      .cascade-team > summary:hover,
+      .cascade-projects > details > summary:hover,
+      .cascade-domain > summary:hover {
+        background: #f2f8f6;
+      }
+      .cascade-select {
+        display: inline-flex;
+        min-width: 0;
+        align-items: center;
+        gap: 4px;
+        font-weight: 650;
+      }
+      .cascade-select input,
+      .cascade-row input {
+        width: 9px;
+        height: 9px;
+        margin: 0;
+        accent-color: var(--accent);
+      }
+      .cascade-team summary > small,
+      .cascade-projects summary > small,
+      .cascade-domain summary > small,
+      .cascade-type > small {
+        margin-left: auto;
+        color: var(--subtle);
+        font-size: 6px;
+        white-space: nowrap;
+      }
+      .cascade-team summary > span:last-child,
+      .cascade-projects summary > span:last-child,
+      .cascade-domain summary > span:last-child {
+        color: var(--subtle);
+        transition: transform 120ms ease;
+      }
+      .cascade-team[open] > summary > span:last-child,
+      .cascade-projects details[open] > summary > span:last-child,
+      .cascade-domain[open] > summary > span:last-child {
+        transform: rotate(90deg);
+      }
+      .cascade-projects {
+        display: grid;
+        gap: 3px;
+        margin-left: 8px;
+        padding: 2px 3px 4px 5px;
+        border-left: 1px solid var(--line-strong);
+      }
+      .cascade-items {
+        display: grid;
+        gap: 2px;
+        padding: 3px 4px 4px 9px;
+        border-top: 1px solid #edf0f2;
+      }
+      .cascade-row {
+        display: flex;
+        min-width: 0;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 4px;
+        font-size: 6px;
+      }
+      .cascade-row.current {
+        background: #f0f8f6;
+        border-radius: 3px;
+      }
+      .cascade-row strong {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .cascade-row small {
+        margin-left: auto;
+        color: var(--subtle);
+        font-size: 6px;
+        white-space: nowrap;
+      }
+      .cascade-types {
+        display: grid;
+        gap: 4px;
+        padding: 4px;
+        border-top: 1px solid #edf0f2;
+      }
+      .cascade-type {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 2px 4px;
+        padding: 3px 4px;
+        background: #f9fafb;
+        border: 1px solid #edf0f2;
+        border-radius: 3px;
+      }
+      .cascade-type .cascade-items {
+        grid-column: 1 / -1;
+        padding-left: 4px;
+      }
+      .mini-table {
+        width: 100%;
+        table-layout: fixed;
+        border-collapse: collapse;
+        font-size: 7px;
+      }
+      .mini-table th,
+      .mini-table td {
+        max-width: 0;
+        padding: 5px 4px;
+        overflow: hidden;
+        border-bottom: 1px solid var(--line);
+        text-align: left;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .mini-table th {
+        color: var(--muted);
+        background: var(--surface-2);
+        font-weight: 650;
+      }
+      .mini-table th:first-child,
+      .mini-table td:first-child {
+        width: 10%;
+      }
+      .mini-table th:nth-child(2),
+      .mini-table td:nth-child(2) {
+        width: 38%;
+      }
+      .mini-table th:nth-child(3),
+      .mini-table td:nth-child(3) {
+        width: 22%;
+      }
+      .mini-table th:last-child,
+      .mini-table td:last-child {
+        width: 30%;
+      }
+      .check {
+        color: var(--accent);
+      }
+      /* 01: muted segmented rail */
+      .style-01 {
+        padding: 2px;
+        background: #f0f3f4;
+        border-radius: 5px;
+      }
+      .style-01 button.active {
+        background: #fff;
+        border-color: #dfe5e8;
+        box-shadow: 0 1px 2px #26313d14;
+      }
+      /* 02: separated, quiet outline buttons */
+      .style-02 button {
+        border-color: #e0e5e8;
+      }
+      .style-02 button.active {
+        background: #e4f3f1;
+      }
+      /* 03: underline selection */
+      .style-03 {
+        gap: 12px;
+        border-bottom: 1px solid var(--line);
+      }
+      .style-03 button {
+        border-radius: 0;
+      }
+      .style-03 button.active {
+        color: var(--accent);
+        background: transparent;
+        border-color: transparent;
+        box-shadow: inset 0 -2px var(--accent);
+      }
+      /* 04: small raised chips */
+      .style-04 button {
+        background: #f4f6f7;
+        border-color: #edf0f2;
+        border-radius: 999px;
+      }
+      .style-04 button.active {
+        color: #fff;
+        background: #416f74;
+        border-color: #416f74;
+      }
+      /* 05: active left rail */
+      .style-05 button {
+        border-radius: 3px;
+      }
+      .style-05 button.active {
+        color: var(--ink);
+        background: #f0f7f6;
+        border-color: #d6e9e6;
+        box-shadow: inset 2px 0 var(--accent);
+      }
+      /* 06: attached rectangular controls */
+      .style-06 {
+        gap: 0;
+      }
+      .style-06 button {
+        border-color: var(--line-strong);
+        border-radius: 0;
+      }
+      .style-06 button + button {
+        border-left: 0;
+      }
+      .style-06 button:first-child {
+        border-radius: 5px 0 0 5px;
+      }
+      .style-06 button:last-child {
+        border-radius: 0 5px 5px 0;
+      }
+      .style-06 button.active {
+        color: #fff;
+        background: #356d72;
+        border-color: #356d72;
+      }
+      /* 07: pale active tile */
+      .style-07 button {
+        border-radius: 4px;
+      }
+      .style-07 button.active {
+        color: #245c60;
+        background: #e8f3f1;
+        border-color: #b9dcd7;
+      }
+      /* 08: framed labels */
+      .style-08 {
+        padding: 3px 0;
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+      }
+      .style-08 button.active {
+        color: var(--ink);
+        background: transparent;
+        border-color: transparent;
+        box-shadow: inset 0 -2px #26313d;
+      }
+      /* 09: blue focus */
+      .style-09 button {
+        border-radius: 5px;
+      }
+      .style-09 button.active {
+        color: #315e89;
+        background: #edf3f9;
+        border-color: #91b3d2;
+      }
+      /* 10: compact dark selection */
+      .style-10 {
+        padding: 2px;
+        background: #eef1f3;
+        border-radius: 6px;
+      }
+      .style-10 button.active {
+        color: #fff;
+        background: #344551;
+        border-color: #344551;
+      }
+      @media (max-width: 900px) {
+        .options {
+          grid-template-columns: 1fr;
+        }
+        .page-head {
+          align-items: flex-start;
+          flex-direction: column;
+          gap: 10px;
+        }
+      }
+      @media (max-width: 560px) {
+        .page {
+          width: calc(100% - 20px);
+          margin-top: 15px;
+        }
+        .option {
+          padding: 9px;
+        }
+        .workbench {
+          grid-template-columns: 0 minmax(0, 1fr) 42%;
+        }
+        .history {
+          display: none;
+        }
+        .conversation {
+          padding: 8px 6px;
+        }
+        .context {
+          padding: 8px 6px;
+        }
+        .option-head p {
+          line-height: 1.4;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="page-head">
+        <div>
+          <p class="eyebrow">OPSSEEK / DIAGNOSIS WORKBENCH</p>
+          <h1>上下文布局切换 · 10 种样式</h1>
+          <p class="intro">
+            每个方案都放在完整诊断工作台的缩略界面里。分层导航采用方案
+            04：团队内项目逐层展开应用，资源按可折叠分组显示类型和对象；点击两种模式可切换下方示例。
+          </p>
+        </div>
+        <span class="page-count">10 个方案 · 桌面与窄屏适配</span>
+      </header>
+      <section
+        class="options"
+        id="options"
+        aria-label="布局切换样式方案"
+      ></section>
+    </main>
+    <script>
+      const concepts = [
+        ['轻轨分段', '浅灰轨道托住当前选项，选中态安静清楚。'],
+        ['描边双键', '两个独立描边按钮，边界清晰、体量轻。'],
+        ['细线页签', '用底线指示当前模式，整体最克制。'],
+        ['柔和胶囊', '小尺寸圆角按钮，适合轻松切换。'],
+        ['侧边强调', '短色条标出当前模式，和页面主导航区分。'],
+        ['方角联控', '两枚相连方形控制，适合工具感更强的工作台。'],
+        ['浅色选中', '选中项铺浅色底，层次柔和。'],
+        ['框线页签', '上下细线形成短轨道，当前项加深文字与底线。'],
+        ['蓝色焦点', '冷色描边突出选择，和诊断内容区保持克制对比。'],
+        ['深色反白', '深色选中块形成高对比，缩小后仍容易识别。']
+      ];
+      const nav = `
+        <div class="sample-view">
+          <section class="context-section">
+            <div class="section-title"><strong>按团队和项目浏览</strong><small>12 个应用</small></div>
+            <details class="cascade-team" open>
+              <summary><label class="cascade-select"><input type="checkbox" checked>平台工程</label><small>已选 2 / 6</small><span>›</span></summary>
+              <div class="cascade-projects">
+                <details open>
+                  <summary><label class="cascade-select"><input type="checkbox" checked>交易平台</label><small>已选 1 / 3 个</small><span>›</span></summary>
+                  <div class="cascade-items">
+                    <div class="cascade-row current"><input type="checkbox" checked><strong>订单服务</strong><small>2 个关联资源</small></div>
+                    <div class="cascade-row"><input type="checkbox"><strong>支付服务</strong><small>3 个关联资源</small></div>
+                  </div>
+                </details>
+                <details open>
+                  <summary><label class="cascade-select"><input type="checkbox">清算平台</label><small>0 / 2 个</small><span>›</span></summary>
+                  <div class="cascade-items"><div class="cascade-row"><input type="checkbox"><strong>清算服务</strong><small>1 个关联资源</small></div></div>
+                </details>
+              </div>
+            </details>
+            <details class="cascade-team" open>
+              <summary><label class="cascade-select"><input type="checkbox">数据平台</label><small>0 / 6</small><span>›</span></summary>
+              <div class="cascade-projects"><details><summary><label class="cascade-select"><input type="checkbox">数据中台</label><small>0 / 3 个</small><span>›</span></summary></details></div>
+            </details>
+          </section>
+          <section class="context-section">
+            <div class="section-title"><strong>按分组和类型浏览</strong><small>18 个资源</small></div>
+            <details class="cascade-domain">
+              <summary><strong>数据服务</strong><small>8 个</small><span>›</span></summary>
+              <div class="cascade-types">
+                <div class="cascade-type">
+                  <label class="cascade-select"><input type="checkbox" checked>PostgreSQL</label><small>已选 1 / 3</small>
+                  <div class="cascade-items">
+                    <div class="cascade-row current"><input type="checkbox" checked><strong>主数据库</strong><small>项目</small></div>
+                    <div class="cascade-row"><input type="checkbox"><strong>分析库</strong><small>团队</small></div>
+                  </div>
+                </div>
+                <div class="cascade-type">
+                  <label class="cascade-select"><input type="checkbox">Redis</label><small>0 / 2</small>
+                  <div class="cascade-items"><div class="cascade-row"><input type="checkbox"><strong>缓存服务</strong><small>项目</small></div></div>
+                </div>
+              </div>
+            </details>
+            <details class="cascade-domain"><summary><strong>运行时</strong><small>6 个</small><span>›</span></summary></details>
+          </section>
+        </div>`;
+      const table =
+        '<div class="sample-view"><table class="mini-table"><thead><tr><th></th><th>对象 ↕</th><th>类型 ↕</th><th>归属 ↕</th></tr></thead><tbody><tr><td class="check">☑</td><td>订单服务</td><td>应用</td><td>交易平台</td></tr><tr><td>☐</td><td>主数据库</td><td>PostgreSQL</td><td>数据服务</td></tr><tr><td class="check">☑</td><td>缓存服务</td><td>Redis</td><td>数据服务</td></tr></tbody></table></div>';
+      const workbench = (index) =>
+        '<div class="workbench"><aside class="history"><p class="history-title">诊断历史</p><div class="history-row active">支付接口延迟</div><div class="history-row">数据库连接异常</div><div class="history-row">服务依赖检查</div></aside><section class="conversation"><div class="conversation-top"><strong>支付接口延迟</strong><small>运行中</small></div><div class="bubble">最近支付接口的响应时间明显变慢，请帮我检查一下原因。</div><div class="answer"><strong>正在检查相关应用和资源…</strong>我会先核对服务状态、数据库指标与近期调用结果，再整理证据。</div></section><aside class="context"><div class="context-head"><strong>诊断工作台</strong><small>12 应用 · 18 资源</small></div><div class="context-primary-tabs"><span class="on">上下文</span><span>证据链</span></div><div class="budget"><span>上下文窗口</span><span>32k / 128k</span></div><div class="budget-bar"><i></i></div><div class="mode-tabs style-' +
+        String(index + 1).padStart(2, '0') +
+        '"><button class="active" data-mode="nav">分层导航</button><button data-mode="table">紧凑表格</button></div><div class="sample-content">' +
+        nav +
+        '</div></aside></div>';
+      document.querySelector('#options').innerHTML = concepts
+        .map(
+          ([name, description], index) =>
+            '<article class="option"><header class="option-head"><span class="option-number">' +
+            String(index + 1).padStart(2, '0') +
+            '</span><div><h2>' +
+            name +
+            '</h2><p>' +
+            description +
+            '</p></div></header>' +
+            workbench(index) +
+            '</article>'
+        )
+        .join('');
+      document.querySelectorAll('.mode-tabs').forEach((tabs) =>
+        tabs.addEventListener('click', (event) => {
+          const button = event.target.closest('button[data-mode]');
+          if (!button) return;
+          tabs
+            .querySelectorAll('button')
+            .forEach((item) =>
+              item.classList.toggle('active', item === button)
+            );
+          const content = tabs.parentElement.querySelector('.sample-content');
+          content.innerHTML = button.dataset.mode === 'table' ? table : nav;
+        })
+      );
+    </script>
+  </body>
+</html>

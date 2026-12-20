@@ -1,0 +1,951 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>模型页面三区整合方案预览</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --page: #f3f5f7;
+        --surface: #fff;
+        --soft: #f8f9fb;
+        --ink: #25313d;
+        --muted: #6f7b87;
+        --subtle: #99a2aa;
+        --line: #e1e6ea;
+        --strong: #cbd3d9;
+        --accent: #0c8881;
+        --accent-soft: #e6f3f1;
+        --blue: #496f9b;
+        --blue-soft: #edf2f8;
+        --green: #318468;
+        --green-soft: #eaf5ef;
+        --shadow: 0 10px 30px #26313d0a;
+        font-family:
+          Inter, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: var(--page);
+      }
+      button {
+        font: inherit;
+      }
+      .page {
+        width: min(1320px, calc(100% - 40px));
+        margin: 30px auto 60px;
+      }
+      .page-head {
+        display: flex;
+        align-items: end;
+        justify-content: space-between;
+        gap: 24px;
+        margin-bottom: 20px;
+      }
+      .eyebrow {
+        margin: 0 0 7px;
+        color: var(--accent);
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.13em;
+      }
+      h1 {
+        margin: 0;
+        font-size: 23px;
+        letter-spacing: -0.025em;
+      }
+      .intro {
+        max-width: 790px;
+        margin: 8px 0 0;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.65;
+      }
+      .scope-tag {
+        flex: 0 0 auto;
+        padding: 7px 10px;
+        color: var(--muted);
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        font-size: 10px;
+      }
+      .options {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 8px;
+        margin-bottom: 15px;
+      }
+      .option {
+        display: grid;
+        min-width: 0;
+        gap: 8px;
+        padding: 9px;
+        color: var(--ink);
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        text-align: left;
+        cursor: pointer;
+        transition:
+          border-color 0.12s,
+          box-shadow 0.12s;
+      }
+      .option:hover {
+        border-color: var(--strong);
+        box-shadow: var(--shadow);
+      }
+      .option[aria-pressed='true'] {
+        background: #fbfefd;
+        border-color: var(--accent);
+        box-shadow: 0 0 0 2px #0c888118;
+      }
+      .option-label {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        min-width: 0;
+      }
+      .option-label b {
+        color: var(--accent);
+        font-size: 10px;
+      }
+      .option-label span {
+        overflow: hidden;
+        font-size: 10px;
+        font-weight: 650;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .mini {
+        height: 46px;
+        display: grid;
+        gap: 3px;
+        padding: 4px;
+        background: var(--soft);
+        border: 1px solid var(--line);
+        border-radius: 5px;
+      }
+      .mini i {
+        min-width: 0;
+        min-height: 0;
+        background: #dff0ed;
+        border: 1px solid #cde6e2;
+        border-radius: 3px;
+      }
+      .mini i:nth-child(2) {
+        background: #e8eef6;
+        border-color: #dbe4f0;
+      }
+      .mini i:nth-child(3) {
+        background: #e7f1eb;
+        border-color: #d7e7dd;
+      }
+      .m-stack {
+        grid-template: repeat(3, 1fr) / 1fr;
+      }
+      .m-grid {
+        grid-template: 1fr 1fr / repeat(2, 1fr);
+      }
+      .m-grid i:last-child {
+        grid-column: 1/-1;
+      }
+      .m-three {
+        grid-template: 1fr / repeat(3, 1fr);
+      }
+      .m-sidebar {
+        grid-template: 1fr/0.6fr 1.4fr;
+      }
+      .m-tabs {
+        grid-template: 1fr/1fr;
+      }
+      .m-tabs i:not(:first-child) {
+        display: none;
+      }
+      .m-fold {
+        grid-template: repeat(3, 1fr) / 1fr;
+      }
+      .m-dash {
+        grid-template: 1fr 1fr / repeat(2, 1fr);
+      }
+      .m-dash i:first-child {
+        grid-column: 1/-1;
+      }
+      .selection {
+        margin: 0 0 8px;
+        color: var(--muted);
+        font-size: 10px;
+      }
+      .stage {
+        display: grid;
+        min-height: 540px;
+        gap: 14px;
+        padding: 14px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        box-shadow: var(--shadow);
+      }
+      .module {
+        display: flex;
+        min-width: 0;
+        flex-direction: column;
+        overflow: hidden;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+      }
+      .module-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 12px 14px 10px;
+        border-bottom: 1px solid var(--line);
+      }
+      .module-title h2 {
+        margin: 0;
+        font-size: 15px;
+      }
+      .module-title h2 small {
+        margin-left: 5px;
+        color: var(--muted);
+        font-size: 10px;
+        font-weight: 650;
+        letter-spacing: 0.05em;
+      }
+      .module-title p {
+        margin: 5px 0 0;
+        color: var(--muted);
+        font-size: 10px;
+        line-height: 1.4;
+      }
+      .module-action {
+        flex: 0 0 auto;
+        padding: 6px 8px;
+        color: var(--ink);
+        background: var(--surface);
+        border: 1px solid var(--strong);
+        border-radius: 4px;
+        font-size: 10px;
+      }
+      .module-body {
+        display: grid;
+        min-height: 0;
+        flex: 1 1 auto;
+        gap: 9px;
+        padding: 12px;
+        background: var(--soft);
+      }
+      .provider-body {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-content: start;
+      }
+      .provider-card,
+      .engine-card {
+        display: flex;
+        min-width: 0;
+        align-items: center;
+        gap: 9px;
+        padding: 10px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+      }
+      .provider-icon,
+      .engine-icon {
+        display: grid;
+        width: 29px;
+        height: 29px;
+        flex: 0 0 auto;
+        place-items: center;
+        color: var(--blue);
+        background: var(--blue-soft);
+        border-radius: 6px;
+        font-size: 11px;
+        font-weight: 750;
+      }
+      .engine-icon {
+        color: var(--accent);
+        background: var(--accent-soft);
+      }
+      .provider-card div,
+      .engine-card div {
+        min-width: 0;
+      }
+      .provider-card strong,
+      .engine-card strong {
+        display: block;
+        overflow: hidden;
+        font-size: 10px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .provider-card small,
+      .engine-card small {
+        display: block;
+        margin-top: 4px;
+        color: var(--muted);
+        font-size: 9px;
+      }
+      .status {
+        margin-left: auto;
+        padding: 3px 6px;
+        color: var(--green);
+        background: var(--green-soft);
+        border-radius: 999px;
+        font-size: 8px;
+        white-space: nowrap;
+      }
+      .engine-body {
+        grid-template-columns: 1fr;
+        align-content: start;
+      }
+      .engine-card {
+        align-items: flex-start;
+      }
+      .engine-card .status {
+        margin-top: 1px;
+      }
+      .observation-body {
+        grid-template-rows: auto 1fr;
+        align-content: start;
+      }
+      .metrics {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 7px;
+      }
+      .metric {
+        min-width: 0;
+        padding: 9px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 5px;
+      }
+      .metric span {
+        display: block;
+        color: var(--muted);
+        font-size: 8px;
+      }
+      .metric strong {
+        display: block;
+        margin-top: 6px;
+        font-size: 15px;
+      }
+      .runs {
+        display: grid;
+        align-content: start;
+        gap: 5px;
+      }
+      .run {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 9px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        font-size: 9px;
+      }
+      .run small {
+        color: var(--muted);
+        font-size: 8px;
+      }
+      /* Every integration rearranges or reveals the same three module nodes above. */
+      .stage.mode-1 {
+        grid-template: repeat(3, auto) / minmax(0, 1fr);
+      }
+      .stage.mode-2 {
+        grid-template: 190px minmax(280px, 1fr) / repeat(2, minmax(0, 1fr));
+      }
+      .stage.mode-2 #observation {
+        grid-column: 1/-1;
+      }
+      .stage.mode-3 {
+        grid-template: minmax(0, 1fr) / repeat(3, minmax(0, 1fr));
+      }
+      .stage.mode-4 {
+        grid-template: minmax(0, 1fr) / minmax(0, 1.55fr) minmax(250px, 0.85fr);
+      }
+      .stage.mode-4 #observation {
+        grid-column: 1;
+        grid-row: 1;
+      }
+      .stage.mode-4 #provider,
+      .stage.mode-4 #engine {
+        grid-column: 2;
+      }
+      .stage.mode-5,
+      .stage.mode-8,
+      .stage.mode-10 {
+        display: block;
+        min-height: 540px;
+      }
+      .integration-bar {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        margin: 0 0 12px;
+        padding: 4px;
+        background: var(--soft);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+      }
+      .integration-bar button {
+        min-height: 30px;
+        padding: 5px 10px;
+        color: var(--muted);
+        background: transparent;
+        border: 0;
+        border-radius: 4px;
+        font-size: 10px;
+        cursor: pointer;
+      }
+      .integration-bar button[aria-pressed='true'] {
+        color: var(--ink);
+        background: var(--surface);
+        box-shadow: 0 1px 3px #25313d18;
+        font-weight: 650;
+      }
+      .mode-5-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+        gap: 12px;
+        min-height: 470px;
+      }
+      .mode-5-layout #observation {
+        grid-column: 2;
+        grid-row: 1;
+      }
+      .mode-5-layout #provider,
+      .mode-5-layout #engine {
+        grid-column: 1;
+        grid-row: 1;
+      }
+      .mode-6 .module:not(.active-module),
+      .mode-9 .module:not(.active-module) {
+        display: none;
+      }
+      .mode-6 #single-view,
+      .mode-9 #single-view {
+        min-height: 470px;
+      }
+      .mode-6 #single-view .module,
+      .mode-9 #single-view .module {
+        height: 100%;
+      }
+      .mode-7 {
+        display: grid;
+        grid-template: repeat(3, auto) / minmax(0, 1fr);
+        align-content: start;
+        gap: 8px;
+      }
+      .accordion {
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--surface);
+        overflow: hidden;
+      }
+      .accordion + .accordion {
+        margin-top: 0;
+      }
+      .accordion summary {
+        padding: 0;
+        list-style: none;
+        cursor: pointer;
+      }
+      .accordion summary::-webkit-details-marker {
+        display: none;
+      }
+      .accordion .module {
+        border: 0;
+        border-radius: 0;
+      }
+      .accordion:not([open]) .module-head {
+        border-bottom: 0;
+      }
+      .accordion:not([open]) .module-body {
+        display: none;
+      }
+      .accordion[open] .module {
+        min-height: 230px;
+      }
+      .accordion[open] .module-head {
+        pointer-events: none;
+      }
+      .accordion[open] summary {
+        cursor: default;
+      }
+      .accordion[open] summary .module-head {
+        padding-bottom: 10px;
+      }
+      .accordion[open] summary .module-head:after {
+        content: '已展开';
+        margin-left: auto;
+        color: var(--subtle);
+        font-size: 9px;
+      }
+      .mode-8 .mode-8-layout {
+        display: grid;
+        grid-template: repeat(2, minmax(0, 1fr)) / minmax(190px, 0.7fr) minmax(
+            0,
+            1.3fr
+          );
+        gap: 12px;
+        min-height: 470px;
+      }
+      .mode-8-layout #observation {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+      }
+      .mode-8-layout #provider {
+        grid-column: 1;
+        grid-row: 1;
+      }
+      .mode-8-layout #engine {
+        grid-column: 1;
+        grid-row: 2;
+      }
+      .mode-10 .mode-10-layout {
+        display: grid;
+        grid-template:
+          minmax(0, 1fr) / minmax(0, 1.15fr) minmax(0, 1.15fr)
+          minmax(210px, 0.7fr);
+        gap: 12px;
+        min-height: 470px;
+      }
+      .mode-10 .mode-10-layout .module {
+        min-height: 0;
+      }
+      .mode-10 .module-head {
+        padding: 12px 14px 10px;
+      }
+      .mode-10 #provider {
+        grid-column: 1;
+      }
+      .mode-10 #observation {
+        grid-column: 2;
+      }
+      .mode-10 #engine {
+        grid-column: 3;
+      }
+      .stage.mode-9 {
+        display: block;
+        min-height: 540px;
+      }
+      .stage.mode-9 .integration-bar {
+        margin-bottom: 12px;
+      }
+      .stage.mode-9 #single-view {
+        min-height: 460px;
+      }
+      .mode-5 .integration-bar {
+        margin-bottom: 14px;
+      }
+      .integration-caption {
+        margin: 0 0 10px;
+        color: var(--muted);
+        font-size: 10px;
+      }
+      .mode-5-layout .module,
+      .mode-8-layout .module {
+        min-height: 0;
+      }
+      .mode-5-layout #observation .module-body,
+      .mode-8-layout #observation .module-body {
+        min-height: 0;
+      }
+      @media (max-width: 980px) {
+        .options {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .stage.mode-3 {
+          grid-template-columns: 1fr 1fr;
+        }
+        .stage.mode-3 #observation {
+          grid-column: 1/-1;
+        }
+      }
+      @media (max-width: 620px) {
+        .page {
+          width: calc(100% - 24px);
+          margin-top: 20px;
+        }
+        .page-head {
+          align-items: flex-start;
+          flex-direction: column;
+          gap: 10px;
+        }
+        .options {
+          grid-template-columns: 1fr 1fr;
+          gap: 6px;
+        }
+        .stage,
+        .stage.mode-1,
+        .stage.mode-2,
+        .stage.mode-3,
+        .stage.mode-4 {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: auto;
+          min-height: 0;
+        }
+        .stage > .module {
+          min-height: 190px;
+          grid-column: 1 !important;
+          grid-row: auto !important;
+        }
+        .mode-5-layout,
+        .mode-8 .mode-8-layout,
+        .mode-10 .mode-10-layout {
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: auto;
+          min-height: 0;
+        }
+        .mode-5-layout > .module,
+        .mode-8-layout > .module,
+        .mode-10-layout > .module {
+          min-height: 190px;
+          grid-column: 1 !important;
+          grid-row: auto !important;
+        }
+        .stage.mode-7 {
+          display: grid;
+        }
+        .integration-bar {
+          overflow: auto;
+          white-space: nowrap;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="page-head">
+        <div>
+          <p class="eyebrow">MODEL WORKSPACE · INTEGRATION STUDY</p>
+          <h1>模型页面三区整合提案</h1>
+          <p class="intro">
+            渠道、引擎、观测内部的内容与排版完全共用同一套模块。下方 10
+            种方案只改变模块之间的组合方式，例如并排、主次、标签页和折叠。
+          </p>
+        </div>
+        <span class="scope-tag">10 种整合方式 · 点击切换</span>
+      </header>
+      <nav class="options" aria-label="布局方案">
+        <button class="option" data-mode="1" aria-pressed="true">
+          <span class="option-label"><b>01</b><span>三段纵向分区</span></span
+          ><span class="mini m-stack"><i></i><i></i><i></i></span>
+        </button>
+        <button class="option" data-mode="2" aria-pressed="false">
+          <span class="option-label"
+            ><b>02</b><span>配置并列，观测横跨</span></span
+          ><span class="mini m-grid"><i></i><i></i><i></i></span>
+        </button>
+        <button class="option" data-mode="3" aria-pressed="false">
+          <span class="option-label"><b>03</b><span>三栏工作台</span></span
+          ><span class="mini m-three"><i></i><i></i><i></i></span>
+        </button>
+        <button class="option" data-mode="4" aria-pressed="false">
+          <span class="option-label"
+            ><b>04</b><span>观测主区，配置侧栏</span></span
+          ><span class="mini m-sidebar"><i></i><i></i><i></i></span>
+        </button>
+        <button class="option" data-mode="5" aria-pressed="false">
+          <span class="option-label"
+            ><b>05</b><span>配置标签 + 常驻观测</span></span
+          ><span class="mini m-tabs"><i></i><i></i><i></i></span>
+        </button>
+        <button class="option" data-mode="6" aria-pressed="false">
+          <span class="option-label"><b>06</b><span>三区主标签页</span></span
+          ><span class="mini m-tabs"><i></i><i></i><i></i></span>
+        </button>
+        <button class="option" data-mode="7" aria-pressed="false">
+          <span class="option-label"><b>07</b><span>三区手风琴</span></span
+          ><span class="mini m-fold"><i></i><i></i><i></i></span>
+        </button>
+        <button class="option" data-mode="8" aria-pressed="false">
+          <span class="option-label"
+            ><b>08</b><span>观测侧栏 + 配置堆叠</span></span
+          ><span class="mini m-sidebar"><i></i><i></i><i></i></span>
+        </button>
+        <button class="option" data-mode="9" aria-pressed="false">
+          <span class="option-label"
+            ><b>09</b><span>顶部切换，单区聚焦</span></span
+          ><span class="mini m-tabs"><i></i><i></i><i></i></span>
+        </button>
+        <button class="option" data-mode="10" aria-pressed="false">
+          <span class="option-label"
+            ><b>10</b><span>渠道、观测主区 + 引擎侧栏</span></span
+          ><span class="mini m-dash"><i></i><i></i><i></i></span>
+        </button>
+      </nav>
+      <p class="selection" id="selection">方案 01 · 三段纵向分区</p>
+      <section class="stage mode-1" id="stage" aria-label="布局预览"></section>
+    </main>
+    <template id="module-provider"
+      ><section class="module" id="provider">
+        <header class="module-head">
+          <div class="module-title">
+            <h2>渠道 <small>PROVIDER</small></h2>
+            <p>渠道负责协议、凭据、模型和限流；点击列表项查看详情。</p>
+          </div>
+          <button class="module-action" type="button">＋ 新增渠道</button>
+        </header>
+        <div class="module-body provider-body">
+          <article class="provider-card">
+            <span class="provider-icon">O</span>
+            <div>
+              <strong>OpenAI 主渠道</strong><small>4 个模型 · 默认启用</small>
+            </div>
+            <span class="status">运行中</span>
+          </article>
+          <article class="provider-card">
+            <span class="provider-icon">A</span>
+            <div>
+              <strong>Azure 备用渠道</strong><small>2 个模型 · 组织范围</small>
+            </div>
+            <span class="status">运行中</span>
+          </article>
+          <article class="provider-card">
+            <span class="provider-icon">V</span>
+            <div>
+              <strong>本地兼容服务</strong><small>1 个模型 · 项目范围</small>
+            </div>
+            <span class="status">运行中</span>
+          </article>
+        </div>
+      </section></template
+    >
+    <template id="module-engine"
+      ><section class="module" id="engine">
+        <header class="module-head">
+          <div class="module-title">
+            <h2>引擎 <small>ENGINE</small></h2>
+            <p>引擎决定诊断、巡检和工作流的执行能力。</p>
+          </div>
+          <button class="module-action" type="button">管理</button>
+        </header>
+        <div class="module-body engine-body">
+          <article class="engine-card">
+            <span class="engine-icon">G</span>
+            <div>
+              <strong>Google ADK</strong><small>Agent Loop · 工具执行</small>
+            </div>
+            <span class="status">默认</span>
+          </article>
+          <article class="engine-card">
+            <span class="engine-icon">D</span>
+            <div>
+              <strong>Direct Runtime</strong><small>轻量调用 · 快速响应</small>
+            </div>
+            <span class="status">可用</span>
+          </article>
+        </div>
+      </section></template
+    >
+    <template id="module-observation"
+      ><section class="module" id="observation">
+        <header class="module-head">
+          <div class="module-title">
+            <h2>观测 <small>OBSERVABILITY</small></h2>
+            <p>查看模型调用、工具调用、知识检索与执行耗时。</p>
+          </div>
+        </header>
+        <div class="module-body observation-body">
+          <div class="metrics">
+            <div class="metric"><span>今日执行</span><strong>128</strong></div>
+            <div class="metric"><span>成功率</span><strong>98.4%</strong></div>
+            <div class="metric"><span>平均耗时</span><strong>1.8s</strong></div>
+          </div>
+          <div class="runs">
+            <div class="run">
+              <span>智能诊断 · 数据库连接异常分析</span
+              ><small>成功 · 2.1s</small>
+            </div>
+            <div class="run">
+              <span>智能巡检 · 核心服务健康检查</span><small>成功 · 1.4s</small>
+            </div>
+            <div class="run">
+              <span>工作流 · 发布前变更评估</span><small>部分完成 · 3.6s</small>
+            </div>
+          </div>
+        </div>
+      </section></template
+    >
+    <script>
+      const names = {
+        1: '三段纵向分区',
+        2: '配置并列，观测横跨',
+        3: '三栏工作台',
+        4: '观测主区，配置侧栏',
+        5: '配置标签 + 常驻观测',
+        6: '三区主标签页',
+        7: '三区手风琴',
+        8: '观测侧栏 + 配置堆叠',
+        9: '顶部切换，单区聚焦',
+        10: '渠道、观测主区 + 引擎侧栏'
+      };
+      const stage = document.querySelector('#stage'),
+        label = document.querySelector('#selection');
+      const modules = {
+        provider: document
+          .querySelector('#module-provider')
+          .content.firstElementChild.cloneNode(true),
+        engine: document
+          .querySelector('#module-engine')
+          .content.firstElementChild.cloneNode(true),
+        observation: document
+          .querySelector('#module-observation')
+          .content.firstElementChild.cloneNode(true)
+      };
+      function panel(name) {
+        return modules[name].cloneNode(true);
+      }
+      function buttonBar(items, active, onSelect) {
+        const bar = document.createElement('div');
+        bar.className = 'integration-bar';
+        items.forEach(([key, text]) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = text;
+          b.dataset.key = key;
+          b.setAttribute('aria-pressed', String(key === active));
+          b.addEventListener('click', () => onSelect(key));
+          bar.append(b);
+        });
+        return bar;
+      }
+      function render(mode) {
+        stage.replaceChildren();
+        stage.className = `stage mode-${mode}`;
+        if (mode === 1) {
+          ['provider', 'engine', 'observation'].forEach((n) =>
+            stage.append(panel(n))
+          );
+        }
+        if (mode === 2) {
+          stage.append(
+            panel('provider'),
+            panel('engine'),
+            panel('observation')
+          );
+        }
+        if (mode === 3) {
+          ['provider', 'engine', 'observation'].forEach((n) =>
+            stage.append(panel(n))
+          );
+        }
+        if (mode === 4) {
+          stage.append(
+            panel('observation'),
+            panel('provider'),
+            panel('engine')
+          );
+        }
+        if (mode === 5) {
+          let active = 'provider';
+          const shell = document.createElement('div');
+          const bar = buttonBar(
+            [
+              ['provider', '渠道'],
+              ['engine', '引擎']
+            ],
+            'provider',
+            (key) => {
+              active = key;
+              update();
+            }
+          );
+          const grid = document.createElement('div');
+          grid.className = 'mode-5-layout';
+          function update() {
+            bar
+              .querySelectorAll('button')
+              .forEach((b) =>
+                b.setAttribute('aria-pressed', String(b.dataset.key === active))
+              );
+            grid.replaceChildren(panel(active), panel('observation'));
+          }
+          shell.append(bar, grid);
+          stage.append(shell);
+          update();
+        }
+        if (mode === 6 || mode === 9) {
+          let active = mode === 6 ? 'provider' : 'observation';
+          const bar = buttonBar(
+            [
+              ['provider', '渠道'],
+              ['engine', '引擎'],
+              ['observation', '观测']
+            ],
+            active,
+            (key) => {
+              active = key;
+              update();
+            }
+          );
+          const view = document.createElement('div');
+          view.id = 'single-view';
+          function update() {
+            bar
+              .querySelectorAll('button')
+              .forEach((b) =>
+                b.setAttribute('aria-pressed', String(b.dataset.key === active))
+              );
+            view.replaceChildren(panel(active));
+          }
+          stage.append(bar, view);
+          update();
+        }
+        if (mode === 7) {
+          ['provider', 'engine', 'observation'].forEach((name, index) => {
+            const d = document.createElement('details');
+            d.className = 'accordion';
+            d.open = index === 0;
+            const summary = document.createElement('summary');
+            summary.append(panel(name));
+            d.append(summary);
+            stage.append(d);
+          });
+        }
+        if (mode === 8) {
+          const grid = document.createElement('div');
+          grid.className = 'mode-8-layout';
+          ['provider', 'engine', 'observation'].forEach((n) =>
+            grid.append(panel(n))
+          );
+          stage.append(grid);
+        }
+        if (mode === 10) {
+          const grid = document.createElement('div');
+          grid.className = 'mode-10-layout';
+          ['provider', 'observation', 'engine'].forEach((n) =>
+            grid.append(panel(n))
+          );
+          stage.append(grid);
+        }
+      }
+      document.querySelectorAll('.option').forEach((button) =>
+        button.addEventListener('click', () => {
+          const mode = Number(button.dataset.mode);
+          document
+            .querySelectorAll('.option')
+            .forEach((option) =>
+              option.setAttribute('aria-pressed', String(option === button))
+            );
+          label.textContent = `方案 ${String(mode).padStart(2, '0')} · ${names[mode]}`;
+          render(mode);
+        })
+      );
+      render(1);
+    </script>
+  </body>
+</html>
