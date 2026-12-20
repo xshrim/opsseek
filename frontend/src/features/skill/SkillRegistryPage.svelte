@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { freeSearchQuery } from '../../components/searchInput';
   import { onDestroy } from 'svelte';
   import {
     BookOpen,
@@ -124,14 +125,7 @@
     { key: 'tag', label: '标签', placeholder: '输入技能标签' },
     { key: 'description', label: '描述', placeholder: '输入技能描述' }
   ];
-  $: searchPattern = searchOptions.map((field) => field.key).join('|');
-  $: freeQuery = query
-    .replace(
-      new RegExp(`(?:^|\\s)(?:${searchPattern}):(?:"[^"]*"|'[^']*'|\\S*)`, 'g'),
-      ' '
-    )
-    .trim()
-    .toLocaleLowerCase();
+  $: freeQuery = freeSearchQuery(query, searchOptions).toLocaleLowerCase();
   $: filteredSkills = skillPageItems;
   $: skillFilterSignature = `${scopeId}|${query}|${selectedUsageTags.join('|')}|${JSON.stringify(searchFields)}|${skillPageSize}`;
   $: if (skillFilterSignature !== previousSkillFilterSignature) {

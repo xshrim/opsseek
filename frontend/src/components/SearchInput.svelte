@@ -9,6 +9,7 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import { ListFilter, Search, X } from 'lucide-svelte';
+  import { expandKeyword, parseSearchFields } from './searchInput';
 
   export let value = '';
   export let placeholder = '搜索';
@@ -32,45 +33,33 @@
   let inputElement: HTMLInputElement;
   let fieldPanel: HTMLDivElement;
   let fieldOpen = false;
+  let draft = value;
+  $: if (expandKeyword(draft) !== value) draft = value;
 
   $: resolvedAriaLabel = ariaLabel || placeholder;
 
-  function handleInput(event: Event) {
-    value = (event.currentTarget as HTMLInputElement).value;
-    fieldValues = parseFields(value);
+  function updateQuery(text: string) {
+    draft = text;
+    value = expandKeyword(text);
+    fieldValues = parseSearchFields(value, fieldOptions);
     dispatch('value', value);
     dispatch('fields', fieldValues);
+  }
+
+  function handleInput(event: Event) {
+    updateQuery(inputElement.value);
     dispatch('input', event);
   }
 
   function clearValue() {
-    value = '';
-    fieldValues = {};
-    dispatch('value', value);
-    dispatch('fields', fieldValues);
+    updateQuery('');
     dispatch('clear');
     inputElement?.focus();
   }
 
-  function parseFields(query: string) {
-    const configured = new Set(fieldOptions.map((field) => field.key));
-    const parsed: Record<string, string> = {};
-    const pattern = /(?:^|\s)([\w.-]+):("[^"]*"|'[^']*'|\S+)/g;
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(query))) {
-      const key = match[1];
-      if (!configured.has(key)) continue;
-      parsed[key] = match[2].replace(/^("|')|("|')$/g, '');
-    }
-    return parsed;
-  }
-
   function selectField(key: string) {
-    const prefix = value.trim();
-    value = `${prefix}${prefix ? ' ' : ''}${key}:`;
-    fieldValues = parseFields(value);
-    dispatch('value', value);
-    dispatch('fields', fieldValues);
+    const prefix = draft.trim();
+    updateQuery(`${prefix}${prefix ? ' ' : ''}${key}:`);
     inputElement?.focus();
     fieldOpen = false;
   }
@@ -104,7 +93,7 @@
     <input
       bind:this={inputElement}
       type="text"
-      {value}
+      value={draft}
       {placeholder}
       {disabled}
       aria-label={resolvedAriaLabel}
@@ -115,11 +104,11 @@
     <span class="search-input-suffix">
       <button
         class="search-input-clear"
-        class:invisible={!value}
+        class:invisible={!draft}
         type="button"
         aria-label="清空搜索"
-        aria-hidden={!value}
-        tabindex={value ? 0 : -1}
+        aria-hidden={!draft}
+        tabindex={draft ? 0 : -1}
         data-tooltip="清空搜索"
         on:click|preventDefault|stopPropagation={clearValue}
         ><X size={iconSize} aria-hidden="true" /></button

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { freeSearchQuery } from '../../components/searchInput';
   import ExpandableTable from '../../components/ExpandableTable.svelte';
   import ReadonlyTable from '../../components/ReadonlyTable.svelte';
   import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
@@ -166,13 +167,10 @@
   $: projectFilteredUsers = activeProjectID
     ? scopedUsers.filter((user) => projectScopedUserIDs.has(user.id))
     : scopedUsers;
-  $: memberFreeQuery = memberQuery
-    .replace(
-      /(?:^|\s)(?:id|name|email|phone|status):(?:"[^"]*"|'[^']*'|\S*)/g,
-      ' '
-    )
-    .trim()
-    .toLocaleLowerCase();
+  $: memberFreeQuery = freeSearchQuery(
+    memberQuery,
+    memberSearchFields
+  ).toLocaleLowerCase();
   $: visibleScopedUsers = projectFilteredUsers.filter((user) => {
     const searchValues = {
       id: user.id,

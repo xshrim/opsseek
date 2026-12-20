@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { freeSearchQuery } from '../../components/searchInput';
   import { onDestroy, onMount } from 'svelte';
   import { Plus, RefreshCw, Trash2 } from 'lucide-svelte';
   import SearchInput from '../../components/SearchInput.svelte';
@@ -410,19 +411,10 @@
     resourceFilterQuery = `name:"${resourceNavigationTarget.name.replaceAll('"', '\\"')}"`;
     resourceFieldValues = { name: resourceNavigationTarget.name };
   }
-  $: resourceSearchFieldPattern = resourceSearchFields
-    .map((field) => field.key)
-    .join('|');
-  $: resourceFreeQuery = resourceFilterQuery
-    .replace(
-      new RegExp(
-        `(?:^|\\s)(?:${resourceSearchFieldPattern}):(?:"[^"]*"|'[^']*'|\\S*)`,
-        'g'
-      ),
-      ' '
-    )
-    .trim()
-    .toLocaleLowerCase();
+  $: resourceFreeQuery = freeSearchQuery(
+    resourceFilterQuery,
+    resourceSearchFields
+  ).toLocaleLowerCase();
   $: resourceFilterSignature = `${selectedScopeId}|${resourceCategory}|${resourceSubtype}|${resourceFilterQuery}|${JSON.stringify(resourceFieldValues)}`;
   $: if (resourceFilterSignature !== previousResourceFilterSignature) {
     previousResourceFilterSignature = resourceFilterSignature;

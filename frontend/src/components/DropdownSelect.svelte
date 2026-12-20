@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { freeSearchQuery } from './searchInput';
   import { ChevronDown, X } from 'lucide-svelte';
   import { createEventDispatcher, tick } from 'svelte';
   import IconValue from './IconValue.svelte';
@@ -111,21 +112,10 @@
         ? `${selectedGroup.label} · ${selected.label}`
         : (selected?.label ??
           (allowCustom && typeof value === 'string' && value ? value : ''));
-  $: normalizedQuery = query.trim().toLocaleLowerCase();
-  $: searchFieldPattern = fieldOptions.map((field) => field.key).join('|');
-  $: freeQuery =
-    fieldSearchable && searchFieldPattern
-      ? query
-          .replace(
-            new RegExp(
-              `(?:^|\\s)(?:${searchFieldPattern}):(?:"[^"]*"|'[^']*'|\\S*)`,
-              'g'
-            ),
-            ' '
-          )
-          .trim()
-          .toLocaleLowerCase()
-      : normalizedQuery;
+  $: freeQuery = freeSearchQuery(
+    query,
+    fieldSearchable ? fieldOptions : []
+  ).toLocaleLowerCase();
   $: filteredOptions = allOptions.filter((option) => {
     if (
       multiple &&
