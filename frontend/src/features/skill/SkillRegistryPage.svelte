@@ -776,20 +776,6 @@
         {:else}<div class="skill-list-actions">
             <button
               class="icon-button"
-              disabled={busy ||
-                !canManageRow(row) ||
-                (row.reference_count ?? 0) > 0}
-              aria-label={row.status === 'active'
-                ? `停用 ${skillLabel(row)}`
-                : `启用 ${skillLabel(row)}`}
-              data-tooltip={row.status === 'active' ? '停用' : '启用'}
-              on:click|stopPropagation={() => void toggleSkillStatus(row)}
-              ><svelte:component
-                this={row.status === 'active' ? PowerOff : Power}
-                size={15}
-              /></button
-            ><button
-              class="icon-button"
               disabled={busy}
               aria-label={`查看 ${skillLabel(row)}`}
               data-tooltip="查看"
@@ -809,6 +795,20 @@
               data-tooltip="编辑"
               on:click|stopPropagation={() => void runRowAction(row, 'edit')}
               ><Pencil size={15} /></button
+            ><button
+              class="icon-button"
+              disabled={busy ||
+                !canManageRow(row) ||
+                (row.reference_count ?? 0) > 0}
+              aria-label={row.status === 'active'
+                ? `停用 ${skillLabel(row)}`
+                : `启用 ${skillLabel(row)}`}
+              data-tooltip={row.status === 'active' ? '停用' : '启用'}
+              on:click|stopPropagation={() => void toggleSkillStatus(row)}
+              ><svelte:component
+                this={row.status === 'active' ? PowerOff : Power}
+                size={15}
+              /></button
             ><button
               class="icon-button delete-action"
               disabled={busy || !canModifyRow(row)}

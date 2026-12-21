@@ -32,14 +32,29 @@ describe('diagnosis markdown rendering', () => {
     expect(renderDiagnosisMarkdown(source)).toContain('SELECT');
   });
 
-  it('renders evidence references as named links only to safe source URLs', () => {
+  it('renders evidence and knowledge references as small source markers', () => {
     const trusted = renderDiagnosisMarkdown('结论 [evidence:ev-1]', {
       citations: {
         'ev-1': { title: '运维手册', href: 'https://docs.example/runbook' }
       }
     });
-    expect(trusted).toContain('>运维手册</a>');
-    expect(trusted).toContain('href="https://docs.example/runbook"');
+    expect(trusted).toContain('diagnosis-citation-evidence');
+    expect(trusted).toContain('>证</a>');
+    expect(trusted).toContain('href="#evidence-ev-1"');
+    expect(trusted).not.toContain(' title=');
+
+    const knowledge = renderDiagnosisMarkdown('结论 [knowledge:kb-1]', {
+      citations: {
+        'kb-1': {
+          title: '运维手册',
+          href: 'https://docs.example/runbook',
+          kind: 'knowledge'
+        }
+      }
+    });
+    expect(knowledge).toContain('diagnosis-citation-knowledge');
+    expect(knowledge).toContain('>知</a>');
+    expect(knowledge).toContain('href="https://docs.example/runbook"');
 
     const unsafe = renderDiagnosisMarkdown('[evidence:ev-2]', {
       citations: { 'ev-2': { title: '来源', href: 'javascript:alert(1)' } }

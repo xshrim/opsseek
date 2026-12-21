@@ -301,21 +301,49 @@
       Boolean(node.metadata?.external)
     );
   }
-  function scopeLabel(node: Node) {
-    if (node.kind === 'annotation') return '外部';
-    if (!isExternal(node)) return '';
-    const type = String(node.metadata?.scope_type ?? '');
-    if (type === 'platform') return '平台';
-    if (type === 'team') return '团队';
-    return node.kind === 'application' ? '项目外' : '外部';
+  function scopeTypeLabel(type: unknown) {
+    return type === 'platform'
+      ? '平台'
+      : type === 'team'
+        ? '团队'
+        : type === 'project'
+          ? '项目'
+          : '';
   }
-  function scopeBadgeType(
+  function nodeOwnershipLevel(node: Node) {
+    if (node.kind === 'annotation') return '外部';
+    const scopeLevel = scopeTypeLabel(node.metadata?.scope_type);
+    if (scopeLevel) return scopeLevel;
+    if (node.kind === 'application') {
+      return node.project_id && node.project_id !== project.id
+        ? '项目外'
+        : '项目';
+    }
+    return isExternal(node) ? '外部' : '项目';
+  }
+  function nodeOwnershipBadgeType(
     node: Node
   ): 'platform' | 'team' | 'project' | 'scope' {
     const type = String(node.metadata?.scope_type ?? '');
-    return type === 'platform' || type === 'team' || type === 'project'
-      ? type
+    if (type === 'platform' || type === 'team' || type === 'project') {
+      return type;
+    }
+    const ownershipLevel = nodeOwnershipLevel(node);
+    return ownershipLevel === '项目' || ownershipLevel === '项目外'
+      ? 'project'
       : 'scope';
+  }
+  function nodeConcreteType(node: Node, application?: Application) {
+    if (node.kind !== 'application') return nodeType(node);
+    const runtimeKind = String(
+      application?.runtime_kind ?? node.metadata?.runtime_kind ?? ''
+    );
+    const runtimeLabels: Record<string, string> = {
+      virtual_machine: '虚拟机应用',
+      containerized: '容器化应用',
+      cloud_native: '云原生应用'
+    };
+    return runtimeLabels[runtimeKind] || runtimeKind || '应用';
   }
   function nodeType(node: Node) {
     if (node.kind === 'application') return '应用';
@@ -1466,6 +1494,8 @@
             {@const Icon = nodeIcon(node)}
             {@const application = applicationsByID.get(node.id)}
             {@const instances = nodeInstances(node, application)}
+            {@const ownershipLevel = nodeOwnershipLevel(node)}
+            {@const concreteType = nodeConcreteType(node, application)}
             {@const endpoint =
               node.kind === 'application'
                 ? preferredInstanceEndpoint(instances)
@@ -1516,7 +1546,9 @@
                             size={15}
                             brandOnly
                           />{:else}<Icon size={15} />{/if}</span
-                      ><strong>{node.name}</strong></span
+                      ><strong>{node.name}</strong><small
+                        class="topology-node-type-name">{concreteType}</small
+                      ></span
                     ><ProjectNodeStatus
                       iconOnly
                       status={application?.status ??
@@ -1529,11 +1561,11 @@
                     <small class="topology-node-object"
                       >{nodeScopeObjectName(node) || '—'}</small
                     >
-                    {#if scopeLabel(node)}<ScopeLevelBadge
-                        className="topology-scope-badge"
-                        type={scopeBadgeType(node)}
-                        label={scopeLabel(node)}
-                      />{/if}
+                    <ScopeLevelBadge
+                      className="topology-scope-badge"
+                      type={nodeOwnershipBadgeType(node)}
+                      label={ownershipLevel}
+                    />
                   </span><span class="topology-node-divider" aria-hidden="true"
                   ></span>
                   <span class="topology-node-row topology-node-endpoints">
@@ -1944,19 +1976,28 @@
   .topology-palette-subsection > summary::-webkit-details-marker {
     display: none;
   }
-  .topology-palette-section > summary::before {
+  .topology-palette-section > summary::after,
+  .topology-palette-subsection > summary::after {
     flex: none;
-    width: 10px;
+    margin-left: auto;
     color: var(--theme-fg-muted);
     content: '▸';
-    font-size: 11px;
+    font-size: 10px;
+    line-height: 1;
   }
-  .topology-palette-section[open] > summary::before {
+  .topology-palette-subsection > summary::after {
+    margin-left: 4px;
+  }
+  .topology-palette-section[open] > summary::after,
+  .topology-palette-subsection[open] > summary::after {
     content: '▾';
+  }
+  .topology-palette-section > summary {
+    font-size: 11px;
   }
   .topology-palette-subsection > summary {
     color: var(--theme-fg-muted);
-    font-size: 11px;
+    font-size: 10px;
   }
   .topology-palette-subsection > summary[draggable='true'] {
     cursor: grab;
@@ -1967,6 +2008,10 @@
   .topology-palette-subsection > summary small {
     margin-left: auto;
     color: var(--theme-fg-subtle);
+  }
+  .topology-palette-subsection > .topology-palette-item {
+    width: calc(100% - 10px);
+    margin-left: 10px;
   }
   .topology-palette-category-icon,
   .topology-palette-icon {
@@ -2331,7 +2376,13 @@
   }
   .topology-node-title strong {
     min-width: 0;
-    flex: 1;
+    flex: 0 1 auto;
+  }
+  .topology-node-type-name {
+    flex: 0 1 auto;
+    max-width: 42%;
+    color: var(--theme-fg-muted);
+    font-size: 8px;
   }
   .topology-node-copy strong,
   .topology-node-copy small {

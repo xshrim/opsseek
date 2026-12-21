@@ -90,6 +90,36 @@ func TestHTTPExecutorClassifiesStatusAndResponseFailures(t *testing.T) {
 	}
 }
 
+func TestHTTPExecutorIncludesRedactedResponseMessage(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return response(http.StatusBadGateway, `{"message":"database password=private-value refused"}`), nil
+	})}
+	executor, err := newHTTPExecutor(Target{Resource: resource.Resource{Config: map[string]any{"url": "https://example.test"}}}, client, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = executor.get(context.Background(), "test request", "/", nil)
+	message := publicMessage(err)
+	if !strings.Contains(message, "database") || strings.Contains(message, "private-value") || !strings.Contains(message, "<redacted>") {
+		t.Fatalf("publicMessage() = %q, want a redacted concrete response", message)
+	}
+}
+
+func TestHTTPExecutorIncludesPlainJSONResponseMessage(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return response(http.StatusBadGateway, `"database host refused connection"`), nil
+	})}
+	executor, err := newHTTPExecutor(Target{Resource: resource.Resource{Config: map[string]any{"url": "https://example.test"}}}, client, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = executor.get(context.Background(), "test request", "/", nil)
+	message := publicMessage(err)
+	if !strings.Contains(message, "database host refused connection") {
+		t.Fatalf("publicMessage() = %q, want plain JSON error detail", message)
+	}
+}
+
 func TestHTTPExecutorHonorsContextTimeout(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		<-request.Context().Done()

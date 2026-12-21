@@ -4,6 +4,7 @@ export function diagnosisStatusLabel(status: string) {
     planning: '规划中',
     collecting: '采集中',
     analyzing: '分析中',
+    answering: '回答中',
     succeeded: '已完成',
     failed: '失败',
     cancelled: '已取消',

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +34,11 @@ type TraceRecord struct {
 type TraceStep struct {
 	ID          string         `json:"id"`
 	ParentID    string         `json:"parent_id,omitempty"`
+	ExecutionID string         `json:"execution_id,omitempty"`
+	CallID      string         `json:"call_id,omitempty"`
+	EvidenceID  string         `json:"evidence_id,omitempty"`
+	Sequence    int64          `json:"sequence,omitempty"`
+	Parallel    bool           `json:"parallel,omitempty"`
 	Kind        string         `json:"kind"`
 	Name        string         `json:"name"`
 	Status      string         `json:"status,omitempty"`
@@ -259,7 +266,7 @@ func (q *Query) Get(ctx context.Context, filter authorization.ScopeFilter, actor
 
 func (q *Query) steps(ctx context.Context, filter authorization.ScopeFilter, actorID string, record TraceRecord, runID string, after map[string]int64) ([]TraceStep, error) {
 	var source string
-	args := []any{runID, record.ScopeID, after}
+	args := []any{runID, record.ScopeID}
 	switch record.Kind {
 	case "diagnosis":
 		if !filter.Allows(record.ScopeID) {
@@ -267,7 +274,7 @@ func (q *Query) steps(ctx context.Context, filter authorization.ScopeFilter, act
 		}
 		source = `SELECT x.* FROM diagnosis_sessions s JOIN diagnosis_runs r ON r.session_id=s.id
  JOIN engine_executions x ON x.scope_id=s.scope_id AND split_part(x.execution_id,':',1)='diagnosis' AND split_part(x.execution_id,':',2)=r.id
- WHERE s.id=$1 AND s.scope_id=$2 AND (s.scope_shared OR s.actor_user_id=$4)`
+ WHERE s.id=$1 AND s.scope_id=$2 AND (s.scope_shared OR s.actor_user_id=$3)`
 		args = append(args, actorID)
 	case "inspection":
 		source = `SELECT x.* FROM inspection_runs r JOIN engine_executions x ON x.execution_id=ANY(r.execution_ids) AND x.scope_id=r.scope_id WHERE r.id=$1 AND r.scope_id=$2`
@@ -281,8 +288,7 @@ func (q *Query) steps(ctx context.Context, filter authorization.ScopeFilter, act
  CASE WHEN e.type IN ('model.started','execution.started') THEN COALESCE(NULLIF(e.payload,'null'::jsonb),'{}'::jsonb) ||
  jsonb_strip_nulls(jsonb_build_object('engine_id',x.engine_id,'engine_name',x.engine_name,'engine_revision',x.engine_revision,'build_version',x.build_version,'build_commit',x.build_commit))
  ELSE e.payload END
- FROM runs x JOIN engine_execution_events e ON e.execution_id=x.execution_id
- WHERE e.sequence > COALESCE(($3::jsonb->>x.execution_id)::bigint,0)
+	 FROM runs x JOIN engine_execution_events e ON e.execution_id=x.execution_id
  ORDER BY e.occurred_at,e.execution_id,e.sequence`, args...)
 	return scanEventSteps(rows, err, after)
 }
@@ -293,6 +299,16 @@ func scanEventSteps(rows pgx.Rows, err error, after map[string]int64) ([]TraceSt
 	}
 	defer rows.Close()
 	steps := make([]TraceStep, 0)
+	previous := make(map[string]int64, len(after))
+	for executionID, sequence := range after {
+		previous[executionID] = sequence
+	}
+	states := make(map[string]*traceStepState)
+	terminalByExecution := make(map[string]struct {
+		status string
+		seq    int64
+		at     time.Time
+	})
 	for rows.Next() {
 		var executionID, typ, status string
 		var sequence int64
@@ -308,30 +324,370 @@ func scanEventSteps(rows pgx.Rows, err error, after map[string]int64) ([]TraceSt
 		if json.Unmarshal(raw, &payload) != nil {
 			payload = map[string]any{}
 		}
-		step := TraceStep{ID: fmt.Sprintf("%s:%d", executionID, sequence), Kind: eventKind(typ), Name: typ, Status: status, StartedAt: &occurred, Metadata: payload}
-		if value, ok := payload["arguments"]; ok {
-			step.Input = value
+		if terminalStatus := eventTerminalStatus(typ, status); terminalStatus != "" {
+			terminalByExecution[executionID] = struct {
+				status string
+				seq    int64
+				at     time.Time
+			}{terminalStatus, sequence, occurred}
 		}
-		if value, ok := payload["content"]; ok && step.Input == nil {
-			step.Input = value
+		key, parentID := traceStepKey(executionID, typ, payload)
+		if key == "" {
+			continue
 		}
-		if value, ok := payload["output"]; ok {
-			step.Output = value
+		state := states[key]
+		if state == nil {
+			state = &traceStepState{step: TraceStep{ID: key, ExecutionID: executionID, ParentID: parentID, Kind: eventKind(typ), Status: "running", Metadata: map[string]any{}}}
+			states[key] = state
 		}
-		if value, ok := payload["text"]; ok && step.Output == nil {
-			step.Output = value
-		}
-		if value, ok := payload["error"]; ok {
-			step.Error = fmt.Sprint(value)
-		}
-		if value, ok := payload["duration_ms"].(float64); ok {
-			duration := int64(value)
-			step.DurationMS = &duration
-		}
-		steps = append(steps, step)
+		updateTraceStep(state, typ, status, occurred, sequence, payload)
 	}
-	return steps, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	addInvestigationGroup(states, after)
+	for _, state := range states {
+		if state.step.Kind != "evidence" || state.step.CallID == "" {
+			continue
+		}
+		knowledgeParent := state.step.ExecutionID + ":knowledge:" + state.step.CallID
+		if _, ok := states[knowledgeParent]; ok {
+			state.step.ParentID = knowledgeParent
+		}
+	}
+	modelGroups := make(map[string][]*traceStepState)
+	for _, state := range states {
+		if state.step.Kind == "model" {
+			modelGroups[state.step.ExecutionID] = append(modelGroups[state.step.ExecutionID], state)
+		}
+	}
+	for _, models := range modelGroups {
+		slices.SortStableFunc(models, func(left, right *traceStepState) int {
+			if left.step.StartedAt == nil || right.step.StartedAt == nil {
+				return 0
+			}
+			if left.step.StartedAt.Before(*right.step.StartedAt) {
+				return -1
+			}
+			if left.step.StartedAt.After(*right.step.StartedAt) {
+				return 1
+			}
+			return 0
+		})
+		for index := 0; index+1 < len(models); index++ {
+			current, next := models[index], models[index+1]
+			if current.step.Status != "running" || next.step.StartedAt == nil {
+				continue
+			}
+			current.step.Status = "succeeded"
+			current.step.CompletedAt = next.step.StartedAt
+			current.lastAt = next.step.StartedAt
+			current.lastSequence = max(current.lastSequence, next.step.Sequence)
+		}
+	}
+	parallelGroups := make(map[string][]*traceStepState)
+	for _, state := range states {
+		if state.step.ParentID != "" && (state.step.Kind == "tool" || state.step.Kind == "knowledge") {
+			parallelGroups[state.step.ParentID] = append(parallelGroups[state.step.ParentID], state)
+		}
+	}
+	for _, siblings := range parallelGroups {
+		if len(siblings) < 2 {
+			continue
+		}
+		for _, state := range siblings {
+			state.step.Parallel = true
+			state.lastSequence = max(state.lastSequence, afterSequence(states, state.step.ExecutionID))
+		}
+	}
+	for _, state := range states {
+		if terminal, ok := terminalByExecution[state.step.ExecutionID]; ok && state.step.Status == "running" {
+			state.step.Status = terminal.status
+			state.step.CompletedAt = timePtr(terminal.at)
+			state.lastAt = timePtr(terminal.at)
+			state.lastSequence = terminal.seq
+		}
+		if state.step.DurationMS == nil && state.step.StartedAt != nil && state.step.CompletedAt != nil {
+			duration := max(0, state.step.CompletedAt.Sub(*state.step.StartedAt).Milliseconds())
+			state.step.DurationMS = &duration
+		}
+		if after == nil || state.lastSequence > previous[state.step.ExecutionID] {
+			steps = append(steps, state.step)
+		}
+	}
+	slices.SortStableFunc(steps, func(a, b TraceStep) int {
+		if a.StartedAt == nil || b.StartedAt == nil {
+			return 0
+		}
+		if a.StartedAt.Before(*b.StartedAt) {
+			return -1
+		}
+		if a.StartedAt.After(*b.StartedAt) {
+			return 1
+		}
+		return int(a.Sequence - b.Sequence)
+	})
+	return steps, nil
 }
+
+func addInvestigationGroup(states map[string]*traceStepState, after map[string]int64) {
+	groups := make(map[string][]*traceStepState)
+	for _, state := range states {
+		if state.step.Kind != "execution" {
+			continue
+		}
+		if group := investigationGroup(state.step.ExecutionID); group != "" {
+			groups[group] = append(groups[group], state)
+		}
+	}
+	for groupID, branches := range groups {
+		if len(branches) == 0 {
+			continue
+		}
+		group := &traceStepState{step: TraceStep{
+			ID: groupID, ExecutionID: groupID, Kind: "execution", Name: "并行调查",
+			Status: "succeeded", Metadata: map[string]any{"parallel": true, "branch_count": len(branches)},
+		}}
+		allTerminal := true
+		hasFailed := false
+		hasCancelled := false
+		for _, branch := range branches {
+			branch.step.ParentID = groupID
+			branch.step.Parallel = true
+			if branch.step.StartedAt != nil && (group.step.StartedAt == nil || branch.step.StartedAt.Before(*group.step.StartedAt)) {
+				group.step.StartedAt = branch.step.StartedAt
+			}
+			if branch.step.CompletedAt != nil && (group.step.CompletedAt == nil || branch.step.CompletedAt.After(*group.step.CompletedAt)) {
+				group.step.CompletedAt = branch.step.CompletedAt
+			}
+			group.lastSequence = max(group.lastSequence, branch.lastSequence)
+			switch branch.step.Status {
+			case "failed":
+				hasFailed = true
+			case "running":
+				allTerminal = false
+			case "cancelled":
+				hasCancelled = true
+			}
+		}
+		if !allTerminal {
+			group.step.CompletedAt = nil
+		}
+		if !allTerminal {
+			group.step.Status = "running"
+		} else if hasFailed {
+			group.step.Status = "failed"
+		} else if hasCancelled {
+			group.step.Status = "cancelled"
+		}
+		if group.step.StartedAt != nil && group.step.CompletedAt != nil {
+			duration := max(0, group.step.CompletedAt.Sub(*group.step.StartedAt).Milliseconds())
+			group.step.DurationMS = &duration
+		}
+		states[groupID] = group
+		if after != nil {
+			after[groupID] = group.lastSequence
+		}
+	}
+}
+
+func investigationGroup(executionID string) string {
+	parts := strings.Split(executionID, ":")
+	if len(parts) < 5 {
+		return ""
+	}
+	node, err := url.QueryUnescape(parts[3])
+	if err != nil || !strings.HasPrefix(node, "investigation_") {
+		return ""
+	}
+	return strings.Join(parts[:3], ":") + ":investigations"
+}
+
+func afterSequence(states map[string]*traceStepState, executionID string) int64 {
+	var sequence int64
+	for _, state := range states {
+		if state.step.ExecutionID == executionID {
+			sequence = max(sequence, state.lastSequence)
+		}
+	}
+	return sequence
+}
+
+type traceStepState struct {
+	step         TraceStep
+	lastAt       *time.Time
+	lastSequence int64
+}
+
+func traceStepKey(executionID, typ string, payload map[string]any) (string, string) {
+	kind := eventKind(typ)
+	iteration := payloadInt(payload, "iteration")
+	callID := payloadString(payload, "call_id")
+	if typ == "execution.started" || typ == "execution.completed" || typ == "execution.failed" || typ == "execution.cancelled" {
+		return executionID + ":execution", ""
+	}
+	if kind == "tool" || kind == "knowledge" {
+		if callID == "" {
+			callID = fmt.Sprintf("action-%d", payloadInt(payload, "action_index"))
+		}
+		if callID == "action-0" {
+			callID = fmt.Sprintf("sequence-%d", payloadInt(payload, "call_sequence"))
+		}
+		return executionID + ":" + kind + ":" + callID, executionID + ":model:" + fmt.Sprint(iteration)
+	}
+	if kind == "evidence" {
+		evidenceID := payloadString(payload, "evidence_id")
+		if evidenceID == "" {
+			return "", ""
+		}
+		parentID := ""
+		if callID != "" {
+			parentID = executionID + ":tool:" + callID
+		}
+		return executionID + ":evidence:" + evidenceID, parentID
+	}
+	if kind == "model" || strings.HasPrefix(typ, "assistant.") {
+		phase := kind
+		if strings.HasPrefix(typ, "assistant.") {
+			phase = "assistant"
+		}
+		parentID := fmt.Sprintf("%s:model:%d", executionID, iteration)
+		if phase == "model" {
+			parentID = executionID + ":execution"
+		}
+		return fmt.Sprintf("%s:%s:%d", executionID, phase, iteration), parentID
+	}
+	if strings.HasPrefix(typ, "workflow.node.") {
+		nodeID := payloadString(payload, "node_id")
+		if nodeID == "" {
+			return "", ""
+		}
+		return executionID + ":workflow-node:" + nodeID, executionID + ":workflow"
+	}
+	if typ == "workflow.started" || typ == "workflow.completed" || typ == "workflow.failed" || typ == "workflow.cancelled" {
+		return executionID + ":workflow", ""
+	}
+	return "", ""
+}
+
+func updateTraceStep(state *traceStepState, typ, status string, occurred time.Time, sequence int64, payload map[string]any) {
+	step := &state.step
+	if step.StartedAt == nil {
+		started := occurred
+		step.StartedAt = &started
+	}
+	state.lastAt = timePtr(occurred)
+	state.lastSequence = max(state.lastSequence, sequence)
+	step.Sequence = max(step.Sequence, sequence)
+	if status != "" {
+		step.Status = string(status)
+	}
+	if terminal := eventTerminalStatus(typ, status); terminal != "" {
+		step.Status = terminal
+		completed := occurred
+		step.CompletedAt = &completed
+	}
+	if value, ok := payload["arguments"]; ok {
+		step.Input = value
+	}
+	if value, ok := payload["content"]; ok && step.Input == nil {
+		step.Input = value
+	}
+	if value, ok := payload["output"]; ok {
+		step.Output = value
+	}
+	if value, ok := payload["text"]; ok && step.Output == nil {
+		step.Output = value
+	}
+	if value, ok := payload["error"]; ok {
+		step.Error = fmt.Sprint(value)
+	}
+	if value, ok := payload["duration_ms"].(float64); ok {
+		duration := int64(value)
+		step.DurationMS = &duration
+	}
+	if name := firstPayloadString(payload, "tool", "model_name", "node_name", "detail"); name != "" {
+		step.Name = name
+	} else if step.Name == "" {
+		step.Name = map[string]string{
+			"execution": "任务编排",
+			"model":     "模型推理",
+			"assistant": "模型输出",
+			"workflow":  "工作流",
+		}[step.Kind]
+		if step.Name == "" {
+			step.Name = typ
+		}
+	}
+	if callID := payloadString(payload, "call_id"); callID != "" {
+		step.CallID = callID
+	}
+	if evidenceID := payloadString(payload, "evidence_id"); evidenceID != "" {
+		step.EvidenceID = evidenceID
+	}
+	if payloadBool(payload, "parallel") {
+		step.Parallel = true
+	}
+	for key, value := range payload {
+		step.Metadata[key] = value
+	}
+	if step.StartedAt != nil && step.CompletedAt != nil && step.DurationMS == nil {
+		duration := max(0, step.CompletedAt.Sub(*step.StartedAt).Milliseconds())
+		step.DurationMS = &duration
+	}
+}
+
+func eventTerminalStatus(typ, status string) string {
+	switch {
+	case typ == "execution.completed" || typ == "workflow.completed" || typ == "assistant.completed" || strings.HasSuffix(typ, ".completed"):
+		return "succeeded"
+	case typ == "execution.failed" || typ == "workflow.failed" || strings.HasSuffix(typ, ".failed"):
+		return "failed"
+	case typ == "execution.cancelled" || typ == "workflow.cancelled" || strings.HasSuffix(typ, ".cancelled"):
+		return "cancelled"
+	case status == "succeeded" || status == "failed" || status == "cancelled":
+		return status
+	default:
+		return ""
+	}
+}
+
+func payloadString(payload map[string]any, key string) string {
+	value, _ := payload[key].(string)
+	return strings.TrimSpace(value)
+}
+
+func firstPayloadString(payload map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if value := payloadString(payload, key); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func payloadInt(payload map[string]any, key string) int64 {
+	switch value := payload[key].(type) {
+	case float64:
+		return int64(value)
+	case int:
+		return int64(value)
+	case int64:
+		return value
+	case json.Number:
+		parsed, _ := value.Int64()
+		return parsed
+	default:
+		return 0
+	}
+}
+
+func payloadBool(payload map[string]any, key string) bool {
+	value, _ := payload[key].(bool)
+	return value
+}
+
+func timePtr(value time.Time) *time.Time { return &value }
 
 func eventKind(typ string) string {
 	switch {

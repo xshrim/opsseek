@@ -73,14 +73,51 @@ func (e *httpExecutor) get(ctx context.Context, operation, path string, values u
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
-		return nil, statusError(operation, response.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
+		return nil, statusError(operation, response.StatusCode, safeHTTPErrorDetail(body))
 	}
 	body, err := readLimited(response.Body, e.maxResponseBytes)
 	if err != nil {
 		return nil, connectorError(CategoryResponseTooLarge, operation, false, err)
 	}
 	return json.RawMessage(bytes.Clone(body)), nil
+}
+
+func safeHTTPErrorDetail(body []byte) string {
+	detail := strings.TrimSpace(string(body))
+	if detail == "" {
+		return ""
+	}
+	var envelope struct {
+		Message          string          `json:"message"`
+		Error            json.RawMessage `json:"error"`
+		ErrorDescription string          `json:"error_description"`
+		Detail           string          `json:"detail"`
+		Title            string          `json:"title"`
+	}
+	if json.Unmarshal(body, &envelope) == nil {
+		for _, value := range []string{envelope.Message, envelope.ErrorDescription, envelope.Detail, envelope.Title} {
+			if strings.TrimSpace(value) != "" {
+				return safeErrorDetail(errors.New(value))
+			}
+		}
+		var errorText string
+		if json.Unmarshal(envelope.Error, &errorText) == nil && strings.TrimSpace(errorText) != "" {
+			return safeErrorDetail(errors.New(errorText))
+		}
+		var nested struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(envelope.Error, &nested) == nil && strings.TrimSpace(nested.Message) != "" {
+			return safeErrorDetail(errors.New(nested.Message))
+		}
+		var value string
+		if json.Unmarshal(body, &value) == nil && strings.TrimSpace(value) != "" {
+			return safeErrorDetail(errors.New(value))
+		}
+		return ""
+	}
+	return safeErrorDetail(errors.New(detail))
 }
 
 func (e *httpExecutor) authorize(request *http.Request) {

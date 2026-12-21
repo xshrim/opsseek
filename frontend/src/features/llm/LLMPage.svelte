@@ -37,8 +37,6 @@
   export let providerManageScopeOptions: ScopeChoice[] = [];
   export let canManageProvider = false;
   export let canManageEngine = false;
-  export let providerPermissionLabel: (provider: Provider) => string = () =>
-    '可查看';
   export let onProvidersChanged: (items: Provider[]) => void = () => {};
   export let onNotice: (message: string) => void = () => {};
   export let onError: (message: string) => void = () => {};
@@ -1235,8 +1233,12 @@
                   </span>
                 </span>
               </span>
-              <span class="provider-row-card-status">
-                <FieldLabel text="状态" />
+              <span class="provider-row-top-meta">
+                <ScopeLevelBadge
+                  type={scopeType(provider.scope_id) as
+                    'platform' | 'team' | 'project'}
+                  label={scopeLevelLabel(scopeType(provider.scope_id))}
+                />
                 <Switch
                   checked={provider.status === 'active'}
                   disabled={!canManageProvider}
@@ -1245,16 +1247,6 @@
                     : '启用渠道'}
                   on:change={() => void toggleProviderStatus(provider)}
                 />
-              </span>
-              <span class="provider-row-meta">
-                <span>
-                  <ScopeLevelBadge
-                    type={scopeType(provider.scope_id) as
-                      'platform' | 'team' | 'project'}
-                    label={scopeLevelLabel(scopeType(provider.scope_id))}
-                  />
-                  <small>{providerPermissionLabel(provider)}</small>
-                </span>
               </span>
               <span class="provider-row-foot">
                 <span class="provider-default-capabilities">
@@ -1470,6 +1462,7 @@
                       <div class="provider-status-switch">
                         <FieldLabel text="状态" /><Switch
                           checked={providerDraft.status === 'active'}
+                          className="llm-status-toggle"
                           ariaLabel="启用渠道"
                           on:change={(event) => {
                             const enabled = event.detail;
@@ -1758,6 +1751,7 @@
                           ><label class="model-enabled-control"
                             ><FieldLabel text="状态" /><Switch
                               checked={model.status === 'active'}
+                              className="llm-status-toggle"
                               ariaLabel="启用模型"
                               on:change={(event) => {
                                 model.status = event.detail
@@ -1861,6 +1855,7 @@
                         ><Switch
                           checked={selectedProvider.status === 'active'}
                           disabled
+                          className="llm-status-toggle"
                           ariaLabel="渠道状态"
                         /></span
                       >
@@ -2013,6 +2008,7 @@
                           <FieldLabel text="状态" /><Switch
                             checked={model.status === 'active'}
                             disabled
+                            className="llm-status-toggle"
                             ariaLabel="模型状态"
                           />
                         </div>
@@ -2429,12 +2425,6 @@
     filter: grayscale(1);
     opacity: 0.58;
   }
-  .provider-row-card-status {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 7px;
-  }
   .provider-row .entity-icon {
     width: 40px;
     height: 40px;
@@ -2506,30 +2496,19 @@
     min-width: 0;
     gap: 8px;
   }
-  .provider-row-meta {
+  .provider-row-top-meta {
     display: flex;
     align-items: center;
     justify-content: flex-end;
+    gap: 8px;
     width: max-content;
     max-width: 100%;
     min-width: 0;
+    padding-top: 1px;
+    white-space: nowrap;
   }
-  .provider-row-meta > span {
-    width: max-content;
-    max-width: 100%;
-  }
-  .provider-row-meta > span {
-    display: grid;
-    align-content: center;
-    justify-items: end;
-    gap: 3px;
-    color: var(--theme-fg-muted);
-    font-size: 10px;
-    text-align: right;
-  }
-  .provider-row-meta small {
-    color: var(--theme-fg-muted);
-    font-size: 10px;
+  .provider-row-top-meta :global(.switch-control) {
+    flex: 0 0 36px;
   }
   .provider-health {
     display: block;
@@ -2761,6 +2740,7 @@
     display: grid;
     grid-column: 3;
     grid-template-columns: minmax(0, 1fr) 80px 46px;
+    min-width: 0;
     gap: 10px;
   }
   .provider-identity-name {
@@ -2788,6 +2768,7 @@
     display: grid;
     grid-column: 3;
     grid-template-columns: minmax(0, 1fr) 80px 46px;
+    min-width: 0;
     gap: 10px;
   }
   .provider-preview-name {
@@ -2863,13 +2844,14 @@
   .provider-status-switch,
   .provider-preview-status {
     display: grid;
-    grid-template-rows: auto 35px;
+    grid-template-rows: auto 42px;
     align-items: start;
+    align-self: end;
     justify-items: center;
     gap: 5px;
     width: 46px;
     min-width: 46px;
-    min-height: 55px;
+    min-height: 63px;
   }
   .provider-status-switch :global(.field-label),
   .provider-preview-status :global(.field-label) {
@@ -2881,8 +2863,8 @@
     justify-content: center;
     width: 46px;
     min-width: 46px;
-    height: 35px;
-    min-height: 35px;
+    height: 42px;
+    min-height: 42px;
     padding: 0;
   }
   .provider-preview-connection-test {
@@ -2912,8 +2894,10 @@
     min-height: 35px;
     align-items: center;
     justify-content: flex-start;
-    flex-wrap: wrap;
-    overflow: visible;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
   }
   .provider-preview-tags .tag-chip,
   .provider-tag-editor .tag-chip {
@@ -2965,8 +2949,10 @@
     min-height: 35px;
     align-items: center;
     justify-content: flex-start;
-    flex-wrap: wrap;
-    overflow: visible;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
   }
   .provider-tag-editor {
     justify-self: start;
@@ -3129,6 +3115,9 @@
     align-self: center;
     height: 52px;
     min-height: 52px;
+    width: 36px;
+    min-width: 36px;
+    max-width: 36px;
   }
   .model-default-control,
   .model-enabled-control {
@@ -3184,9 +3173,22 @@
     outline: none;
     box-shadow: none;
   }
-  .model-enabled-control :global(.switch-control) {
+  :global(.llm-status-toggle) {
     align-self: center;
     justify-self: center;
+    flex: 0 0 36px;
+    width: 36px;
+    min-width: 36px;
+    height: 20px;
+    min-height: 20px;
+    padding: 0;
+    border-radius: 999px;
+  }
+  :global(.llm-status-toggle > span) {
+    width: 16px;
+    height: 16px;
+    margin: 2px;
+    border-radius: 50%;
   }
   .engine-editor {
     display: grid;
@@ -3530,7 +3532,7 @@
     .provider-row {
       grid-template-columns: 1fr;
     }
-    .provider-row-meta {
+    .provider-row-top-meta {
       min-width: 0;
     }
     .provider-search {

@@ -716,7 +716,7 @@
               >{/if}
           </div>{/if}
         <div class="expert-card-meta">
-          <span title={scopeName(profile.scope_id)}
+          <span data-tooltip={scopeName(profile.scope_id)}
             >{scopeName(profile.scope_id)}</span
           >
           <Switch
@@ -772,7 +772,7 @@
               >{/if}
           </div>{/if}
         <div class="expert-card-meta">
-          <span title={scopeName(group.scope_id)}
+          <span data-tooltip={scopeName(group.scope_id)}
             >{scopeName(group.scope_id)}</span
           >
           <Switch

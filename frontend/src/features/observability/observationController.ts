@@ -33,6 +33,21 @@ function terminal(status: string) {
   return ['succeeded', 'failed', 'cancelled'].includes(status);
 }
 
+function mergeSteps(
+  current: ObservabilityStep[],
+  incoming: ObservabilityStep[],
+  replace: boolean
+) {
+  if (replace) return incoming;
+  const steps = new Map(current.map((step) => [step.id, step]));
+  for (const step of incoming) steps.set(step.id, step);
+  return [...steps.values()].sort((left, right) => {
+    const leftTime = left.started_at ? Date.parse(left.started_at) : 0;
+    const rightTime = right.started_at ? Date.parse(right.started_at) : 0;
+    return leftTime - rightTime || (left.sequence ?? 0) - (right.sequence ?? 0);
+  });
+}
+
 export function formatDuration(step: ObservabilityStep) {
   if (step.duration_ms != null) return step.duration_ms + ' ms';
   if (step.started_at && step.completed_at)
@@ -93,8 +108,9 @@ export function createObservationController() {
 
   function select(record: ObservabilityRecord | null) {
     detail?.abort();
+    const sameRecord = state.selected?.id === record?.id;
     state.selected = record;
-    state.steps = [];
+    if (!sameRecord) state.steps = [];
     state.detailError = '';
     state.detailLoading = !!record;
     publish();
@@ -110,7 +126,7 @@ export function createObservationController() {
     }
     function apply(value: ObservabilityDetail, delta: boolean) {
       if (signal.aborted || value.record.id !== record?.id) return;
-      state.steps = delta ? [...state.steps, ...value.steps] : value.steps;
+      state.steps = mergeSteps(state.steps, value.steps, !delta);
       state.selected = value.record;
       state.detailLoading = false;
       state.detailError = '';
@@ -228,11 +244,18 @@ export function createObservationController() {
     }
   }
   function load(scopeID: string, options: ExecutionFilters) {
-    destroy();
+    pending?.abort();
+    list?.abort();
+    const scopeChanged = scope !== scopeID;
+    if (scopeChanged) detail?.abort();
     start = undefined;
     scope = scopeID;
     filters = options;
-    state = emptyState();
+    if (scopeChanged) state = emptyState();
+    else {
+      state.loading = false;
+      state.error = '';
+    }
     if (scope) void read(false);
     else publish();
   }

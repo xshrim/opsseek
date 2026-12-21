@@ -26,7 +26,7 @@
   $: label = busy
     ? '测试中'
     : status === 'succeeded'
-      ? `正常·${latency}`
+      ? `正常 · ${latency}`
       : status === 'failed'
         ? `异常·${detail}`
         : '未测试';
@@ -50,8 +50,10 @@
     const week = 7 * day;
     const month = 30 * day;
     const year = 365 * day;
-    const format = (amount: number, unit: string) =>
-      `${amount.toFixed(1).padStart(4, '0')} ${unit}`;
+    const format = (amount: number, unit: string) => {
+      const value = amount.toFixed(1).replace(/\.0$/, '');
+      return `${value} ${unit}`;
+    };
     if (elapsed < minute) return format(elapsed / 1000, '秒');
     if (elapsed < hour) return format(elapsed / minute, '分');
     if (elapsed < day) return format(elapsed / hour, '时');
@@ -93,6 +95,7 @@
 <style>
   .connection-test {
     display: flex;
+    align-items: center;
     flex-direction: column;
     justify-content: center;
     gap: 2px;

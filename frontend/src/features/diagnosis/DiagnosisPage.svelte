@@ -188,18 +188,21 @@
     ) ?? diagnosisCollaborationOptions[1];
 
   $: modelPickerWidth = `${Math.min(
-    360,
+    480,
     Math.max(
-      220,
-      Math.max(
-        ...modelGroups.flatMap((group) => [
-          group.label.length,
-          ...group.options.map((option) => option.label.length)
-        ]),
-        0
+      293,
+      Math.ceil(
+        Math.max(
+          ...modelGroups.flatMap((group) => [
+            group.label.length,
+            ...group.options.map((option) => option.label.length)
+          ]),
+          0
+        ) *
+          8 +
+          112
       ) *
-        8 +
-        112
+        (4 / 3)
     )
   )}px`;
 
@@ -772,7 +775,14 @@
       vision: '视觉',
       structured_output: '结构化输出'
     };
-    const tags: string[] = selectedDiagnosisModel?.capabilities ?? [];
+    const provider = diagnosisAvailableProviders.find(
+      (item) => item.provider_id === selectedProviderId
+    );
+    const model = provider?.models.find(
+      (item) => String(item.name ?? '') === String(llmModelName ?? '')
+    );
+    const tags: string[] =
+      model?.capabilities ?? selectedDiagnosisModel?.capabilities ?? [];
     return tags.length
       ? `模型能力：${tags.map((tag) => labels[tag] ?? tag).join('、')}`
       : '模型能力：未声明';
@@ -1045,9 +1055,14 @@
     );
     llmModelName = String(available?.models[0]?.name ?? '');
   }
-  $: selectedDiagnosisModel = diagnosisAvailableProviders
-    .find((item) => item.provider_id === selectedProviderId)
-    ?.models.find((item) => item.name === llmModelName);
+  $: {
+    const provider = diagnosisAvailableProviders.find(
+      (item) => item.provider_id === selectedProviderId
+    );
+    selectedDiagnosisModel = provider?.models.find(
+      (item) => String(item.name ?? '') === String(llmModelName ?? '')
+    );
+  }
   function composerReferenceMatches(
     id: string,
     name: string,
@@ -1277,11 +1292,60 @@
 
   const diagnosisActiveCausalChain = activeDiagnosisCausalChain;
 
-  function scrollToDiagnosisEvidence(id: string) {
-    document
-      .getElementById(`evidence-${id}`)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  async function scrollToDiagnosisEvidence(id: string) {
+    diagnosisContextTab = 'evidence';
+    await tick();
+    if (!document.getElementById(`evidence-${id}`) && diagnosisSnapshot) {
+      try {
+        const evidence = await api.diagnosisEvidence(
+          diagnosisSnapshot.session.id,
+          id
+        );
+        if (selectedDiagnosisId === diagnosisSnapshot.session.id) {
+          diagnosisSnapshot = diagnosisSnapshot.evidence.some(
+            (item) => item.id === evidence.id
+          )
+            ? diagnosisSnapshot
+            : {
+                ...diagnosisSnapshot,
+                evidence: [...diagnosisSnapshot.evidence, evidence]
+              };
+        }
+      } catch (error) {
+        onError(describeError(error, '证据读取失败'));
+        return;
+      }
+      await tick();
+    }
+    const target = document.getElementById(`evidence-${id}`);
+    if (!target) return;
+    const record = target.closest<HTMLDetailsElement>(
+      'details.diagnosis-evidence-record'
+    );
+    if (record && !record.open) {
+      record.open = true;
+      record.dispatchEvent(new Event('toggle'));
+    }
+    if (target instanceof HTMLDetailsElement && !target.open) {
+      target.open = true;
+      target.dispatchEvent(new Event('toggle'));
+    }
+    target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
+
+  // "回答中" is a live generation state. Once the assistant completion event
+  // arrives, the durable session phase remains responsible for the label while
+  // report persistence and evidence-chain work finish in the background.
+  $: diagnosisAnswering = Boolean(
+    diagnosisGenerating &&
+    !diagnosisAnswerCompleted &&
+    diagnosisStreamingText.trim()
+  );
+  $: diagnosisHistorySessions = diagnosisSessions.map((session) =>
+    session.id === selectedDiagnosisId && diagnosisAnswering
+      ? { ...session, status: 'answering' as DiagnosisStatus }
+      : session
+  );
 
   function startDiagnosisResize(
     side: 'history' | 'context',
@@ -1319,7 +1383,7 @@
 >
   {#if !diagnosisHistoryCollapsed}
     <DiagnosisSessionHistory
-      sessions={diagnosisSessions}
+      sessions={diagnosisHistorySessions}
       bind:search={diagnosisSessionSearch}
       selectedId={selectedDiagnosisId}
       {currentUserId}
@@ -1377,14 +1441,16 @@
             diagnosisSnapshot?.session.error_message,
             diagnosisInterruptedReason
           ) || undefined}
-          ><i class:running={diagnosisGenerating}></i>{diagnosisSnapshot &&
-          isDiagnosisRunning(diagnosisSnapshot.session.status)
-            ? diagnosisStatusLabel(diagnosisSnapshot.session.status)
-            : diagnosisGenerating
-              ? '正在生成回答'
-              : diagnosisSnapshot
-                ? diagnosisStatusLabel(diagnosisSnapshot.session.status)
-                : '等待提问'}</span
+          ><i class:running={diagnosisGenerating}></i>{diagnosisAnswering
+            ? diagnosisStatusLabel('answering')
+            : diagnosisSnapshot &&
+                isDiagnosisRunning(diagnosisSnapshot.session.status)
+              ? diagnosisStatusLabel(diagnosisSnapshot.session.status)
+              : diagnosisGenerating
+                ? '正在生成回答'
+                : diagnosisSnapshot
+                  ? diagnosisStatusLabel(diagnosisSnapshot.session.status)
+                  : '等待提问'}</span
         ><button
           class="icon-button"
           type="button"
@@ -1415,6 +1481,7 @@
           ...options,
           citations: diagnosisCitationSources(diagnosisSnapshot)
         })}
+      onEvidenceClick={scrollToDiagnosisEvidence}
       diagnosisLiveTimeline={diagnosisLiveTimelineForDisplay}
       diagnosisHistoryTimeline={diagnosisHistoryTimelineForDisplay}
       {diagnosisStatusLabel}
@@ -1667,6 +1734,7 @@
               tooltip={modelCapabilityTooltip()}
               placement="top"
               menuWidth={modelPickerWidth}
+              menuClass="diagnosis-model-menu"
               on:groupedchange={(event) => {
                 selectDiagnosisModelProvider(event.detail.group);
                 selectDiagnosisModel(event.detail.value);

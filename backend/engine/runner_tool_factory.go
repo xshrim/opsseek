@@ -57,6 +57,7 @@ func (factory *agentToolFactory) observationTools() ([]tool.Tool, error) {
 	if len(request.InternalTools) > 0 || request.ResolvedContext != nil && request.ToolGateway != nil && len(request.ResolvedContext.Tools) > 0 {
 		readTool, err := functiontool.New(functiontool.Config{Name: "read_observation", Description: "按 observation_id、offset、limit 分页读取之前工具结果"}, func(toolCtx agent.Context, args map[string]any) (map[string]any, error) {
 			count := calls.Add(1)
+			callID := toolCtx.FunctionCallID()
 			if sharedBudget != nil {
 				sharedBudget.addToolCall()
 			}
@@ -70,7 +71,7 @@ func (factory *agentToolFactory) observationTools() ([]tool.Tool, error) {
 				return map[string]any{"error": "tool call budget exceeded", "error_code": "tool_budget"}, nil
 			}
 			if request.EventSink != nil {
-				if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: "tool.requested", Status: StatusRunning, Payload: map[string]any{"tool": "read_observation", "call_id": toolCtx.FunctionCallID(), "iteration": iteration.Load()}}); err != nil {
+				if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: "tool.requested", Status: StatusRunning, Payload: map[string]any{"tool": "read_observation", "call_id": callID, "iteration": iteration.Load()}}); err != nil {
 					return nil, err
 				}
 			}
@@ -93,14 +94,14 @@ func (factory *agentToolFactory) observationTools() ([]tool.Tool, error) {
 			value, ok := state.read(id, offset, limit)
 			if !ok {
 				if request.EventSink != nil {
-					if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: "tool.failed", Status: StatusFailed, Payload: map[string]any{"tool": "read_observation", "error": "observation not found", "error_code": "observation_not_found", "iteration": iteration.Load()}}); err != nil {
+					if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: "tool.failed", Status: StatusFailed, Payload: map[string]any{"tool": "read_observation", "call_id": callID, "error": "observation not found", "error_code": "observation_not_found", "iteration": iteration.Load()}}); err != nil {
 						return nil, err
 					}
 				}
 				return map[string]any{"error": "observation not found"}, nil
 			}
 			if request.EventSink != nil {
-				if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: "tool.completed", Status: StatusSucceeded, Payload: map[string]any{"tool": "read_observation", "call_id": toolCtx.FunctionCallID(), "iteration": iteration.Load(), "output": value}}); err != nil {
+				if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: "tool.completed", Status: StatusSucceeded, Payload: map[string]any{"tool": "read_observation", "call_id": callID, "iteration": iteration.Load(), "output": value}}); err != nil {
 					return nil, err
 				}
 			}

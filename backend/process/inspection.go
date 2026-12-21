@@ -77,7 +77,7 @@ func (r inspectionRunner) Run(ctx context.Context, run inspection.Run, task insp
 			}
 		}
 	}
-	instruction := "你正在执行一次计划巡检。请围绕巡检目标主动取证，而非等待固定规则提供异常。仅使用已授权的只读工具；明确区分已证实事实、合理推断、未覆盖项目和执行失败。报告使用清晰的 Markdown，内容以任务目标为准，可以是状态报告、查询结果或风险分析，不要求必须发现异常。"
+	instruction := "你正在执行一次计划巡检。请围绕巡检目标主动取证，而非等待固定规则提供异常。仅使用已授权的只读工具；明确区分已证实事实、合理推断、未覆盖项目和执行失败。报告使用清晰、可扫描的 Markdown，按任务选择标题、图标、列表、表格、强调或代码块，不要求固定章节或必须发现异常。每个可验证的关键结论引用对应的 [evidence:ID]，知识片段可使用 [knowledge:ID]，不要编造来源。"
 	if task.Description != "" {
 		instruction += "\n\n任务描述（定义业务目标、调查重点、判断口径和通知条件。报告遵守证据契约）：\n" + task.Description
 	}

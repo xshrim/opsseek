@@ -1085,6 +1085,12 @@
                 class="quiet-button"
                 type="button"
                 disabled={busyAction !== ''}
+                on:click={() => editRule(rule)}
+                aria-label={`编辑 ${rule.name}`}><Pencil size={14} /></button
+              ><button
+                class="quiet-button"
+                type="button"
+                disabled={busyAction !== ''}
                 on:click={() => void toggleRule(rule)}
                 data-tooltip={rule.status === 'active'
                   ? '停用规则'
@@ -1094,12 +1100,6 @@
                   this={rule.status === 'active' ? PowerOff : Power}
                   size={14}
                 /></button
-              ><button
-                class="quiet-button"
-                type="button"
-                disabled={busyAction !== ''}
-                on:click={() => editRule(rule)}
-                aria-label={`编辑 ${rule.name}`}><Pencil size={14} /></button
               ><button
                 class="quiet-button danger"
                 type="button"

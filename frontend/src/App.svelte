@@ -1120,15 +1120,6 @@
     ).includes('expert_group:manage')
   );
 
-  function providerPermissionLabel(provider: Provider) {
-    if (isPlatformAdmin) return '可管理';
-    const permissions = new Set(actorPermissionsAtScope(provider.scope_id));
-    if (permissions.has('provider:manage')) return '可管理';
-    if (permissions.has('provider:use')) return '可使用';
-    if (permissions.has('provider:read')) return '可查看';
-    return '无权限';
-  }
-
   function resourceSchemaName(kind: string) {
     return getResourceSchemaName(kind, schemas);
   }
@@ -1628,7 +1619,6 @@
             {providerManageScopeOptions}
             canManageProvider={providerManage}
             canManageEngine={aiEngineManage}
-            {providerPermissionLabel}
             onProvidersChanged={(items) => (providers = items)}
             onNotice={(message) => (notice = message)}
             onError={(message) => (errorMessage = message)}

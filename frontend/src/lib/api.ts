@@ -686,6 +686,11 @@ export interface ObservabilityRecord {
 export interface ObservabilityStep {
   id: string;
   parent_id?: string;
+  execution_id?: string;
+  call_id?: string;
+  evidence_id?: string;
+  sequence?: number;
+  parallel?: boolean;
   kind: string;
   name: string;
   status?: string;
@@ -826,6 +831,7 @@ export type DiagnosisStatus =
   | 'planning'
   | 'collecting'
   | 'analyzing'
+  | 'answering'
   | 'succeeded'
   | 'failed'
   | 'cancelled';

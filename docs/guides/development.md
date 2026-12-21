@@ -15,8 +15,8 @@
 本地构建容器镜像（如 `make up`）建议安装 Docker Buildx 插件，避免构建无关镜像。
 
 ```bash
-make env                         # .env 不存在时从 .env.example 创建，并同步根目录两个环境文件到 deploy/compose/
-# 按需修改根目录 .env；不要直接编辑 deploy/compose/ 下的副本
+make env                         # .env 不存在时从 .env.example 创建，并强制同步到 deploy/compose/
+# 按需修改根目录 .env；再次执行 make env 会覆盖 Compose 目录中的副本
 make deps                        # 本机开发时下载 Go 和前端依赖；仅容器运行可跳过
 ```
 
@@ -62,11 +62,11 @@ make frontend-up                 # 构建独立前端镜像并启动容器，默
 make worker-up                   # 需要巡检执行时，构建并启动 Worker 容器
 make scheduler-up                # 需要巡检调度时，构建并启动 Scheduler 容器
 
-docker compose -f deploy/compose/docker-compose.yml --env-file .env --profile svc stop server worker scheduler frontend postgres  # 停止拆分服务及数据库，保留数据
+docker compose -f deploy/compose/docker-compose.yml --env-file deploy/compose/.env --profile svc stop server worker scheduler frontend postgres  # 停止拆分服务及数据库，保留数据
 make clean                       # 仅需重置环境时执行：删除 Compose 容器、网络和数据卷，数据库数据不可恢复
 ```
 
-Server、Worker、Scheduler、Frontend 属于 `svc` profile，App 不属于任何 profile。Compose 只运行镜像，不执行构建；上述启动入口通过 Makefile 前置目标完成构建。
+Server、Worker、Scheduler、Frontend 属于 `svc` profile，App 不属于任何 profile。Server、Worker、Scheduler 和 App 的内部监听端口与宿主映射端口都由 `OPSK_LISTEN_PORT` 控制。Compose 只运行镜像，不执行构建；上述启动入口通过 Makefile 前置目标完成构建。
 
 ## 2. 检查与构建
 
@@ -156,7 +156,7 @@ make image IMAGE_REPOSITORY=registry.example.com/opsseek IMAGE_TAG=v0.1.0
 
 ### 3.1 配置、迁移与管理员
 
-以根目录 [.env.example](../../.env.example) 为配置项参考，只在 `.env` 中保留需要特定配置的值。Compose 使用 `postgres:5432` 和 `http://otel-collector:4318` 访问容器服务；本机进程使用 `.env` 中的地址。
+以根目录 [.env.example](../../.env.example) 为配置项参考，只在 `.env` 中保留需要特定配置的值。Compose 使用 `deploy/compose/.env` 做变量替换，并使用 `postgres:5432` 和 `http://otel-collector:4318` 访问容器服务；本机进程使用根目录 `.env` 中的地址。
 
 所有角色均在启动时连接数据库、获取迁移锁并应用待执行迁移，失败则不开始循环或监听 HTTP。首次访问登录页时初始化管理员密码，无需执行独立的 `migrate` 或 `admin` 命令。
 

@@ -137,7 +137,7 @@
     aria-label={ariaLabel}
     aria-expanded={open}
     aria-haspopup="dialog"
-    title={label}
+    data-tooltip={label}
     on:click={toggle}
   >
     <CalendarDays size={14} /><span>{label}</span>

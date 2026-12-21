@@ -167,6 +167,15 @@
     {:else if column.key === 'actions'}
       <span class="resource-row-actions" aria-label="资源操作"
         ><button
+          class="icon-button edit-action"
+          type="button"
+          on:click|stopPropagation={() => onEdit(resource)}
+          disabled={busy || !resourceCanManage(resource, 'resource:update')}
+          data-tooltip={resourceCanManage(resource, 'resource:update')
+            ? '编辑资源'
+            : '无编辑权限'}
+          aria-label="编辑资源"><Pencil size={15} aria-hidden="true" /></button
+        ><button
           class="icon-button"
           type="button"
           on:click|stopPropagation={() => onToggleStatus(resource)}
@@ -178,15 +187,6 @@
             size={15}
             aria-hidden="true"
           /></button
-        ><button
-          class="icon-button edit-action"
-          type="button"
-          on:click|stopPropagation={() => onEdit(resource)}
-          disabled={busy || !resourceCanManage(resource, 'resource:update')}
-          data-tooltip={resourceCanManage(resource, 'resource:update')
-            ? '编辑资源'
-            : '无编辑权限'}
-          aria-label="编辑资源"><Pencil size={15} aria-hidden="true" /></button
         ><button
           class="icon-button danger-action delete-action"
           type="button"

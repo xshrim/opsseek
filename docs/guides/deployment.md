@@ -39,7 +39,7 @@ OPSK_SERVICE_ROLES=server,scheduler,worker
 
 Compose 显式固定 server/scheduler/worker 服务的单角色，App 固定全角色，不被根 `.env` 中的全角色配置意外覆盖。角色镜像名称仅便于发布，worker/scheduler 镜像继承 Server 制品，不维护独立程序；也可直接复用同一镜像并覆盖角色变量。不要同时运行 App 全角色和拆分 Server 占用同一宿主端口。拆分时各进程使用同一个业务库、同一加密密钥、同一个可访问的仓库存储；Worker 必须具备实际资源网络、凭据和 socket 访问能力。
 
-Compose 将运行参数集中在共享环境配置中，透传密钥、仓库存储、连接器限制、巡检/通知周期和退出时间；Scheduler 不接收资源密钥和 S3 凭据。容器内 HTTP 端口固定 8080，`OPSK_LISTEN_PORT` 只调整宿主映射，避免独立前端代理仍访问 8080 而连接失败。容器中的数据库、遥测地址使用 Compose DNS；根 `.env` 的本机地址不直接覆盖它们。独立 Nginx 前端仍使用 `/opsseek` 路径，自定义路径优先采用 App 或同时调整 Nginx 配置。
+Compose 使用根目录 `.env` 作为配置源。`make env` 每次都会把根目录的 `.env` 和 `.env.example` 强制复制到 `deploy/compose/`，确保两处文件同步。模板列出全部支持的变量及说明，实际 `.env` 只保留需要覆盖默认值的项目。Compose 不使用 `env_file`，每个服务在自己的 `environment` 列表中只声明所需变量，未设置的变量不会注入容器，由后端配置默认值处理。Scheduler 不接收资源密钥和 S3 凭据。Server、Worker、Scheduler 和 App 的内部监听端口与宿主映射端口统一使用 `OPSK_LISTEN_PORT`，避免端口配置分裂。内置 PostgreSQL 使用 Compose DNS 的 `postgres:5432`，需要外部数据库时通过 `.env` 覆盖；遥测地址也只在 `.env` 显式设置后注入。独立 Nginx 前端仍使用 `/opsseek` 路径，自定义路径优先采用 App 或同时调整 Nginx 配置。
 
 授权缓存通过 `OPSK_CACHE_BACKEND` 选择 `memory`、`postgres` 或 `redis`，默认 `postgres`。选择 Redis 时还需为 Server/App/Worker 设置 `OPSK_REDIS_URL`；Helm 部署通过 `existingSecret` 提供该变量，并按 Redis 地址设置 `networkPolicy.redisCIDR` 和 `networkPolicy.redisPort`。
 
@@ -67,7 +67,7 @@ make env
 make app-image
 # 直接使用 Compose 时，为非 root 服务加入宿主机 Docker Socket 所属组
 export DOCKER_SOCKET_GID=$(stat -c '%g' /var/run/docker.sock)
-docker compose -f deploy/compose/docker-compose.yml --env-file .env \
+docker compose -f deploy/compose/docker-compose.yml --env-file deploy/compose/.env \
   up -d --wait --wait-timeout 180 postgres app
 ```
 
@@ -80,7 +80,7 @@ make scheduler-up
 make frontend-up
 ```
 
-默认 `OPSK_MQ_BACKEND=postgres`，诊断、巡检、Workflow、通知和知识索引统一通过 PostgreSQL 任务队列派发。设置 `OPSK_MQ_BACKEND=nats`、`OPSK_NATS_URL=nats://opsseek-nats:4222` 并通过 `docker compose --profile nats up -d` 启动可选 NATS 服务后，任务引用由 JetStream 持久化并供多个执行副本共享领取。`memory` 后端仅用于单进程，测试也必须遵循显式后端配置。生产和测试未设置该变量时均使用 PostgreSQL，不自动降级。
+默认 `OPSK_MQ_BACKEND=postgres`，诊断、巡检、Workflow、通知和知识索引统一通过 PostgreSQL 任务队列派发。需要 NATS 时设置 `OPSK_MQ_BACKEND=nats`、`OPSK_NATS_URL` 和唯一的 `OPSK_NATS_PREFIX`，并提供外部 NATS JetStream 服务。内置 Compose 不再启动 NATS 容器。`memory` 后端仅用于单进程，测试也必须遵循显式后端配置。生产和测试未设置该变量时均使用 PostgreSQL，不自动降级。
 
 业务记录、执行租约、消息、重试和结果始终保存在 PostgreSQL。发布器每秒补齐待执行任务，消息采用至少一次投递。`OPSK_MQ_POLL_INTERVAL` 默认 `1s`，控制空队列领取与失败重试循环的间隔。`OPSK_ENGINE_MAX_CONCURRENCY` 默认 `16`，限制每个执行副本同时执行的完整任务树数量，三个各配置为 16 的执行副本合计容量为 48。排队不消耗执行超时。Helm 分别通过 `messageQueue.backend`、`messageQueue.pollInterval` 和 `engine.maxConcurrency` 设置这些值。
 

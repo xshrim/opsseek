@@ -14,7 +14,14 @@
   import Tabs from '../../components/Tabs.svelte';
   import SelectableList from '../../components/SelectableList.svelte';
   import SearchInput from '../../components/SearchInput.svelte';
-  import { ArrowDown, ArrowUp, ArrowUpDown, ListFilter } from 'lucide-svelte';
+  import {
+    ArrowDown,
+    ArrowUp,
+    ArrowUpDown,
+    ChevronLeft,
+    ChevronRight,
+    ListFilter
+  } from 'lucide-svelte';
   import {
     resourceDomainFor,
     resourceCatalogDomainOrder
@@ -100,7 +107,7 @@
   export let diagnosisResourceName: (resourceID?: string) => string;
   export let formatDate: (value: string) => string;
 
-  type ContextLayout = 'navigation' | 'table';
+  type ContextLayout = 'cards' | 'navigation' | 'table';
   type ContextSortColumn = 'name' | 'kind' | 'ownership';
   type ContextTableRow = {
     id: string;
@@ -119,6 +126,22 @@
   let contextTableSort: ContextSortColumn = 'name';
   let contextTableSortDirection: 'ascending' | 'descending' = 'ascending';
   let selectedFirst = false;
+
+  const contextLayoutOptions: ContextLayout[] = [
+    'cards',
+    'navigation',
+    'table'
+  ];
+
+  function stepContextLayout(direction: -1 | 1) {
+    const currentIndex = contextLayoutOptions.findIndex(
+      (option) => option === contextLayout
+    );
+    const nextIndex =
+      (currentIndex + direction + contextLayoutOptions.length) %
+      contextLayoutOptions.length;
+    contextLayout = contextLayoutOptions[nextIndex];
+  }
 
   $: coverageTargets = diagnosisSnapshot?.runs?.at(-1)?.target_states ?? [];
   $: observedTargetCount = coverageTargets.filter(
@@ -154,6 +177,14 @@
 
   function scopeLevelLabel(type: string) {
     return type === 'platform' ? '平台' : type === 'team' ? '团队' : '项目';
+  }
+
+  function contextRowScopeType(row: ContextTableRow) {
+    return row.application
+      ? applicationScopeType(row.application)
+      : row.resource
+        ? scopeType(row.resource.scope_id)
+        : 'project';
   }
 
   type ResourceGroup = {
@@ -374,9 +405,14 @@
     const allSelected = applications.every((application) =>
       diagnosisApplicationIds.includes(application.id)
     );
-    diagnosisApplicationIds = allSelected
+    const nextIDs = allSelected
       ? diagnosisApplicationIds.filter((id) => !ids.has(id))
       : [...new Set([...diagnosisApplicationIds, ...ids])];
+    for (const application of applications) {
+      const isSelected = diagnosisApplicationIds.includes(application.id);
+      if (isSelected === allSelected) toggleDiagnosisApplication(application);
+    }
+    diagnosisApplicationIds = nextIDs;
   }
 
   function toggleResourceGroup(resources: Resource[]) {
@@ -384,9 +420,14 @@
     const allSelected = resources.every((resource) =>
       diagnosisTargetIds.includes(resource.id)
     );
-    diagnosisTargetIds = allSelected
+    const nextIDs = allSelected
       ? diagnosisTargetIds.filter((id) => !ids.has(id))
       : [...new Set([...diagnosisTargetIds, ...ids])];
+    for (const resource of resources) {
+      const isSelected = diagnosisTargetIds.includes(resource.id);
+      if (isSelected === allSelected) toggleDiagnosisContext(resource.id);
+    }
+    diagnosisTargetIds = nextIDs;
   }
 </script>
 
@@ -444,32 +485,163 @@
           ></span>
         </div>
       </div>
-      <div
-        class="diagnosis-context-layout-tabs"
-        role="tablist"
-        aria-label="上下文展示方式"
-      >
+      <div class="diagnosis-context-layout-switcher">
         <button
+          class="diagnosis-context-layout-arrow"
           type="button"
-          role="tab"
-          aria-selected={contextLayout === 'navigation'}
-          class:active={contextLayout === 'navigation'}
-          on:click={() => (contextLayout = 'navigation')}
+          aria-label="切换到上一个展示方式"
+          data-tooltip="上一个展示方式"
+          on:click={() => stepContextLayout(-1)}
+          ><ChevronLeft size={14} aria-hidden="true" /></button
         >
-          分层导航
-        </button>
+        <div
+          class="diagnosis-context-layout-tabs"
+          role="tablist"
+          aria-label="上下文展示方式"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={contextLayout === 'cards'}
+            class:active={contextLayout === 'cards'}
+            on:click={() => (contextLayout = 'cards')}
+          >
+            卡片选择
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={contextLayout === 'navigation'}
+            class:active={contextLayout === 'navigation'}
+            on:click={() => (contextLayout = 'navigation')}
+          >
+            分层导航
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={contextLayout === 'table'}
+            class:active={contextLayout === 'table'}
+            on:click={() => (contextLayout = 'table')}
+          >
+            紧凑表格
+          </button>
+        </div>
         <button
+          class="diagnosis-context-layout-arrow"
           type="button"
-          role="tab"
-          aria-selected={contextLayout === 'table'}
-          class:active={contextLayout === 'table'}
-          on:click={() => (contextLayout = 'table')}
+          aria-label="切换到下一个展示方式"
+          data-tooltip="下一个展示方式"
+          on:click={() => stepContextLayout(1)}
+          ><ChevronRight size={14} aria-hidden="true" /></button
         >
-          紧凑表格
-        </button>
       </div>
-      {#if contextLayout === 'navigation'}
-        <section class="diagnosis-context-section">
+      {#if contextLayout === 'cards'}
+        <section
+          class="diagnosis-context-section diagnosis-context-layout-enter"
+        >
+          <div class="diagnosis-context-section-title">
+            <strong>应用</strong><small
+              >{diagnosisApplicationIds.length} / {diagnosisApplications.length}</small
+            >
+          </div>
+          {#if diagnosisApplications.length}
+            <div class="diagnosis-context-card-grid">
+              {#each diagnosisApplications as application (application.id)}
+                <label
+                  class="diagnosis-context-card"
+                  class:selected={diagnosisApplicationIds.includes(
+                    application.id
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    checked={diagnosisApplicationIds.includes(application.id)}
+                    aria-label={`选择应用 ${application.name}`}
+                    on:change={() => toggleDiagnosisApplication(application)}
+                  />
+                  <span class="diagnosis-context-card-icon">
+                    <EntityBrandIcon
+                      kind="Application"
+                      fallback={application.icon || 'lucide:AppWindow'}
+                      size={16}
+                    />
+                  </span>
+                  <span class="diagnosis-context-card-copy">
+                    <span class="diagnosis-context-card-name"
+                      ><strong>{application.name}</strong><ScopeLevelBadge
+                        type={applicationScopeType(application) as
+                          'platform' | 'team' | 'project'}
+                        label={scopeLevelLabel(
+                          applicationScopeType(application)
+                        )}
+                      /></span
+                    >
+                    <small
+                      >{applicationProjectName(application)} · {visibleResourceCount(
+                        application
+                      )} 个可用关联资源</small
+                    >
+                  </span>
+                </label>
+              {/each}
+            </div>
+          {:else}
+            <p class="diagnosis-empty">当前范围没有可用于诊断的应用。</p>
+          {/if}
+        </section>
+        <section
+          class="diagnosis-context-section diagnosis-context-layout-enter"
+        >
+          <div class="diagnosis-context-section-title">
+            <strong>资源</strong><small
+              >{diagnosisTargetIds.length} / {diagnosisTargets.length}</small
+            >
+          </div>
+          {#if diagnosisTargets.length}
+            <div class="diagnosis-context-card-grid">
+              {#each diagnosisTargets as resource (resource.id)}
+                <label
+                  class="diagnosis-context-card"
+                  class:selected={diagnosisTargetIds.includes(resource.id)}
+                >
+                  <input
+                    type="checkbox"
+                    checked={diagnosisTargetIds.includes(resource.id)}
+                    aria-label={`选择资源 ${resource.name}`}
+                    on:change={() => toggleDiagnosisContext(resource.id)}
+                  />
+                  <span class="diagnosis-context-card-icon resource">
+                    <ResourceBrandIcon
+                      {resource}
+                      fallback={resourceIcon(resource.kind)}
+                    />
+                  </span>
+                  <span class="diagnosis-context-card-copy">
+                    <span class="diagnosis-context-card-name"
+                      ><strong>{resource.name}</strong><ScopeLevelBadge
+                        type={scopeType(resource.scope_id) as
+                          'platform' | 'team' | 'project'}
+                        label={scopeLevelLabel(scopeType(resource.scope_id))}
+                      /></span
+                    >
+                    <small
+                      >{resourceSchemaName(resource.kind)} · {scopeName(
+                        resource.scope_id
+                      )}</small
+                    >
+                  </span>
+                </label>
+              {/each}
+            </div>
+          {:else}
+            <p class="diagnosis-empty">当前作用域没有可用于诊断的活动资源。</p>
+          {/if}
+        </section>
+      {:else if contextLayout === 'navigation'}
+        <section
+          class="diagnosis-context-section diagnosis-context-layout-enter"
+        >
           <div class="diagnosis-context-section-title">
             <strong>应用</strong><small
               >{diagnosisApplicationIds.length} / {diagnosisApplications.length}</small
@@ -560,11 +732,19 @@
                         ariaLabel={`${team.name} ${project.name} 可选应用`}
                       >
                         {#each project.applications as application (application.id)}
-                          <label
+                          <div
                             class:selected={diagnosisApplicationIds.includes(
                               application.id
                             )}
                           >
+                            <input
+                              type="checkbox"
+                              checked={diagnosisApplicationIds.includes(
+                                application.id
+                              )}
+                              on:change={() =>
+                                toggleDiagnosisApplication(application)}
+                            />
                             <span class="diagnosis-resource-icon"
                               ><EntityBrandIcon
                                 kind="Application"
@@ -573,7 +753,7 @@
                                 size={16}
                               /></span
                             >
-                            <span>
+                            <span class="diagnosis-resource-copy">
                               <span class="diagnosis-resource-title">
                                 <strong>{application.name}</strong>
                                 <ScopeLevelBadge
@@ -584,21 +764,9 @@
                                   )}
                                 />
                               </span>
-                              <small
-                                >{project.name} · {visibleResourceCount(
-                                  application
-                                )} 个可用关联资源</small
-                              >
+                              <small>{project.name}</small>
                             </span>
-                            <input
-                              type="checkbox"
-                              checked={diagnosisApplicationIds.includes(
-                                application.id
-                              )}
-                              on:change={() =>
-                                toggleDiagnosisApplication(application)}
-                            />
-                          </label>
+                          </div>
                         {/each}
                       </SelectableList>
                     </details>
@@ -610,7 +778,9 @@
             <p class="diagnosis-empty">当前范围没有可用于诊断的应用。</p>
           {/if}
         </section>
-        <section class="diagnosis-context-section">
+        <section
+          class="diagnosis-context-section diagnosis-context-layout-enter"
+        >
           <div class="diagnosis-context-section-title">
             <strong>资源</strong><small
               >{diagnosisTargetIds.length} / {diagnosisTargets.length}</small
@@ -624,9 +794,22 @@
                 data-context-domain={group.domain}
               >
                 <summary>
-                  <span class="diagnosis-resource-group-name"
-                    ><strong>{group.domain}</strong></span
-                  >
+                  <span class="diagnosis-context-layer-select">
+                    <input
+                      type="checkbox"
+                      checked={group.selectedCount === group.resources.length}
+                      aria-checked={group.selectedCount > 0 &&
+                      group.selectedCount < group.resources.length
+                        ? 'mixed'
+                        : group.selectedCount === group.resources.length}
+                      aria-label={`全选${group.domain}资源`}
+                      on:click={(event) => event.stopPropagation()}
+                      on:change={() => toggleResourceGroup(group.resources)}
+                    />
+                    <span class="diagnosis-resource-group-name"
+                      ><strong>{group.domain}</strong></span
+                    >
+                  </span>
                   <small
                     >{group.selectedCount
                       ? `已选 ${group.selectedCount} / `
@@ -641,50 +824,60 @@
                     {@const selectedInType = typeGroup.resources.filter(
                       (resource) => diagnosisTargetIds.includes(resource.id)
                     ).length}
-                    <section
+                    <details
                       class="diagnosis-context-cascade-type"
                       data-context-type={typeGroup.kind}
                     >
-                      <label class="diagnosis-context-layer-select">
-                        <input
-                          type="checkbox"
-                          checked={selectedInType ===
-                            typeGroup.resources.length}
-                          aria-checked={selectedInType > 0 &&
-                          selectedInType < typeGroup.resources.length
-                            ? 'mixed'
-                            : selectedInType === typeGroup.resources.length}
-                          aria-label={`全选${resourceSchemaName(typeGroup.kind)}资源`}
-                          on:change={() =>
-                            toggleResourceGroup(typeGroup.resources)}
-                        />
-                        <span class="diagnosis-resource-group-name"
-                          ><strong>{resourceSchemaName(typeGroup.kind)}</strong
-                          ></span
-                        >
-                        <small
-                          >{selectedInType
-                            ? `已选 ${selectedInType} / `
-                            : ''}{typeGroup.resources.length} 个</small
-                        >
-                      </label>
+                      <summary>
+                        <div class="diagnosis-context-layer-select">
+                          <input
+                            type="checkbox"
+                            checked={selectedInType ===
+                              typeGroup.resources.length}
+                            aria-checked={selectedInType > 0 &&
+                            selectedInType < typeGroup.resources.length
+                              ? 'mixed'
+                              : selectedInType === typeGroup.resources.length}
+                            aria-label={`全选${resourceSchemaName(typeGroup.kind)}资源`}
+                            on:click={(event) => event.stopPropagation()}
+                            on:change={() =>
+                              toggleResourceGroup(typeGroup.resources)}
+                          />
+                          <span class="diagnosis-resource-group-name"
+                            ><strong
+                              >{resourceSchemaName(typeGroup.kind)}</strong
+                            ></span
+                          >
+                          <small
+                            >{selectedInType
+                              ? `已选 ${selectedInType} / `
+                              : ''}{typeGroup.resources.length} 个</small
+                          >
+                        </div>
+                      </summary>
                       <SelectableList
                         className="diagnosis-resource-list-f"
                         ariaLabel={`${group.domain} ${resourceSchemaName(typeGroup.kind)} 可选资源`}
                       >
                         {#each typeGroup.resources as resource (resource.id)}
-                          <label
+                          <div
                             class:selected={diagnosisTargetIds.includes(
                               resource.id
                             )}
                           >
+                            <input
+                              type="checkbox"
+                              checked={diagnosisTargetIds.includes(resource.id)}
+                              on:change={() =>
+                                toggleDiagnosisContext(resource.id)}
+                            />
                             <span class="diagnosis-resource-icon"
                               ><ResourceBrandIcon
                                 {resource}
                                 fallback={resourceIcon(resource.kind)}
                               /></span
                             >
-                            <span>
+                            <span class="diagnosis-resource-copy">
                               <span class="diagnosis-resource-title">
                                 <strong>{resource.name}</strong>
                                 <ScopeLevelBadge
@@ -695,22 +888,12 @@
                                   )}
                                 />
                               </span>
-                              <small
-                                >{resourceSchemaName(resource.kind)} · {scopeName(
-                                  resource.scope_id
-                                )}</small
-                              >
+                              <small>{scopeName(resource.scope_id)}</small>
                             </span>
-                            <input
-                              type="checkbox"
-                              checked={diagnosisTargetIds.includes(resource.id)}
-                              on:change={() =>
-                                toggleDiagnosisContext(resource.id)}
-                            />
-                          </label>
+                          </div>
                         {/each}
                       </SelectableList>
-                    </section>
+                    </details>
                   {/each}
                 </div>
               </details>
@@ -720,7 +903,10 @@
           {/if}
         </section>
       {:else}
-        <section class="diagnosis-context-table-panel" aria-label="全部对象">
+        <section
+          class="diagnosis-context-table-panel diagnosis-context-layout-enter"
+          aria-label="全部对象"
+        >
           <div
             class="diagnosis-context-section-title diagnosis-context-table-toolbar"
           >
@@ -749,7 +935,7 @@
                         ? '取消已选优先排序'
                         : '将已选对象排在最前'}
                       aria-pressed={selectedFirst}
-                      title={selectedFirst
+                      data-tooltip={selectedFirst
                         ? '取消已选优先排序'
                         : '将已选对象排在最前'}
                       on:click={() => (selectedFirst = !selectedFirst)}
@@ -836,9 +1022,20 @@
                               toggleDiagnosisContext(row.resource.id)}
                       />
                     </td>
-                    <td title={row.name}>{row.name}</td>
-                    <td title={row.kind}>{row.kind}</td>
-                    <td title={`${row.ownershipName} · ${row.ownershipType}`}>
+                    <td data-tooltip={row.name}>
+                      <span class="diagnosis-context-table-object">
+                        <span>{row.name}</span>
+                        <ScopeLevelBadge
+                          type={contextRowScopeType(row) as
+                            'platform' | 'team' | 'project'}
+                          label={scopeLevelLabel(contextRowScopeType(row))}
+                        />
+                      </span>
+                    </td>
+                    <td data-tooltip={row.kind}>{row.kind}</td>
+                    <td
+                      data-tooltip={`${row.ownershipName} · ${row.ownershipType}`}
+                    >
                       <span class="diagnosis-context-table-owner"
                         >{row.ownershipName}</span
                       >

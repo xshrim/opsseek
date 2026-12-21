@@ -11,7 +11,7 @@ type DraftCheck struct {
 	LatencyMS int64  `json:"latency_ms"`
 }
 
-// Never return the upstream response or error, which may include credentials.
+// Return a useful error while redacting credentials and provider secrets.
 func CheckDraft[T any](ctx context.Context, input T, test func(context.Context, T) error) DraftCheck {
 	started := time.Now()
 	err := test(ctx, input)

@@ -56,9 +56,13 @@
     text: string,
     options?: {
       renderMermaid?: boolean;
-      citations?: Record<string, { title: string; href?: string }>;
+      citations?: Record<
+        string,
+        { title: string; href?: string; kind?: 'evidence' | 'knowledge' }
+      >;
     }
   ) => string;
+  export let onEvidenceClick: (id: string) => void = () => {};
   export let diagnosisLiveTimeline: (
     snapshot: DiagnosisSnapshot | null
   ) => DiagnosisLiveTimelineItem[];
@@ -302,7 +306,22 @@
   });
 
   onMount(() => {
-    const handleClick = (event: MouseEvent) => toggleMermaidZoom(event);
+    const handleClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      const citation = target?.closest<HTMLAnchorElement>(
+        'a[data-evidence-id][data-citation-kind]'
+      );
+      if (
+        citation &&
+        (citation.dataset.citationKind === 'evidence' ||
+          citation.getAttribute('href')?.startsWith('#evidence-'))
+      ) {
+        event.preventDefault();
+        onEvidenceClick(citation.dataset.evidenceId ?? '');
+        return;
+      }
+      toggleMermaidZoom(event);
+    };
     diagnosisMessageListElement?.addEventListener('click', handleClick);
     return () =>
       diagnosisMessageListElement?.removeEventListener('click', handleClick);
@@ -906,10 +925,7 @@
                   >
                 </div>
               {/if}
-              {#if isStreaming && diagnosisSnapshot?.session.status === 'queued'}
-                <span class="diagnosis-thinking" aria-live="polite">排队中</span
-                >
-              {:else if isStreaming && (diagnosisGenerating || (!diagnosisAnswerCompleted && diagnosisHasRunningActions(diagnosisSnapshot)))}
+              {#if isStreaming && (diagnosisGenerating || (!diagnosisAnswerCompleted && diagnosisHasRunningActions(diagnosisSnapshot)))}
                 <span
                   class="diagnosis-thinking diagnosis-thinking-inline"
                   aria-live="polite"

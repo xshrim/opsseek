@@ -37,9 +37,9 @@ define compose
 @export DOCKER_SOCKET_GID="$${DOCKER_SOCKET_GID:-$$(stat -c '%g' /var/run/docker.sock 2>/dev/null || echo 0)}"; \
 export CONTAINERD_SOCKET_GID="$${CONTAINERD_SOCKET_GID:-$$(stat -c '%g' /run/containerd/containerd.sock 2>/dev/null || echo 65532)}"; \
 if docker compose version >/dev/null 2>&1; then \
-	docker compose -f $(COMPOSE_FILE) $(CONTAINERD_COMPOSE_FILE) --env-file .env $(1); \
+	docker compose -f $(COMPOSE_FILE) $(CONTAINERD_COMPOSE_FILE) --env-file deploy/compose/.env $(1); \
 elif command -v docker-compose >/dev/null 2>&1; then \
-	docker-compose -f $(COMPOSE_FILE) $(CONTAINERD_COMPOSE_FILE) --env-file .env $(1); \
+	docker-compose -f $(COMPOSE_FILE) $(CONTAINERD_COMPOSE_FILE) --env-file deploy/compose/.env $(1); \
 else \
 	echo "Docker Compose is not installed"; \
 	exit 1; \
@@ -77,11 +77,11 @@ deps: ## Download backend and frontend dependencies.
 	cd backend && go mod download
 	cd frontend && npm_config_registry="$(NPM_REGISTRY)" npm install
 
-env: ## Create and synchronize the local environment files.
+env: ## Create the local root environment file when it is absent.
 	@mkdir -p deploy/compose
 	@test -f .env || cp .env.example .env
-	cp .env.example deploy/compose/.env.example
-	cp .env deploy/compose/.env
+	@cp .env deploy/compose/.env
+	@cp .env.example deploy/compose/.env.example
 
 sample-seed: env ## Insert local sample teams, projects, users, GLM channel, Docker and Host resources, and role bindings.
 	@set -a; source .env; set +a; cd backend && go run ./cmd/sampledata seed

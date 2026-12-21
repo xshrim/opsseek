@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 )
 
@@ -80,37 +81,70 @@ func classify(err error) (Category, bool) {
 	return CategoryInternal, false
 }
 
-func statusError(operation string, status int) error {
+func statusError(operation string, status int, detail ...string) error {
+	reason := fmt.Sprintf("upstream returned HTTP %d", status)
+	if len(detail) > 0 && strings.TrimSpace(detail[0]) != "" {
+		reason += ": " + strings.TrimSpace(detail[0])
+	}
 	switch status {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return connectorError(CategoryAuthentication, operation, false, fmt.Errorf("upstream returned HTTP %d", status))
+		return connectorError(CategoryAuthentication, operation, false, errors.New(reason))
 	case http.StatusTooManyRequests:
-		return connectorError(CategoryRateLimited, operation, true, fmt.Errorf("upstream returned HTTP %d", status))
+		return connectorError(CategoryRateLimited, operation, true, errors.New(reason))
 	default:
-		return connectorError(CategoryUpstream, operation, status >= 500, fmt.Errorf("upstream returned HTTP %d", status))
+		return connectorError(CategoryUpstream, operation, status >= 500, errors.New(reason))
 	}
 }
 
 func publicMessage(err error) string {
 	category, _ := classify(err)
+	prefix := "连接测试失败"
 	switch category {
 	case CategoryConfiguration:
-		return "连接配置无效"
+		prefix = "连接配置无效"
 	case CategoryAuthentication:
-		return "上游拒绝认证或授权"
+		prefix = "认证失败"
 	case CategoryTimeout:
-		return "连接上游超时"
+		prefix = "连接超时"
 	case CategoryRateLimited:
-		return "连接请求受到限流"
+		prefix = "连接请求受到限流"
 	case CategoryResponseTooLarge:
-		return "上游响应超过允许大小"
+		prefix = "上游响应超过允许大小"
 	case CategoryUnsupported:
-		return "该资源类型尚无可用 Connector"
+		prefix = "该资源类型尚无可用 Connector"
 	case CategoryUpstream:
-		return "上游服务不可用或返回错误"
-	default:
-		return "连接测试失败"
+		prefix = "连接失败"
 	}
+	detail := safeErrorDetail(err)
+	if detail == "" {
+		return prefix
+	}
+	return prefix + "：" + detail
+}
+
+var sensitiveConnectionPattern = regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+.-]*://[^/@\s]+:[^/@\s]+@[^\s,;\)\]}]+)|(authorization|api[-_ ]?key|token|secret(?:[-_ ]?key)?|password|bearer|private[-_ ]?key|passphrase|known[-_ ]?hosts|dsn|connection[-_ ]?string)(\s*(?:[:=]|\s)\s*)[^\s,;\)\]}]+`)
+
+func safeErrorDetail(err error) string {
+	if err == nil {
+		return ""
+	}
+	var connectorErr *Error
+	if errors.As(err, &connectorErr) {
+		parts := make([]string, 0, 2)
+		if strings.TrimSpace(connectorErr.Operation) != "" {
+			parts = append(parts, connectorErr.Operation)
+		}
+		if connectorErr.Err != nil {
+			parts = append(parts, connectorErr.Err.Error())
+		}
+		err = errors.New(strings.Join(parts, ": "))
+	}
+	detail := strings.Join(strings.Fields(strings.TrimSpace(err.Error())), " ")
+	detail = sensitiveConnectionPattern.ReplaceAllString(detail, "<redacted>")
+	if len([]rune(detail)) > 400 {
+		detail = string([]rune(detail)[:400]) + "..."
+	}
+	return detail
 }
 
 func invalid(message string) error {

@@ -10,6 +10,7 @@ import {
   diagnosisEvidenceTimeline,
   diagnosisLiveTimeline
 } from './diagnosisTimelines';
+import type { DiagnosisMarkdownCitation } from './diagnosisMarkdown';
 
 export function diagnosisResourceName(
   resources: Resource[],
@@ -81,7 +82,7 @@ export function diagnosisEvidenceSummary(evidence: DiagnosisEvidence) {
 }
 
 export function diagnosisCitationSources(snapshot: DiagnosisSnapshot | null) {
-  const citations: Record<string, { title: string; href?: string }> = {};
+  const citations: Record<string, DiagnosisMarkdownCitation> = {};
   for (const evidence of snapshot?.evidence ?? []) {
     const summary = evidence.summary ?? {};
     const content =
@@ -100,6 +101,12 @@ export function diagnosisCitationSources(snapshot: DiagnosisSnapshot | null) {
       value.citation && typeof value.citation === 'object'
         ? (value.citation as Record<string, unknown>)
         : {};
+    const knowledgeBaseID = String(
+      chunk.knowledge_base_id ??
+        citation.knowledge_base_id ??
+        summary.knowledge_base_id ??
+        ''
+    ).trim();
     const title = String(
       chunk.title ?? summary.document_title ?? summary.title ?? ''
     ).trim();
@@ -108,7 +115,8 @@ export function diagnosisCitationSources(snapshot: DiagnosisSnapshot | null) {
     ).trim();
     citations[evidence.id] = {
       title: title || `证据 ${evidence.id.slice(0, 8)}`,
-      href
+      href,
+      kind: knowledgeBaseID ? 'knowledge' : 'evidence'
     };
   }
   return citations;

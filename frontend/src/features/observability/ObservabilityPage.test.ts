@@ -51,7 +51,34 @@ it('ignores stale detail errors and avoids live subscriptions for finished recor
     )
     .mockResolvedValue({
       record: items[1],
-      steps: [{ id: 'step', kind: 'tool', name: 'current step' }]
+      steps: [
+        {
+          id: 'parent',
+          kind: 'execution',
+          name: '任务编排',
+          status: 'succeeded',
+          started_at: new Date().toISOString(),
+          completed_at: new Date().toISOString()
+        },
+        {
+          id: 'step',
+          parent_id: 'parent',
+          kind: 'tool',
+          name: 'current step',
+          status: 'succeeded',
+          started_at: new Date().toISOString(),
+          completed_at: new Date().toISOString()
+        },
+        {
+          id: 'nested-step',
+          parent_id: 'step',
+          kind: 'evidence',
+          name: 'nested evidence',
+          status: 'succeeded',
+          started_at: new Date().toISOString(),
+          completed_at: new Date().toISOString()
+        }
+      ]
     });
   page = mount(ObservabilityPage, {
     target: document.body,
@@ -66,6 +93,30 @@ it('ignores stale detail errors and avoids live subscriptions for finished recor
   await tick();
   expect(document.querySelector('.trace-flow')?.textContent).toContain(
     'current step'
+  );
+  expect(document.querySelector('.trace-flow')?.textContent).not.toContain('>');
+  expect(
+    document.querySelector('.trace-node-kind-text-tool')?.textContent
+  ).toBe('工具调用');
+  expect(document.querySelector('.trace-node-icon-tool')).not.toBeNull();
+  const toggle =
+    document.querySelector<HTMLButtonElement>('.trace-node-toggle');
+  expect(toggle).not.toBeNull();
+  toggle!.click();
+  await tick();
+  expect(document.querySelector('.trace-flow')?.textContent).not.toContain(
+    'current step'
+  );
+  expect(document.querySelector('.trace-flow')?.textContent).not.toContain(
+    'nested evidence'
+  );
+  document.querySelector<HTMLButtonElement>('.trace-node-toggle')!.click();
+  await tick();
+  expect(document.querySelector('.trace-flow')?.textContent).toContain(
+    'current step'
+  );
+  expect(document.querySelector('.trace-flow')?.textContent).toContain(
+    'nested evidence'
   );
   expect(document.querySelector('[role=alert]')).toBeNull();
   expect(live).not.toHaveBeenCalled();

@@ -41,6 +41,24 @@ func TestMarkdownEvidenceReportRequiresLimitations(t *testing.T) {
 	}
 }
 
+func TestMarkdownEvidenceReportAllowsFlexibleStructureAndKnowledgeMarkers(t *testing.T) {
+	request := Request{RequireEvidence: true}
+	result := Result{
+		Evidence: []EvidenceReference{
+			{ID: "tool", Status: StatusSucceeded},
+			{ID: "knowledge", KnowledgeBaseID: "kb-1", Status: StatusSucceeded},
+		},
+		Output: "# 当前结论\n\n| 项目 | 结果 |\n| --- | --- |\n| 数据库 | 正常 [evidence:tool] |\n\n参考手册 [knowledge:knowledge]",
+	}
+	ids, err := validateEvidenceOutput(t.Context(), request, result)
+	if err != nil {
+		t.Fatalf("flexible Markdown report rejected: %v", err)
+	}
+	if len(ids) != 2 {
+		t.Fatalf("citation IDs = %#v, want both tool and knowledge evidence", ids)
+	}
+}
+
 func TestEvidenceAccessRechecksCitationsAsOneBatch(t *testing.T) {
 	calls := 0
 	var checked []EvidenceReference

@@ -1,64 +1,3 @@
-# The Compose .env file supplies substitutions only; containers receive only
-# the service-specific variables declared below.
-# Other application settings use their program defaults unless added here.
-x-runtime-environment: &runtime-environment
-  # Use container DNS and a fixed internal port; the host port remains configurable.
-  OPSK_LISTEN_PORT: "8080"
-  OPSK_DB_HOST: postgres:5432
-  OPSK_DB_NAME: ${OPSK_DB_NAME:-opsseek}
-  OPSK_DB_USER: ${OPSK_DB_USER:-opsseek}
-  OPSK_DB_PASSWORD: ${OPSK_DB_PASSWORD:-opsseek}
-  OPSK_ENVIRONMENT: ${OPSK_ENVIRONMENT:-development}
-  OPSK_BASE_PATH: ${OPSK_BASE_PATH:-/opsseek}
-  OPSK_LOG_FORMAT: ${OPSK_LOG_FORMAT:-raw}
-  OPSK_LOG_HEALTH_IGNORE: ${OPSK_LOG_HEALTH_IGNORE:-true}
-  OPSK_SHUTDOWN_TIMEOUT: ${OPSK_SHUTDOWN_TIMEOUT:-10s}
-  OPSK_DEPENDENCY_TIMEOUT: ${OPSK_DEPENDENCY_TIMEOUT:-2s}
-  OPSK_INSPECTION_SCHEDULE_INTERVAL: ${OPSK_INSPECTION_SCHEDULE_INTERVAL:-15s}
-  OPSK_INSPECTION_LEASE_DURATION: ${OPSK_INSPECTION_LEASE_DURATION:-45s}
-  OPSK_MQ_POLL_INTERVAL: ${OPSK_MQ_POLL_INTERVAL:-1s}
-  OPSK_MQ_BACKEND: ${OPSK_MQ_BACKEND:-postgres}
-  OPSK_NATS_URL: ${OPSK_NATS_URL:-}
-  OPSK_NATS_PREFIX: ${OPSK_NATS_PREFIX:-opsseek}
-  OPSK_OTEL_ENDPOINT: http://otel-collector:4318
-  OPSK_OTEL_HEADERS: ${OPSK_OTEL_HEADERS:-}
-  OPSK_OTEL_CAPTURE_CONTENT: ${OPSK_OTEL_CAPTURE_CONTENT:-}
-
-x-execution-environment: &execution-environment
-  <<: *runtime-environment
-  OPSK_CREDENTIAL_KEY: ${OPSK_CREDENTIAL_KEY:-}
-  OPSK_COOKIE_SECURE: ${OPSK_COOKIE_SECURE:-false}
-  OPSK_TRUSTED_PROXIES: ${OPSK_TRUSTED_PROXIES:-}
-  OPSK_ALLOWED_ORIGINS: ${OPSK_ALLOWED_ORIGINS:-}
-  OPSK_HTTP_MAX_BODY_SIZE: ${OPSK_HTTP_MAX_BODY_SIZE:-5MiB}
-  OPSK_HTTP_READ_TIMEOUT: ${OPSK_HTTP_READ_TIMEOUT:-15m}
-  OPSK_HTTP_RATE_LIMIT_PER_MINUTE: ${OPSK_HTTP_RATE_LIMIT_PER_MINUTE:-600}
-  OPSK_SESSION_ACCESS_TTL: ${OPSK_SESSION_ACCESS_TTL:-30m}
-  OPSK_SESSION_REFRESH_TTL: ${OPSK_SESSION_REFRESH_TTL:-720h}
-  OPSK_CACHE_BACKEND: ${OPSK_CACHE_BACKEND:-postgres}
-  OPSK_REDIS_URL: ${OPSK_REDIS_URL:-}
-  OPSK_STORAGE_BACKEND: ${OPSK_STORAGE_BACKEND:-postgres}
-  OPSK_REPOSITORY_LOCAL_ROOT: ${OPSK_REPOSITORY_LOCAL_ROOT:-/var/lib/opsseek/repositories}
-  OPSK_STORAGE_S3_PROVIDER: ${OPSK_STORAGE_S3_PROVIDER:-minio}
-  OPSK_STORAGE_S3_ENDPOINT: ${OPSK_STORAGE_S3_ENDPOINT:-}
-  OPSK_STORAGE_S3_BUCKET: ${OPSK_STORAGE_S3_BUCKET:-}
-  OPSK_STORAGE_S3_PREFIX: ${OPSK_STORAGE_S3_PREFIX:-repositories}
-  OPSK_STORAGE_S3_ACCESS_KEY: ${OPSK_STORAGE_S3_ACCESS_KEY:-}
-  OPSK_STORAGE_S3_SECRET_KEY: ${OPSK_STORAGE_S3_SECRET_KEY:-}
-  OPSK_STORAGE_S3_USE_SSL: ${OPSK_STORAGE_S3_USE_SSL:-false}
-  OPSK_REPOSITORY_MAX_BUNDLE_SIZE: ${OPSK_REPOSITORY_MAX_BUNDLE_SIZE:-512MiB}
-  OPSK_REPOSITORY_CACHE_ROOT: ${OPSK_REPOSITORY_CACHE_ROOT:-/tmp/opsseek-repository-cache}
-  OPSK_REPOSITORY_CACHE_MAX_SIZE: ${OPSK_REPOSITORY_CACHE_MAX_SIZE:-4GiB}
-  OPSK_REPOSITORY_TIMEOUT: ${OPSK_REPOSITORY_TIMEOUT:-5m}
-  OPSK_CONNECTOR_TIMEOUT: ${OPSK_CONNECTOR_TIMEOUT:-10s}
-  OPSK_CONNECTOR_MAX_CONCURRENCY: ${OPSK_CONNECTOR_MAX_CONCURRENCY:-8}
-  OPSK_CONNECTOR_MAX_RESPONSE_SIZE: ${OPSK_CONNECTOR_MAX_RESPONSE_SIZE:-4MiB}
-  OPSK_MCP_ENHANCED_SECURITY: ${OPSK_MCP_ENHANCED_SECURITY:-false}
-  OPSK_DIAGNOSIS_COLLABORATION: ${OPSK_DIAGNOSIS_COLLABORATION:-2}
-  OPSK_DIAGNOSIS_MAX_SUBAGENTS: ${OPSK_DIAGNOSIS_MAX_SUBAGENTS:-8}
-  OPSK_DIAGNOSIS_SUBAGENT_CONCURRENCY: ${OPSK_DIAGNOSIS_SUBAGENT_CONCURRENCY:-4}
-  OPSK_ENGINE_MAX_CONCURRENCY: ${OPSK_ENGINE_MAX_CONCURRENCY:-16}
-
 services:
   server:
     image: ${IMAGE_REPOSITORY:-opsseek}-server:${IMAGE_TAG:-local}
@@ -73,10 +12,17 @@ services:
         bind:
           create_host_path: false
     environment:
-      <<: *execution-environment
-      OPSK_SERVICE_ROLES: server
+      - OPSK_SERVICE_ROLES=server
+      - OPSK_LISTEN_PORT=${OPSK_LISTEN_PORT:-8080}
+      - OPSK_DB_HOST=${OPSK_DB_HOST:-postgres:5432}
+      - OPSK_DB_NAME=${OPSK_DB_NAME:-opsseek}
+      - OPSK_DB_USER=${OPSK_DB_USER:-opsseek}
+      - OPSK_DB_PASSWORD=${OPSK_DB_PASSWORD:-opsseek}
+      - OPSK_BASE_PATH=${OPSK_BASE_PATH:-/opsseek}
+      - OPSK_LOG_FORMAT=${OPSK_LOG_FORMAT:-raw}
+      - OPSK_OTEL_ENDPOINT=${OPSK_OTEL_ENDPOINT:-}
     ports:
-      - "${OPSK_LISTEN_PORT:-8080}:8080"
+      - "${OPSK_LISTEN_PORT:-8080}:${OPSK_LISTEN_PORT:-8080}"
     depends_on:
       - postgres
     restart: unless-stopped
@@ -94,8 +40,15 @@ services:
         bind:
           create_host_path: false
     environment:
-      <<: *execution-environment
-      OPSK_SERVICE_ROLES: worker
+      - OPSK_SERVICE_ROLES=worker
+      - OPSK_LISTEN_PORT=${OPSK_LISTEN_PORT:-8080}
+      - OPSK_DB_HOST=${OPSK_DB_HOST:-postgres:5432}
+      - OPSK_DB_NAME=${OPSK_DB_NAME:-opsseek}
+      - OPSK_DB_USER=${OPSK_DB_USER:-opsseek}
+      - OPSK_DB_PASSWORD=${OPSK_DB_PASSWORD:-opsseek}
+      - OPSK_BASE_PATH=${OPSK_BASE_PATH:-/opsseek}
+      - OPSK_LOG_FORMAT=${OPSK_LOG_FORMAT:-raw}
+      - OPSK_OTEL_ENDPOINT=${OPSK_OTEL_ENDPOINT:-}
     depends_on:
       - postgres
     restart: unless-stopped
@@ -105,8 +58,15 @@ services:
     container_name: opsseek-scheduler
     profiles: ["svc"]
     environment:
-      <<: *runtime-environment
-      OPSK_SERVICE_ROLES: scheduler
+      - OPSK_SERVICE_ROLES=scheduler
+      - OPSK_LISTEN_PORT=${OPSK_LISTEN_PORT:-8080}
+      - OPSK_DB_HOST=${OPSK_DB_HOST:-postgres:5432}
+      - OPSK_DB_NAME=${OPSK_DB_NAME:-opsseek}
+      - OPSK_DB_USER=${OPSK_DB_USER:-opsseek}
+      - OPSK_DB_PASSWORD=${OPSK_DB_PASSWORD:-opsseek}
+      - OPSK_BASE_PATH=${OPSK_BASE_PATH:-/opsseek}
+      - OPSK_LOG_FORMAT=${OPSK_LOG_FORMAT:-raw}
+      - OPSK_OTEL_ENDPOINT=${OPSK_OTEL_ENDPOINT:-}
     depends_on:
       - postgres
     restart: unless-stopped
@@ -131,10 +91,17 @@ services:
         bind:
           create_host_path: false
     environment:
-      <<: *execution-environment
-      OPSK_SERVICE_ROLES: server,scheduler,worker
+      - OPSK_SERVICE_ROLES=server,scheduler,worker
+      - OPSK_LISTEN_PORT=${OPSK_LISTEN_PORT:-8080}
+      - OPSK_DB_HOST=${OPSK_DB_HOST:-postgres:5432}
+      - OPSK_DB_NAME=${OPSK_DB_NAME:-opsseek}
+      - OPSK_DB_USER=${OPSK_DB_USER:-opsseek}
+      - OPSK_DB_PASSWORD=${OPSK_DB_PASSWORD:-opsseek}
+      - OPSK_BASE_PATH=${OPSK_BASE_PATH:-/opsseek}
+      - OPSK_LOG_FORMAT=${OPSK_LOG_FORMAT:-raw}
+      - OPSK_OTEL_ENDPOINT=${OPSK_OTEL_ENDPOINT:-}
     ports:
-      - "${OPSK_LISTEN_PORT:-8080}:8080"
+      - "${OPSK_LISTEN_PORT:-8080}:${OPSK_LISTEN_PORT:-8080}"
     depends_on:
       - postgres
     restart: unless-stopped
@@ -143,12 +110,12 @@ services:
     image: pgvector/pgvector:pg16
     container_name: opsseek-postgres
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-postgres}
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      OPSK_DB_NAME: ${OPSK_DB_NAME:-opsseek}
-      OPSK_DB_USER: ${OPSK_DB_USER:-opsseek}
-      OPSK_DB_PASSWORD: ${OPSK_DB_PASSWORD:-opsseek}
+      - POSTGRES_DB=${POSTGRES_DB:-postgres}
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
+      - OPSK_DB_NAME=${OPSK_DB_NAME:-opsseek}
+      - OPSK_DB_USER=${OPSK_DB_USER:-opsseek}
+      - OPSK_DB_PASSWORD=${OPSK_DB_PASSWORD:-opsseek}
     ports:
       - "5432:5432"
     volumes:
@@ -160,17 +127,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
-    restart: unless-stopped
-
-  nats:
-    image: nats:2.11-alpine
-    container_name: opsseek-nats
-    profiles: ["nats"]
-    command: ["-js", "-sd", "/data"]
-    volumes:
-      - nats-data:/data
-    ports:
-      - "4222:4222"
     restart: unless-stopped
 
   jaeger:
@@ -244,7 +200,6 @@ services:
 
 volumes:
   postgres-data:
-  nats-data:
   prometheus-data:
   loki-data:
   grafana-data:

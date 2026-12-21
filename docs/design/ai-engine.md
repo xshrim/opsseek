@@ -604,7 +604,7 @@ Direct 调用 Dataset Retrieve API。Agent MCP 工具接收 `knowledge_base_id`�
 `query`、`top_k` 和 `metadata_filters`，返回 `chunks`（每项含 `document_id`、`title`、`content`、可选
 `source_uri` 和 `score`）或等价 `records`。适配层将两者归一化到同一证据契约并校验授权库范围。
 知识检索在 Engine 事件中使用 `knowledge.*` 生命周期，和 `tool.*` 运维工具调用分开展示。
-结论使用 `[evidence:ID]` 引用；界面从本次执行证据中读取文档标题和来源地址，来源地址缺失时不推造链接。
+结论使用 `[evidence:ID]` 引用实时或工具证据，知识片段使用 `[knowledge:ID]` 引用；界面从本次执行证据中读取文档标题和来源地址，来源地址缺失时不推造链接。
 
 当前最小管理 API：
 

@@ -2,7 +2,6 @@ package connector
 
 import (
 	"context"
-	"fmt"
 	mt "opsseek/backend/tool/mongodb"
 	"time"
 )
@@ -20,7 +19,7 @@ func (s *Service) TestMongoDBDraft(ctx context.Context, in MongoDBDraftInput) (M
 	_, err := mt.Health(ctx, in.ConnectionInput)
 	out.LatencyMS = time.Since(started).Milliseconds()
 	if err != nil {
-		out.Message = fmt.Sprintf("MongoDB 连接测试失败：%s", err)
+		out.Message = publicMessage(err)
 		return out, nil
 	}
 	out.Status = "succeeded"

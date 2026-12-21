@@ -252,7 +252,7 @@
           on:click={rebuildKnowledgeIndex}
           disabled={knowledgeIndexBusy || busy || !selectedResourceCanUpdate}
           aria-label="重建知识库索引"
-          title="重建知识库索引"><RefreshCw size={15} />重建</button
+          data-tooltip="重建知识库索引"><RefreshCw size={15} />重建</button
         >{/if}
     </section>
   {/if}

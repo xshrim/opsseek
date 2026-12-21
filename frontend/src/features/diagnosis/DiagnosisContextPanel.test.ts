@@ -166,14 +166,16 @@ it('presents context layouts as compact selectable tabs', () => {
   const layoutTabs = document.querySelectorAll<HTMLButtonElement>(
     '.diagnosis-context-layout-tabs [role="tab"]'
   );
-  expect(layoutTabs).toHaveLength(2);
+  expect(layoutTabs).toHaveLength(3);
   expect(
     document.querySelectorAll(
       '.diagnosis-context-layout-tabs svg, .diagnosis-context-layout-tabs small'
     )
   ).toHaveLength(0);
-  expect(layoutTabs[0].textContent).toContain('分层导航');
-  expect(layoutTabs[0].getAttribute('aria-selected')).toBe('true');
+  expect(layoutTabs[0].textContent).toContain('卡片选择');
+  expect(layoutTabs[0].getAttribute('aria-selected')).toBe('false');
+  expect(layoutTabs[1].textContent).toContain('分层导航');
+  expect(layoutTabs[1].getAttribute('aria-selected')).toBe('true');
   expect(
     [...document.querySelectorAll('.diagnosis-context-section-title')]
       .find((title) => title.querySelector('strong')?.textContent === '应用')
@@ -184,10 +186,10 @@ it('presents context layouts as compact selectable tabs', () => {
       .find((title) => title.querySelector('strong')?.textContent === '资源')
       ?.querySelector('small')?.textContent
   ).toBe('0 / 1');
-  expect(layoutTabs[1].textContent).toContain('紧凑表格');
-  layoutTabs[1].click();
+  expect(layoutTabs[2].textContent).toContain('紧凑表格');
+  layoutTabs[2].click();
   flushSync();
-  expect(layoutTabs[1].getAttribute('aria-selected')).toBe('true');
+  expect(layoutTabs[2].getAttribute('aria-selected')).toBe('true');
   expect(document.querySelector('.diagnosis-context-table')).not.toBeNull();
   expect(
     document.querySelector('.diagnosis-context-table-toolbar > strong')
@@ -198,7 +200,7 @@ it('presents context layouts as compact selectable tabs', () => {
       .querySelector('.diagnosis-context-table-toolbar')
       ?.classList.contains('diagnosis-context-section-title')
   ).toBe(true);
-  layoutTabs[0].click();
+  layoutTabs[1].click();
   flushSync();
   expect(
     document.querySelector('.diagnosis-context-section-title > strong')
@@ -209,6 +211,32 @@ it('presents context layouts as compact selectable tabs', () => {
       .querySelector('.diagnosis-context-section-title')
       ?.classList.contains('diagnosis-context-table-toolbar')
   ).toBe(false);
+});
+
+it('cycles card, navigation, and table layouts with the arrow controls', () => {
+  mountPanel({
+    targets: [resource('r1', 'Host', '主机一')],
+    applications: [application('a1', '应用一')],
+    targetIds: [],
+    applicationIds: []
+  });
+
+  const arrows = document.querySelectorAll<HTMLButtonElement>(
+    '.diagnosis-context-layout-arrow'
+  );
+  expect(arrows).toHaveLength(2);
+  arrows[0].click();
+  flushSync();
+  expect(
+    document.querySelectorAll('.diagnosis-context-card-grid')
+  ).toHaveLength(2);
+
+  arrows[1].click();
+  flushSync();
+  expect(document.querySelector('.diagnosis-context-table')).toBeNull();
+  arrows[1].click();
+  flushSync();
+  expect(document.querySelector('.diagnosis-context-table')).not.toBeNull();
 });
 
 it('uses scheme 04 domain groups with visible type-level selection lists', () => {
@@ -240,7 +268,7 @@ it('uses scheme 04 domain groups with visible type-level selection lists', () =>
     ...groups[0].querySelectorAll<HTMLElement>('[data-context-type]')
   ];
   expect(runtimeTypes).toHaveLength(2);
-  expect(runtimeTypes.every((type) => type.tagName === 'SECTION')).toBe(true);
+  expect(runtimeTypes.every((type) => type.tagName === 'DETAILS')).toBe(true);
   expect(
     runtimeTypes[0].querySelector('input[aria-label^="全选"]')
   ).not.toBeNull();
@@ -331,7 +359,7 @@ it('uses scheme 04 team and project groups and shows all visible objects in both
 
   document
     .querySelector<HTMLButtonElement>(
-      '.diagnosis-context-layout-tabs button:nth-child(2)'
+      '.diagnosis-context-layout-tabs button:nth-child(3)'
     )!
     .click();
   flushSync();
@@ -342,12 +370,91 @@ it('uses scheme 04 team and project groups and shows all visible objects in both
     )
   ];
   expect(rows).toHaveLength(4);
-  expect(rows.map((row) => row.cells[1].textContent).sort()).toEqual(
-    ['主库', '主机一', '应用一', '应用二'].sort()
-  );
+  expect(
+    rows
+      .map(
+        (row) =>
+          row.querySelector<HTMLElement>(
+            '.diagnosis-context-table-object > span'
+          )?.textContent
+      )
+      .sort()
+  ).toEqual(['主库', '主机一', '应用一', '应用二'].sort());
   expect(
     document.querySelector('.diagnosis-context-table-search')
   ).not.toBeNull();
+});
+
+it('keeps navigation row names non-selectable and uses checkboxes for selection', () => {
+  const toggleApplication = vi.fn();
+  const toggleResource = vi.fn();
+  mountPanel({
+    targets: [resource('r1', 'Host', '主机一')],
+    applications: [application('a1', '应用一', 'p1')],
+    targetIds: [],
+    applicationIds: [],
+    projects: [project('p1', '项目一', 't1')],
+    teams: [{ id: 't1', name: '团队一' }],
+    toggleApplication,
+    toggleResource
+  });
+
+  const team = document.querySelector<HTMLElement>('[data-context-team]')!;
+  team.querySelector<HTMLElement>('summary strong')!.click();
+  flushSync();
+  expect(team.hasAttribute('open')).toBe(false);
+  expect(toggleApplication).not.toHaveBeenCalled();
+  team.querySelector<HTMLElement>('summary strong')!.click();
+  flushSync();
+  const projectDetails = team.querySelector<HTMLElement>(
+    '[data-context-project]'
+  )!;
+  projectDetails.querySelector<HTMLElement>('summary strong')!.click();
+  flushSync();
+  expect(projectDetails.hasAttribute('open')).toBe(false);
+  expect(toggleApplication).not.toHaveBeenCalled();
+  projectDetails.querySelector<HTMLElement>('summary strong')!.click();
+  flushSync();
+
+  const applicationRow = document.querySelector<HTMLElement>(
+    '[aria-label="团队一 项目一 可选应用"] > div'
+  )!;
+  applicationRow.querySelector('strong')!.click();
+  expect(toggleApplication).not.toHaveBeenCalled();
+  applicationRow
+    .querySelector<HTMLInputElement>('input')!
+    .dispatchEvent(new Event('change', { bubbles: true }));
+  expect(toggleApplication).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'a1' })
+  );
+
+  const resourceGroup = document.querySelector<HTMLElement>(
+    '[data-context-domain]'
+  )!;
+  resourceGroup
+    .querySelector('summary')!
+    .dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true })
+    );
+  flushSync();
+  const resourceType = resourceGroup.querySelector<HTMLElement>(
+    '[data-context-type]'
+  )!;
+  resourceType
+    .querySelector('summary')!
+    .dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true })
+    );
+  flushSync();
+  const resourceRow = resourceType.querySelector<HTMLElement>(
+    '.diagnosis-resource-list-f > div'
+  )!;
+  resourceRow.querySelector('strong')!.click();
+  expect(toggleResource).not.toHaveBeenCalled();
+  resourceRow
+    .querySelector<HTMLInputElement>('input')!
+    .dispatchEvent(new Event('change', { bubbles: true }));
+  expect(toggleResource).toHaveBeenCalledWith('r1');
 });
 
 it('filters and sorts compact rows and can prioritize selected objects', () => {
@@ -361,7 +468,7 @@ it('filters and sorts compact rows and can prioritize selected objects', () => {
   });
   document
     .querySelector<HTMLButtonElement>(
-      '.diagnosis-context-layout-tabs button:nth-child(2)'
+      '.diagnosis-context-layout-tabs button:nth-child(3)'
     )!
     .click();
   flushSync();
@@ -376,7 +483,11 @@ it('filters and sorts compact rows and can prioritize selected objects', () => {
       '.diagnosis-context-table tbody tr'
     )
   ];
-  expect(rows()[0].cells[1].textContent).toBe('主机一');
+  expect(
+    rows()[0].querySelector<HTMLElement>(
+      '.diagnosis-context-table-object > span'
+    )?.textContent
+  ).toBe('主机一');
 
   const typeHeader = document.querySelector<HTMLButtonElement>(
     '.diagnosis-context-table th:nth-child(3) button'
@@ -407,7 +518,11 @@ it('filters and sorts compact rows and can prioritize selected objects', () => {
     )!
     .click();
   flushSync();
-  expect(rows()[0].cells[1].textContent).toBe('应用乙');
+  expect(
+    rows()[0].querySelector<HTMLElement>(
+      '.diagnosis-context-table-object > span'
+    )?.textContent
+  ).toBe('应用乙');
 
   const search = document.querySelector<HTMLInputElement>(
     '[aria-label="搜索诊断上下文对象"]'
@@ -416,7 +531,11 @@ it('filters and sorts compact rows and can prioritize selected objects', () => {
   search.dispatchEvent(new Event('input', { bubbles: true }));
   flushSync();
   expect(rows()).toHaveLength(1);
-  expect(rows()[0].cells[1].textContent).toBe('应用甲');
+  expect(
+    rows()[0].querySelector<HTMLElement>(
+      '.diagnosis-context-table-object > span'
+    )?.textContent
+  ).toBe('应用甲');
 
   rows()[0].querySelector('input')!.click();
   flushSync();

@@ -288,7 +288,8 @@ func TestServiceConnectionTestPersistsSanitizedFailureAndRetriesTemporaryErrors(
 	if calls != 2 {
 		t.Fatalf("adapter Test() calls = %d, want 2", calls)
 	}
-	if check.Status != "failed" || check.ErrorCategory != CategoryUpstream || check.Message != "上游服务不可用或返回错误" {
+	if check.Status != "failed" || check.ErrorCategory != CategoryUpstream ||
+		!strings.Contains(check.Message, "<redacted> body") {
 		t.Fatalf("Test() check = %#v", check)
 	}
 	if check.CheckedBy != nil {

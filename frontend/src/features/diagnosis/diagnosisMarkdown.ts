@@ -3,7 +3,13 @@ import { Marked, type RendererObject } from 'marked';
 
 export type DiagnosisMarkdownOptions = {
   renderMermaid?: boolean;
-  citations?: Record<string, { title: string; href?: string }>;
+  citations?: Record<string, DiagnosisMarkdownCitation>;
+};
+
+export type DiagnosisMarkdownCitation = {
+  title: string;
+  href?: string;
+  kind?: 'evidence' | 'knowledge';
 };
 
 function escapeHTML(text: string) {
@@ -66,20 +72,28 @@ export function renderDiagnosisMarkdown(
     html: ({ text }) => escapeHTML(text),
     text({ text }) {
       const source = String(text ?? '');
-      const pattern = /\[evidence:([A-Za-z0-9_-]+)\]/g;
+      const pattern = /\[(evidence|knowledge):([A-Za-z0-9_-]+)\]/g;
       let output = '';
       let offset = 0;
       for (const match of source.matchAll(pattern)) {
         const index = match.index ?? 0;
         output += escapeHTML(source.slice(offset, index));
-        const id = match[1];
+        const markerKind = (match[1] ?? 'evidence') as 'evidence' | 'knowledge';
+        const id = match[2] ?? '';
         const citation = options.citations?.[id];
-        const href =
-          citation?.href && /^(?:https?:|mailto:)/i.test(citation.href)
-            ? citation.href
-            : `#evidence-${encodeURIComponent(id)}`;
+        const kind = citation?.kind ?? markerKind;
+        const externalKnowledgeLink =
+          kind === 'knowledge' &&
+          Boolean(
+            citation?.href && /^(?:https?:|mailto:)/i.test(citation.href)
+          );
+        const href = externalKnowledgeLink
+          ? (citation?.href ?? '')
+          : `#evidence-${encodeURIComponent(id)}`;
         const title = citation?.title?.trim() || `证据 ${id.slice(0, 8)}`;
-        output += `<a class="diagnosis-citation" href="${escapeHTML(href)}"${citation?.href ? ' target="_blank" rel="noreferrer"' : ''} title="${escapeHTML(title)}">${escapeHTML(title)}</a>`;
+        const label = kind === 'knowledge' ? '知' : '证';
+        const tooltip = `${kind === 'knowledge' ? '知识' : '证据'}：${title} · 编号：${id}`;
+        output += `<a class="diagnosis-citation diagnosis-citation-${kind}" href="${escapeHTML(href)}" data-evidence-id="${escapeHTML(id)}" data-citation-kind="${kind}"${externalKnowledgeLink ? ' target="_blank" rel="noreferrer"' : ''} data-tooltip="${escapeHTML(tooltip)}" aria-label="${escapeHTML(tooltip)}">${label}</a>`;
         offset = index + match[0].length;
       }
       return output + escapeHTML(source.slice(offset));

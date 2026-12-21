@@ -81,36 +81,6 @@
     line-height: 12px;
     place-items: center;
   }
-  .form-field-label-note::after {
-    position: absolute;
-    z-index: 60;
-    top: calc(100% + 6px);
-    left: 0;
-    width: max-content;
-    max-width: min(320px, calc(100vw - 32px));
-    padding: 6px 9px;
-    border-radius: 4px;
-    color: var(--theme-fg);
-    background: var(--theme-bg-surface);
-    box-shadow: var(--theme-shadow-soft);
-    content: attr(data-tooltip);
-    font-size: 11px;
-    font-weight: 400;
-    line-height: 1.35;
-    opacity: 0;
-    overflow-wrap: anywhere;
-    pointer-events: none;
-    transform: translateY(-2px);
-    transition:
-      opacity 120ms ease,
-      transform 120ms ease;
-    visibility: hidden;
-  }
-  .form-field-label-note:hover::after {
-    opacity: 1;
-    transform: translateY(0);
-    visibility: visible;
-  }
   .form-field-label-note.warning {
     color: var(--theme-warning);
     opacity: 1;
