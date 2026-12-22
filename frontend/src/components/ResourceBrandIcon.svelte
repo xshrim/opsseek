@@ -12,7 +12,7 @@
 
   export let resource: {
     kind: string;
-    subtype?: string;
+    form?: string;
     config?: Record<string, unknown>;
   };
   export let fallback = '◇';

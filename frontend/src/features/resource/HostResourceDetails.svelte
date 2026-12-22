@@ -13,9 +13,9 @@
   export let formatDate: (value: string) => string;
 
   $: config = resource.config ?? {};
-  $: subtype = String(resource.subtype ?? 'Direct');
-  $: accessMode = subtype.toLowerCase() === 'agent' ? 'agent' : 'direct';
-  $: accessSummary = hostAccessSummary(subtype, config);
+  $: form = String(resource.form ?? 'Direct');
+  $: accessMode = form.toLowerCase() === 'agent' ? 'agent' : 'direct';
+  $: accessSummary = hostAccessSummary(form, config);
   $: connectionEndpoint =
     accessMode === 'agent'
       ? mcpServerEndpoint || '关联 MCP'

@@ -81,7 +81,7 @@
         >
       </div>
       <p class="docker-field-help">
-        资源子类型已经决定 Agent 接入方式；MCP 只提供工具传输路径。
+        资源形态已经决定 Agent 接入方式；MCP 只提供工具传输路径。
       </p>
       {#if !mcpServers.length}
         <div class="docker-agent-empty" role="status">

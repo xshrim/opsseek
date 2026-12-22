@@ -102,7 +102,7 @@ func TestExecutionPromptOmitsContextResourceIDs(t *testing.T) {
 	prompt, err := executionPrompt(Request{
 		Input: map[string]any{"application_id": "app-db-id", "question": "inspect"},
 		ResolvedContext: &ResolvedContext{
-			Resources: []ContextResource{{ID: "resource-db-id", ScopeID: "scope-db-id", Kind: "Repository", Name: "git", Subtype: "bundle"}},
+			Resources: []ContextResource{{ID: "resource-db-id", ScopeID: "scope-db-id", Kind: "Repository", Name: "git", Form: "bundle"}},
 			Facts: []ContextFact{{
 				ResourceID: "resource-db-id", Kind: "Docker", Summary: map[string]any{"resource_id": "resource-db-id", "name": "Docker"},
 			}},
@@ -114,7 +114,7 @@ func TestExecutionPromptOmitsContextResourceIDs(t *testing.T) {
 	if strings.Contains(prompt, "app-db-id") || strings.Contains(prompt, "resource-db-id") || strings.Contains(prompt, "application_id") {
 		t.Fatalf("internal IDs leaked into execution prompt: %s", prompt)
 	}
-	if !strings.Contains(prompt, "inspect") || !strings.Contains(prompt, "Docker") || !strings.Contains(prompt, `"selected_resources":[{"kind":"Repository","name":"git","subtype":"bundle"}]`) {
+	if !strings.Contains(prompt, "inspect") || !strings.Contains(prompt, "Docker") || !strings.Contains(prompt, `"selected_resources":[{"form":"bundle","kind":"Repository","name":"git"}]`) {
 		t.Fatalf("safe model input was lost: %s", prompt)
 	}
 }

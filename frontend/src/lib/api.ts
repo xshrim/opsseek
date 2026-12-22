@@ -250,7 +250,7 @@ export interface Resource {
   id: string;
   scope_id: string;
   kind: string;
-  subtype?: string;
+  form?: string;
   agent_ref?: string;
   schema_version: number;
   name: string;
@@ -1772,7 +1772,7 @@ export const api = {
     page?: number,
     pageSize?: number,
     query = '',
-    subtype = '',
+    form = '',
     scopeIds: string[] = [],
     search: Record<string, string> = {}
   ) => {
@@ -1783,7 +1783,7 @@ export const api = {
     }
     if (kind) params.set('kind', kind);
     if (query.trim()) params.set('q', query.trim());
-    if (subtype) params.set('subtype', subtype);
+    if (form) params.set('form', form);
     for (const scopeId of scopeIds) params.append('scope_id', scopeId);
     for (const [key, value] of Object.entries(search)) {
       if (value.trim()) params.set(`search_${key}`, value.trim());
@@ -2280,6 +2280,15 @@ export const api = {
     request<void>(
       `api/v1/diagnosis-sessions/${sessionId}/targets/${encodeURIComponent(resourceId)}`,
       { method: 'DELETE' }
+    ),
+  replaceDiagnosisTargets: (sessionId: string, resourceIds: string[]) =>
+    request<DiagnosisTarget[]>(
+      `api/v1/diagnosis-sessions/${sessionId}/targets`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ resource_ids: resourceIds }),
+        headers: { 'Content-Type': 'application/json' }
+      }
     ),
   askDiagnosis: (
     sessionId: string,

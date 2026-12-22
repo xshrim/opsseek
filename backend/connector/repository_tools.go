@@ -69,11 +69,11 @@ func (s *Service) testRepositoryGit(ctx context.Context, item resource.Resource)
 	return rt.ValidateRepositorySelection(ctx, in, branch, commitID)
 }
 func (s *Service) resolveRepositoryTools(ctx context.Context, item a.ContextResource, add engineToolAdder, setCleanup func(func() error)) error {
-	if strings.EqualFold(strings.TrimSpace(item.Subtype), "agent") {
+	if strings.EqualFold(strings.TrimSpace(item.Form), "agent") {
 		return fmt.Errorf("Repository agent resources must use the MCP provider")
 	}
 	backend := ""
-	if strings.EqualFold(strings.TrimSpace(item.Subtype), "bundle") {
+	if strings.EqualFold(strings.TrimSpace(item.Form), "bundle") {
 		backend = s.repositoryStorage.Backend
 		if backend == "" {
 			backend = "postgres"
@@ -82,7 +82,7 @@ func (s *Service) resolveRepositoryTools(ctx context.Context, item a.ContextReso
 	storageKey := stringValue(item.Config, "storage_key")
 	path, s3Endpoint, s3Bucket, s3Prefix := "", "", "", ""
 	url, branch := "", ""
-	if strings.EqualFold(strings.TrimSpace(item.Subtype), "git") {
+	if strings.EqualFold(strings.TrimSpace(item.Form), "git") {
 		url = stringValue(item.Config, "url")
 		endpoint := stringValue(item.Config, "endpoint")
 		branch, _ = rt.ParseEndpointSelection("Git", url, endpoint)
@@ -93,7 +93,7 @@ func (s *Service) resolveRepositoryTools(ctx context.Context, item a.ContextReso
 			branch = stringValue(item.Config, "default_branch")
 		}
 	}
-	if strings.EqualFold(strings.TrimSpace(item.Subtype), "bundle") {
+	if strings.EqualFold(strings.TrimSpace(item.Form), "bundle") {
 		endpoint := stringValue(item.Config, "endpoint")
 		branch, _ = rt.ParseEndpointSelection("Bundle", "", endpoint)
 		if endpoint != "" && branch == "" {
@@ -131,7 +131,7 @@ func (s *Service) resolveRepositoryTools(ctx context.Context, item a.ContextReso
 		}
 	}
 	if item.Binding == nil || (stringValue(item.Binding, "revision") == "" && stringValue(item.Binding, "branch") == "" && stringValue(item.Binding, "commit_id") == "") {
-		_, revision := rt.ParseEndpointSelection(item.Subtype, url, stringValue(item.Config, "endpoint"))
+		_, revision := rt.ParseEndpointSelection(item.Form, url, stringValue(item.Config, "endpoint"))
 		in.PinnedRevision = revision
 	}
 	secret, configured, err := s.resourceSecret(ctx, item.ID)

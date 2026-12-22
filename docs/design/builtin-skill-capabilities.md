@@ -1,6 +1,6 @@
 # 内置技能能力清单
 
-这是 I008-R002 与 R006 的实现清单。资源类型使用数据库中的规范值（例如 `Elasticsearch`），技能名称使用标准小写连字符。每种类型与 Application 均有两个内置包：`<type>-diagnosis-builtin` 和 `<type>-inspection-builtin`；子类型差异写在同一资源层中。
+这是 I008-R002 与 R006 的实现清单。资源类型使用数据库中的规范值（例如 `Elasticsearch`），技能名称使用标准小写连字符。每种类型与 Application 均有两个内置包：`<type>-diagnosis-builtin` 和 `<type>-inspection-builtin`；资源形态差异写在同一资源层中。
 
 所有平台内置技能均为单文件中文 `SKILL.md`。诊断包使用问题驱动的取证与根因报告结构；巡检包使用固定检查、风险分级和覆盖报告结构。二者都采用“目标与适用范围、安全与执行红线、输入与输出约定、标准执行工作流、判定规则与参考映射、输出报告模板”组织。完整 Schema 和实际别名只从本轮 Tool Catalog 获取。
 
@@ -30,7 +30,7 @@
 | Loki | loki-diagnosis-builtin<br>loki-inspection-builtin | `connector.query_logs` | 只有发现同名工具才可用 | `backend/connector/engine_tools.go`、`backend/connector/loki.go` |
 | MCP | mcp-diagnosis-builtin<br>mcp-inspection-builtin | 不适用 | 运行时发现并授权的工具，无固定静态清单 | `backend/mcp/engine_tools.go`、`backend/mcp/resource_service.go` |
 | Artifact | artifact-diagnosis-builtin<br>artifact-inspection-builtin | 无原生仓库检索/制品读取工具 | 无专用 Agent 映射 | 配置关系；可使用已授权运行时、代码库或动态 MCP 的相关证据，但不能虚构制品下载工具 |
-| KnowledgeBase | knowledgebase-diagnosis-builtin<br>knowledgebase-inspection-builtin | Engine KnowledgeRetriever：Local 索引、Dify API；Agent 通过 MCP `knowledge_search` 契约 | 知识检索层内部按 KnowledgeBase subtype 分派，不向模型暴露任意 MCP 工具 | 检索结果提供文档标题、来源地址、片段位置和 Evidence ID |
+| KnowledgeBase | knowledgebase-diagnosis-builtin<br>knowledgebase-inspection-builtin | Engine KnowledgeRetriever：Local 索引、Dify API；Agent 通过 MCP `knowledge_search` 契约 | 知识检索层内部按 KnowledgeBase form 分派，不向模型暴露任意 MCP 工具 | 检索结果提供文档标题、来源地址、片段位置和 Evidence ID |
 | Nginx | nginx-diagnosis-builtin<br>nginx-inspection-builtin | 无专用诊断适配器 | 无专用 Agent 映射 | 通过已关联运行时的进程、文件日志、配置与已接入监控取证 |
 | TongHttpServer | tong-http-server-diagnosis-builtin<br>tong-http-server-inspection-builtin | 无专用诊断适配器 | 无专用 Agent 映射 | 通过已关联运行时及明确可用的监控/日志取证，不假定 Nginx 配置兼容 |
 | Tempo | tempo-diagnosis-builtin<br>tempo-inspection-builtin | 无专用链路查询适配器 | 无专用 Agent 映射 | 仅可使用实际发现、已授权的 MCP 链路工具或现有日志证据 |

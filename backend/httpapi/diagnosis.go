@@ -60,6 +60,10 @@ type diagnosisTargetRemover interface {
 	RemoveTarget(context.Context, string, string) error
 }
 
+type diagnosisTargetReplacer interface {
+	ReplaceTargets(context.Context, string, []string) ([]diagnosis.Target, error)
+}
+
 type diagnosisCanceller interface {
 	Cancel(context.Context, string) error
 }
@@ -110,6 +114,10 @@ type updateDiagnosisSharingRequest struct {
 type addDiagnosisTargetRequest struct {
 	ResourceID string `json:"resource_id"`
 }
+
+type replaceDiagnosisTargetsRequest struct {
+	ResourceIDs []string `json:"resource_ids"`
+}
 type askDiagnosisRequest struct {
 	Content              string                 `json:"content"`
 	SkillID              string                 `json:"skill_id,omitempty"`
@@ -148,6 +156,7 @@ func registerDiagnosisRoutes(router chi.Router, service diagnosisService, audito
 		router.With(guard(authorization.DiagnosisRead)).Get("/evidence", h.evidenceHistory)
 		router.With(guard(authorization.DiagnosisRead)).Get("/evidence/{evidenceID}", h.evidenceDetail)
 		router.With(guard(authorization.DiagnosisStart)).Post("/targets", h.addTarget)
+		router.With(guard(authorization.DiagnosisStart)).Put("/targets", h.replaceTargets)
 		router.With(guard(authorization.DiagnosisStart)).Delete("/targets/{resourceID}", h.removeTarget)
 		router.With(guard(authorization.DiagnosisStart)).Post("/messages", h.ask)
 		router.With(guard(authorization.DiagnosisStart)).Patch("/messages/{messageID}", h.updateQueuedMessage)
@@ -306,6 +315,25 @@ func (h diagnosisHandler) removeTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	h.record(r, "diagnosis.target.remove", "diagnosis_session", chi.URLParam(r, "sessionID"), "")
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h diagnosisHandler) replaceTargets(w http.ResponseWriter, r *http.Request) {
+	replacer, ok := h.service.(diagnosisTargetReplacer)
+	if !ok {
+		writeError(w, r, http.StatusNotImplemented, "target_replace_unavailable", "Diagnosis target replacement is unavailable")
+		return
+	}
+	var body replaceDiagnosisTargetsRequest
+	if !decodeRequest(w, r, &body) {
+		return
+	}
+	items, err := replacer.ReplaceTargets(r.Context(), chi.URLParam(r, "sessionID"), body.ResourceIDs)
+	if err != nil {
+		writeDiagnosisError(w, r, err)
+		return
+	}
+	h.record(r, "diagnosis.targets.replace", "diagnosis_session", chi.URLParam(r, "sessionID"), "")
+	writeJSON(w, http.StatusOK, items)
 }
 
 func (h diagnosisHandler) ask(w http.ResponseWriter, r *http.Request) {

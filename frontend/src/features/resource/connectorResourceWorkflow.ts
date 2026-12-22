@@ -22,7 +22,7 @@ function connectionBody(
 ) {
   const agent = state.accessMode === 'agent';
   return {
-    subtype: agent ? 'Agent' : 'Direct',
+    form: agent ? 'Agent' : 'Direct',
     agent_ref: agent ? state.mcpResourceId : null,
     config,
     ...(credential ? { credential } : {})

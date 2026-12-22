@@ -8,7 +8,7 @@ function repositoryResource(id: string): Resource {
   return {
     id,
     kind: 'Repository',
-    subtype: 'Git',
+    form: 'Git',
     scope_id: 'scope',
     schema_version: 1,
     name: id,
@@ -40,7 +40,7 @@ it('shows the concrete backend reason when an existing repository preview fails'
   component = mount(RepositoryResourceDetails, {
     target: document.body,
     props: {
-      resource: { id: 'repo', kind: 'Repository', subtype: 'Git' } as Resource
+      resource: { id: 'repo', kind: 'Repository', form: 'Git' } as Resource
     }
   });
   flushSync();
@@ -74,7 +74,7 @@ it('previews a revision with GET and never persists it, including for read-only 
     name: 'Repository',
     labels: {},
     status: 'active',
-    subtype: 'Git',
+    form: 'Git',
     config: { endpoint: `main:${first}` },
     created_at: '',
     updated_at: ''
@@ -114,7 +114,7 @@ it('shows saved bundle fields and preview without an upload control', async () =
   const resource = {
     id: 'repo',
     kind: 'Repository',
-    subtype: 'Bundle',
+    form: 'Bundle',
     scope_id: 'scope',
     schema_version: 1,
     name: 'Repository',

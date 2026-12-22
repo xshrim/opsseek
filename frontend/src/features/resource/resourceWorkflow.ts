@@ -7,22 +7,22 @@ export function parseRocketMQNameServers(input: string): string[] {
     .filter(Boolean);
 }
 
-export function resourceAddStepTitle(step: number, kind: string, subtype = '') {
+export function resourceAddStepTitle(step: number, kind: string, form = '') {
   if (step === 1) return '基础配置';
   if (step === 3) return '总结核验';
   if (kind === 'Repository')
-    return subtype === 'Bundle' ? 'Bundle 上传' : 'Git 配置';
+    return form === 'Bundle' ? 'Bundle 上传' : 'Git 配置';
   return kind ? `${kind} 配置` : '配置资源';
 }
 export function resourceAddStepDescription(
   step: number,
   kind: string,
-  subtype = ''
+  form = ''
 ) {
   if (step === 1) return '配置资源类型、名称、归属和标签。';
   if (kind === 'Repository') {
     if (step === 3) return '确认代码仓库配置和连接核验结果。';
-    return subtype === 'Bundle'
+    return form === 'Bundle'
       ? '上传 Git Bundle 并在预览中选择分支与 commit。'
       : '配置远程仓库并预览所选分支与 commit。';
   }
@@ -300,14 +300,14 @@ export function hostAccessModeLabel(mode: string) {
 }
 
 export function hostAccessSummary(
-  subtype: string,
+  form: string,
   config: Record<string, unknown> | undefined
 ) {
-  const mode = String(subtype).toLowerCase();
+  const mode = String(form).toLowerCase();
   const authMethod = String(config?.auth_method ?? '').toLowerCase();
-  if (mode === 'agent' && !authMethod) return subtype;
-  if (!authMethod) return subtype;
-  return `${subtype} · ${authMethod === 'key' ? 'SSH 私钥' : 'SSH 密码'}`;
+  if (mode === 'agent' && !authMethod) return form;
+  if (!authMethod) return form;
+  return `${form} · ${authMethod === 'key' ? 'SSH 私钥' : 'SSH 密码'}`;
 }
 
 export function hostConnectionConfigurationValid(draft: HostConnectionDraft) {
@@ -398,8 +398,8 @@ export function dockerCredentialForSave(
   );
 }
 
-export function mcpTransportForSubtype(subtype: string) {
-  return subtype
+export function mcpTransportForForm(form: string) {
+  return form
     .trim()
     .toLowerCase()
     .replace(/[^a-z]/g, '') === 'sse'

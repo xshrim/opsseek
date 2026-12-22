@@ -36,7 +36,7 @@
 
   export let initial: {
     category: string;
-    subtype: string;
+    form: string;
     scopeId: string;
     resource?: Resource;
   };
@@ -62,7 +62,8 @@
   export let onSaved: (resource: Resource, nested: boolean) => void;
 
   let category = initial.category;
-  let subtype = initial.subtype;
+  let form =
+    initial.form || resourceCategoryOptions[initial.category]?.[0] || '';
   let scopeId = initial.scopeId;
   let resourceName = initial.resource?.name ?? '';
   let labels = formatLabels(initial.resource?.labels);
@@ -71,13 +72,13 @@
   let resourceBasicConfigurationAttempted = false;
   let editor: ResourceEditor | undefined = resourceEditorFor(category)?.({
     resource: initial.resource,
-    subtype
+    form
   });
   let parent: {
     editor: EditorGroup<'managed'>;
     scopeId: string;
     category: string;
-    subtype: string;
+    form: string;
     resourceName: string;
     labels: string;
   } | null = null;
@@ -94,7 +95,7 @@
   });
 
   $: editing = Boolean(editor?.state.editingResourceId);
-  $: createSchema = resourceSchemaForSelection(schemas, category, subtype);
+  $: createSchema = resourceSchemaForSelection(schemas, category, form);
   $: resourceKind = editor?.kind ?? createSchema?.kind ?? category;
   $: if (resourceKind === 'KnowledgeBase' && !resourceConfigValues.source_type)
     resourceConfigValues = { ...resourceConfigValues, source_type: 'local' };
@@ -102,7 +103,7 @@
     .filter((r) => r.kind === 'MCP')
     .sort((a, b) => a.name.localeCompare(b.name));
   $: basicComplete = Boolean(
-    category && subtype && resourceName.trim() && scopeId
+    category && form && resourceName.trim() && scopeId
   );
   $: configurationComplete = Boolean(
     resourceAddStep > 1 && editor?.valid(mcpServers)
@@ -111,7 +112,7 @@
     name: resourceName.trim(),
     labels: parseLabels(labels),
     scopeId,
-    subtype
+    form
   };
   $: repositoryError =
     editor?.group === 'repository'
@@ -135,10 +136,10 @@
   )
     scopeId = '';
 
-  function selectType(nextCategory: string, nextSubtype: string) {
+  function selectType(nextCategory: string, nextForm: string) {
     category = nextCategory;
-    subtype = nextSubtype;
-    editor = resourceEditorFor(category)?.({ subtype });
+    form = nextForm || resourceCategoryOptions[nextCategory]?.[0] || '';
+    editor = resourceEditorFor(category)?.({ form });
     resourceConfigValues = {};
     resourceSensitiveValues = {};
     resourceConfig = '{}';
@@ -148,7 +149,7 @@
   }
   function addMCP() {
     if (editor?.group !== 'managed') return;
-    parent = { editor, scopeId, category, subtype, resourceName, labels };
+    parent = { editor, scopeId, category, form, resourceName, labels };
     selectType('MCP', resourceCategoryOptions.MCP[0]);
     resourceName = labels = '';
     selectStep(1);
@@ -157,7 +158,7 @@
     if (!parent) return;
     const previous = parent;
     parent = null;
-    ({ scopeId, category, subtype, resourceName, labels } = previous);
+    ({ scopeId, category, form, resourceName, labels } = previous);
     if (id) previous.editor.state.mcpResourceId = id;
     previous.editor.state.draftTest = null;
     editor = previous.editor;
@@ -210,7 +211,7 @@
         if (editor.group === 'repository')
           editor.state.workflowError = repositoryConfigurationError(
             editor.state,
-            subtype
+            form
           );
         resourceAddStep = 2;
         return;
@@ -267,20 +268,20 @@
     return {
       kind: resourceKind,
       scope_id: scopeId,
-      subtype,
+      form,
       name: metadata.name,
       labels: metadata.labels,
       config,
       ...(credential ? { credential } : {}),
       ...(resourceKind === 'KnowledgeBase'
-        ? { agent_ref: subtype === 'Agent' ? knowledgeMCPResourceID : null }
+        ? { agent_ref: form === 'Agent' ? knowledgeMCPResourceID : null }
         : {})
     };
   }
   function resourceSchemaConfigurationComplete() {
     if (resourceKind === 'KnowledgeBase') {
       const sourceType = resourceConfigValues.source_type || 'local';
-      if (subtype === 'Agent' && !knowledgeMCPResourceID) return false;
+      if (form === 'Agent' && !knowledgeMCPResourceID) return false;
       if (sourceType === 'local')
         return Boolean(
           resourceConfigValues.embedding_provider_id?.trim() &&
@@ -291,7 +292,7 @@
         return Boolean(
           resourceConfigValues.base_url?.trim() &&
           resourceConfigValues.dataset_id?.trim() &&
-          (subtype === 'Agent' || resourceSensitiveValues.api_key?.trim())
+          (form === 'Agent' || resourceSensitiveValues.api_key?.trim())
         );
     }
     if (!createSchema?.schema.required?.length) return true;
@@ -357,7 +358,7 @@
   <ResourceWorkflowPanel
     step={resourceAddStep}
     kind={resourceKind}
-    {subtype}
+    {form}
     hasReviewStep={Boolean(editor)}
     {configurationComplete}
     basicConfigurationComplete={basicComplete}
@@ -366,18 +367,18 @@
     {#if resourceAddStep === 1}
       <ResourceBasicConfigStep
         bind:category
-        bind:subtype
+        bind:form
         bind:name={resourceName}
         bind:labels
         {scopeId}
         {scopeOptions}
         categoryOptions={resourceCategoryOptions}
-        subtypeOptions={resourceCategoryOptions[category] ?? []}
+        formOptions={resourceCategoryOptions[category] ?? []}
         bind:typeSelectionAttempted={resourceTypeSelectionAttempted}
         basicConfigurationAttempted={resourceBasicConfigurationAttempted}
         {editing}
         onSelectCategory={(value) => selectType(value, '')}
-        onSelectSubtype={(value) => selectType(category, value)}
+        onSelectForm={(value) => selectType(category, value)}
         onSelectScope={(value) => (scopeId = value)}
       />
     {:else if editor?.group === 'database'}
@@ -406,7 +407,7 @@
         {mcpServers}
         {savedCredential}
         confirmResourceWorkflow={() => confirmResourceWorkflow()}
-        {subtype}
+        {form}
         {scopeSummary}
         labelsConfigured={Boolean(labels.trim())}
         onAddMCP={addMCP}
@@ -474,7 +475,7 @@
             createSchema?.schema.required?.includes(key) ?? false}
           configurationAttempted={resourceBasicConfigurationAttempted}
         />
-        {#if resourceKind === 'KnowledgeBase' && subtype === 'Agent'}
+        {#if resourceKind === 'KnowledgeBase' && form === 'Agent'}
           <FormField label="知识检索 MCP 服务" required>
             <DropdownSelect
               bind:value={knowledgeMCPResourceID}

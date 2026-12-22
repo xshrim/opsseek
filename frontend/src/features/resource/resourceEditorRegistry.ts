@@ -10,7 +10,7 @@ import {
 } from './databaseResourceWorkflow';
 import {
   parseRocketMQNameServers,
-  mcpTransportForSubtype
+  mcpTransportForForm
 } from './resourceWorkflow';
 import {
   createMcpCredential,
@@ -35,9 +35,9 @@ export type EditorMetadata = {
   name: string;
   labels: Record<string, string>;
   scopeId: string;
-  subtype: string;
+  form: string;
 };
-export type EditorInput = { subtype: string; resource?: Resource };
+export type EditorInput = { form: string; resource?: Resource };
 type AccessState = { accessMode: 'direct' | 'agent'; mcpResourceId: string };
 type Check = Parameters<typeof checks.runDraftCheck>[0];
 
@@ -48,8 +48,7 @@ function connectionState<S extends AccessState>(
 ) {
   if (input.resource) return load(input.resource);
   const state = create();
-  state.accessMode =
-    input.subtype.toLowerCase() === 'agent' ? 'agent' : 'direct';
+  state.accessMode = input.form.toLowerCase() === 'agent' ? 'agent' : 'direct';
   return state;
 }
 
@@ -175,11 +174,11 @@ function redis<K extends 'Redis' | 'TongRDS'>(kind: K) {
   );
 }
 
-function mcp({ subtype, resource }: EditorInput) {
+function mcp({ form, resource }: EditorInput) {
   const state = {
     ...drafts.createMcpState(),
     editingResourceId: resource?.id ?? '',
-    transport: mcpTransportForSubtype(subtype)
+    transport: mcpTransportForForm(form)
   };
   if (resource) {
     const config = resource.config;
@@ -207,7 +206,7 @@ function mcp({ subtype, resource }: EditorInput) {
         ? await saveMcpCredential(state)
         : await createMcpCredential(state, Boolean(metadata.scopeId));
       return {
-        subtype,
+        form,
         config: mcpDraftConfig(state),
         ...(credential ? { credential } : {})
       };
@@ -225,16 +224,16 @@ function mcp({ subtype, resource }: EditorInput) {
   );
 }
 
-function repository({ subtype, resource }: EditorInput) {
+function repository({ form, resource }: EditorInput) {
   const state = repositoryDraft(resource);
   return record(
     'Repository',
     'repository',
     state,
-    () => !repositoryConfigurationError(state, subtype),
+    () => !repositoryConfigurationError(state, form),
     () => ({
-      subtype,
-      ...repositoryBody(state, subtype, state.existingResource ?? undefined)
+      form,
+      ...repositoryBody(state, form, state.existingResource ?? undefined)
     })
   );
 }

@@ -1600,7 +1600,7 @@
 .resource-map-columns {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(250px, 2fr);
+  grid-template-columns: minmax(0, 60%) minmax(0, calc(40% - 19px));
   gap: 19px;
   align-items: start;
 }
@@ -2151,17 +2151,19 @@
   overflow: hidden;
 }
 
+.expandable-table th.application-status-column,
 .expandable-table th.application-actions-column {
-  text-align: right;
+  text-align: center;
 }
 
+.expandable-table td.application-status-column,
 .expandable-table td.application-actions-column {
-  text-align: left;
+  text-align: center;
 }
 
 .application-table-actions {
   display: flex;
-  justify-content: flex-end;
+  justify-content: center;
   gap: 0;
 }
 
@@ -2574,7 +2576,7 @@
   }
 
   .resource-map-columns {
-    grid-template-columns: minmax(0, 1.4fr) minmax(225px, 0.8fr);
+    grid-template-columns: minmax(0, 60%) minmax(0, calc(40% - 19px));
   }
 }
 

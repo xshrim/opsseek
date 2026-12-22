@@ -97,7 +97,7 @@ func (r ResourceRetriever) Retrieve(ctx context.Context, query engine.KnowledgeQ
 	externalLimit := make(chan struct{}, 4)
 	hasExternal := false
 	for index, item := range items {
-		if strings.EqualFold(item.Subtype, resource.AccessModeAgent) {
+		if strings.EqualFold(item.Form, resource.AccessModeAgent) {
 			hasExternal = true
 			externalWait.Add(1)
 			go func(index int, item resource.KnowledgeBaseSource) {

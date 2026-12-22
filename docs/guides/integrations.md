@@ -2,7 +2,7 @@
 
 ## 1. 资源接入
 
-资源统一使用 `scope_id`、`kind`、`subtype`、`config` 和加密凭据。Direct 资源由平台 Connector 连接；MCP 资源通过 `agent_ref` 连接外部只读 MCP Server。两种方式都必须经过 Scope、资源状态、`resource:use`、超时、并发、响应大小和审计校验。
+资源统一使用 `scope_id`、`kind`、`form`、`config` 和加密凭据。Direct 资源由平台 Connector 连接；MCP 资源通过 `agent_ref` 连接外部只读 MCP Server。两种方式都必须经过 Scope、资源状态、`resource:use`、超时、并发、响应大小和审计校验。
 
 Application 是项目级聚合对象，只暴露其实例关联的受控工具，不把整套底层资源工具交给模型。目标定位使用人类可读名称、编码、命名空间或工作负载信息；数据库 UUID 不能作为外部运行时定位符。
 

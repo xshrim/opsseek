@@ -29,7 +29,7 @@ func TestApplicationInstanceEndpointPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host, err := resource.NewStore(pool).Create(ctx, resource.CreateInput{ScopeID: project.Scope.ID, Kind: "Host", Subtype: "Direct", SchemaVersion: 1, Status: "active", Name: "host", Labels: map[string]string{}, Config: map[string]any{}})
+	host, err := resource.NewStore(pool).Create(ctx, resource.CreateInput{ScopeID: project.Scope.ID, Kind: "Host", Form: "Direct", SchemaVersion: 1, Status: "active", Name: "host", Labels: map[string]string{}, Config: map[string]any{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,15 +149,15 @@ func TestApplicationDetailsHideResourcesOutsideResourceFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 	resources := resource.NewStore(pool)
-	visible, err := resources.Create(ctx, resource.CreateInput{ScopeID: project.Scope.ID, Kind: "Host", Subtype: "Direct", SchemaVersion: 1, Status: "active", Name: "visible-host", Labels: map[string]string{}, Config: map[string]any{}})
+	visible, err := resources.Create(ctx, resource.CreateInput{ScopeID: project.Scope.ID, Kind: "Host", Form: "Direct", SchemaVersion: 1, Status: "active", Name: "visible-host", Labels: map[string]string{}, Config: map[string]any{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	hiddenHost, err := resources.Create(ctx, resource.CreateInput{ScopeID: project.Scope.ID, Kind: "Host", Subtype: "Direct", SchemaVersion: 1, Status: "active", Name: "hidden-host", Labels: map[string]string{}, Config: map[string]any{}})
+	hiddenHost, err := resources.Create(ctx, resource.CreateInput{ScopeID: project.Scope.ID, Kind: "Host", Form: "Direct", SchemaVersion: 1, Status: "active", Name: "hidden-host", Labels: map[string]string{}, Config: map[string]any{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	hidden, err := resources.Create(ctx, resource.CreateInput{ScopeID: project.Scope.ID, Kind: "Redis", Subtype: "Direct", SchemaVersion: 1, Status: "active", Name: "hidden-cache", Labels: map[string]string{}, Config: map[string]any{}})
+	hidden, err := resources.Create(ctx, resource.CreateInput{ScopeID: project.Scope.ID, Kind: "Redis", Form: "Direct", SchemaVersion: 1, Status: "active", Name: "hidden-cache", Labels: map[string]string{}, Config: map[string]any{}})
 	if err != nil {
 		t.Fatal(err)
 	}

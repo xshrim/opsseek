@@ -101,7 +101,7 @@ func TestAgentHealthDiscoversAndCallsCanonicalHealthTool(t *testing.T) {
 	service := NewService(fakeResources{item: resource.Resource{ID: mcpID, ScopeID: "scope", Kind: "MCP", Config: map[string]any{
 		"transport": "streamable_http", "url": httpServer.URL, "tool_allowlist": []string{"nats_health"},
 	}}}, fakeSnapshots{})
-	if err := service.TestAgentHealth(context.Background(), resource.Resource{ID: "nats-1", ScopeID: "scope", Kind: "NATS", Subtype: "Agent", AgentRef: &mcpID, Config: map[string]any{"url": "nats://example.test:4222", "username": "opsseek"}}); err != nil {
+	if err := service.TestAgentHealth(context.Background(), resource.Resource{ID: "nats-1", ScopeID: "scope", Kind: "NATS", Form: "Agent", AgentRef: &mcpID, Config: map[string]any{"url": "nats://example.test:4222", "username": "opsseek"}}); err != nil {
 		t.Fatalf("TestAgentHealth() error = %v", err)
 	}
 	if !called {
@@ -153,7 +153,7 @@ func TestAgentHealthRejectsMCPHealthToolFailure(t *testing.T) {
 	service := NewService(fakeResources{item: resource.Resource{ID: mcpID, ScopeID: "scope", Kind: "MCP", Config: map[string]any{
 		"transport": "streamable_http", "url": httpServer.URL, "tool_allowlist": []string{"nats_health"},
 	}}}, fakeSnapshots{})
-	err := service.TestAgentHealth(context.Background(), resource.Resource{ID: "nats-1", ScopeID: "scope", Kind: "NATS", Subtype: "Agent", AgentRef: &mcpID, Config: map[string]any{}})
+	err := service.TestAgentHealth(context.Background(), resource.Resource{ID: "nats-1", ScopeID: "scope", Kind: "NATS", Form: "Agent", AgentRef: &mcpID, Config: map[string]any{}})
 	if err == nil || !strings.Contains(err.Error(), "MCP tool reported failure") {
 		t.Fatalf("TestAgentHealth() error = %v, want MCP tool failure", err)
 	}

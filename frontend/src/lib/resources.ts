@@ -3,7 +3,7 @@ import { iconGlyph } from './icons';
 
 type ResourceShape = {
   kind: string;
-  subtype?: string;
+  form?: string;
   config?: Record<string, unknown>;
 };
 
@@ -61,8 +61,8 @@ export function resourceSupportsEndpointTimeout(kind: string) {
 export function resourceHasConnector(resource: Resource) {
   if (resource.kind === 'MCP') return true;
   if (resource.kind === 'Repository')
-    return String(resource.subtype ?? '').toLowerCase() === 'bundle';
-  if (String(resource.subtype ?? '').toLowerCase() === 'agent')
+    return String(resource.form ?? '').toLowerCase() === 'bundle';
+  if (String(resource.form ?? '').toLowerCase() === 'agent')
     return Boolean(resource.agent_ref);
   return [
     'Host',
@@ -146,8 +146,8 @@ export function brandNameFor(resource: ResourceShape) {
     harbor: 'Harbor'
   };
   const candidates = [
-    resource.subtype,
-    resource.config?.subtype,
+    resource.form,
+    resource.config?.form,
     resource.config?.provider,
     resource.config?.provider_type,
     resource.kind

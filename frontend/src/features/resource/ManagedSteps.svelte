@@ -8,7 +8,7 @@
   import HostConnectionStep from './HostConnectionStep.svelte';
   import HostReviewStep from './HostReviewStep.svelte';
   import type { EditorGroup } from './resourceEditorRegistry';
-  export let subtype: string;
+  export let form: string;
   export let scopeSummary: string;
   export let labelsConfigured: boolean;
   export let onAddMCP: () => void;
@@ -67,7 +67,7 @@
   />
 {:else if editor.kind === 'Kubernetes' && resourceAddStep === 2}
   <KubernetesConnectionStep
-    isAgent={subtype === 'Agent'}
+    isAgent={form === 'Agent'}
     bind:connectionOverride={editor.state.connectionOverride}
     bind:connectionMode={editor.state.connectionMode}
     bind:server={editor.state.server}
@@ -88,7 +88,7 @@
 {:else if editor.kind === 'Kubernetes' && resourceAddStep === 3}
   <KubernetesReviewStep
     {resourceName}
-    isAgent={subtype === 'Agent'}
+    isAgent={form === 'Agent'}
     connectionOverride={editor.state.connectionOverride}
     connectionMode={editor.state.connectionMode}
     server={editor.state.server}

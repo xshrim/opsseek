@@ -189,7 +189,7 @@ my-skill/
 
 ## 6. 内置技能体系
 
-平台为每种资源类型以及应用提供两个平台级内置技能：`<resource>-diagnosis-builtin` 与 `<resource>-inspection-builtin`。Direct/Agent 与子类型差异仍在同一资源层说明，不按资源实例创建技能；诊断包和巡检包分别描述不同的执行契约。
+平台为每种资源类型以及应用提供两个平台级内置技能：`<resource>-diagnosis-builtin` 与 `<resource>-inspection-builtin`。Direct/Agent 与资源形态差异仍在同一资源层说明，不按资源实例创建技能；诊断包和巡检包分别描述不同的执行契约。
 
 资源类型技能至少覆盖：Host、Docker、Kubernetes、MCP、Artifact、Repository、KnowledgeBase、PostgreSQL、MySQL、Oracle、OceanBase、MongoDB、Redis、TongRDS、Elasticsearch、MinIO、Nacos、Nginx、TongHttpServer、Kafka、RocketMQ、RabbitMQ、NATS、Prometheus、Loki、Tempo、Jaeger、SkyWalking 和 Alertmanager。
 

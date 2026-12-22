@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Service) resolveMinIOTools(ctx context.Context, item engine.ContextResource, add engineToolAdder) error {
-	if strings.EqualFold(strings.TrimSpace(item.Subtype), "agent") {
+	if strings.EqualFold(strings.TrimSpace(item.Form), "agent") {
 		return fmt.Errorf("MinIO agent resources must use the MCP provider")
 	}
 	in := mt.ConnectionInput{Endpoint: stringValue(item.Config, "endpoint"), Region: stringValue(item.Config, "region"), Secure: configBool(item.Config, "secure"), TimeoutSeconds: intValue(item.Config, "timeout_seconds")}

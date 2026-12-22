@@ -13,7 +13,7 @@
     resourceCategoryFor,
     resourceCategoryIcon,
     resourceEndpointFor,
-    resourceSubtypeFor
+    resourceFormFor
   } from './resourceCatalog';
 
   export let resources: Resource[] = [];
@@ -63,7 +63,7 @@
     resource: Resource,
     resourceCheck: ConnectionCheck | null | undefined
   ) {
-    if (String(resource.subtype ?? '').toLowerCase() === 'agent')
+    if (String(resource.form ?? '').toLowerCase() === 'agent')
       return mcpServerEndpointFor(resource) || '关联 MCP';
     if (resource.kind === 'Repository')
       return (
@@ -124,9 +124,9 @@
     {:else if column.key === 'category'}
       <span class="resource-cell resource-category-cell"
         >{#if resource.kind === 'MCP'}<strong>MCP</strong><small
-            >{resourceSubtypeFor(resource)}</small
+            >{resourceFormFor(resource)}</small
           >{:else}<strong>{resourceCategoryFor(resource)}</strong><small
-            >{resourceSubtypeFor(resource)}</small
+            >{resourceFormFor(resource)}</small
           >{/if}</span
       >
     {:else if column.key === 'scope'}

@@ -96,7 +96,7 @@ func (r ResourceServiceReader) GetMetadataMany(ctx context.Context, ids []string
 	}
 	items := make([]ContextResource, 0, len(resources))
 	for _, item := range resources {
-		items = append(items, ContextResource{ID: item.ID, ScopeID: item.ScopeID, Kind: item.Kind, Name: item.Name, Status: item.Status, Subtype: item.Subtype, AgentRef: item.AgentRef})
+		items = append(items, ContextResource{ID: item.ID, ScopeID: item.ScopeID, Kind: item.Kind, Name: item.Name, Status: item.Status, Form: item.Form, AgentRef: item.AgentRef})
 	}
 	return items, nil
 }
@@ -109,5 +109,5 @@ func (r ResourceServiceReader) Get(ctx context.Context, id string) (ContextResou
 	if err != nil {
 		return ContextResource{}, err
 	}
-	return ContextResource{ID: item.ID, ScopeID: item.ScopeID, Kind: item.Kind, Name: item.Name, Status: item.Status, Subtype: item.Subtype, AgentRef: item.AgentRef, Config: item.Config}, nil
+	return ContextResource{ID: item.ID, ScopeID: item.ScopeID, Kind: item.Kind, Name: item.Name, Status: item.Status, Form: item.Form, AgentRef: item.AgentRef, Config: item.Config}, nil
 }

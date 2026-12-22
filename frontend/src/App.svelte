@@ -140,6 +140,7 @@
   let NotificationPage: typeof NotificationPageComponent | null = null;
   let AccessPage: typeof AccessPageComponent | null = null;
   const pageLoading: Partial<Record<View, Promise<void>>> = {};
+  const staleBundleReloadKey = 'opsseek:stale-bundle-reloaded';
   const pageLoaders: Record<View, () => Promise<{ default: FeaturePage }>> = {
     overview: () => import('./features/overview/OverviewPage.svelte'),
     project: () => import('./features/project/ProjectPage.svelte'),
@@ -459,15 +460,38 @@
     else AccessPage = component;
   }
 
+  function reloadForStaleBundle(error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (
+      !/failed to fetch dynamically imported module|importing a module script failed/i.test(
+        message
+      )
+    ) {
+      return false;
+    }
+    try {
+      if (window.sessionStorage.getItem(staleBundleReloadKey) === '1') {
+        return false;
+      }
+      window.sessionStorage.setItem(staleBundleReloadKey, '1');
+      window.location.reload();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function loadPage(nextView: View) {
     if (loadedPage(nextView)) return Promise.resolve();
     if (!pageLoading[nextView]) {
       const loading = pageLoaders[nextView]().then(
         ({ default: component }) => {
           assignPage(nextView, component);
+          window.sessionStorage.removeItem(staleBundleReloadKey);
         },
         (error: unknown) => {
           delete pageLoading[nextView];
+          if (reloadForStaleBundle(error)) return;
           if (view === nextView) {
             errorMessage = describeError(error, '页面加载失败，请重试。');
           }

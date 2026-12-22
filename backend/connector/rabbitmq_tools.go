@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Service) resolveRabbitMQTools(ctx context.Context, item engine.ContextResource, add engineToolAdder) error {
-	if strings.EqualFold(strings.TrimSpace(item.Subtype), "agent") {
+	if strings.EqualFold(strings.TrimSpace(item.Form), "agent") {
 		return fmt.Errorf("RabbitMQ agent resources must use the MCP provider")
 	}
 	in := rmq.ConnectionInput{URL: stringValue(item.Config, "url"), TimeoutSeconds: intValue(item.Config, "timeout_seconds"), TLSInsecure: configBool(item.Config, "tls_insecure")}

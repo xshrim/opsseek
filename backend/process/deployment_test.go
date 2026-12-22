@@ -37,8 +37,11 @@ func TestComposeRolesAndSharedEnvironment(t *testing.T) {
 		if environmentValue(svc.Environment, "OPSK_LISTEN_PORT") != "${OPSK_LISTEN_PORT:-8080}" {
 			t.Errorf("%s must use the configured listen port", name)
 		}
+		if environmentValue(svc.Environment, "OPSK_ENVIRONMENT") != "${OPSK_ENVIRONMENT:-development}" {
+			t.Errorf("%s must use the configured environment", name)
+		}
 		expected := map[string]struct{}{
-			"OPSK_SERVICE_ROLES": {}, "OPSK_DB_HOST": {}, "OPSK_DB_NAME": {}, "OPSK_DB_USER": {}, "OPSK_DB_PASSWORD": {},
+			"OPSK_SERVICE_ROLES": {}, "OPSK_ENVIRONMENT": {}, "OPSK_DB_HOST": {}, "OPSK_DB_NAME": {}, "OPSK_DB_USER": {}, "OPSK_DB_PASSWORD": {},
 			"OPSK_BASE_PATH": {}, "OPSK_LOG_FORMAT": {}, "OPSK_OTEL_ENDPOINT": {},
 		}
 		expected["OPSK_LISTEN_PORT"] = struct{}{}

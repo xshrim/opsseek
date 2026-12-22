@@ -7,6 +7,16 @@ import {
   type ObservabilityExecutionPage,
   type ObservabilityStep
 } from '../../lib/api';
+import {
+  formatDuration,
+  isTerminalStatus,
+  mergeObservationSteps
+} from './observabilityPresentation';
+
+export {
+  formatDuration,
+  mergeObservationSteps
+} from './observabilityPresentation';
 
 function emptyState() {
   return {
@@ -27,37 +37,6 @@ function emptyState() {
     error: '',
     detailError: ''
   };
-}
-
-function terminal(status: string) {
-  return ['succeeded', 'failed', 'cancelled'].includes(status);
-}
-
-function mergeSteps(
-  current: ObservabilityStep[],
-  incoming: ObservabilityStep[],
-  replace: boolean
-) {
-  if (replace) return incoming;
-  const steps = new Map(current.map((step) => [step.id, step]));
-  for (const step of incoming) steps.set(step.id, step);
-  return [...steps.values()].sort((left, right) => {
-    const leftTime = left.started_at ? Date.parse(left.started_at) : 0;
-    const rightTime = right.started_at ? Date.parse(right.started_at) : 0;
-    return leftTime - rightTime || (left.sequence ?? 0) - (right.sequence ?? 0);
-  });
-}
-
-export function formatDuration(step: ObservabilityStep) {
-  if (step.duration_ms != null) return step.duration_ms + ' ms';
-  if (step.started_at && step.completed_at)
-    return (
-      Math.max(0, Date.parse(step.completed_at) - Date.parse(step.started_at)) +
-      ' ms'
-    );
-  return step.status === 'running' && !step.name.endsWith('.completed')
-    ? '进行中'
-    : '未记录';
 }
 
 function subscribe<T>(
@@ -126,14 +105,14 @@ export function createObservationController() {
     }
     function apply(value: ObservabilityDetail, delta: boolean) {
       if (signal.aborted || value.record.id !== record?.id) return;
-      state.steps = mergeSteps(state.steps, value.steps, !delta);
+      state.steps = mergeObservationSteps(state.steps, value.steps, !delta);
       state.selected = value.record;
       state.detailLoading = false;
       state.detailError = '';
-      if (terminal(value.record.status)) controller.abort();
+      if (isTerminalStatus(value.record.status)) controller.abort();
       publish();
     }
-    if (!terminal(record.status)) {
+    if (!isTerminalStatus(record.status)) {
       subscribe<ObservabilityDetail>(
         api.observabilityExecutionStream(record.kind, id),
         signal,
@@ -145,7 +124,7 @@ export function createObservationController() {
         .observabilityExecution(record.kind, id, signal)
         .then((value) => {
           if (signal.aborted) return;
-          if (!terminal(value.record.status)) select(value.record);
+          if (!isTerminalStatus(value.record.status)) select(value.record);
           else apply(value, false);
         })
         .catch((cause) => {
@@ -162,7 +141,7 @@ export function createObservationController() {
       if (current || state.records.length) select(state.records[0] ?? null);
     } else if (
       current &&
-      (terminal(current.status) !== terminal(row.status) ||
+      (isTerminalStatus(current.status) !== isTerminalStatus(row.status) ||
         current.execution_id !== row.execution_id)
     ) {
       select(row);
@@ -247,7 +226,7 @@ export function createObservationController() {
     pending?.abort();
     list?.abort();
     const scopeChanged = scope !== scopeID;
-    if (scopeChanged) detail?.abort();
+    detail?.abort();
     start = undefined;
     scope = scopeID;
     filters = options;

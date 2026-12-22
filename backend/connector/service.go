@@ -94,7 +94,7 @@ func (s *Service) Test(ctx context.Context, actorID, resourceID string) (Check, 
 		check.CheckedBy = &actorID
 	}
 
-	if strings.EqualFold(strings.TrimSpace(item.Subtype), resource.AccessModeAgent) {
+	if strings.EqualFold(strings.TrimSpace(item.Form), resource.AccessModeAgent) {
 		if s.agentHealthTester == nil {
 			err = connectorError(CategoryInternal, "test Agent resource connection", false, errors.New("Agent health tester is unavailable"))
 		} else {
@@ -102,12 +102,12 @@ func (s *Service) Test(ctx context.Context, actorID, resourceID string) (Check, 
 				return s.agentHealthTester.TestAgentHealth(runCtx, item)
 			})
 		}
-	} else if item.Kind == "Repository" && (strings.EqualFold(strings.TrimSpace(item.Subtype), "Bundle") || strings.EqualFold(strings.TrimSpace(item.Subtype), "Git")) {
+	} else if item.Kind == "Repository" && (strings.EqualFold(strings.TrimSpace(item.Form), "Bundle") || strings.EqualFold(strings.TrimSpace(item.Form), "Git")) {
 		backend := strings.ToLower(strings.TrimSpace(s.repositoryStorage.Backend))
-		if strings.EqualFold(item.Subtype, "Bundle") && (backend == "" || backend == "postgresql") {
+		if strings.EqualFold(item.Form, "Bundle") && (backend == "" || backend == "postgresql") {
 			backend = "postgres"
 		}
-		if strings.EqualFold(item.Subtype, "Bundle") {
+		if strings.EqualFold(item.Form, "Bundle") {
 			check.Endpoint = backend
 			if backend == "postgres" {
 				check.Endpoint = "postgresql"

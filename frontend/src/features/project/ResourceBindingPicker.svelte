@@ -10,7 +10,7 @@
     resourceCatalogTagsFor,
     resourceCategoryIcon,
     resourceDomainFor,
-    resourceSubtypeFor
+    resourceFormFor
   } from '../resource/resourceCatalog';
 
   export let resources: Resource[] = [];
@@ -38,7 +38,7 @@
     return [
       resource.name,
       resource.kind,
-      resourceSubtypeFor(resource),
+      resourceFormFor(resource),
       ...resourceCatalogTagsFor(resource)
     ].some((value) => value.toLocaleLowerCase().includes(normalizedQuery));
   });
@@ -180,7 +180,7 @@
                   >{tag}</span
                 >
               </span>
-              <small>{resource.kind} · {resourceSubtypeFor(resource)}</small>
+              <small>{resource.kind} · {resourceFormFor(resource)}</small>
             </span>
             <ScopeLevelBadge
               className="resource-binding-level-badge"

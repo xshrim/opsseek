@@ -6,7 +6,7 @@
   import { api, type KnowledgeIndexState } from '../../lib/api';
   import {
     resourceCategoryFor,
-    resourceSubtypeFor,
+    resourceFormFor,
     connectorCapabilityName as capabilityName
   } from './resourceCatalog';
   import {
@@ -59,7 +59,7 @@
     ])
   );
   let editResourceSensitiveValues: Record<string, string> = {};
-  let knowledgeSubtype = resourceSubtypeFor(selectedResource);
+  let knowledgeForm = resourceFormFor(selectedResource);
   let knowledgeMCPResourceID = selectedResource.agent_ref ?? '';
   let genericTimeoutSeconds = Number(
     selectedResource.config.timeout_seconds ?? 60
@@ -85,11 +85,11 @@
         name: editResourceName.trim(),
         labels: parseLabels(editResourceLabels),
         config,
-        subtype: knowledgeSubtype,
+        form: knowledgeForm,
         ...(selectedResource.kind === 'KnowledgeBase'
           ? {
               agent_ref:
-                knowledgeSubtype === 'Agent' ? knowledgeMCPResourceID : null
+                knowledgeForm === 'Agent' ? knowledgeMCPResourceID : null
             }
           : {}),
         ...(credential ? { credential } : {})
@@ -195,9 +195,9 @@
       <p class="eyebrow">RESOURCE DETAIL</p>
       <h2 class="resource-editor-title">
         <span>编辑资源</span>
-        {#if resourceCategoryFor(selectedResource) && resourceSubtypeFor(selectedResource)}
+        {#if resourceCategoryFor(selectedResource) && resourceFormFor(selectedResource)}
           <small
-            >{resourceCategoryFor(selectedResource)} · {resourceSubtypeFor(
+            >{resourceCategoryFor(selectedResource)} · {resourceFormFor(
               selectedResource
             )}</small
           >
@@ -270,16 +270,16 @@
       resource={selectedResource}
       bind:name={editResourceName}
       bind:labels={editResourceLabels}
-      bind:knowledgeSubtype
-      onKnowledgeSubtype={(subtype) => {
-        knowledgeSubtype = subtype;
-        if (subtype === 'Direct') knowledgeMCPResourceID = '';
+      bind:knowledgeForm
+      onKnowledgeForm={(form) => {
+        knowledgeForm = form;
+        if (form === 'Direct') knowledgeMCPResourceID = '';
       }}
       scopeId={editScopeId}
       {scopeOptions}
       onSelectScope={(id) => (editScopeId = id)}
     />
-    {#if selectedResource.kind === 'KnowledgeBase' && knowledgeSubtype === 'Agent'}
+    {#if selectedResource.kind === 'KnowledgeBase' && knowledgeForm === 'Agent'}
       <FormField label="知识检索 MCP 服务" required>
         <DropdownSelect
           bind:value={knowledgeMCPResourceID}

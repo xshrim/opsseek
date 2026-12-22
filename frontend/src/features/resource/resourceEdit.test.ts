@@ -12,7 +12,7 @@ import { bundleUploadResult, repositoryBody } from './repositoryWorkflow';
 
 const source = {
   id: 'r1',
-  subtype: 'Agent',
+  form: 'Agent',
   agent_ref: 'mcp-1',
   config: {
     timeout_seconds: 45,
@@ -57,7 +57,7 @@ describe('resource edit', () => {
     );
   });
   it('keeps saved credentials for a database edit and tests replacement credentials directly', async () => {
-    const draft = edit.editMySQL({ ...source, subtype: 'Direct' });
+    const draft = edit.editMySQL({ ...source, form: 'Direct' });
     const saved = vi.fn().mockResolvedValue(ok);
     const direct = vi.spyOn(api, 'testDraftConnection').mockResolvedValue(ok);
     await checkMySQL(draft, saved);

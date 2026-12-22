@@ -5,6 +5,7 @@ import {
   createObservationController,
   formatDuration
 } from './observationController';
+import { flattenObservabilitySteps } from './observabilityPresentation';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -23,6 +24,16 @@ it('distinguishes zero duration from unrecorded and active events', () => {
   expect(
     formatDuration({ ...step, status: 'running', name: 'model.started' })
   ).toBe('进行中');
+});
+
+it('keeps cyclic parent data renderable', () => {
+  const steps = [
+    { id: 'a', parent_id: 'b', kind: 'tool', name: 'a' },
+    { id: 'b', parent_id: 'a', kind: 'tool', name: 'b' }
+  ];
+  expect(flattenObservabilitySteps(steps).map((item) => item.step?.id)).toEqual(
+    ['a', 'b']
+  );
 });
 
 it('keeps the current stream live when continuation fails', async () => {

@@ -156,7 +156,7 @@
 }
 .catalog-root,
 .catalog-category-button,
-.catalog-subtypes button {
+.catalog-forms button {
   gap: 7px;
 }
 .catalog-root .catalog-label {
@@ -462,26 +462,26 @@
 .resource-catalog-filter-option.selected {
   background: var(--theme-bg-hover) !important;
 }
-.catalog-subtypes {
+.catalog-forms {
   display: grid;
   gap: 2px;
   margin: 1px 0 6px 13px;
   padding-left: 8px;
   border-left: 1px solid var(--theme-border);
 }
-.catalog-subtypes button {
+.catalog-forms button {
   min-height: 36px;
   font-size: 12px;
 }
-.catalog-subtypes .catalog-name {
+.catalog-forms .catalog-name {
   font-weight: 600;
 }
-.catalog-subtypes .catalog-icon {
+.catalog-forms .catalog-icon {
   width: 20px;
   height: 20px;
   font-size: 11px;
 }
-.catalog-subtypes button span:last-child {
+.catalog-forms button span:last-child {
   font-size: 12px;
 }
 .resource-catalog-panel {
@@ -2633,13 +2633,13 @@
   background: var(--theme-bg-surface);
 }
 :root[data-theme='dark'] .resource-catalog-rail button,
-:root[data-theme='dark'] .catalog-subtypes button {
+:root[data-theme='dark'] .catalog-forms button {
   color: var(--theme-fg-muted);
 }
 :root[data-theme='dark'] .resource-catalog-rail button:hover,
 :root[data-theme='dark'] .resource-catalog-rail button.active,
-:root[data-theme='dark'] .catalog-subtypes button:hover,
-:root[data-theme='dark'] .catalog-subtypes button.active {
+:root[data-theme='dark'] .catalog-forms button:hover,
+:root[data-theme='dark'] .catalog-forms button.active {
   color: var(--theme-icon-fg);
 }
 :root[data-theme='dark'] .resource-catalog-rail button span:last-child,
@@ -2655,7 +2655,7 @@
   color: var(--theme-fg-muted);
 }
 :root[data-theme='dark'] .catalog-root,
-:root[data-theme='dark'] .catalog-subtypes {
+:root[data-theme='dark'] .catalog-forms {
   border-color: var(--theme-border);
 }
 :root[data-theme='dark'] .resource-catalog-title h2,
@@ -2798,7 +2798,7 @@
   margin: 0;
   padding-top: var(--page-content-top-gap);
 }
-.subtype-icon {
+.form-icon {
   width: 15px;
   height: 15px;
   color: var(--resource-catalog-icon-fg);

@@ -81,7 +81,7 @@ func (p mcpContextProvider) Resolve(ctx context.Context, resource engine.Context
 		return nil, nil, fmt.Errorf("MCP service is unavailable")
 	}
 	transportResourceID := resource.ID
-	if strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+	if strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 		if resource.AgentRef == nil || strings.TrimSpace(*resource.AgentRef) == "" {
 			return nil, nil, fmt.Errorf("agent resource requires an MCP association")
 		}
@@ -95,47 +95,47 @@ func (p mcpContextProvider) Resolve(ctx context.Context, resource engine.Context
 	tools := make([]engine.Tool, 0, len(snapshot.Tools))
 	for _, discovered := range snapshot.Tools {
 		item := discovered
-		if strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		if strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			if _, allowed := allowedAgentTools[item.Name]; !allowed {
 				continue
 			}
 		}
 		inputSchema := item.InputSchema
-		if strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") && strings.EqualFold(strings.TrimSpace(resource.Kind), "Docker") {
+		if strings.EqualFold(strings.TrimSpace(resource.Form), "agent") && strings.EqualFold(strings.TrimSpace(resource.Kind), "Docker") {
 			inputSchema = dockerAgentSchema(inputSchema)
-		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Kubernetes") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Kubernetes") && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = kubernetesAgentSchema(inputSchema)
-		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Host") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Host") && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = hostAgentSchema(inputSchema)
-		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "PostgreSQL") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "PostgreSQL") && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = postgreSQLAgentSchema(inputSchema)
-		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "MySQL") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "MySQL") && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = mysqlAgentSchema(inputSchema)
-		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Oracle") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Oracle") && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = oracleAgentSchema(inputSchema)
-		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "OceanBase") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "OceanBase") && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = oceanBaseAgentSchema(inputSchema)
-		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "RabbitMQ") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "RabbitMQ") && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = rabbitMQAgentSchema(inputSchema)
-		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "NATS") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "NATS") && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = natsAgentSchema(inputSchema)
-		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "MinIO") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "MinIO") && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = minIOAgentSchema(inputSchema)
-		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Redis") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Redis") && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = redisAgentSchema(inputSchema)
-		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "TongRDS") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "TongRDS") && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = redisAgentSchema(inputSchema)
-		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Nacos") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Nacos") && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = nacosAgentSchema(inputSchema)
-		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Repository") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Repository") && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = repositoryAgentSchema(inputSchema)
-		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Kafka") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Kafka") && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = kafkaAgentSchema(inputSchema)
-		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Elasticsearch") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "Elasticsearch") && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = elasticsearchAgentSchema(inputSchema)
-		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "MongoDB") && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		} else if strings.EqualFold(strings.TrimSpace(resource.Kind), "MongoDB") && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = mongodbAgentSchema(inputSchema)
-		} else if isObservabilityKind(resource.Kind) && strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+		} else if isObservabilityKind(resource.Kind) && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = observabilityAgentSchema(inputSchema)
 		}
 		tools = append(tools, engine.ToolFunc{
@@ -287,12 +287,12 @@ func (p mcpContextProvider) agentArguments(ctx context.Context, contextResource 
 // parameters to every tool, including the resource-specific health tool.
 func (p mcpContextProvider) agentArgumentsWithSecret(contextResource engine.ContextResource, arguments, secret map[string]any) (result map[string]any, resultErr error) {
 	defer func() {
-		if resultErr == nil && strings.EqualFold(contextResource.Subtype, "agent") {
+		if resultErr == nil && strings.EqualFold(contextResource.Form, "agent") {
 			result, resultErr = engine.DatabaseConnectionTarget(contextResource.Kind, result, contextResource.Binding)
 		}
 	}()
 	kind := strings.TrimSpace(contextResource.Kind)
-	if (!strings.EqualFold(kind, "Docker") && !strings.EqualFold(kind, "Kubernetes") && !strings.EqualFold(kind, "Host") && !strings.EqualFold(kind, "PostgreSQL") && !strings.EqualFold(kind, "MySQL") && !strings.EqualFold(kind, "Oracle") && !strings.EqualFold(kind, "OceanBase") && !strings.EqualFold(kind, "Redis") && !strings.EqualFold(kind, "TongRDS") && !strings.EqualFold(kind, "MongoDB") && !strings.EqualFold(kind, "Nacos") && !strings.EqualFold(kind, "Repository") && !strings.EqualFold(kind, "Kafka") && !strings.EqualFold(kind, "RabbitMQ") && !strings.EqualFold(kind, "NATS") && !strings.EqualFold(kind, "Elasticsearch") && !strings.EqualFold(kind, "MinIO") && !isObservabilityKind(kind)) || !strings.EqualFold(strings.TrimSpace(contextResource.Subtype), "agent") {
+	if (!strings.EqualFold(kind, "Docker") && !strings.EqualFold(kind, "Kubernetes") && !strings.EqualFold(kind, "Host") && !strings.EqualFold(kind, "PostgreSQL") && !strings.EqualFold(kind, "MySQL") && !strings.EqualFold(kind, "Oracle") && !strings.EqualFold(kind, "OceanBase") && !strings.EqualFold(kind, "Redis") && !strings.EqualFold(kind, "TongRDS") && !strings.EqualFold(kind, "MongoDB") && !strings.EqualFold(kind, "Nacos") && !strings.EqualFold(kind, "Repository") && !strings.EqualFold(kind, "Kafka") && !strings.EqualFold(kind, "RabbitMQ") && !strings.EqualFold(kind, "NATS") && !strings.EqualFold(kind, "Elasticsearch") && !strings.EqualFold(kind, "MinIO") && !isObservabilityKind(kind)) || !strings.EqualFold(strings.TrimSpace(contextResource.Form), "agent") {
 		return arguments, nil
 	}
 	if err := rejectInternalLocatorArguments(kind, arguments); err != nil {

@@ -65,7 +65,7 @@ function managed<
           ...metadata,
           kind,
           resourceId: state.editingResourceId,
-          subtype: agent ? 'Agent' : 'Direct',
+          form: agent ? 'Agent' : 'Direct',
           agentRef: agent ? state.mcpResourceId : '',
           ...fields()
         },
@@ -98,9 +98,9 @@ function agentCheck(id: string) {
   };
 }
 
-function docker({ resource, subtype }: EditorInput) {
+function docker({ resource, form }: EditorInput) {
   const state = createDockerState();
-  const agent = subtype.toLowerCase() === 'agent';
+  const agent = form.toLowerCase() === 'agent';
   state.accessMode = agent ? 'agent' : 'direct';
   if (resource) {
     const config = resource.config;
@@ -144,9 +144,9 @@ function docker({ resource, subtype }: EditorInput) {
   );
 }
 
-function host({ resource, subtype }: EditorInput) {
+function host({ resource, form }: EditorInput) {
   const state = createHostState();
-  const agent = subtype.toLowerCase() === 'agent';
+  const agent = form.toLowerCase() === 'agent';
   state.accessMode = agent ? 'agent' : 'direct';
   if (resource) {
     const config = resource.config;
@@ -188,9 +188,9 @@ function host({ resource, subtype }: EditorInput) {
   );
 }
 
-function kubernetes({ resource, subtype }: EditorInput) {
+function kubernetes({ resource, form }: EditorInput) {
   const state = createKubernetesState();
-  const agent = subtype.toLowerCase() === 'agent';
+  const agent = form.toLowerCase() === 'agent';
   if (resource) {
     const config = resource.config;
     state.editingResourceId = resource.id;

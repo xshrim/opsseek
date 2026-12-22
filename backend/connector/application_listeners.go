@@ -133,10 +133,10 @@ func (s *Service) runtimeResource(ctx context.Context, resourceID, kind string) 
 	if item.Kind != kind {
 		return engine.ContextResource{}, fmt.Errorf("resource %q is not a %s resource", item.Name, kind)
 	}
-	if strings.EqualFold(strings.TrimSpace(item.Subtype), "agent") {
+	if strings.EqualFold(strings.TrimSpace(item.Form), "agent") {
 		return engine.ContextResource{}, fmt.Errorf("listener resolution for %s agent resources is unavailable", kind)
 	}
-	return engine.ContextResource{ID: item.ID, ScopeID: item.ScopeID, Kind: item.Kind, Name: item.Name, Subtype: item.Subtype, AgentRef: item.AgentRef, Config: item.Config}, nil
+	return engine.ContextResource{ID: item.ID, ScopeID: item.ScopeID, Kind: item.Kind, Name: item.Name, Form: item.Form, AgentRef: item.AgentRef, Config: item.Config}, nil
 }
 
 func (s *Service) kubernetesRuntimeConnection(ctx context.Context, resourceID string) (kclient.ConnectionInput, error) {

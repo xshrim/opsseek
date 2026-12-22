@@ -12,7 +12,7 @@ type ContextResource struct {
 	Kind     string  `json:"kind"`
 	Name     string  `json:"name"`
 	Status   string  `json:"status,omitempty"`
-	Subtype  string  `json:"subtype,omitempty"`
+	Form     string  `json:"form,omitempty"`
 	AgentRef *string `json:"agent_ref,omitempty"`
 	// Binding is a server-owned relationship binding for the current execution
 	// (for example a Repository application directory), not resource config.
@@ -166,7 +166,7 @@ func (r ResourceContextResolver) Resolve(ctx context.Context, request ContextReq
 		}
 		provider, ok := providerFor(r.Providers, resource)
 		if !ok {
-			if strings.EqualFold(strings.TrimSpace(resource.Subtype), "agent") {
+			if strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 				return ResolvedContext{}, fmt.Errorf("no MCP context provider is available for agent resource %s", id)
 			}
 			continue
@@ -214,7 +214,7 @@ func providerFor(providers []ContextProvider, resource ContextResource) (Context
 			if !strings.EqualFold(strings.TrimSpace(supported), strings.TrimSpace(resource.Kind)) {
 				continue
 			}
-			if mode := strings.ToLower(strings.TrimSpace(resource.Subtype)); mode != "" {
+			if mode := strings.ToLower(strings.TrimSpace(resource.Form)); mode != "" {
 				if !containsFold(provider.AccessModes(), mode) {
 					continue
 				}

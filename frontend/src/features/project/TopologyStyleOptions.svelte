@@ -1,14 +1,14 @@
 <script lang="ts">
   import {
     AppWindow,
-    Boxes,
     Check,
     ChevronRight,
-    Cloud,
+    Container,
     Database,
     HardDrive,
     Network,
     Server,
+    ShipWheel,
     StickyNote
   } from 'lucide-svelte';
 
@@ -130,14 +130,15 @@
           <span class="mini-palette">
             <span class="palette-heading">组件</span>
             <span class="palette-row"
-              ><AppWindow size={13} /><span>虚拟机应用</span><small>4</small
+              ><Server size={13} /><span>虚拟机应用</span><small>4</small></span
+            >
+            <span class="palette-row"
+              ><Container size={13} /><span>容器化应用</span><small>3</small
               ></span
             >
             <span class="palette-row"
-              ><Boxes size={13} /><span>容器化应用</span><small>3</small></span
-            >
-            <span class="palette-row"
-              ><Cloud size={13} /><span>云原生应用</span><small>2</small></span
+              ><ShipWheel size={13} /><span>云原生应用</span><small>2</small
+              ></span
             >
             <span class="palette-divider"></span>
             <span class="palette-row resource-row"

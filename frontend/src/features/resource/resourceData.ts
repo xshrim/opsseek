@@ -30,7 +30,7 @@ export async function loadResourceConnection(
   const isServer = resource.kind === 'MCP';
   const mcpId = isServer
     ? resource.id
-    : resource.subtype?.toLowerCase() === 'agent'
+    : resource.form?.toLowerCase() === 'agent'
       ? resource.agent_ref
       : undefined;
   if (mcpId) {

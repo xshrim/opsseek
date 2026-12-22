@@ -35,18 +35,18 @@ func (r contextResourceReader) Get(context.Context, string) (engine.ContextResou
 }
 
 func TestRepositoryContextProviderRegistersReadToolsForGitAndBundle(t *testing.T) {
-	for _, subtype := range []string{"git", "bundle"} {
-		t.Run(subtype, func(t *testing.T) {
+	for _, form := range []string{"git", "bundle"} {
+		t.Run(form, func(t *testing.T) {
 			config := map[string]any{"url": "https://example.test/repo.git", "default_branch": "main"}
-			if subtype == "bundle" {
+			if form == "bundle" {
 				config = map[string]any{"storage_key": "bundle-1"}
 			}
 			service := NewService(NewRegistry(), stubResourceReader{item: resource.Resource{
-				ID: "repository-1", Kind: "Repository", Subtype: subtype, Config: config,
+				ID: "repository-1", Kind: "Repository", Form: form, Config: config,
 			}, secret: []byte(`{}`)}, nil, DefaultLimits())
 			service.SetRepositoryStorage(RepositoryStorageConfig{Backend: "postgres"})
 			resolver := engine.NewResourceContextResolver(
-				contextResourceReader{item: engine.ContextResource{ID: "repository-1", Kind: "Repository", Name: "git", Subtype: subtype, Config: config}},
+				contextResourceReader{item: engine.ContextResource{ID: "repository-1", Kind: "Repository", Name: "git", Form: form, Config: config}},
 				nil,
 				service.EngineProvider(),
 			)
@@ -81,7 +81,7 @@ func TestRepositoryContextProviderRegistersReadToolsForGitAndBundle(t *testing.T
 			}
 			for _, name := range []string{"repository_tree", "repository_file", "repository_search"} {
 				if !found[name] {
-					t.Errorf("%s subtype did not register %s; tools=%v", subtype, name, resolved.Tools)
+					t.Errorf("%s form did not register %s; tools=%v", form, name, resolved.Tools)
 				}
 			}
 			for _, tool := range resolved.Tools {
@@ -187,7 +187,7 @@ func TestServiceConnectionTestPersistsSuccess(t *testing.T) {
 func TestServiceConnectionTestUsesSharedAgentHealthTester(t *testing.T) {
 	checks := &memoryCheckStore{}
 	tester := &stubAgentHealthTester{}
-	item := resource.Resource{ID: "resource-1", Kind: "NATS", Subtype: "Agent", SchemaVersion: 1}
+	item := resource.Resource{ID: "resource-1", Kind: "NATS", Form: "Agent", SchemaVersion: 1}
 	service := NewService(NewRegistry(), stubResourceReader{item: item}, checks, DefaultLimits())
 	service.SetAgentHealthTester(tester)
 
@@ -213,7 +213,7 @@ func TestServiceBundleConnectionTestReadsConfiguredLocalRepository(t *testing.T)
 	t.Setenv("OPSK_REPOSITORY_LOCAL_ROOT", root)
 	checks := &memoryCheckStore{}
 	service := NewService(NewRegistry(), stubResourceReader{item: resource.Resource{
-		ID: "repository-1", Kind: "Repository", Subtype: "Bundle", Config: map[string]any{"storage_key": "bundle-1"},
+		ID: "repository-1", Kind: "Repository", Form: "Bundle", Config: map[string]any{"storage_key": "bundle-1"},
 	}}, checks, DefaultLimits())
 	service.SetRepositoryStorage(RepositoryStorageConfig{Backend: "local", Root: root})
 
@@ -230,7 +230,7 @@ func TestServiceBundleConnectionTestRecordsPostgreSQLBackend(t *testing.T) {
 	t.Setenv("OPSK_STORAGE_BACKEND", "postgres")
 	checks := &memoryCheckStore{}
 	service := NewService(NewRegistry(), stubResourceReader{item: resource.Resource{
-		ID: "repository-1", Kind: "Repository", Subtype: "Bundle", Config: map[string]any{},
+		ID: "repository-1", Kind: "Repository", Form: "Bundle", Config: map[string]any{},
 	}}, checks, DefaultLimits())
 	service.SetRepositoryStorage(RepositoryStorageConfig{Backend: "postgres"})
 

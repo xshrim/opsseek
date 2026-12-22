@@ -154,6 +154,17 @@ it('renders the context list inside a scroll container so long lists stay reacha
   expect(resourceList).not.toBeNull();
   expect(scroll!.contains(applicationList!)).toBe(true);
   expect(scroll!.contains(resourceList!)).toBe(true);
+  expect(
+    document.querySelector('.diagnosis-context-fixed')?.contains(scroll!)
+  ).toBe(false);
+  expect(
+    document.querySelector('.diagnosis-context-fixed .diagnosis-context-budget')
+  ).not.toBeNull();
+  expect(
+    document.querySelector(
+      '.diagnosis-context-fixed .diagnosis-context-layout-switcher'
+    )
+  ).not.toBeNull();
 });
 
 it('presents context layouts as compact selectable tabs', () => {
@@ -172,7 +183,7 @@ it('presents context layouts as compact selectable tabs', () => {
       '.diagnosis-context-layout-tabs svg, .diagnosis-context-layout-tabs small'
     )
   ).toHaveLength(0);
-  expect(layoutTabs[0].textContent).toContain('卡片选择');
+  expect(layoutTabs[0].textContent).toContain('列表分组');
   expect(layoutTabs[0].getAttribute('aria-selected')).toBe('false');
   expect(layoutTabs[1].textContent).toContain('分层导航');
   expect(layoutTabs[1].getAttribute('aria-selected')).toBe('true');
@@ -213,7 +224,7 @@ it('presents context layouts as compact selectable tabs', () => {
   ).toBe(false);
 });
 
-it('cycles card, navigation, and table layouts with the arrow controls', () => {
+it('cycles grouped, navigation, and table layouts with the arrow controls', () => {
   mountPanel({
     targets: [resource('r1', 'Host', '主机一')],
     applications: [application('a1', '应用一')],
@@ -228,8 +239,9 @@ it('cycles card, navigation, and table layouts with the arrow controls', () => {
   arrows[0].click();
   flushSync();
   expect(
-    document.querySelectorAll('.diagnosis-context-card-grid')
-  ).toHaveLength(2);
+    document.querySelectorAll('[data-context-application-group]')
+  ).toHaveLength(1);
+  expect(document.querySelectorAll('[data-context-domain]')).toHaveLength(1);
 
   arrows[1].click();
   flushSync();
@@ -237,6 +249,63 @@ it('cycles card, navigation, and table layouts with the arrow controls', () => {
   arrows[1].click();
   flushSync();
   expect(document.querySelector('.diagnosis-context-table')).not.toBeNull();
+});
+
+it('uses scheme 01 list groups for applications and resources', () => {
+  mountPanel({
+    targets: [
+      resource('r1', 'Host', '主机一'),
+      resource('r2', 'PostgreSQL', '主库')
+    ],
+    applications: [
+      application('a1', '应用一', 'p1'),
+      application('a2', '应用二', 'p1'),
+      application('a3', '应用三', 'p2')
+    ],
+    targetIds: [],
+    applicationIds: [],
+    projects: [
+      project('p1', '智能诊断平台', 't1'),
+      project('p2', '支付平台', 't1')
+    ],
+    teams: [{ id: 't1', name: '运维团队' }]
+  });
+
+  document
+    .querySelector<HTMLButtonElement>('.diagnosis-context-layout-arrow')!
+    .click();
+  flushSync();
+
+  const applicationGroups = [
+    ...document.querySelectorAll<HTMLElement>(
+      '[data-context-application-group]'
+    )
+  ];
+  expect(applicationGroups).toHaveLength(2);
+  expect(
+    applicationGroups.map(
+      (group) =>
+        group.querySelector('.diagnosis-resource-group-name strong')
+          ?.textContent
+    )
+  ).toEqual(['运维团队 · 智能诊断平台', '运维团队 · 支付平台']);
+  expect(
+    applicationGroups[0].querySelectorAll('.diagnosis-resource-list-f > div')
+  ).toHaveLength(2);
+
+  const resourceGroups = [
+    ...document.querySelectorAll<HTMLElement>('[data-context-domain]')
+  ];
+  expect(
+    resourceGroups.map(
+      (group) =>
+        group.querySelector('.diagnosis-resource-group-name strong')
+          ?.textContent
+    )
+  ).toEqual(['运行时', '数据库']);
+  expect(
+    resourceGroups[0].querySelectorAll('.diagnosis-resource-list-f > div')
+  ).toHaveLength(1);
 });
 
 it('uses scheme 04 domain groups with visible type-level selection lists', () => {
@@ -261,9 +330,9 @@ it('uses scheme 04 domain groups with visible type-level selection lists', () =>
   );
   // 按域分组：运行时（Host+Kubernetes）、数据库（PostgreSQL+MySQL）
   expect(names).toEqual(['运行时', '数据库']);
-  // Scheme 04 leaves resource domains collapsed and shows types as list sections inside them.
-  expect(groups[0].hasAttribute('open')).toBe(false);
-  expect(groups[1].hasAttribute('open')).toBe(false);
+  // Resource domains and type sections are expanded by default.
+  expect(groups[0].hasAttribute('open')).toBe(true);
+  expect(groups[1].hasAttribute('open')).toBe(true);
   const runtimeTypes = [
     ...groups[0].querySelectorAll<HTMLElement>('[data-context-type]')
   ];
@@ -272,6 +341,16 @@ it('uses scheme 04 domain groups with visible type-level selection lists', () =>
   expect(
     runtimeTypes[0].querySelector('input[aria-label^="全选"]')
   ).not.toBeNull();
+  expect(runtimeTypes.every((type) => type.hasAttribute('open'))).toBe(true);
+  expect(
+    runtimeTypes.every(
+      (type) =>
+        type.classList.contains('diagnosis-resource-group') &&
+        type.classList.contains('diagnosis-context-cascade-project') &&
+        type.querySelector('.diagnosis-evidence-chevron') &&
+        type.querySelector(':scope > summary > small')
+    )
+  ).toBe(true);
 
   // 已选资源计入组头
   const databaseGroup = groups.find(
@@ -282,24 +361,53 @@ it('uses scheme 04 domain groups with visible type-level selection lists', () =>
   expect(
     databaseGroup!.querySelector(':scope > summary')?.textContent
   ).toContain('已选 1 / 2');
+  expect(
+    databaseGroup!
+      .querySelector<HTMLInputElement>(':scope > summary input')
+      ?.getAttribute('aria-checked')
+  ).toBe('mixed');
 
-  // 未默认展开的组可以单独展开
+  // 默认展开的组仍然可以单独折叠
   databaseGroup!
     .querySelector('summary')!
     .dispatchEvent(
       new MouseEvent('click', { bubbles: true, cancelable: true })
     );
   flushSync();
-  expect(databaseGroup!.hasAttribute('open')).toBe(true);
+  expect(databaseGroup!.hasAttribute('open')).toBe(false);
 
-  // Expanding one domain leaves the other domain collapsed.
+  // Collapsing one domain leaves the other domain expanded.
   const runtimeGroup = groups.find(
     (group) =>
       group.querySelector('.diagnosis-resource-group-name strong')
         ?.textContent === '运行时'
   );
-  expect(runtimeGroup!.hasAttribute('open')).toBe(false);
+  expect(runtimeGroup!.hasAttribute('open')).toBe(true);
   expect(document.body.textContent).toContain('集群一');
+});
+
+it('marks partially selected application and resource groups as mixed', () => {
+  mountPanel({
+    targets: [
+      resource('r1', 'PostgreSQL', '主库'),
+      resource('r2', 'PostgreSQL', '从库')
+    ],
+    applications: [
+      application('a1', '应用一', 'p1'),
+      application('a2', '应用二', 'p1')
+    ],
+    targetIds: ['r1'],
+    applicationIds: ['a1'],
+    projects: [project('p1', '项目一', 't1')],
+    teams: [{ id: 't1', name: '团队一' }]
+  });
+
+  const mixedCheckboxes = [
+    ...document.querySelectorAll<HTMLInputElement>(
+      'input[type="checkbox"][aria-checked="mixed"]'
+    )
+  ];
+  expect(mixedCheckboxes).toHaveLength(4);
 });
 
 it('shows empty hints when there are no applications or resources', () => {
@@ -371,12 +479,22 @@ it('uses scheme 04 team and project groups and shows all visible objects in both
   ];
   expect(rows).toHaveLength(4);
   expect(
+    document.querySelectorAll('.diagnosis-context-table-object-icon')
+  ).toHaveLength(4);
+  expect(
+    document.querySelector('.diagnosis-context-table-entity-icon')
+  ).not.toBeNull();
+  expect(
+    document.querySelectorAll(
+      '.diagnosis-context-table-owner .scope-level-badge'
+    )
+  ).toHaveLength(4);
+  expect(
     rows
       .map(
         (row) =>
-          row.querySelector<HTMLElement>(
-            '.diagnosis-context-table-object > span'
-          )?.textContent
+          row.querySelector<HTMLElement>('.diagnosis-context-table-object-name')
+            ?.textContent
       )
       .sort()
   ).toEqual(['主库', '主机一', '应用一', '应用二'].sort());
@@ -484,9 +602,8 @@ it('filters and sorts compact rows and can prioritize selected objects', () => {
     )
   ];
   expect(
-    rows()[0].querySelector<HTMLElement>(
-      '.diagnosis-context-table-object > span'
-    )?.textContent
+    rows()[0].querySelector<HTMLElement>('.diagnosis-context-table-object-name')
+      ?.textContent
   ).toBe('主机一');
 
   const typeHeader = document.querySelector<HTMLButtonElement>(
@@ -519,9 +636,8 @@ it('filters and sorts compact rows and can prioritize selected objects', () => {
     .click();
   flushSync();
   expect(
-    rows()[0].querySelector<HTMLElement>(
-      '.diagnosis-context-table-object > span'
-    )?.textContent
+    rows()[0].querySelector<HTMLElement>('.diagnosis-context-table-object-name')
+      ?.textContent
   ).toBe('应用乙');
 
   const search = document.querySelector<HTMLInputElement>(
@@ -532,9 +648,8 @@ it('filters and sorts compact rows and can prioritize selected objects', () => {
   flushSync();
   expect(rows()).toHaveLength(1);
   expect(
-    rows()[0].querySelector<HTMLElement>(
-      '.diagnosis-context-table-object > span'
-    )?.textContent
+    rows()[0].querySelector<HTMLElement>('.diagnosis-context-table-object-name')
+      ?.textContent
   ).toBe('应用甲');
 
   rows()[0].querySelector('input')!.click();

@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Service) resolveKafkaTools(ctx context.Context, item engine.ContextResource, add engineToolAdder) error {
-	if strings.EqualFold(strings.TrimSpace(item.Subtype), "agent") {
+	if strings.EqualFold(strings.TrimSpace(item.Form), "agent") {
 		return fmt.Errorf("Kafka agent resources must use the MCP provider")
 	}
 	in := kt.ConnectionInput{Brokers: brokerAddresses(item.Config["brokers"]), TLS: configBool(item.Config, "tls"), TLSServerName: stringValue(item.Config, "tls_server_name"), TimeoutSeconds: intValue(item.Config, "timeout_seconds")}

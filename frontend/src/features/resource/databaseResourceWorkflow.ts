@@ -30,7 +30,7 @@ export type DatabaseResourceDraft =
 
 export type DatabaseResourceBody = {
   name: string;
-  subtype: 'Direct' | 'Agent';
+  form: 'Direct' | 'Agent';
   agent_ref: string | null;
   labels: Record<string, string>;
   credential: Record<string, unknown> | null | undefined;
@@ -129,7 +129,7 @@ export function buildDatabaseResourceBody(
 
   return {
     name,
-    subtype: agent ? 'Agent' : 'Direct',
+    form: agent ? 'Agent' : 'Direct',
     agent_ref: agent ? draft.mcpServerResourceId : null,
     labels,
     credential: secret,

@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Service) resolveElasticsearchTools(ctx context.Context, item engine.ContextResource, add engineToolAdder) error {
-	if strings.EqualFold(item.Subtype, "agent") {
+	if strings.EqualFold(item.Form, "agent") {
 		return fmt.Errorf("Elasticsearch agent resources must use the MCP provider")
 	}
 	in := es.ConnectionInput{URL: stringValue(item.Config, "url"), TLSInsecure: configBool(item.Config, "tls_insecure"), TimeoutSeconds: intValue(item.Config, "timeout_seconds")}

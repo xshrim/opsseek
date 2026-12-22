@@ -53,7 +53,7 @@ type repositoryBundleResourceStub struct {
 func (s *repositoryBundleResourceStub) Create(_ context.Context, input resource.CreateInput) (resource.Resource, error) {
 	s.created = input
 	if s.item.ID == "" {
-		s.item = resource.Resource{ID: "new-repository-id", ScopeID: input.ScopeID, Kind: input.Kind, Subtype: input.Subtype, Name: input.Name, Labels: input.Labels, Config: input.Config}
+		s.item = resource.Resource{ID: "new-repository-id", ScopeID: input.ScopeID, Kind: input.Kind, Form: input.Form, Name: input.Name, Labels: input.Labels, Config: input.Config}
 	}
 	return s.item, nil
 }
@@ -197,7 +197,7 @@ func TestCreateAndUploadBundleCreatesResourceOnlyAfterSuccessfulUpload(t *testin
 	router := chi.NewRouter()
 	registerRepositoryRoutes(router, service, resources, nil, nil, 1<<20)
 
-	request := bundleCreateRequest(t, `{"scope_id":"scope-id","kind":"Repository","subtype":"Bundle","name":"repository","labels":{},"config":{}}`)
+	request := bundleCreateRequest(t, `{"scope_id":"scope-id","kind":"Repository","form":"Bundle","name":"repository","labels":{},"config":{}}`)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 
@@ -215,7 +215,7 @@ func TestCreateAndUploadBundleRollsBackCreatedResourceOnUploadFailure(t *testing
 	router := chi.NewRouter()
 	registerRepositoryRoutes(router, service, resources, nil, nil, 1<<20)
 
-	request := bundleCreateRequest(t, `{"scope_id":"scope-id","kind":"Repository","subtype":"Bundle","name":"repository","labels":{},"config":{}}`)
+	request := bundleCreateRequest(t, `{"scope_id":"scope-id","kind":"Repository","form":"Bundle","name":"repository","labels":{},"config":{}}`)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 

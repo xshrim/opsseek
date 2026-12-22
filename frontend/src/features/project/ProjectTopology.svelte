@@ -13,6 +13,8 @@
     Link2,
     Maximize2,
     MousePointer2,
+    PanelLeftClose,
+    PanelLeftOpen,
     Pencil,
     Plus,
     Server,
@@ -24,6 +26,7 @@
   } from 'lucide-svelte';
   import { onMount } from 'svelte';
   import DeleteConfirmationDialog from '../../components/DeleteConfirmationDialog.svelte';
+  import ApplicationRuntimeIcon from '../../components/ApplicationRuntimeIcon.svelte';
   import ResourceBrandIcon from '../../components/ResourceBrandIcon.svelte';
   import ScopeLevelBadge from '../../components/ScopeLevelBadge.svelte';
   import TagList from '../../components/TagList.svelte';
@@ -40,7 +43,8 @@
     instanceEndpointsTooltip,
     matchesSearchFields,
     preferredInstanceEndpoint,
-    projectNodeStatusLabel
+    projectNodeStatusLabel,
+    runtimeIcon
   } from './projectTypes';
   import {
     resourceCategoryFor,
@@ -71,6 +75,11 @@
   };
   export let onConfigureNode: (intent: ComponentIntent) => void = () => {};
   export let onEditApplication: (application: Application) => void = () => {};
+  export let onEditResourceBinding: (intent: {
+    applicationId: string;
+    resourceId: string;
+    dependencyId?: string;
+  }) => void = () => {};
   export let applicationEventCounts: Record<string, number> = {};
   export let resourceEventCounts: Record<string, number> = {};
   export let users: User[] = [];
@@ -105,6 +114,7 @@
   let selectedEdgeID = '';
   let hoveredNodeID = '';
   let hoveredEdgeID = '';
+  let hoverClearTimer: ReturnType<typeof setTimeout> | undefined;
   let nodeDrag: {
     id: string;
     origin: Point;
@@ -114,7 +124,10 @@
   let suppressNodeClickID = '';
   let panDrag: { start: Point; origin: Point } | null = null;
   let connectionSource = '';
+  let connectionTargetID = '';
   let connectionPointer: Point | null = null;
+  let connectionPointerID: number | null = null;
+  let connectionAnchor: HTMLElement | null = null;
   let connectionDraft: { sourceID: string; targetID: string } | null = null;
   let editingEdgeID = '';
   let edgeKind = 'other';
@@ -135,6 +148,7 @@
   let endpointTooltipActive = false;
   let selectedNodeAnchor: Point | null = null;
   let edgeDetailOffset: Point | null = null;
+  let paletteCollapsed = false;
 
   $: nodes = topology?.nodes ?? [];
   $: applicationsByID = new Map(
@@ -224,8 +238,17 @@
           ? '运行时'
           : '资源';
   $: hoverDetailActive = Boolean(hoveredNodeID || hoveredEdgeID);
-  $: activeNodeID = hoveredNodeID || (hoveredEdgeID ? '' : selectedNodeID);
-  $: activeEdgeID = hoveredEdgeID || (hoveredNodeID ? '' : selectedEdgeID);
+  $: edgeDetailHoverOnly = Boolean(
+    selectedEdge && hoveredEdgeID === selectedEdge.id
+  );
+  $: activeNodeID =
+    connectionSource || connectionDraft
+      ? ''
+      : hoveredNodeID || (hoveredEdgeID ? '' : selectedNodeID);
+  $: activeEdgeID =
+    connectionSource || connectionDraft
+      ? ''
+      : hoveredEdgeID || (hoveredNodeID ? '' : selectedEdgeID);
   $: selectedNode = nodes.find((node) => node.id === activeNodeID) ?? null;
   $: selectedEdge = edges.find((edge) => edge.id === activeEdgeID) ?? null;
   $: displayEdges = edges.filter(
@@ -339,18 +362,16 @@
       application?.runtime_kind ?? node.metadata?.runtime_kind ?? ''
     );
     const runtimeLabels: Record<string, string> = {
-      virtual_machine: '虚拟机应用',
-      containerized: '容器化应用',
-      cloud_native: '云原生应用'
+      virtual_machine: 'Host',
+      containerized: 'Docker',
+      cloud_native: 'Kubernetes'
     };
     return runtimeLabels[runtimeKind] || runtimeKind || '应用';
   }
   function nodeType(node: Node) {
     if (node.kind === 'application') return '应用';
     if (node.kind === 'annotation') return '实体';
-    return isRuntime(node)
-      ? `运行时 · ${node.resource_kind}`
-      : (node.resource_kind ?? '资源');
+    return node.resource_kind ?? '资源';
   }
   function nodeCategory(node: Node) {
     if (node.kind === 'application') return '应用';
@@ -447,6 +468,23 @@
     if (edge.relation === 'contains') return '包含';
     return edge.relation.replaceAll('_', ' ');
   }
+  function edgeDetailEntries(edge: Edge) {
+    const metadata = edge.metadata ?? {};
+    const binding = metadata.binding;
+    const values =
+      binding && typeof binding === 'object' && !Array.isArray(binding)
+        ? Object.entries(binding as Record<string, unknown>)
+        : edge.id.startsWith('resource_relation:')
+          ? Object.entries(metadata).filter(([key]) => key !== 'kind')
+          : [];
+    if (values.length)
+      return values.map(
+        ([key, value]) =>
+          `${key}=${typeof value === 'string' ? value : JSON.stringify(value)}`
+      );
+    if (metadata.status) return [`status=${String(metadata.status)}`];
+    return [];
+  }
   function linkedNodes(nodeID: string) {
     const linked = new Set([nodeID]);
     for (const edge of edges) {
@@ -523,6 +561,16 @@
     );
     return `M ${start.x} ${start.y} C ${start.x + direction.x * distance} ${start.y + direction.y * distance}, ${target.x} ${target.y}, ${target.x} ${target.y}`;
   }
+  function nearestNodeAnchor(position: Point, pointer: Point) {
+    return (['top', 'right', 'bottom', 'left'] as AnchorSide[])
+      .map((side) => anchorPoint(position, side))
+      .reduce((nearest, point) =>
+        Math.hypot(point.x - pointer.x, point.y - pointer.y) <
+        Math.hypot(nearest.x - pointer.x, nearest.y - pointer.y)
+          ? point
+          : nearest
+      );
+  }
   function viewportPoint(event: PointerEvent | DragEvent): Point {
     const bounds = viewportElement.getBoundingClientRect();
     return {
@@ -543,6 +591,7 @@
     }
     if (connectionSource && connectionSource !== node.id) {
       openConnection(connectionSource, node.id);
+      void saveConnection();
       return;
     }
     clearHoverState();
@@ -568,6 +617,8 @@
     nodeDetailAnchor = selectedNodeID ? selectedNodeAnchor : null;
   }
   function clearHoverState() {
+    if (hoverClearTimer) clearTimeout(hoverClearTimer);
+    hoverClearTimer = undefined;
     hoveredNodeID = '';
     hoveredEdgeID = '';
     endpointTooltipActive = false;
@@ -583,6 +634,7 @@
       configurationOpen
     )
       return;
+    retainHoverDetail();
     endpointTooltipActive =
       event.target instanceof Element &&
       Boolean(
@@ -595,12 +647,18 @@
     nodeDetailAnchor = positions.get(node.id) ?? { x: 0, y: 0 };
   }
   function hoverEdge(edge: Edge) {
-    if (mode === 'edit') return;
+    if (hoverClearTimer) clearTimeout(hoverClearTimer);
+    hoverClearTimer = undefined;
     hoveredEdgeID = edge.id;
     hoveredNodeID = '';
   }
   function scheduleHoverClear() {
-    clearHoverState();
+    if (hoverClearTimer) clearTimeout(hoverClearTimer);
+    hoverClearTimer = setTimeout(clearHoverState, 180);
+  }
+  function retainHoverDetail() {
+    if (hoverClearTimer) clearTimeout(hoverClearTimer);
+    hoverClearTimer = undefined;
   }
   function beginNodeDrag(event: PointerEvent, node: Node) {
     if (
@@ -692,21 +750,48 @@
     if (mode !== 'edit') return;
     event.preventDefault();
     event.stopPropagation();
+    clearHoverState();
     connectionSource = node.id;
+    connectionTargetID = '';
     connectionPointer = viewportPoint(event);
+    connectionPointerID = event.pointerId;
+    connectionAnchor =
+      event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    connectionAnchor?.setPointerCapture?.(event.pointerId);
   }
   function moveConnection(event: PointerEvent) {
-    if (connectionSource) connectionPointer = viewportPoint(event);
+    if (
+      connectionSource &&
+      (connectionPointerID === null || event.pointerId === connectionPointerID)
+    ) {
+      const pointer = viewportPoint(event);
+      const targetID = topologyNodeAtPoint(event)?.dataset.topologyNode ?? '';
+      const targetPosition = positions.get(targetID);
+      if (targetID && targetID !== connectionSource && targetPosition) {
+        connectionTargetID = targetID;
+        connectionPointer = nearestNodeAnchor(targetPosition, pointer);
+      } else {
+        connectionTargetID = '';
+        connectionPointer = pointer;
+      }
+    }
+  }
+  function topologyNodeAtPoint(event: PointerEvent) {
+    const pointTarget = document.elementFromPoint(event.clientX, event.clientY);
+    return pointTarget?.closest<HTMLElement>('[data-topology-node]') ?? null;
   }
   function finishConnection(event: PointerEvent) {
     if (!connectionSource) return;
-    const target = (event.target as HTMLElement).closest<HTMLElement>(
-      '[data-topology-node]'
-    );
-    const targetID = target?.dataset.topologyNode ?? '';
+    if (connectionPointerID !== null && event.pointerId !== connectionPointerID)
+      return;
+    const target = topologyNodeAtPoint(event);
+    const targetID = target?.dataset.topologyNode ?? connectionTargetID;
     const sourceID = connectionSource;
     cancelConnection();
-    if (targetID && targetID !== sourceID) openConnection(sourceID, targetID);
+    if (targetID && targetID !== sourceID) {
+      openConnection(sourceID, targetID);
+      void saveConnection();
+    }
   }
   function openConnection(sourceID: string, targetID: string) {
     const source = nodes.find((node) => node.id === sourceID);
@@ -726,8 +811,17 @@
     resourceRelationKind = 'depends_on';
   }
   function cancelConnection() {
+    if (
+      connectionAnchor &&
+      connectionPointerID !== null &&
+      connectionAnchor.hasPointerCapture?.(connectionPointerID)
+    )
+      connectionAnchor.releasePointerCapture(connectionPointerID);
     connectionSource = '';
+    connectionTargetID = '';
     connectionPointer = null;
+    connectionPointerID = null;
+    connectionAnchor = null;
   }
   function closeNodeDetail() {
     clearHoverState();
@@ -848,9 +942,8 @@
   ) {
     return {
       name: application.name,
-      id: application.id,
       description: application.description,
-      icon: application.icon,
+      icon: runtimeIcon(application.runtime_kind),
       runtime_kind: application.runtime_kind,
       external_uid: application.external_uid,
       labels: application.labels,
@@ -915,6 +1008,15 @@
           (await api.application(project.id, source.id));
         closeEdgeDetail();
         onEditApplication(application);
+        return;
+      }
+      if (edge.id.startsWith('binding:')) {
+        onEditResourceBinding({
+          applicationId: source.id,
+          resourceId: target.id,
+          dependencyId: edge.id.slice('binding:'.length)
+        });
+        closeEdgeDetail();
         return;
       }
       connectionDraft = { sourceID: edge.source_id, targetID: edge.target_id };
@@ -1053,6 +1155,10 @@
             '运行时绑定请通过应用向导配置，以保留实例唯一定位校验'
           );
         const app = await api.application(project.id, source.id);
+        if (
+          app.dependencies.some((item) => item.target_resource_id === target.id)
+        )
+          throw new Error('该应用与资源已有关联');
         await api.updateApplication(
           project.id,
           app.id,
@@ -1063,7 +1169,7 @@
               dependency_kind: dependencyKindForResourceKind(
                 target.resource_kind
               ),
-              binding: parseBinding(edgeBinding),
+              binding: {},
               required: false,
               status: 'active'
             } as Application['dependencies'][number]
@@ -1084,6 +1190,7 @@
       await onRefresh();
       onNotice('拓扑关系已保存');
     } catch (error) {
+      if (!editingEdgeID) connectionDraft = null;
       onError(error instanceof Error ? error.message : '创建拓扑关系失败');
     } finally {
       busy = false;
@@ -1202,6 +1309,7 @@
     finishPan();
     finishDetailDrag();
   }}
+  on:pointercancel={cancelConnection}
 />
 
 <section
@@ -1211,173 +1319,192 @@
   <div
     class:editing={mode === 'edit'}
     class:configuring={configurationOpen}
+    class:palette-collapsed={paletteCollapsed}
     class="topology-workspace"
   >
     {#if mode === 'edit'}
-      <aside class="topology-palette">
+      <aside class="topology-palette" class:collapsed={paletteCollapsed}>
         <div class="topology-palette-title">
-          <strong>组件</strong><small>拖到画布</small>
-        </div>
-        <details class="topology-palette-section" open>
-          <summary
-            ><span class="topology-palette-category-icon entity-tone"
-              ><StickyNote size={15} /></span
-            >通用</summary
-          ><button
-            class="topology-palette-leaf"
+          {#if !paletteCollapsed}<div class="topology-palette-heading">
+              <strong>组件</strong>
+              <small>拖拽添加到画布</small>
+            </div>{/if}
+          <button
+            class="icon-button topology-palette-toggle"
             type="button"
-            draggable="true"
-            data-tooltip="拖入画布新增实体"
-            on:dragstart={(event) =>
-              dragComponent(event, { kind: 'annotation' })}
-            ><span class="topology-palette-category-icon entity-tone"
-              ><StickyNote size={14} /></span
-            ><span>实体</span></button
+            aria-label={paletteCollapsed ? '展开组件列表' : '收起组件列表'}
+            data-tooltip={paletteCollapsed ? '展开组件列表' : '收起组件列表'}
+            on:click={() => (paletteCollapsed = !paletteCollapsed)}
+            ><svelte:component
+              this={paletteCollapsed ? PanelLeftOpen : PanelLeftClose}
+              size={15}
+            /></button
           >
-        </details>
-        <details class="topology-palette-section" open>
-          <summary
-            ><span class="topology-palette-category-icon application-tone"
-              ><AppWindow size={15} /></span
-            >应用</summary
-          >
-          {#each applicationRuntimes as runtime (runtime.kind)}
-            {@const runtimeApps = applications.filter(
-              (application) => application.runtime_kind === runtime.kind
-            )}
-            <details class="topology-palette-subsection">
-              <summary
-                draggable="true"
-                data-tooltip={`拖入画布新增${runtime.label}`}
-                on:dragstart|stopPropagation={(event) =>
-                  dragComponent(event, {
-                    kind: 'application',
-                    runtimeKind: runtime.kind
-                  })}
-                ><span class="topology-palette-category-icon application-tone"
-                  >{#if runtime.kind === 'virtual_machine'}<Server
-                      size={14}
-                    />{:else}<ResourceBrandIcon
-                      resource={{
-                        kind:
-                          runtime.kind === 'containerized'
-                            ? 'Docker'
-                            : 'Kubernetes'
-                      }}
-                      size={14}
-                    />{/if}</span
-                ><span>{runtime.label}</span><small>{runtimeApps.length}</small
-                ></summary
-              >
-              {#each runtimeApps as application (application.id)}
-                {@const added = nodes.some(
-                  (node) =>
-                    node.kind === 'application' && node.id === application.id
-                )}
-                <button
-                  class="topology-palette-item application"
-                  disabled={added}
-                  draggable={!added}
-                  on:dragstart={(event) =>
+        </div>
+        {#if !paletteCollapsed}<details class="topology-palette-section" open>
+            <summary
+              ><span class="topology-palette-category-icon entity-tone"
+                ><StickyNote size={15} /></span
+              >通用</summary
+            ><button
+              class="topology-palette-leaf"
+              type="button"
+              draggable="true"
+              data-tooltip="拖入画布新增实体"
+              on:dragstart={(event) =>
+                dragComponent(event, { kind: 'annotation' })}
+              ><span class="topology-palette-category-icon entity-tone"
+                ><StickyNote size={14} /></span
+              ><span>实体</span></button
+            >
+          </details>
+          <details class="topology-palette-section" open>
+            <summary
+              ><span class="topology-palette-category-icon application-tone"
+                ><AppWindow size={15} /></span
+              >应用</summary
+            >
+            {#each applicationRuntimes as runtime (runtime.kind)}
+              {@const runtimeApps = applications.filter(
+                (application) => application.runtime_kind === runtime.kind
+              )}
+              <details class="topology-palette-subsection">
+                <summary
+                  draggable="true"
+                  data-tooltip={`拖入画布新增${runtime.label}`}
+                  on:dragstart|stopPropagation={(event) =>
                     dragComponent(event, {
                       kind: 'application',
-                      id: application.id,
                       runtimeKind: runtime.kind
                     })}
-                  ><span class="topology-palette-icon"
-                    ><AppWindow
-                      class="project-application-node-icon"
-                      size={16}
-                    /></span
-                  ><span
-                    ><strong>{application.name}</strong><small
-                      >{application.id}</small
-                    ></span
-                  ></button
+                  ><span class="topology-palette-category-icon application-tone"
+                    >{#if runtime.kind === 'virtual_machine'}<Server
+                        size={14}
+                      />{:else}<ResourceBrandIcon
+                        resource={{
+                          kind:
+                            runtime.kind === 'containerized'
+                              ? 'Docker'
+                              : 'Kubernetes'
+                        }}
+                        size={14}
+                      />{/if}</span
+                  ><span>{runtime.label}</span><small
+                    >{runtimeApps.length}</small
+                  ></summary
                 >
-              {/each}
-            </details>
-          {/each}
-        </details>
-        <details class="topology-palette-section" open>
-          <summary
-            ><span class="topology-palette-category-icon resource-tone"
-              ><HardDrive size={15} /></span
-            >资源</summary
-          >
-          {#each resourceKinds as kind (kind)}
-            {@const kindResources = resources.filter(
-              (resource) => resourceCategoryFor(resource) === kind
-            )}
-            <details class="topology-palette-subsection">
-              <summary
-                draggable="true"
-                data-tooltip={`拖入画布新增${kind}资源`}
-                on:dragstart|stopPropagation={(event) =>
-                  dragComponent(event, {
-                    kind: 'resource',
-                    resourceKind: kind
-                  })}
-                ><span
-                  class="topology-palette-category-icon resource-tone"
-                  class:runtime-tone={resourceDomainFor(kind) === '运行时'}
-                  ><ResourceBrandIcon
-                    resource={{ kind }}
-                    fallback={resourceCategoryIcon(kind)}
-                    size={14}
-                    brandOnly
-                  /></span
-                ><span>{kind}</span><small>{kindResources.length}</small
-                ></summary
-              >
-              {#each kindResources as resource (resource.id)}
-                {@const added = nodes.some(
-                  (node) => node.kind === 'resource' && node.id === resource.id
-                )}
-                {@const scopeType =
-                  resourceScopeTypes[resource.id] ||
-                  (resource.scope_id === project.scope.id ? 'project' : '')}
-                {@const scopeLabel =
-                  scopeType === 'platform'
-                    ? '平台'
-                    : scopeType === 'team'
-                      ? '团队'
-                      : scopeType === 'project'
-                        ? '项目'
-                        : ''}
-                <button
-                  class="topology-palette-item resource"
-                  class:runtime-tone={resourceDomainFor(resource.kind) ===
-                    '运行时'}
-                  disabled={added}
-                  draggable={!added}
-                  on:dragstart={(event) =>
+                {#each runtimeApps as application (application.id)}
+                  {@const added = nodes.some(
+                    (node) =>
+                      node.kind === 'application' && node.id === application.id
+                  )}
+                  <button
+                    class="topology-palette-item application"
+                    disabled={added}
+                    draggable={!added}
+                    on:dragstart={(event) =>
+                      dragComponent(event, {
+                        kind: 'application',
+                        id: application.id,
+                        runtimeKind: runtime.kind
+                      })}
+                    ><span class="topology-palette-icon"
+                      ><ApplicationRuntimeIcon
+                        runtimeKind={application.runtime_kind}
+                        size={16}
+                        className="project-application-node-icon"
+                      /></span
+                    ><span
+                      ><strong>{application.name}</strong><small
+                        >{application.id}</small
+                      ></span
+                    ></button
+                  >
+                {/each}
+              </details>
+            {/each}
+          </details>
+          <details class="topology-palette-section" open>
+            <summary
+              ><span class="topology-palette-category-icon resource-tone"
+                ><HardDrive size={15} /></span
+              >资源</summary
+            >
+            {#each resourceKinds as kind (kind)}
+              {@const kindResources = resources.filter(
+                (resource) => resourceCategoryFor(resource) === kind
+              )}
+              <details class="topology-palette-subsection">
+                <summary
+                  draggable="true"
+                  data-tooltip={`拖入画布新增${kind}资源`}
+                  on:dragstart|stopPropagation={(event) =>
                     dragComponent(event, {
                       kind: 'resource',
-                      id: resource.id,
                       resourceKind: kind
                     })}
-                  ><span class="topology-palette-icon"
+                  ><span
+                    class="topology-palette-category-icon resource-tone"
+                    class:runtime-tone={resourceDomainFor(kind) === '运行时'}
                     ><ResourceBrandIcon
-                      {resource}
+                      resource={{ kind }}
                       fallback={resourceCategoryIcon(kind)}
-                      size={16}
+                      size={14}
                       brandOnly
                     /></span
-                  ><span
-                    ><strong>{resource.name}</strong><small
-                      >{resource.subtype || kind}</small
-                    ></span
-                  >{#if scopeLabel}<ScopeLevelBadge
-                      className="topology-scope-badge"
-                      type={scopeType as 'platform' | 'team' | 'project'}
-                      label={scopeLabel}
-                    />{/if}</button
+                  ><span>{kind}</span><small>{kindResources.length}</small
+                  ></summary
                 >
-              {/each}
-            </details>
-          {/each}
-        </details>
+                {#each kindResources as resource (resource.id)}
+                  {@const added = nodes.some(
+                    (node) =>
+                      node.kind === 'resource' && node.id === resource.id
+                  )}
+                  {@const scopeType =
+                    resourceScopeTypes[resource.id] ||
+                    (resource.scope_id === project.scope.id ? 'project' : '')}
+                  {@const scopeLabel =
+                    scopeType === 'platform'
+                      ? '平台'
+                      : scopeType === 'team'
+                        ? '团队'
+                        : scopeType === 'project'
+                          ? '项目'
+                          : ''}
+                  <button
+                    class="topology-palette-item resource"
+                    class:runtime-tone={resourceDomainFor(resource.kind) ===
+                      '运行时'}
+                    disabled={added}
+                    draggable={!added}
+                    on:dragstart={(event) =>
+                      dragComponent(event, {
+                        kind: 'resource',
+                        id: resource.id,
+                        resourceKind: kind
+                      })}
+                    ><span class="topology-palette-icon"
+                      ><ResourceBrandIcon
+                        {resource}
+                        fallback={resourceCategoryIcon(kind)}
+                        size={16}
+                        brandOnly
+                      /></span
+                    ><span
+                      ><strong>{resource.name}</strong><small
+                        >{resource.form || kind}</small
+                      ></span
+                    >{#if scopeLabel}<ScopeLevelBadge
+                        className="topology-scope-badge"
+                        type={scopeType as 'platform' | 'team' | 'project'}
+                        label={scopeLabel}
+                      />{/if}</button
+                  >
+                {/each}
+              </details>
+            {/each}
+          </details>
+        {/if}
       </aside>
     {/if}
 
@@ -1516,6 +1643,7 @@
               class:dimmed={faded}
               class:selected={activeNodeID === node.id ||
                 matchingApplicationIDs.has(node.id)}
+              class:connection-target={connectionTargetID === node.id}
               class:dragging={nodeDrag?.id === node.id}
               style={`left:${point.x}px;top:${point.y}px;`}
               on:pointerover={(event) => hoverNode(event, node)}
@@ -1536,7 +1664,9 @@
                   ><span class="topology-node-row topology-node-primary"
                     ><span class="topology-node-title"
                       ><span class="topology-node-icon"
-                        >{#if node.kind === 'application'}<AppWindow
+                        >{#if node.kind === 'application'}<ApplicationRuntimeIcon
+                            runtimeKind={application?.runtime_kind ??
+                              String(node.metadata?.runtime_kind ?? '')}
                             size={15}
                           />{:else if node.kind === 'resource'}<ResourceBrandIcon
                             resource={{ kind: node.resource_kind ?? 'Host' }}
@@ -1546,9 +1676,9 @@
                             size={15}
                             brandOnly
                           />{:else}<Icon size={15} />{/if}</span
-                      ><strong>{node.name}</strong><small
-                        class="topology-node-type-name">{concreteType}</small
-                      ></span
+                      ><strong>{node.name}</strong></span
+                    ><small class="topology-node-type-name"
+                      >{concreteType}</small
                     ><ProjectNodeStatus
                       iconOnly
                       status={application?.status ??
@@ -1627,7 +1757,11 @@
                   ><span class="topology-node-row topology-node-primary"
                     ><span class="topology-node-title"
                       ><span class="topology-node-icon"
-                        ><PendingIcon size={15} /></span
+                        >{#if pendingComponent.kind === 'application'}<ApplicationRuntimeIcon
+                            runtimeKind={pendingComponent.runtimeKind ??
+                              'virtual_machine'}
+                            size={15}
+                          />{:else}<PendingIcon size={15} />{/if}</span
                       ><strong>{pendingTitle}</strong></span
                     ></span
                   ><span class="topology-node-row topology-node-secondary"
@@ -1639,7 +1773,7 @@
               </div>
             </article>
           {/if}
-          {#if connectionDraft}
+          {#if connectionDraft && editingEdgeID}
             {@const sourceNode = nodes.find(
               (node) => node.id === connectionDraft?.sourceID
             )}
@@ -1799,7 +1933,7 @@
                   <dt>资源</dt>
                   <dd>
                     {selectedNode.resource_kind} · {String(
-                      meta?.subtype || 'Direct'
+                      meta?.form || 'Direct'
                     )}
                   </dd>
                   <dt>端点</dt>
@@ -1842,18 +1976,20 @@
           {#if selectedEdge}<aside
               class="topology-detail-float topology-edge-detail"
               style={edgeDetailFloatStyle(selectedEdge)}
+              on:pointerenter={retainHoverDetail}
+              on:pointerleave={scheduleHoverClear}
             >
               <header
                 role="group"
                 aria-label="拖动关系详情"
                 on:pointerdown={(event) => beginDetailDrag(event, 'edge')}
               >
-                <span><Link2 size={15} /><strong>关系详情</strong></span><button
+                <span><Link2 size={15} /><strong>关联详情</strong></span><button
                   class="icon-button topology-detail-close"
-                  class:hidden={hoverDetailActive}
+                  class:hidden={edgeDetailHoverOnly}
                   type="button"
                   aria-label="关闭详情"
-                  disabled={hoverDetailActive}
+                  disabled={edgeDetailHoverOnly}
                   on:click={closeEdgeDetail}><X size={14} /></button
                 >
               </header>
@@ -1862,8 +1998,13 @@
                   ?.name} → {nodes.find(
                   (node) => node.id === selectedEdge?.target_id
                 )?.name}</strong
-              ><small>{edgeLabel(selectedEdge)}</small
-              >{#if !hoverDetailActive && mode === 'edit'}<div
+              ><small>{edgeLabel(selectedEdge)}</small>
+              <div class="topology-edge-detail-fields">
+                {#each edgeDetailEntries(selectedEdge) as entry (entry)}
+                  <code>{entry}</code>
+                {:else}<small>未填写关联字段</small>{/each}
+              </div>
+              {#if !edgeDetailHoverOnly && mode === 'edit'}<div
                   class="topology-detail-actions"
                 >
                   <button
@@ -1922,6 +2063,9 @@
   .topology-workspace.editing {
     grid-template-columns: 205px minmax(0, 1fr);
   }
+  .topology-workspace.editing.palette-collapsed {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
   .topology-workspace.configuring .topology-palette {
     opacity: 0.5;
     pointer-events: none;
@@ -1933,15 +2077,45 @@
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
-    padding: 12px;
+    padding: 8px 12px 12px;
     border-right: 1px solid var(--theme-divider);
     background: var(--theme-bg-subtle);
   }
   .topology-palette-title {
     display: flex;
     justify-content: space-between;
-    align-items: baseline;
-    padding: 2px 2px 8px;
+    align-items: center;
+    padding: 0 2px 4px;
+  }
+  .topology-palette-heading {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .topology-palette-toggle {
+    flex: none;
+    transform: translateX(3px);
+  }
+  .icon-button.topology-palette-toggle:is(
+      :hover,
+      :focus,
+      :active,
+      :focus-visible
+    ) {
+    color: var(--theme-success);
+    background: transparent;
+    border: 0;
+    outline: none;
+    box-shadow: none;
+  }
+  .topology-palette.collapsed {
+    align-items: center;
+    padding: 8px 3px;
+  }
+  .topology-palette.collapsed .topology-palette-title {
+    justify-content: center;
+    padding: 0;
   }
   .topology-palette-title strong {
     font-size: 12px;
@@ -1949,7 +2123,8 @@
   .topology-palette-title small,
   .topology-palette-empty {
     color: var(--theme-fg-muted);
-    font-size: 10px;
+    font-size: 9px;
+    line-height: 1.2;
   }
   .topology-palette-section,
   .topology-palette-subsection {
@@ -1968,9 +2143,20 @@
     min-height: 28px;
     padding: 4px;
     color: var(--theme-fg-strong);
+    background: transparent;
     border-radius: 4px;
+    border: 0;
     cursor: pointer;
     list-style: none;
+    outline: none;
+    box-shadow: none;
+  }
+  .topology-palette-section > summary:is(:hover, :focus-visible, :active),
+  .topology-palette-subsection > summary:is(:hover, :focus-visible, :active) {
+    background: transparent;
+    border: 0;
+    outline: none;
+    box-shadow: none;
   }
   .topology-palette-section > summary::-webkit-details-marker,
   .topology-palette-subsection > summary::-webkit-details-marker {
@@ -1980,10 +2166,19 @@
   .topology-palette-subsection > summary::after {
     flex: none;
     margin-left: auto;
+    margin-right: -8px;
     color: var(--theme-fg-muted);
     content: '▸';
-    font-size: 10px;
+    font-size: 12px;
     line-height: 1;
+  }
+  .topology-palette-section
+    > summary:is(:hover, :focus-visible, :active)::after,
+  .topology-palette-subsection
+    > summary:is(:hover, :focus-visible, :active)::after,
+  .topology-palette-section[open] > summary::after,
+  .topology-palette-subsection[open] > summary::after {
+    color: var(--theme-success);
   }
   .topology-palette-subsection > summary::after {
     margin-left: 4px;
@@ -2208,9 +2403,10 @@
     opacity: 0.2;
   }
   .topology-edges .connection-preview {
-    stroke: var(--theme-accent);
+    stroke: var(--theme-action);
     stroke-width: 2;
-    stroke-dasharray: 5 4;
+    stroke-dasharray: 8 5;
+    filter: drop-shadow(0 0 1px var(--theme-action));
     pointer-events: none;
   }
   .topology-node-card {
@@ -2348,6 +2544,11 @@
   .topology-node-endpoints {
     min-height: 0;
   }
+  .topology-node-primary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    column-gap: 5px;
+  }
   .topology-node-secondary {
     padding-left: 0;
     padding-bottom: 4px;
@@ -2357,6 +2558,10 @@
     padding-left: 0;
   }
   .topology-node-primary :global(.project-node-status) {
+    width: 12px;
+    min-width: 12px;
+    justify-content: center;
+    gap: 0;
     transform: translateY(-3px);
   }
   .topology-node-divider {
@@ -2372,17 +2577,18 @@
     align-items: center;
     gap: 4px;
     min-width: 0;
-    flex: 1;
   }
   .topology-node-title strong {
     min-width: 0;
-    flex: 0 1 auto;
+    flex: 1 1 auto;
   }
   .topology-node-type-name {
-    flex: 0 1 auto;
-    max-width: 42%;
+    min-width: 0;
+    max-width: 76px;
     color: var(--theme-fg-muted);
     font-size: 8px;
+    text-align: right;
+    transform: translateY(-2px);
   }
   .topology-node-copy strong,
   .topology-node-copy small {
@@ -2460,8 +2666,12 @@
     transform: translateY(-50%);
   }
   .topology-node-card:hover .topology-anchor,
+  .topology-node-card.connection-target .topology-anchor,
   .topology-anchor:focus {
     opacity: 1;
+  }
+  .topology-node-card.connection-target .topology-anchor span {
+    box-shadow: 0 0 0 2px var(--topology-anchor);
   }
   .topology-state {
     display: flex;
@@ -2543,6 +2753,17 @@
     font-size: 13px;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .topology-edge-detail-fields {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+  }
+  .topology-edge-detail-fields code {
+    overflow-wrap: anywhere;
+    color: var(--theme-fg-muted);
+    font-size: 10px;
+    line-height: 1.45;
   }
   .topology-detail-float > small,
   .topology-detail-identity small,
@@ -2639,6 +2860,9 @@
       height: auto;
       max-height: none;
     }
+    .topology-workspace.editing.palette-collapsed {
+      grid-template-columns: 1fr;
+    }
     .topology-palette {
       max-height: 165px;
       display: grid;
@@ -2648,6 +2872,17 @@
     }
     .topology-palette-title {
       grid-column: 1/-1;
+    }
+    .topology-palette.collapsed {
+      display: block;
+      width: 100%;
+      height: 38px;
+      max-height: 38px;
+      box-sizing: border-box;
+      padding: 6px 8px;
+    }
+    .topology-palette.collapsed .topology-palette-title {
+      justify-content: flex-end;
     }
     .topology-canvas-wrap {
       min-height: 520px;

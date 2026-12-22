@@ -22,7 +22,7 @@ describe('connector form submission', () => {
     draft.username = 'operator';
     draft.password = 'credential-value';
     const body = bodies.kafkaBody(draft);
-    expect(body.subtype).toBe('Direct');
+    expect(body.form).toBe('Direct');
     expect(body.config.brokers).toEqual(['kafka1:9092', 'kafka2:9092']);
     expect(JSON.stringify(body.config)).not.toContain(draft.password);
     expect(JSON.parse(body.credential!.secret)).toEqual({
@@ -36,7 +36,7 @@ describe('connector form submission', () => {
     draft.mcpResourceId = 'mcp-1';
     draft.host = '';
     expect(bodies.redisBody(draft, 'TongRDS')).toEqual({
-      subtype: 'Agent',
+      form: 'Agent',
       agent_ref: 'mcp-1',
       config: {}
     });

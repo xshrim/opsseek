@@ -6,7 +6,7 @@ export type ManagedConnectionInput = {
   scopeId: string;
   name: string;
   labels: Record<string, string>;
-  subtype: 'Direct' | 'Agent';
+  form: 'Direct' | 'Agent';
   agentRef: string;
   config: Record<string, unknown>;
   credential: Record<string, unknown> | null;
@@ -27,8 +27,8 @@ export function managedConnectionBody(
   return {
     ...(includeScope ? { scope_id: input.scopeId } : {}),
     name: input.name,
-    subtype: input.subtype,
-    agent_ref: input.subtype === 'Agent' ? input.agentRef : null,
+    form: input.form,
+    agent_ref: input.form === 'Agent' ? input.agentRef : null,
     labels: input.labels,
     config: input.config,
     ...(input.resourceId || input.credential

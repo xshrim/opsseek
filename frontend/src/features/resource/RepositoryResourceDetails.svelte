@@ -27,9 +27,9 @@
   let loadedDirectories: string[] = [];
   let selectedBranch = '';
   let selectedCommit = '';
-  $: isBundle = String(resource.subtype ?? '').toLowerCase() === 'bundle';
+  $: isBundle = String(resource.form ?? '').toLowerCase() === 'bundle';
   $: savedRevision = repositoryRevisionFromEndpoint(
-    resource.subtype ?? '',
+    resource.form ?? '',
     String(resource.config?.url ?? ''),
     String(resource.config?.endpoint ?? '')
   );
@@ -107,7 +107,7 @@
 
 <div class="provider-resource-details">
   <div class="provider-resource-meta">
-    <div><span>仓库类型</span><strong>{resource.subtype ?? '—'}</strong></div>
+    <div><span>仓库类型</span><strong>{resource.form ?? '—'}</strong></div>
     <div>
       <span>资源端点</span><strong>{resourceEndpointFor(resource)}</strong>
     </div>

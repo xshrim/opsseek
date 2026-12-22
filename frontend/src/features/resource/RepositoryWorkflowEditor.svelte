@@ -24,7 +24,7 @@
   export let onNotice: (message: string) => void;
   const controller = createRepositoryPreviewController();
   let disposed = false;
-  $: subtype = metadata.subtype;
+  $: form = metadata.form;
   onDestroy(() => {
     disposed = true;
     controller.cancel();
@@ -33,7 +33,7 @@
   });
 
   function savedId() {
-    return subtype === 'Bundle' ||
+    return form === 'Bundle' ||
       (state.existingResource?.config.url === state.url.trim() &&
         !state.username.trim() &&
         !state.password)
@@ -42,7 +42,7 @@
   }
   function gitInput() {
     return {
-      subtype,
+      form,
       url: state.url.trim(),
       username: state.username.trim(),
       password: state.password
@@ -115,7 +115,7 @@
     )
       return;
     const id = savedId();
-    if (subtype === 'Bundle' && !id) return;
+    if (form === 'Bundle' && !id) return;
     const query = {
       branch: state.selectedBranch || state.defaultBranch,
       commit_id: state.selectedCommit,
@@ -157,7 +157,7 @@
     invalidate();
     state.defaultBranch = state.selectedBranch = event.detail.branch;
     state.selectedCommit = event.detail.commitID;
-    if (subtype === 'Bundle') void preview();
+    if (form === 'Bundle') void preview();
   }
   async function bundleSaved(
     resource: Resource,
@@ -179,7 +179,7 @@
 {#if review}
   <RepositoryReviewStep
     resourceName={metadata.name}
-    {subtype}
+    {form}
     url={state.url}
     defaultBranch={state.defaultBranch}
     commitID={state.selectedCommit}
@@ -197,7 +197,7 @@
     {...reviewStatus(state.draftTest)}
   />
 {:else}
-  {#if subtype === 'Git'}
+  {#if form === 'Git'}
     <RepositoryConnectionStep
       bind:url={state.url}
       bind:username={state.username}
@@ -229,7 +229,7 @@
   {/if}
   <RepositoryPreviewContent
     title="仓库预览"
-    subtitle={subtype === 'Bundle'
+    subtitle={form === 'Bundle'
       ? '可在右侧选择分支和 commit'
       : '选择分支和 commit 后点击预览'}
     entries={state.previewEntries}
@@ -238,13 +238,13 @@
     selectedBranch={state.selectedBranch}
     selectedCommit={state.selectedCommit}
     revisionEditable={state.previewVisible}
-    showRefresh={subtype === 'Git'
+    showRefresh={form === 'Git'
       ? Boolean(state.selectedCommit)
       : Boolean(
           state.editingResourceId && (!state.bundleFile || state.bundleUploaded)
         )}
     refreshLabel="刷新"
-    showRevisionSelector={subtype !== 'Git'}
+    showRevisionSelector={form !== 'Git'}
     showPreviewArea={state.previewVisible ||
       state.previewBusy ||
       state.bundleUploading ||

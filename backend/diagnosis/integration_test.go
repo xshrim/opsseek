@@ -40,7 +40,7 @@ func TestStorePersistsTraceableEvidenceAndRejectsCrossSessionReference(t *testin
 		t.Fatalf("create provider: %v", err)
 	}
 	resources := resource.NewStore(pool)
-	target, err := resources.Create(ctx, resource.CreateInput{ScopeID: scopeID, Kind: "PostgreSQL", Subtype: "direct", SchemaVersion: 1, Status: "active", Name: "diagnosis-target", Labels: map[string]string{}, Config: map[string]any{}})
+	target, err := resources.Create(ctx, resource.CreateInput{ScopeID: scopeID, Kind: "PostgreSQL", Form: "direct", SchemaVersion: 1, Status: "active", Name: "diagnosis-target", Labels: map[string]string{}, Config: map[string]any{}})
 	if err != nil {
 		t.Fatalf("create target resource: %v", err)
 	}

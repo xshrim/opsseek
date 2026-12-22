@@ -7,6 +7,7 @@ import {
   instanceEndpointsTooltip,
   normalizeRepositoryBinding,
   preserveConfiguredValue,
+  runtimeIcon,
   slugify
 } from './projectTypes';
 
@@ -52,6 +53,13 @@ describe('topology endpoint summary', () => {
 });
 
 describe('application edit fields', () => {
+  it('uses fixed icons for each application runtime', () => {
+    expect(runtimeIcon('virtual_machine')).toBe('lucide:Server');
+    expect(runtimeIcon('containerized')).toBe('lucide:Container');
+    expect(runtimeIcon('cloud_native')).toBe('lucide:ShipWheel');
+    expect(runtimeIcon('legacy')).toBe('lucide:Server');
+  });
+
   it('generates a stable identifier without adding uniqueness suffixes', () => {
     expect(slugify('Payments API')).toBe('payments-api');
     expect(slugify('付款服务')).toBe('application');

@@ -24,6 +24,7 @@
     createObservationController,
     formatDuration
   } from './observationController';
+  import { flattenObservabilitySteps } from './observabilityPresentation';
   export let scopeId = '';
   const controller = createObservationController();
   $: ({
@@ -152,91 +153,7 @@
   function parallelIcon(kind: string, marker: string) {
     return marker === 'end' ? GitBranch : stepIcon(kind);
   }
-  function flattenSteps(
-    items: typeof steps,
-    collapsedIDs: Set<string> = collapsedStepIDs
-  ) {
-    const byParent = new Map<string, typeof steps>();
-    const roots: typeof steps = [];
-    for (const step of items) {
-      if (step.parent_id) {
-        const siblings = byParent.get(step.parent_id) ?? [];
-        siblings.push(step);
-        byParent.set(step.parent_id, siblings);
-      } else roots.push(step);
-    }
-    const flat: {
-      step: (typeof steps)[number];
-      depth: number;
-      children: number;
-      group: string;
-    }[] = [];
-    const visited = new Set<string>();
-    function visit(step: (typeof steps)[number], depth: number) {
-      if (visited.has(step.id)) return;
-      visited.add(step.id);
-      const children = byParent.get(step.id) ?? [];
-      const currentGroup = step.parallel
-        ? step.parent_id || step.execution_id || ''
-        : '';
-      flat.push({
-        step,
-        depth,
-        children: children.length,
-        group: currentGroup
-      });
-      for (const child of children) visit(child, depth + 1);
-    }
-    for (const root of roots) visit(root, 0);
-    for (const step of items) visit(step, 0);
-    const byID = new Map(items.map((step) => [step.id, step]));
-    const visible = flat.filter(({ step }) => {
-      let parentID = step.parent_id;
-      while (parentID) {
-        if (collapsedIDs.has(parentID)) return false;
-        parentID = byID.get(parentID)?.parent_id;
-      }
-      return true;
-    });
-    const result: {
-      step: (typeof steps)[number] | null;
-      depth: number;
-      children: number;
-      group?: string;
-      parallelKind?: string;
-      marker?: 'start' | 'end';
-    }[] = [];
-    for (let index = 0; index < visible.length; index += 1) {
-      const item = visible[index];
-      const previous = visible[index - 1];
-      const next = visible[index + 1];
-      const begins = item.group && (!previous || previous.group !== item.group);
-      if (begins) {
-        result.push({
-          step: null,
-          depth: item.depth,
-          children: 0,
-          group: item.group,
-          parallelKind: item.step.kind,
-          marker: 'start'
-        });
-      }
-      result.push(item);
-      const ends = item.group && (!next || next.group !== item.group);
-      if (ends) {
-        result.push({
-          step: null,
-          depth: item.depth,
-          children: 0,
-          group: item.group,
-          parallelKind: item.step.kind,
-          marker: 'end'
-        });
-      }
-    }
-    return result;
-  }
-  $: flowSteps = flattenSteps(steps, collapsedStepIDs);
+  $: flowSteps = flattenObservabilitySteps(steps, collapsedStepIDs);
   function toggleStepCollapsed(id: string) {
     const next = new Set(collapsedStepIDs);
     if (next.has(id)) next.delete(id);

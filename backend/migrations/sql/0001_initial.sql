@@ -3618,3 +3618,25 @@ ALTER TABLE ONLY users
 
 ALTER TABLE ONLY users
     ADD CONSTRAINT users_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+
+-- Integrated from 0002_resource_form.sql.
+ALTER TABLE resources RENAME COLUMN subtype TO form;
+ALTER TABLE resources RENAME CONSTRAINT resources_subtype_check TO resources_form_check;
+ALTER INDEX resources_subtype_idx RENAME TO resources_form_idx;
+
+-- Integrated from 0003_resource_config_form.sql.
+UPDATE resources
+SET config = CASE
+    WHEN config ? 'form' THEN config - 'subtype'
+    ELSE (config - 'subtype') || jsonb_build_object('form', config->'subtype')
+END
+WHERE config ? 'subtype';
+
+-- Integrated from 0004_application_runtime_icons.sql.
+UPDATE applications
+SET icon = CASE runtime_kind
+    WHEN 'virtual_machine' THEN 'lucide:Server'
+    WHEN 'containerized' THEN 'lucide:Boxes'
+    WHEN 'cloud_native' THEN 'lucide:CloudCog'
+    ELSE 'lucide:Server'
+END;

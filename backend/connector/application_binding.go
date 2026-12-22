@@ -82,7 +82,7 @@ func (s *Service) PreviewApplicationBinding(ctx context.Context, runtimeKind, re
 		exact, _ := selector["exact"].(bool)
 		connection, err := s.dockerConnection(ctx, engine.ContextResource{
 			ID: item.ID, ScopeID: item.ScopeID, Kind: item.Kind, Name: item.Name,
-			Subtype: item.Subtype, AgentRef: item.AgentRef, Config: item.Config,
+			Form: item.Form, AgentRef: item.AgentRef, Config: item.Config,
 		})
 		if err != nil {
 			return ApplicationBindingPreview{}, err

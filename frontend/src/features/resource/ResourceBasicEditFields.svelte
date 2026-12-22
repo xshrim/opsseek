@@ -7,8 +7,8 @@
     resourceCategoryFor,
     resourceCategoryIcon,
     resourceCategoryOptions,
-    resourceSubtypeFor,
-    resourceSubtypeOptionsFor
+    resourceFormFor,
+    resourceFormOptionsFor
   } from './resourceCatalog';
 
   export let resource: Resource;
@@ -17,14 +17,14 @@
   export let scopeId = resource.scope_id;
   export let scopeOptions: Array<{ id: string; type: string; name: string }> =
     [];
-  export let knowledgeSubtype = '';
-  export let onKnowledgeSubtype: (subtype: string) => void = () => {};
+  export let knowledgeForm = '';
+  export let onKnowledgeForm: (form: string) => void = () => {};
   export let onSelectScope: (scopeId: string) => void = () => {};
   $: categoryValue = resourceCategoryFor(resource);
-  $: subtypeValue =
-    resource.kind === 'KnowledgeBase' && knowledgeSubtype
-      ? knowledgeSubtype
-      : resourceSubtypeFor(resource);
+  $: formValue =
+    resource.kind === 'KnowledgeBase' && knowledgeForm
+      ? knowledgeForm
+      : resourceFormFor(resource);
   $: categoryOptions = Object.keys(resourceCategoryOptions)
     .filter((category) => category !== '全部')
     .map((category) => ({
@@ -33,9 +33,9 @@
       icon: resourceCategoryIcon(category),
       monochromeIcon: true
     }));
-  $: subtypeOptions = resourceSubtypeOptionsFor(resource).map((subtype) => ({
-    value: subtype,
-    label: subtype,
+  $: formOptions = resourceFormOptionsFor(resource).map((form) => ({
+    value: form,
+    label: form,
     icon: resourceCategoryIcon(categoryValue),
     monochromeIcon: true
   }));
@@ -53,7 +53,7 @@
 
 <h3 class="editor-section-title">基础配置</h3>
 <p class="editor-section-description">
-  资源类型和子类型只读，资源名称与资源标签可在此调整。
+  资源类型和形态只读，资源名称与资源标签可在此调整。
 </p>
 <div class="resource-basic-edit-grid">
   <div class="resource-basic-type-row">
@@ -67,15 +67,15 @@
         ariaLabel="资源类型"
       /></FormField
     >
-    <FormField label="资源子类型"
+    <FormField label="资源形态"
       ><DropdownSelect
-        value={subtypeValue}
-        options={subtypeOptions}
+        value={formValue}
+        options={formOptions}
         showIcons
         iconTone="resource"
         disabled={resource.kind !== 'KnowledgeBase'}
-        ariaLabel="资源子类型"
-        on:change={(event) => onKnowledgeSubtype(String(event.detail))}
+        ariaLabel="资源形态"
+        on:change={(event) => onKnowledgeForm(String(event.detail))}
       /></FormField
     >
   </div>

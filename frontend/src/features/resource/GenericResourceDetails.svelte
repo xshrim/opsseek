@@ -15,7 +15,7 @@
     permission: string
   ) => boolean;
 
-  $: isAgent = String(resource.subtype ?? '').toLowerCase() === 'agent';
+  $: isAgent = String(resource.form ?? '').toLowerCase() === 'agent';
   $: tags = labelTags(resource.labels);
 </script>
 

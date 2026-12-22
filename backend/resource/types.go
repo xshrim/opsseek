@@ -27,7 +27,7 @@ type Resource struct {
 	ID                   string            `json:"id"`
 	ScopeID              string            `json:"scope_id"`
 	Kind                 string            `json:"kind"`
-	Subtype              string            `json:"subtype,omitempty"`
+	Form                 string            `json:"form,omitempty"`
 	AgentRef             *string           `json:"agent_ref,omitempty"`
 	SchemaVersion        int               `json:"schema_version"`
 	Name                 string            `json:"name"`
@@ -54,7 +54,7 @@ type KnowledgeBaseSource struct {
 	EmbeddingProviderID string
 	EmbeddingModel      string
 	DocumentCount       int
-	Subtype             string
+	Form                string
 	AgentRef            string
 	SourceType          string
 	BaseURL             string
@@ -112,7 +112,7 @@ type Pagination struct {
 	Page             int
 	PageSize         int
 	Query            string
-	Subtype          string
+	Form             string
 	ScopeIDs         []string
 	Search           map[string]string
 }
@@ -122,7 +122,7 @@ func (p Pagination) Offset() int { return (p.Page - 1) * p.PageSize }
 type CreateInput struct {
 	ScopeID          string
 	Kind             string
-	Subtype          string
+	Form             string
 	AgentRef         *string
 	SchemaVersion    int
 	Name             string
@@ -138,7 +138,7 @@ type ImportedInput = CreateInput
 
 type UpdateInput struct {
 	ScopeID          *string
-	Subtype          *string
+	Form             *string
 	AgentRef         **string
 	Name             *string
 	Status           *string

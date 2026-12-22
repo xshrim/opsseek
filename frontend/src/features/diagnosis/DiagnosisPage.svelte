@@ -56,6 +56,7 @@
   import DiagnosisSessionHistory from './DiagnosisSessionHistory.svelte';
   import {
     diagnosisActionLabel,
+    diagnosisApplicationRuntimeLabel,
     diagnosisCausalEvidenceIDs,
     diagnosisCausalNodes,
     diagnosisHasRunningActions,
@@ -101,6 +102,12 @@
     output?: string;
     actions?: LiveTimelineItem[];
   };
+  type DiagnosisLoadedContextItem = {
+    id: string;
+    name: string;
+    kind: 'application' | 'resource';
+    tooltip: string;
+  };
   type Provider = ProviderAvailability;
 
   let diagnosisHistoryCollapsed = false;
@@ -131,6 +138,7 @@
   let diagnosisApplicationIds: string[] = [];
   let diagnosisApplications: Application[] = [];
   let diagnosisApplicationCandidates: Application[] = [];
+  let diagnosisLoadedContextItems: DiagnosisLoadedContextItem[] = [];
   let selectedApplicationResourceIDs = new Set<string>();
   let diagnosisCollaboration = 2;
   let diagnosisCollaborationExplicit = false;
@@ -1037,6 +1045,58 @@
       .filter((application) => diagnosisApplicationIds.includes(application.id))
       .flatMap(applicationResourceIDs)
   );
+  $: {
+    const selectedApplications = diagnosisApplicationIds
+      .map((id) =>
+        diagnosisApplications.find((application) => application.id === id)
+      )
+      .filter((application): application is Application =>
+        Boolean(application)
+      );
+    const displayedResourceIDs = new Set<string>();
+    const items: DiagnosisLoadedContextItem[] = [];
+
+    for (const application of selectedApplications) {
+      items.push({
+        id: `application:${application.id}`,
+        name: application.name,
+        kind: 'application',
+        tooltip: `类型：${diagnosisApplicationRuntimeLabel(application.runtime_kind)}\n归属：项目 · ${diagnosisApplicationProjectName(application)}`
+      });
+      for (const resourceID of applicationResourceIDs(application)) {
+        if (
+          displayedResourceIDs.has(resourceID) ||
+          !diagnosisTargetIds.includes(resourceID)
+        )
+          continue;
+        const resource = diagnosisTargets.find(
+          (item) => item.id === resourceID
+        );
+        if (!resource) continue;
+        displayedResourceIDs.add(resourceID);
+        items.push({
+          id: `resource:${resource.id}`,
+          name: resource.name,
+          kind: 'resource',
+          tooltip: `类型：${resourceSchemaName(resource.kind)}\n归属：${scopeName(resource.scope_id)}`
+        });
+      }
+    }
+
+    for (const resourceID of diagnosisTargetIds) {
+      if (displayedResourceIDs.has(resourceID)) continue;
+      const resource = diagnosisTargets.find((item) => item.id === resourceID);
+      if (!resource) continue;
+      displayedResourceIDs.add(resourceID);
+      items.push({
+        id: `resource:${resource.id}`,
+        name: resource.name,
+        kind: 'resource',
+        tooltip: `类型：${resourceSchemaName(resource.kind)}\n归属：${scopeName(resource.scope_id)}`
+      });
+    }
+    diagnosisLoadedContextItems = items;
+  }
   $: if (!selectedDiagnosisId && !diagnosisSnapshot && applicationId) {
     const initialApplication = diagnosisApplications.find(
       (item) => item.id === applicationId
@@ -1421,16 +1481,16 @@
         </h1>
         <small>{scopeLabel} · 只读证据链</small>
       </div>
-      {#if diagnosisTargetIds.length > 0}<div class="diagnosis-loaded-context">
+      {#if diagnosisLoadedContextItems.length > 0}<div
+          class="diagnosis-loaded-context"
+        >
           <div class="diagnosis-context-resources">
-            {#each diagnosisTargets
-              .filter((resource) => diagnosisTargetIds.includes(resource.id))
-              .slice(0, 3) as resource}<span class="diagnosis-context-chip"
-                >{resource.name}</span
-              >{/each}{#if diagnosisTargetIds.length > 3}<span
-                class="diagnosis-context-chip accent"
-                >+{diagnosisTargetIds.length - 3}</span
-              >{/if}
+            {#each diagnosisLoadedContextItems as item (item.id)}<span
+                class="diagnosis-context-chip"
+                class:application={item.kind === 'application'}
+                class:resource={item.kind === 'resource'}
+                data-tooltip={item.tooltip}>{item.name}</span
+              >{/each}
           </div>
         </div>{/if}
       <div class="diagnosis-head-actions">
@@ -1790,6 +1850,7 @@
       {diagnosisTargetIds}
       bind:diagnosisContextTab
       {toggleDiagnosisContext}
+      replaceDiagnosisTargets={diagnosisCommands.replaceDiagnosisTargets}
       {toggleDiagnosisApplication}
       contextUsage={diagnosisContextUsage}
       {resourceIcon}

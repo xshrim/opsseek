@@ -59,11 +59,11 @@ func TestBuiltinSkillToolGuidance(t *testing.T) {
 	}
 	for kind, resolve := range resolvers {
 		t.Run(kind, func(t *testing.T) {
-			item := engine.ContextResource{ID: "reference-only", Kind: kind, Subtype: "Direct", Config: map[string]any{
+			item := engine.ContextResource{ID: "reference-only", Kind: kind, Form: "Direct", Config: map[string]any{
 				"url": "http://127.0.0.1:1", "host": "127.0.0.1", "database": "fixture", "service_name": "fixture",
 			}}
 			if kind == "Repository" {
-				item.Subtype = "Git"
+				item.Form = "Git"
 				item.Config["url"] = "https://example.invalid/fixture.git"
 			}
 			definitions := map[string]struct{}{}

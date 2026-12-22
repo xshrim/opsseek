@@ -5,17 +5,17 @@
   } from './resourceWorkflow';
   export let step = 1;
   export let kind = '';
-  export let subtype = '';
+  export let form = '';
   export let basicConfigurationComplete = false;
   export let configurationComplete = false;
   export let hasReviewStep = false;
   export let onSelectStep: (step: number) => void = () => {};
   $: connectionLabel = hasReviewStep
-    ? resourceAddStepTitle(2, kind, subtype)
+    ? resourceAddStepTitle(2, kind, form)
     : '配置资源';
   $: stepTitle =
-    step === 2 ? connectionLabel : resourceAddStepTitle(step, kind, subtype);
-  $: stepDescription = resourceAddStepDescription(step, kind, subtype);
+    step === 2 ? connectionLabel : resourceAddStepTitle(step, kind, form);
+  $: stepDescription = resourceAddStepDescription(step, kind, form);
 </script>
 
 <section class="resource-add-workflow">

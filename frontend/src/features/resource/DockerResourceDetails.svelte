@@ -12,7 +12,7 @@
   export let formatDate: (value: string) => string;
 
   $: accessMode =
-    String(resource.subtype ?? 'direct').toLowerCase() === 'agent'
+    String(resource.form ?? 'direct').toLowerCase() === 'agent'
       ? 'agent'
       : 'direct';
   $: tags = labelTags(resource.labels);

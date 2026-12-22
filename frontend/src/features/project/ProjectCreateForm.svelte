@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { AppWindow, Plus, Trash2 } from 'lucide-svelte';
+  import { Plus, Trash2 } from 'lucide-svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
+  import ApplicationRuntimeIcon from '../../components/ApplicationRuntimeIcon.svelte';
   import FormField from '../../components/FormField.svelte';
   import TextInput from '../../components/TextInput.svelte';
   import TextArea from '../../components/TextArea.svelte';
@@ -240,7 +241,11 @@
             {#each applications as application, index}<article
                 class="project-draft-row"
               >
-                <AppWindow class="project-application-node-icon" size={20} />
+                <ApplicationRuntimeIcon
+                  runtimeKind={application.runtimeKind}
+                  size={20}
+                  className="project-application-node-icon"
+                />
                 <div>
                   <strong>{application.name}</strong><small
                     >{runtimeLabel(application.runtimeKind)} · {application

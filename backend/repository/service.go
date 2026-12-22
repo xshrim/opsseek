@@ -92,8 +92,8 @@ func uploadPreviewResult(id string, preview repositorytool.Preview) PreviewResul
 	}
 }
 
-func (s *Service) PreviewDraft(ctx context.Context, subtype, rawURL, branch, commitID, username, password, directory string) (PreviewResult, error) {
-	if !strings.EqualFold(strings.TrimSpace(subtype), "Git") {
+func (s *Service) PreviewDraft(ctx context.Context, form, rawURL, branch, commitID, username, password, directory string) (PreviewResult, error) {
+	if !strings.EqualFold(strings.TrimSpace(form), "Git") {
 		return PreviewResult{}, errors.New("draft preview only supports Git Repository")
 	}
 	in := repositorytool.ConnectionInput{URL: strings.TrimSpace(rawURL), Branch: strings.TrimSpace(branch), Username: strings.TrimSpace(username), Password: password, TimeoutSeconds: s.timeoutSeconds(), PreviewPath: directory}
@@ -104,8 +104,8 @@ func (s *Service) PreviewDraft(ctx context.Context, subtype, rawURL, branch, com
 	return PreviewResult{DefaultBranch: preview.Branch, Branches: preview.Branches, CommitID: preview.CommitID, Entries: preview.Entries, EntriesTruncated: preview.EntriesTruncated}, nil
 }
 
-func (s *Service) RevisionsDraft(ctx context.Context, subtype, rawURL, username, password string) ([]repositorytool.BranchRevisions, error) {
-	if !strings.EqualFold(strings.TrimSpace(subtype), "Git") {
+func (s *Service) RevisionsDraft(ctx context.Context, form, rawURL, username, password string) ([]repositorytool.BranchRevisions, error) {
+	if !strings.EqualFold(strings.TrimSpace(form), "Git") {
 		return nil, errors.New("draft revision lookup only supports Git Repository")
 	}
 	in := repositorytool.ConnectionInput{URL: strings.TrimSpace(rawURL), Username: strings.TrimSpace(username), Password: password, TimeoutSeconds: s.timeoutSeconds()}
@@ -117,7 +117,7 @@ func (s *Service) Revisions(ctx context.Context, id string) ([]repositorytool.Br
 	if err != nil {
 		return nil, err
 	}
-	if item.Kind != "Repository" || (!strings.EqualFold(item.Subtype, "Git") && !strings.EqualFold(item.Subtype, "Bundle")) {
+	if item.Kind != "Repository" || (!strings.EqualFold(item.Form, "Git") && !strings.EqualFold(item.Form, "Bundle")) {
 		return nil, errors.New("resource must be a Git or Bundle Repository")
 	}
 	in, err := s.repositoryInput(ctx, item)
@@ -128,14 +128,14 @@ func (s *Service) Revisions(ctx context.Context, id string) ([]repositorytool.Br
 }
 
 func repositoryEndpoint(item resource.Resource, branch, commitID string) string {
-	if strings.EqualFold(item.Subtype, "Git") {
+	if strings.EqualFold(item.Form, "Git") {
 		return stringConfig(item.Config, "url") + " [" + branch + "·" + commitID + "]"
 	}
 	return item.ID + " [" + branch + "·" + commitID + "]"
 }
 
 func (s *Service) repositoryInput(ctx context.Context, item resource.Resource) (repositorytool.ConnectionInput, error) {
-	if strings.EqualFold(item.Subtype, "Bundle") {
+	if strings.EqualFold(item.Form, "Bundle") {
 		return s.bundleInput(item), nil
 	}
 	in := repositorytool.ConnectionInput{URL: stringConfig(item.Config, "url"), TimeoutSeconds: s.timeoutSeconds()}
@@ -247,7 +247,7 @@ func (s *Service) uploadBundle(ctx context.Context, id string, r io.Reader, prog
 	if e != nil {
 		return UploadResult{}, e
 	}
-	if item.Kind != "Repository" || !strings.EqualFold(item.Subtype, "Bundle") {
+	if item.Kind != "Repository" || !strings.EqualFold(item.Form, "Bundle") {
 		return UploadResult{}, errors.New("resource must be a Bundle Repository")
 	}
 	// Bundle storage is a process-wide deployment choice. Resource configuration
@@ -331,8 +331,8 @@ func (s *Service) PreviewRevision(ctx context.Context, id, selectedBranch, selec
 	if item.Kind != "Repository" {
 		return PreviewResult{}, errors.New("resource must be a Repository")
 	}
-	if !strings.EqualFold(item.Subtype, "Git") && !strings.EqualFold(item.Subtype, "Bundle") {
-		return PreviewResult{}, errors.New("unsupported Repository subtype")
+	if !strings.EqualFold(item.Form, "Git") && !strings.EqualFold(item.Form, "Bundle") {
+		return PreviewResult{}, errors.New("unsupported Repository form")
 	}
 	in, err := s.repositoryInput(ctx, item)
 	if err != nil {
@@ -341,7 +341,7 @@ func (s *Service) PreviewRevision(ctx context.Context, id, selectedBranch, selec
 	in.PreviewPath = directory
 	if selectedBranch == "" && selectedCommit == "" {
 		endpoint := stringConfig(item.Config, "endpoint")
-		selectedBranch, selectedCommit = repositorytool.ParseEndpointSelection(item.Subtype, stringConfig(item.Config, "url"), endpoint)
+		selectedBranch, selectedCommit = repositorytool.ParseEndpointSelection(item.Form, stringConfig(item.Config, "url"), endpoint)
 		if endpoint != "" && selectedBranch == "" {
 			return PreviewResult{}, errors.New("invalid Repository branch and commit selection")
 		}

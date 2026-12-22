@@ -4,19 +4,19 @@
   import TextInput from '../../components/TextInput.svelte';
   import { resourceCategoryIcon } from './resourceCatalog';
   export let category = '';
-  export let subtype = '';
+  export let form = '';
   export let name = '';
   export let labels = '';
   export let scopeId = '';
   export let scopeOptions: Array<{ id: string; type: string; name: string }> =
     [];
   export let categoryOptions: Record<string, string[]> = {};
-  export let subtypeOptions: string[] = [];
+  export let formOptions: string[] = [];
   export let typeSelectionAttempted = false;
   export let basicConfigurationAttempted = false;
   export let editing = false;
   export let onSelectCategory: (category: string) => void = () => {};
-  export let onSelectSubtype: (subtype: string) => void = () => {};
+  export let onSelectForm: (form: string) => void = () => {};
   export let onSelectScope: (scopeId: string) => void = () => {};
 
   $: categoryDropdownOptions = Object.keys(categoryOptions)
@@ -27,7 +27,7 @@
       icon: resourceCategoryIcon(option),
       monochromeIcon: true
     }));
-  $: subtypeDropdownOptions = subtypeOptions.map((option) => ({
+  $: formDropdownOptions = formOptions.map((option) => ({
     value: option,
     label: option,
     icon: resourceCategoryIcon(category),
@@ -49,9 +49,9 @@
     onSelectCategory(value);
   }
 
-  function selectSubtype(value: string) {
+  function selectForm(value: string) {
     typeSelectionAttempted = false;
-    onSelectSubtype(value);
+    onSelectForm(value);
   }
 </script>
 
@@ -79,22 +79,22 @@
     </label>
     <label>
       <FieldLabel
-        text="资源子类型"
+        text="资源形态"
         required
-        invalid={typeSelectionAttempted && !subtype}
+        invalid={typeSelectionAttempted && !form}
       />
       <DropdownSelect
-        bind:value={subtype}
-        options={subtypeDropdownOptions}
+        bind:value={form}
+        options={formDropdownOptions}
         showIcons
         iconTone="resource"
         disabled={!category || editing}
-        placeholder="请选择资源子类型"
-        ariaLabel="资源子类型"
-        invalid={typeSelectionAttempted && !subtype}
+        placeholder="请选择资源形态"
+        ariaLabel="资源形态"
+        invalid={typeSelectionAttempted && !form}
         invalidMode="bubble"
-        invalidMessage="请选择资源子类型"
-        on:change={(event) => selectSubtype(String(event.detail))}
+        invalidMessage="请选择资源形态"
+        on:change={(event) => selectForm(String(event.detail))}
       />
     </label>
   </div>

@@ -4,6 +4,7 @@
     label: string;
     width?: string;
     className?: string;
+    align?: 'left' | 'center' | 'right';
   };
 </script>
 

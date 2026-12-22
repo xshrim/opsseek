@@ -181,8 +181,12 @@ func closeMigrationConnection(conn *pgxpool.Conn) error {
 }
 
 func load() ([]migration, error) {
+	return loadFS(migrationFiles)
+}
+
+func loadFS(files fs.FS) ([]migration, error) {
 	const directory = "sql"
-	entries, err := fs.ReadDir(migrationFiles, directory)
+	entries, err := fs.ReadDir(files, directory)
 	if err != nil {
 		return nil, fmt.Errorf("read migrations: %w", err)
 	}
@@ -200,7 +204,7 @@ func load() ([]migration, error) {
 		if err != nil || version <= 0 {
 			return nil, fmt.Errorf("invalid migration version in %q", entry.Name())
 		}
-		content, err := migrationFiles.ReadFile(directory + "/" + entry.Name())
+		content, err := fs.ReadFile(files, directory+"/"+entry.Name())
 		if err != nil {
 			return nil, fmt.Errorf("read migration %q: %w", entry.Name(), err)
 		}

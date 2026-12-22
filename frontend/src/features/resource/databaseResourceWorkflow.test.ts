@@ -105,7 +105,7 @@ describe('database resource workflow', () => {
 
     expect(body).toEqual({
       name: 'production',
-      subtype: 'Direct',
+      form: 'Direct',
       agent_ref: null,
       labels: { env: 'prod' },
       credential: {
@@ -142,7 +142,7 @@ describe('database resource workflow', () => {
       stageCredential
     );
 
-    expect(body.subtype).toBe('Agent');
+    expect(body.form).toBe('Agent');
     expect(body.agent_ref).toBe('mcp-1');
     expect(body.config).toEqual({});
     expect(body.credential).toBeUndefined();

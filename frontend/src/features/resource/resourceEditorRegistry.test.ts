@@ -31,17 +31,17 @@ describe('resource editor registry', () => {
     expect(kinds).toHaveLength(18);
     for (const kind of kinds) {
       const factory = resourceEditorFor(kind);
-      for (const subtype of resourceCategoryOptions[kind]) {
-        const fresh = factory?.({ subtype });
+      for (const form of resourceCategoryOptions[kind]) {
+        const fresh = factory?.({ form });
         const edited = factory?.({
-          subtype,
-          resource: { ...existing, kind, subtype, agent_ref: 'mcp' }
+          form,
+          resource: { ...existing, kind, form, agent_ref: 'mcp' }
         });
         expect(fresh?.state.editingResourceId, kind).toBe('');
         expect(edited?.state.editingResourceId, kind).toBe('id');
         expect(fresh?.state).not.toBe(edited?.state);
         if (fresh && 'accessMode' in fresh.state)
-          expect(fresh.state.accessMode).toBe(subtype.toLowerCase());
+          expect(fresh.state.accessMode).toBe(form.toLowerCase());
         if (edited && 'mcpResourceId' in edited.state)
           expect(edited.state.mcpResourceId).toBe('mcp');
       }
@@ -87,13 +87,10 @@ describe('resource editor registry', () => {
       name: 'new',
       labels: {},
       scopeId: 'level',
-      subtype: 'Agent'
+      form: 'Agent'
     };
-    for (const resource of [
-      undefined,
-      { ...existing, kind, subtype: 'Agent' }
-    ]) {
-      const editor = resourceEditorFor(kind)?.({ subtype: 'Agent', resource });
+    for (const resource of [undefined, { ...existing, kind, form: 'Agent' }]) {
+      const editor = resourceEditorFor(kind)?.({ form: 'Agent', resource });
       if (!editor || !('mcpResourceId' in editor.state)) throw Error(kind);
       expect(editor.valid([])).toBe(false);
       editor.state.mcpResourceId = 'ref';
@@ -105,7 +102,7 @@ describe('resource editor registry', () => {
     const body = {
       scope_id: 'level',
       name: 'new',
-      subtype: 'Agent',
+      form: 'Agent',
       agent_ref: 'ref'
     };
     expect(create).toHaveBeenCalledWith(
@@ -117,7 +114,7 @@ describe('resource editor registry', () => {
     const state = repositoryDraft({
       ...existing,
       kind: 'Repository',
-      subtype: 'Bundle',
+      form: 'Bundle',
       config: { storage_key: 'key' }
     });
     applyRepositoryPreview(state, {

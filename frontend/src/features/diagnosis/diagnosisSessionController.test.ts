@@ -100,6 +100,7 @@ function createHarness(
     setDiagnosisSharing: vi.fn(),
     askDiagnosis: vi.fn(),
     addDiagnosisTarget: vi.fn(),
+    replaceDiagnosisTargets: vi.fn(),
     deleteDiagnosis: vi.fn()
   };
   const controller = createDiagnosisSessionController({

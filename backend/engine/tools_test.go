@@ -387,8 +387,8 @@ func (p accessModeContextProvider) Resolve(_ context.Context, resource ContextRe
 func TestResourceContextResolverSelectsProviderByAccessMode(t *testing.T) {
 	serverID := "mcp-server-1"
 	resources := fakeContextResourceReader{resources: map[string]ContextResource{
-		"direct-1": {ID: "direct-1", ScopeID: "scope-1", Kind: "Docker", Subtype: "direct"},
-		"agent-1":  {ID: "agent-1", ScopeID: "scope-1", Kind: "Docker", Subtype: "agent", AgentRef: &serverID},
+		"direct-1": {ID: "direct-1", ScopeID: "scope-1", Kind: "Docker", Form: "direct"},
+		"agent-1":  {ID: "agent-1", ScopeID: "scope-1", Kind: "Docker", Form: "agent", AgentRef: &serverID},
 	}}
 	direct := accessModeContextProvider{kinds: []string{"Docker"}, modes: []string{"direct"}}
 	agent := accessModeContextProvider{kinds: []string{"Docker"}, modes: []string{"agent"}}
@@ -406,7 +406,7 @@ func TestResourceContextResolverDoesNotFallbackAgentToUnconstrainedProvider(t *t
 	serverID := "mcp-server-1"
 	resolver := ResourceContextResolver{
 		Resources: fakeContextResourceReader{resources: map[string]ContextResource{
-			"agent-1": {ID: "agent-1", ScopeID: "scope-1", Kind: "Docker", Subtype: "agent", AgentRef: &serverID},
+			"agent-1": {ID: "agent-1", ScopeID: "scope-1", Kind: "Docker", Form: "agent", AgentRef: &serverID},
 		}},
 		Providers: []ContextProvider{fakeContextProvider{}},
 	}
@@ -430,9 +430,9 @@ func TestResourceToolInvokerSelectsSourceProviderWithoutCallerTransportBranch(t 
 	direct := fixedToolProvider{accessModeContextProvider: accessModeContextProvider{kinds: []string{"Host"}, modes: []string{"direct"}}, value: "direct"}
 	agent := fixedToolProvider{accessModeContextProvider: accessModeContextProvider{kinds: []string{"Host"}, modes: []string{"agent"}}, value: "agent"}
 	invoker := NewResourceToolInvoker(direct, agent)
-	for _, source := range []ContextResource{{ID: "direct-host", Kind: "Host", Subtype: "direct"}, {ID: "agent-host", Kind: "Host", Subtype: "agent"}} {
+	for _, source := range []ContextResource{{ID: "direct-host", Kind: "Host", Form: "direct"}, {ID: "agent-host", Kind: "Host", Form: "agent"}} {
 		result, err := invoker.InvokeFixed(context.Background(), source, "host_processes", map[string]any{"keyword": "orders"})
-		if err != nil || result.Output != source.Subtype {
+		if err != nil || result.Output != source.Form {
 			t.Fatalf("source=%s result=%+v err=%v", source.ID, result, err)
 		}
 	}
@@ -440,7 +440,7 @@ func TestResourceToolInvokerSelectsSourceProviderWithoutCallerTransportBranch(t 
 
 func TestResourceToolInvokerDoesNotFallbackAgentToDirectProvider(t *testing.T) {
 	invoker := NewResourceToolInvoker(fixedToolProvider{accessModeContextProvider: accessModeContextProvider{kinds: []string{"Host"}, modes: []string{"direct"}}, value: "direct"})
-	if _, err := invoker.InvokeFixed(context.Background(), ContextResource{ID: "agent-host", Kind: "Host", Subtype: "agent"}, "host_processes", nil); err == nil {
+	if _, err := invoker.InvokeFixed(context.Background(), ContextResource{ID: "agent-host", Kind: "Host", Form: "agent"}, "host_processes", nil); err == nil {
 		t.Fatal("agent resource silently fell back to the direct provider")
 	}
 }
@@ -462,7 +462,7 @@ func TestResourceContextResolverAppliesRelationshipBinding(t *testing.T) {
 func TestResolvedContextKeepsExecutionLocalToolBinding(t *testing.T) {
 	resolver := ResourceContextResolver{
 		Resources: fakeContextResourceReader{resources: map[string]ContextResource{
-			"repo": {ID: "repo", Kind: "Repository", Subtype: "direct"},
+			"repo": {ID: "repo", Kind: "Repository", Form: "direct"},
 		}},
 		Providers: []ContextProvider{bindingToolProvider{}},
 	}

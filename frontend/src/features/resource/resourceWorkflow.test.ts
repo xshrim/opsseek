@@ -230,7 +230,7 @@ describe('resource workflow helpers', () => {
     ).toBe(true);
   });
 
-  it('summarizes Host subtype and configured SSH authentication', () => {
+  it('summarizes Host form and configured SSH authentication', () => {
     expect(hostAccessSummary('Direct', { auth_method: 'password' })).toBe(
       'Direct · SSH 密码'
     );
@@ -240,7 +240,7 @@ describe('resource workflow helpers', () => {
     expect(hostAccessSummary('Agent', {})).toBe('Agent');
   });
 
-  it('uses the repository subtype for workflow step labels', () => {
+  it('uses the repository form for workflow step labels', () => {
     expect(resourceAddStepTitle(2, 'Repository', 'Git')).toBe('Git 配置');
     expect(resourceAddStepTitle(2, 'Repository', 'Bundle')).toBe('Bundle 上传');
     expect(resourceAddStepTitle(3, 'Repository', 'Git')).toBe('总结核验');

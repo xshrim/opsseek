@@ -14,10 +14,10 @@ import {
   createNacosState
 } from './resourceDrafts';
 
-type Source = Pick<Resource, 'id' | 'config' | 'subtype' | 'agent_ref'>;
+type Source = Pick<Resource, 'id' | 'config' | 'form' | 'agent_ref'>;
 function connection(resource: Source) {
   const accessMode: 'agent' | 'direct' =
-    resource.subtype?.toLowerCase() === 'agent' ? 'agent' : 'direct';
+    resource.form?.toLowerCase() === 'agent' ? 'agent' : 'direct';
   return {
     accessMode,
     editingResourceId: resource.id,

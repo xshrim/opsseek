@@ -279,7 +279,7 @@ func seed(ctx context.Context, pool *pgxpool.Pool, samplePassword string, settin
 	}
 	if dockerID == "" {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO resources (scope_id, kind, subtype, schema_version, name, labels, config)
+			INSERT INTO resources (scope_id, kind, form, schema_version, name, labels, config)
 			VALUES ($1::text, 'Docker', 'Direct', 1, 'docker', jsonb_build_object($2::text, $3::text), $4::jsonb)`, platformScopeID, markerKey, markerValue, settings.dockerConfig); err != nil {
 			return fmt.Errorf("create sample Docker resource: %w", err)
 		}
@@ -296,7 +296,7 @@ func seed(ctx context.Context, pool *pgxpool.Pool, samplePassword string, settin
 				return fmt.Errorf("encrypt sample Host credentials: %w", err)
 			}
 			if _, err := tx.Exec(ctx, `
-				INSERT INTO resources (scope_id, kind, subtype, schema_version, name, labels, config, credential_ciphertext, credential_key_version, credential_purpose)
+				INSERT INTO resources (scope_id, kind, form, schema_version, name, labels, config, credential_ciphertext, credential_key_version, credential_purpose)
 				VALUES ($1::text, 'Host', 'Direct', 1, 'host', jsonb_build_object($2::text, $3::text), $4::jsonb, $5, $6, $7)`, platformScopeID, markerKey, markerValue, settings.hostConfig, hostCiphertext, hostKeyVersion, credentialPurpose("Host SSH credentials", hostCiphertext)); err != nil {
 				return fmt.Errorf("create sample Host resource: %w", err)
 			}
@@ -308,7 +308,7 @@ func seed(ctx context.Context, pool *pgxpool.Pool, samplePassword string, settin
 	}
 	if localHostID == "" {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO resources (scope_id, kind, subtype, schema_version, name, labels, config)
+			INSERT INTO resources (scope_id, kind, form, schema_version, name, labels, config)
 			VALUES ($1::text, 'Host', 'Direct', 1, 'local', jsonb_build_object($2::text, $3::text), '{"host":""}'::jsonb)`, platformScopeID, markerKey, markerValue); err != nil {
 			return fmt.Errorf("create sample local Host resource: %w", err)
 		}

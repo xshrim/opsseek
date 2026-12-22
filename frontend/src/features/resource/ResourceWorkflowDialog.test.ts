@@ -9,7 +9,7 @@ const scope = { id: 'scope', name: 'team', type: 'team' };
 const resource: Resource = {
   id: 'repo',
   kind: 'Repository',
-  subtype: 'Bundle',
+  form: 'Bundle',
   scope_id: 'scope',
   status: 'active',
   name: 'repo',
@@ -21,11 +21,11 @@ const resource: Resource = {
 };
 const onSaved = vi.fn();
 const onUploaded = vi.fn();
-function open(category: string, subtype: string, existing?: Resource) {
+function open(category: string, form: string, existing?: Resource) {
   component = mount(ResourceWorkflowDialog, {
     target: document.body,
     props: {
-      initial: { category, subtype, scopeId: 'scope', resource: existing },
+      initial: { category, form, scopeId: 'scope', resource: existing },
       resources: existing ? [existing] : [],
       schemas: [],
       workflowOnly: true,
@@ -183,11 +183,24 @@ it('uses the current Git URL and invalidates the preview after credentials chang
   expect(review?.disabled).toBe(true);
   expect(document.body.textContent).not.toContain('README.md');
 });
+it('selects the first form after choosing a resource category', () => {
+  open('', '');
+  click('[aria-label="资源类型"]');
+  const mysqlOption = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('.dropdown-select-option')
+  ).find((option) => option.textContent?.trim() === 'MySQL');
+  expect(mysqlOption).toBeDefined();
+  mysqlOption?.click();
+  flushSync();
+  expect(
+    document.querySelector('[aria-label="资源形态"]')?.textContent
+  ).toContain('Direct');
+});
 it('edits the active database draft and keeps it when going back', () => {
   open('MySQL', 'Direct', {
     ...resource,
     kind: 'MySQL',
-    subtype: 'Direct',
+    form: 'Direct',
     credential_configured: true,
     config: { host: 'db', database: 'app' }
   });
@@ -245,7 +258,7 @@ it('completes an application workflow once without mounting or querying the reso
     ...resource,
     id: 'new',
     kind: 'Host',
-    subtype: 'Direct',
+    form: 'Direct',
     config: {}
   };
   const create = vi.spyOn(api, 'createResource').mockResolvedValue(saved);

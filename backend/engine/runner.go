@@ -632,8 +632,8 @@ func executionPrompt(request Request) (string, error) {
 			if kind := strings.TrimSpace(resource.Kind); kind != "" {
 				selected["kind"] = kind
 			}
-			if subtype := strings.TrimSpace(resource.Subtype); subtype != "" {
-				selected["subtype"] = subtype
+			if form := strings.TrimSpace(resource.Form); form != "" {
+				selected["form"] = form
 			}
 			if len(selected) > 0 {
 				selectedResources = append(selectedResources, selected)

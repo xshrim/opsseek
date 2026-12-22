@@ -54,7 +54,7 @@ func TestUploadBundleRecordsLatestCommitInEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	resources := &bundleTestResources{item: resource.Resource{
-		ID: "repository-id", Kind: "Repository", Subtype: "Bundle",
+		ID: "repository-id", Kind: "Repository", Form: "Bundle",
 		Config: map[string]any{"default_branch": "main"},
 	}}
 	service := NewService(filepath.Join(root, "storage"), 1<<20, resources)
@@ -152,7 +152,7 @@ func TestFirstBundleUploadOutsideGitRepository(t *testing.T) {
 	runGitTest(t, source, "commit", "--allow-empty", "-m", "next")
 	commit := string(runGitTest(t, source, "rev-parse", "HEAD"))
 	resources := &bundleTestResources{item: resource.Resource{
-		ID: "fresh-repository", Kind: "Repository", Subtype: "Bundle",
+		ID: "fresh-repository", Kind: "Repository", Form: "Bundle",
 		Config: map[string]any{"default_branch": "main"},
 	}}
 	service := NewService(filepath.Join(root, "storage"), 1<<20, resources)
@@ -197,8 +197,8 @@ func TestCopyBundleEnforcesConfiguredLimit(t *testing.T) {
 
 func TestRepositoryEndpointFormatsGitAndBundleRevisions(t *testing.T) {
 	commit := "aabbccdd00112233445566778899aabbccddeeff"
-	git := resource.Resource{ID: "git-id", Subtype: "Git", Config: map[string]any{"url": "https://git.example/team/repo.git"}}
-	bundle := resource.Resource{ID: "bundle-id", Subtype: "Bundle"}
+	git := resource.Resource{ID: "git-id", Form: "Git", Config: map[string]any{"url": "https://git.example/team/repo.git"}}
+	bundle := resource.Resource{ID: "bundle-id", Form: "Bundle"}
 	if got := repositoryEndpoint(git, "release", commit); got != "https://git.example/team/repo.git [release·"+commit+"]" {
 		t.Fatalf("Git endpoint = %q", got)
 	}
@@ -230,7 +230,7 @@ func TestPreviewRevisionDoesNotPersistBundleSelection(t *testing.T) {
 	t.Setenv("OPSK_STORAGE_BACKEND", "local")
 	t.Setenv("OPSK_REPOSITORY_LOCAL_ROOT", root)
 	resources := &bundleTestResources{item: resource.Resource{
-		ID: "repository-id", Kind: "Repository", Subtype: "Bundle",
+		ID: "repository-id", Kind: "Repository", Form: "Bundle",
 		Config: map[string]any{"storage_key": "repository-id"},
 	}}
 	service := NewServiceWithStorage(StorageConfig{Backend: "local", Root: root}, 1<<20, resources)

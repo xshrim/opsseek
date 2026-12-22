@@ -77,24 +77,24 @@ func TestValidateConfigErrorDoesNotExposeLocalSchemaPath(t *testing.T) {
 	}
 }
 
-func TestResourceSubtypeDirectAgentKinds(t *testing.T) {
+func TestResourceFormDirectAgentKinds(t *testing.T) {
 	for _, kind := range []string{"Kafka", "RocketMQ"} {
-		if got := normalizeResourceSubtype(kind, ""); got != "Direct" {
-			t.Fatalf("normalizeResourceSubtype(%s, empty) = %q, want Direct", kind, got)
+		if got := normalizeResourceForm(kind, ""); got != "Direct" {
+			t.Fatalf("normalizeResourceForm(%s, empty) = %q, want Direct", kind, got)
 		}
 	}
-	for _, subtype := range []string{"Direct", "Agent"} {
-		if err := validateResourceSubtype("Host", subtype); err != nil {
-			t.Fatalf("validateResourceSubtype(Host, %q) error = %v", subtype, err)
+	for _, form := range []string{"Direct", "Agent"} {
+		if err := validateResourceForm("Host", form); err != nil {
+			t.Fatalf("validateResourceForm(Host, %q) error = %v", form, err)
 		}
 		for _, kind := range []string{"Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager"} {
-			if err := validateResourceSubtype(kind, subtype); err != nil {
-				t.Errorf("validateResourceSubtype(%s, %q) error = %v", kind, subtype, err)
+			if err := validateResourceForm(kind, form); err != nil {
+				t.Errorf("validateResourceForm(%s, %q) error = %v", kind, form, err)
 			}
 		}
 	}
-	if err := validateResourceSubtype("PostgreSQL", "API"); err == nil {
-		t.Fatal("validateResourceSubtype(PostgreSQL, API) error = nil")
+	if err := validateResourceForm("PostgreSQL", "API"); err == nil {
+		t.Fatal("validateResourceForm(PostgreSQL, API) error = nil")
 	}
 }
 
@@ -124,17 +124,17 @@ func TestAppendResourceSearchUsesFieldSpecificParameterizedFilters(t *testing.T)
 	}
 }
 
-func TestResourceSubtypeExpressionIncludesLegacyDefaultSubtypes(t *testing.T) {
+func TestResourceFormExpressionIncludesLegacyDefaultForms(t *testing.T) {
 	for _, fragment := range []string{
 		"WHEN 'Artifact' THEN 'Generic'",
 		"WHEN 'Repository' THEN 'Git'",
 		"WHEN 'MCP' THEN 'StreamHTTP'",
 		"'RocketMQ'",
 		"THEN 'Direct'",
-		"resource.config->>'subtype'",
+		"resource.config->>'form'",
 	} {
-		if !strings.Contains(resourceSubtypeExpression, fragment) {
-			t.Errorf("subtype expression missing %q", fragment)
+		if !strings.Contains(resourceFormExpression, fragment) {
+			t.Errorf("form expression missing %q", fragment)
 		}
 	}
 }

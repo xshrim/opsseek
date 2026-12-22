@@ -297,6 +297,56 @@ func (s *store) RemoveTarget(ctx context.Context, sessionID, resourceID string) 
 	return nil
 }
 
+// ReplaceTargets updates the complete target set in one transaction. The
+// session row lock keeps concurrent target edits from interleaving.
+func (s *store) ReplaceTargets(ctx context.Context, sessionID string, resourceIDs []string) ([]Target, error) {
+	// pgx encodes a nil slice as SQL NULL. Use a non-nil empty array so the
+	// delete predicate also works when the caller intentionally clears all
+	// targets.
+	resourceIDs = append([]string{}, resourceIDs...)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	if _, err = tx.Exec(ctx, `SELECT id FROM diagnosis_sessions WHERE id=$1 FOR UPDATE`, sessionID); err != nil {
+		return nil, err
+	}
+	if len(resourceIDs) > 20 {
+		return nil, invalid("a session may include at most 20 context resources")
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM diagnosis_targets WHERE session_id=$1 AND NOT (resource_id = ANY($2::text[]))`, sessionID, resourceIDs); err != nil {
+		return nil, err
+	}
+	if len(resourceIDs) > 0 {
+		if _, err = tx.Exec(ctx, `INSERT INTO diagnosis_targets(session_id,resource_id) SELECT $1,resource_id FROM unnest($2::text[]) AS resource_id ON CONFLICT(session_id,resource_id) DO NOTHING`, sessionID, resourceIDs); err != nil {
+			return nil, mapStoreError(err)
+		}
+	}
+	rows, err := tx.Query(ctx, `SELECT session_id::text, resource_id::text, created_at FROM diagnosis_targets WHERE session_id=$1 ORDER BY created_at, resource_id`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]Target, 0, len(resourceIDs))
+	for rows.Next() {
+		var item Target
+		if err := rows.Scan(&item.SessionID, &item.ResourceID, &item.CreatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 func (s *store) Messages(ctx context.Context, sessionID string, limit int) ([]Message, error) {
 	// Pair questions with their own replies even if a follow-up arrived first.
 	// The model receives completed turns plus exactly the claimed question.

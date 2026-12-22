@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Service) resolveMySQLTools(ctx context.Context, item engine.ContextResource, add engineToolAdder) error {
-	if strings.EqualFold(strings.TrimSpace(item.Subtype), "agent") {
+	if strings.EqualFold(strings.TrimSpace(item.Form), "agent") {
 		return fmt.Errorf("MySQL agent resources must use the MCP provider")
 	}
 	connection, err := s.mySQLConnection(ctx, item)

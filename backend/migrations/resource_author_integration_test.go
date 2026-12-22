@@ -30,7 +30,7 @@ func TestResourceLastUpdater(t *testing.T) {
 		return authorization.WithResourceFilter(ctx, authorization.ResourceFilter{SubjectID: id, ScopeIDs: []string{scope}})
 	}
 	store := resource.NewStore(pool)
-	input := resource.CreateInput{ScopeID: scope, Kind: "PostgreSQL", Subtype: "Direct", SchemaVersion: 1, Status: "active", Name: "author-test", Labels: map[string]string{}, Config: map[string]any{}}
+	input := resource.CreateInput{ScopeID: scope, Kind: "PostgreSQL", Form: "Direct", SchemaVersion: 1, Status: "active", Name: "author-test", Labels: map[string]string{}, Config: map[string]any{}}
 	created, err := store.Create(actorContext(firstUser), input)
 	if err != nil || created.UpdatedBy == nil || *created.UpdatedBy != firstUser || created.UpdatedByName != "创建人" {
 		t.Fatalf("create updater: %+v %v", created, err)

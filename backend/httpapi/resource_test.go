@@ -99,7 +99,7 @@ func TestDeleteResourcesPassesAllIDs(t *testing.T) {
 func TestListResourcesDefaultsToFirstPageAndSupportsFieldSearch(t *testing.T) {
 	service := &stubResourceService{}
 	handler := resourceHandler{resources: service}
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/resources?page=2&page_size=25&q=cache&kind=Redis&subtype=Direct&scope_id=scope-1&search_label=team%3Dplatform&search_name=cache&label_env=prod", nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/resources?page=2&page_size=25&q=cache&kind=Redis&form=Direct&scope_id=scope-1&search_label=team%3Dplatform&search_name=cache&label_env=prod", nil)
 	response := httptest.NewRecorder()
 	handler.listResources(response, request)
 	if response.Code != http.StatusOK {
@@ -108,7 +108,7 @@ func TestListResourcesDefaultsToFirstPageAndSupportsFieldSearch(t *testing.T) {
 	if service.lastPagination.Page != 2 || service.lastPagination.PageSize != 25 {
 		t.Fatalf("pagination = %+v", service.lastPagination)
 	}
-	if service.lastPagination.Query != "cache" || service.lastPagination.Subtype != "Direct" || service.lastKind != "Redis" {
+	if service.lastPagination.Query != "cache" || service.lastPagination.Form != "Direct" || service.lastKind != "Redis" {
 		t.Fatalf("list query = %+v kind=%q", service.lastPagination, service.lastKind)
 	}
 	if service.lastPagination.Search["label"] != "team=platform" || service.lastPagination.Search["name"] != "cache" {

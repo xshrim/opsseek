@@ -36,7 +36,7 @@ func (s *store) ScopeType(ctx context.Context, scopeID string) (string, error) {
 
 const resourceSelect = `
 SELECT resource.id::text, resource.scope_id::text, resource.kind, resource.name,
-       resource.status, resource.subtype, resource.agent_ref::text, resource.schema_version, resource.external_uid, resource.source_resource_id, resource.labels,
+       resource.status, resource.form, resource.agent_ref::text, resource.schema_version, resource.external_uid, resource.source_resource_id, resource.labels,
        resource.config, resource.credential_ciphertext IS NOT NULL,
        (SELECT COUNT(DISTINCT reference.application_id)
           FROM (
@@ -69,9 +69,9 @@ func (s *store) Create(ctx context.Context, input CreateInput) (Resource, error)
 		ciphertext, keyVersion, purpose = input.Credential.Ciphertext, input.Credential.KeyVersion, input.Credential.Purpose
 	}
 	err = s.pool.QueryRow(ctx, `
-		INSERT INTO resources (scope_id, kind, subtype, agent_ref, schema_version, name, status, external_uid, source_resource_id, labels, config, credential_ciphertext, credential_key_version, credential_purpose, created_by,updated_by, updated_by_name)
+		INSERT INTO resources (scope_id, kind, form, agent_ref, schema_version, name, status, external_uid, source_resource_id, labels, config, credential_ciphertext, credential_key_version, credential_purpose, created_by,updated_by, updated_by_name)
 		VALUES ($1::text, $2, $3, $4::text, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15,'')::text,NULLIF($15,'')::text, COALESCE((SELECT name FROM users WHERE id=NULLIF($15,'')::text),'系统'))
-		RETURNING id::text`, input.ScopeID, input.Kind, input.Subtype, nullableString(input.AgentRef), input.SchemaVersion, input.Name, input.Status, input.ExternalUID, input.SourceResourceID, labels, config, ciphertext, keyVersion, purpose, resourceActorID(ctx)).Scan(&id)
+		RETURNING id::text`, input.ScopeID, input.Kind, input.Form, nullableString(input.AgentRef), input.SchemaVersion, input.Name, input.Status, input.ExternalUID, input.SourceResourceID, labels, config, ciphertext, keyVersion, purpose, resourceActorID(ctx)).Scan(&id)
 	if err != nil {
 		return Resource{}, mapStoreError(err)
 	}
@@ -89,15 +89,15 @@ func (s *store) UpsertImported(ctx context.Context, input ImportedInput) (Resour
 	}
 	var id string
 	err = s.pool.QueryRow(ctx, `
-		INSERT INTO resources (scope_id, kind, subtype, agent_ref, schema_version, name, status, external_uid, source_resource_id, labels, config, created_by,updated_by, updated_by_name)
+		INSERT INTO resources (scope_id, kind, form, agent_ref, schema_version, name, status, external_uid, source_resource_id, labels, config, created_by,updated_by, updated_by_name)
 		VALUES ($1::text, $2, $3, $4::text, $5, $6, 'active', $7, $8, $9, $10, NULLIF($11,'')::text,NULLIF($11,'')::text, COALESCE((SELECT name FROM users WHERE id=NULLIF($11,'')::text),'系统'))
 		ON CONFLICT (scope_id, kind, external_uid, source_resource_id)
 		WHERE deleted_at IS NULL AND external_uid <> '' AND source_resource_id <> ''
-		DO UPDATE SET subtype = EXCLUDED.subtype, agent_ref = EXCLUDED.agent_ref, schema_version = EXCLUDED.schema_version, name = EXCLUDED.name,
+		DO UPDATE SET form = EXCLUDED.form, agent_ref = EXCLUDED.agent_ref, schema_version = EXCLUDED.schema_version, name = EXCLUDED.name,
 		              labels = EXCLUDED.labels, config = EXCLUDED.config,
 		              updated_by = EXCLUDED.updated_by, updated_by_name = EXCLUDED.updated_by_name,
 		              updated_at = now(), deleted_at = NULL
-		RETURNING id::text`, input.ScopeID, input.Kind, input.Subtype, nullableString(input.AgentRef), input.SchemaVersion, input.Name,
+		RETURNING id::text`, input.ScopeID, input.Kind, input.Form, nullableString(input.AgentRef), input.SchemaVersion, input.Name,
 		input.ExternalUID, input.SourceResourceID, labels, config, resourceActorID(ctx)).Scan(&id)
 	if err != nil {
 		return Resource{}, mapStoreError(err)
@@ -118,9 +118,9 @@ func (s *store) List(ctx context.Context, pagination Pagination, kind string, la
 			base += " AND resource.kind = $" + strconv.Itoa(len(args))
 		}
 	}
-	if subtype := strings.TrimSpace(pagination.Subtype); subtype != "" {
-		args = append(args, subtype)
-		base += " AND " + resourceSubtypeExpression + " = $" + strconv.Itoa(len(args))
+	if form := strings.TrimSpace(pagination.Form); form != "" {
+		args = append(args, form)
+		base += " AND " + resourceFormExpression + " = $" + strconv.Itoa(len(args))
 	}
 	if len(labels) > 0 {
 		encoded, err := json.Marshal(labels)
@@ -145,7 +145,7 @@ func (s *store) List(ctx context.Context, pagination Pagination, kind string, la
 	base, args = appendResourceSearch(base, args, pagination.Search)
 	for _, term := range strings.Fields(pagination.Query) {
 		args = append(args, "%"+term+"%")
-		base += " AND (resource.id ILIKE $" + strconv.Itoa(len(args)) + " OR resource.name ILIKE $" + strconv.Itoa(len(args)) + " OR resource.kind ILIKE $" + strconv.Itoa(len(args)) + " OR COALESCE(resource.subtype,'') ILIKE $" + strconv.Itoa(len(args)) + " OR resource.labels::text ILIKE $" + strconv.Itoa(len(args)) + " OR resource.config::text ILIKE $" + strconv.Itoa(len(args)) + " OR EXISTS (SELECT 1 FROM scopes scope WHERE scope.id=resource.scope_id AND (scope.id ILIKE $" + strconv.Itoa(len(args)) + " OR scope.scope_type ILIKE $" + strconv.Itoa(len(args)) + ")))"
+		base += " AND (resource.id ILIKE $" + strconv.Itoa(len(args)) + " OR resource.name ILIKE $" + strconv.Itoa(len(args)) + " OR resource.kind ILIKE $" + strconv.Itoa(len(args)) + " OR COALESCE(resource.form,'') ILIKE $" + strconv.Itoa(len(args)) + " OR resource.labels::text ILIKE $" + strconv.Itoa(len(args)) + " OR resource.config::text ILIKE $" + strconv.Itoa(len(args)) + " OR EXISTS (SELECT 1 FROM scopes scope WHERE scope.id=resource.scope_id AND (scope.id ILIKE $" + strconv.Itoa(len(args)) + " OR scope.scope_type ILIKE $" + strconv.Itoa(len(args)) + ")))"
 	}
 	var total int64
 	if pagination.PageSize > 0 {
@@ -153,7 +153,7 @@ func (s *store) List(ctx context.Context, pagination Pagination, kind string, la
 			return Page[Resource]{}, fmt.Errorf("count resources: %w", err)
 		}
 	}
-	query := "SELECT resource.id::text, resource.scope_id::text, resource.kind, resource.name, resource.status, resource.subtype, resource.agent_ref::text, resource.schema_version, resource.external_uid, resource.source_resource_id, resource.labels, resource.config, resource.credential_ciphertext IS NOT NULL, (SELECT COUNT(DISTINCT reference.application_id) FROM (SELECT instance.application_id FROM application_instances instance WHERE instance.target_resource_id = resource.id UNION SELECT dependency.application_id FROM application_dependencies dependency WHERE dependency.target_resource_id = resource.id) reference JOIN applications application ON application.id = reference.application_id WHERE application.deleted_at IS NULL), resource.created_at, resource.updated_at,resource.created_by::text, resource.updated_by::text, resource.updated_by_name" + base + " ORDER BY resource.created_at DESC, resource.id"
+	query := "SELECT resource.id::text, resource.scope_id::text, resource.kind, resource.name, resource.status, resource.form, resource.agent_ref::text, resource.schema_version, resource.external_uid, resource.source_resource_id, resource.labels, resource.config, resource.credential_ciphertext IS NOT NULL, (SELECT COUNT(DISTINCT reference.application_id) FROM (SELECT instance.application_id FROM application_instances instance WHERE instance.target_resource_id = resource.id UNION SELECT dependency.application_id FROM application_dependencies dependency WHERE dependency.target_resource_id = resource.id) reference JOIN applications application ON application.id = reference.application_id WHERE application.deleted_at IS NULL), resource.created_at, resource.updated_at,resource.created_by::text, resource.updated_by::text, resource.updated_by_name" + base + " ORDER BY resource.created_at DESC, resource.id"
 	queryArgs := append([]any{}, args...)
 	if pagination.Page > 0 && pagination.PageSize > 0 {
 		limitPosition := len(queryArgs) + 1
@@ -205,14 +205,14 @@ func (s *store) attachConnectionChecks(ctx context.Context, items []Resource) er
  SELECT id,endpoint,status,message,latency_ms,capabilities,checked_at
  FROM resource_connection_checks WHERE resource_id=r.id
  ORDER BY checked_at DESC,id DESC LIMIT 1
- ) c WHERE r.id=ANY($1::text[]) AND r.kind <> 'MCP' AND lower(coalesce(r.subtype,'')) <> 'agent'
+ ) c WHERE r.id=ANY($1::text[]) AND r.kind <> 'MCP' AND lower(coalesce(r.form,'')) <> 'agent'
  UNION ALL
  SELECT r.id,s.id,'',s.status,s.error_message,0,'{}'::text[],s.created_at
  FROM resources r JOIN resources server ON server.id=CASE WHEN r.kind='MCP' THEN r.id ELSE r.agent_ref END
  CROSS JOIN LATERAL (
  SELECT id,status,error_message,created_at FROM mcp_server_snapshots WHERE server_resource_id=server.id
  ORDER BY created_at DESC,id DESC LIMIT 1
- ) s WHERE r.id=ANY($1::text[]) AND (r.kind='MCP' OR lower(r.subtype)='agent')
+ ) s WHERE r.id=ANY($1::text[]) AND (r.kind='MCP' OR lower(r.form)='agent')
  AND server.deleted_at IS NULL AND server.kind='MCP'`, []any{ids}, ctx, "server")
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
@@ -229,7 +229,7 @@ func (s *store) attachConnectionChecks(ctx context.Context, items []Resource) er
 	return rows.Err()
 }
 
-const resourceSubtypeExpression = `COALESCE(NULLIF(resource.subtype, ''), NULLIF(resource.config->>'subtype', ''), CASE
+const resourceFormExpression = `COALESCE(NULLIF(resource.form, ''), NULLIF(resource.config->>'form', ''), CASE
     WHEN resource.kind IN ('Host', 'KnowledgeBase', 'Docker', 'Kubernetes', 'Nacos', 'Nginx', 'TongHttpServer', 'MongoDB', 'Redis', 'TongRDS', 'Kafka', 'RocketMQ', 'RabbitMQ', 'NATS', 'ElasticSearch', 'Elasticsearch', 'OceanBase', 'Oracle', 'MySQL', 'PostgreSQL', 'MinIO', 'Prometheus', 'Loki', 'Tempo', 'Jaeger', 'Skywalking', 'Alertmanager') THEN 'Direct'
     ELSE COALESCE(NULLIF(resource.config->>'provider', ''), CASE resource.kind
     WHEN 'Artifact' THEN 'Generic'
@@ -238,7 +238,7 @@ const resourceSubtypeExpression = `COALESCE(NULLIF(resource.subtype, ''), NULLIF
     ELSE resource.kind END) END)`
 
 func appendResourceSearch(query string, args []any, fields map[string]string) (string, []any) {
-	keys := []string{"endpoint", "kind", "label", "level", "name", "subtype"}
+	keys := []string{"endpoint", "kind", "label", "level", "name", "form"}
 	for _, key := range keys {
 		value := strings.TrimSpace(fields[key])
 		if value == "" {
@@ -253,9 +253,9 @@ func appendResourceSearch(query string, args []any, fields map[string]string) (s
 		case "kind":
 			args = append(args, pattern)
 			query += " AND resource.kind ILIKE $" + strconv.Itoa(len(args))
-		case "subtype":
+		case "form":
 			args = append(args, pattern)
-			query += " AND " + resourceSubtypeExpression + " ILIKE $" + strconv.Itoa(len(args))
+			query += " AND " + resourceFormExpression + " ILIKE $" + strconv.Itoa(len(args))
 		case "endpoint":
 			args = append(args, pattern)
 			query += " AND resource.config::text ILIKE $" + strconv.Itoa(len(args))
@@ -286,7 +286,7 @@ func (s *store) GetMetadataMany(ctx context.Context, ids []string) ([]Resource, 
 		return []Resource{}, nil
 	}
 	query, args := visibleQuery(`SELECT resource.id::text,resource.scope_id::text,resource.kind,resource.name,
-		resource.status,resource.subtype,resource.agent_ref::text
+		resource.status,resource.form,resource.agent_ref::text
 		FROM resources resource WHERE resource.deleted_at IS NULL AND resource.id=ANY($1::text[])`, "resource", ctx, ids)
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
@@ -296,7 +296,7 @@ func (s *store) GetMetadataMany(ctx context.Context, ids []string) ([]Resource, 
 	items := make([]Resource, 0, len(ids))
 	for rows.Next() {
 		var item Resource
-		if err := rows.Scan(&item.ID, &item.ScopeID, &item.Kind, &item.Name, &item.Status, &item.Subtype, &item.AgentRef); err != nil {
+		if err := rows.Scan(&item.ID, &item.ScopeID, &item.Kind, &item.Name, &item.Status, &item.Form, &item.AgentRef); err != nil {
 			return nil, fmt.Errorf("scan resource metadata: %w", err)
 		}
 		items = append(items, item)
@@ -308,12 +308,12 @@ func (s *store) GetMetadataMany(ctx context.Context, ids []string) ([]Resource, 
 }
 
 func (s *store) GetKnowledgeBaseSource(ctx context.Context, id string) (KnowledgeBaseSource, error) {
-	query, args := visibleQuery(`SELECT resource.id::text,resource.scope_id::text,resource.kind,resource.status,resource.subtype,COALESCE(resource.agent_ref::text,''),
+	query, args := visibleQuery(`SELECT resource.id::text,resource.scope_id::text,resource.kind,resource.status,resource.form,COALESCE(resource.agent_ref::text,''),
 		resource.knowledge_source_hash,resource.knowledge_embedding_provider_id,resource.knowledge_embedding_model,
 		resource.knowledge_document_count,COALESCE(resource.config->>'source_type','local'),COALESCE(resource.config->>'base_url',''),COALESCE(resource.config->>'dataset_id',''),COALESCE(resource.config->>'search_tool','knowledge_search'),COALESCE(resource.config->>'search_method','hybrid_search'),COALESCE((resource.config->>'top_k')::integer,5),COALESCE((resource.config->>'score_threshold')::double precision,0),COALESCE((resource.config->>'score_threshold_enabled')::boolean,false)
 		FROM resources resource WHERE resource.deleted_at IS NULL AND resource.id=$1::text`, "resource", ctx, id)
 	var item KnowledgeBaseSource
-	if err := s.pool.QueryRow(ctx, query, args...).Scan(&item.ID, &item.ScopeID, &item.Kind, &item.Status, &item.Subtype, &item.AgentRef, &item.SourceHash,
+	if err := s.pool.QueryRow(ctx, query, args...).Scan(&item.ID, &item.ScopeID, &item.Kind, &item.Status, &item.Form, &item.AgentRef, &item.SourceHash,
 		&item.EmbeddingProviderID, &item.EmbeddingModel, &item.DocumentCount, &item.SourceType, &item.BaseURL, &item.DatasetID, &item.SearchTool, &item.SearchMethod, &item.TopK, &item.ScoreThreshold, &item.ScoreThresholdOn); err != nil {
 		return KnowledgeBaseSource{}, mapStoreError(err)
 	}
@@ -396,8 +396,8 @@ func resourceUpdateStatement(ctx context.Context, id string, input UpdateInput) 
 	if input.ScopeID != nil {
 		appendValue("scope_id", *input.ScopeID, "::text")
 	}
-	if input.Subtype != nil {
-		appendValue("subtype", strings.TrimSpace(*input.Subtype), "")
+	if input.Form != nil {
+		appendValue("form", strings.TrimSpace(*input.Form), "")
 	}
 	if input.AgentRef != nil {
 		appendValue("agent_ref", nullableString(*input.AgentRef), "::text")
@@ -641,7 +641,7 @@ WITH RECURSIVE walk(id, depth) AS (
 ), selected AS (
     SELECT id, min(depth) AS depth FROM walk GROUP BY id
 )
-SELECT resource.id::text, resource.scope_id::text, resource.kind, resource.name, resource.subtype, resource.agent_ref::text, resource.schema_version, resource.external_uid,
+SELECT resource.id::text, resource.scope_id::text, resource.kind, resource.name, resource.form, resource.agent_ref::text, resource.schema_version, resource.external_uid,
 	       resource.source_resource_id, resource.labels, resource.config, resource.credential_ciphertext IS NOT NULL,
        resource.created_at, resource.updated_at, resource.updated_by::text, resource.updated_by_name, selected.depth
   FROM selected JOIN resources resource ON resource.id = selected.id
@@ -689,7 +689,7 @@ WITH RECURSIVE chain(id, depth) AS (
       FROM scopes scope JOIN chain ON chain.id = scope.id
      WHERE scope.parent_scope_id IS NOT NULL
 )
-SELECT resource.id::text, resource.scope_id::text, resource.kind, resource.name, resource.status, resource.subtype, resource.agent_ref::text, resource.schema_version,
+SELECT resource.id::text, resource.scope_id::text, resource.kind, resource.name, resource.status, resource.form, resource.agent_ref::text, resource.schema_version,
 	       resource.external_uid, resource.source_resource_id, resource.labels, resource.config,
 	       resource.credential_ciphertext IS NOT NULL,
 	       (SELECT COUNT(DISTINCT reference.application_id) FROM (SELECT instance.application_id FROM application_instances instance WHERE instance.target_resource_id = resource.id UNION SELECT dependency.application_id FROM application_dependencies dependency WHERE dependency.target_resource_id = resource.id) reference JOIN applications application ON application.id = reference.application_id WHERE application.deleted_at IS NULL),
@@ -707,7 +707,7 @@ func scanTopologyNode(row rowScanner) (Resource, int, error) {
 	var item Resource
 	var labelsRaw, configRaw []byte
 	var depth int
-	if err := row.Scan(&item.ID, &item.ScopeID, &item.Kind, &item.Name, &item.Subtype, &item.AgentRef, &item.SchemaVersion, &item.ExternalUID, &item.SourceResourceID, &labelsRaw, &configRaw, &item.CredentialConfigured, &item.CreatedAt, &item.UpdatedAt, &item.UpdatedBy, &item.UpdatedByName, &depth); err != nil {
+	if err := row.Scan(&item.ID, &item.ScopeID, &item.Kind, &item.Name, &item.Form, &item.AgentRef, &item.SchemaVersion, &item.ExternalUID, &item.SourceResourceID, &labelsRaw, &configRaw, &item.CredentialConfigured, &item.CreatedAt, &item.UpdatedAt, &item.UpdatedBy, &item.UpdatedByName, &depth); err != nil {
 		return Resource{}, 0, mapStoreError(err)
 	}
 	if err := json.Unmarshal(labelsRaw, &item.Labels); err != nil {
@@ -724,7 +724,7 @@ type rowScanner interface{ Scan(...any) error }
 func scanResource(row rowScanner) (Resource, error) {
 	var item Resource
 	var labelsRaw, configRaw []byte
-	if err := row.Scan(&item.ID, &item.ScopeID, &item.Kind, &item.Name, &item.Status, &item.Subtype, &item.AgentRef, &item.SchemaVersion, &item.ExternalUID, &item.SourceResourceID, &labelsRaw, &configRaw, &item.CredentialConfigured, &item.ApplicationCount, &item.CreatedAt, &item.UpdatedAt, &item.CreatedBy, &item.UpdatedBy, &item.UpdatedByName); err != nil {
+	if err := row.Scan(&item.ID, &item.ScopeID, &item.Kind, &item.Name, &item.Status, &item.Form, &item.AgentRef, &item.SchemaVersion, &item.ExternalUID, &item.SourceResourceID, &labelsRaw, &configRaw, &item.CredentialConfigured, &item.ApplicationCount, &item.CreatedAt, &item.UpdatedAt, &item.CreatedBy, &item.UpdatedBy, &item.UpdatedByName); err != nil {
 		return Resource{}, mapStoreError(err)
 	}
 	if err := json.Unmarshal(labelsRaw, &item.Labels); err != nil {

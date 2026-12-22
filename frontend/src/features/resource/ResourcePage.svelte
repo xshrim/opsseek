@@ -23,7 +23,7 @@
   import {
     resourceCategoryFor,
     resourceEndpointFor,
-    resourceSubtypeFor
+    resourceFormFor
   } from './resourceCatalog';
   import { resourceEditorFor } from './resourceEditorRegistry';
   import {
@@ -100,7 +100,7 @@
   let handledWorkflowRequestId = '';
   let session: {
     category: string;
-    subtype: string;
+    form: string;
     scopeId: string;
     resource?: Resource;
   } | null = null;
@@ -114,7 +114,7 @@
     onSelectResourceScope(workflowRequest.scopeId);
     session = {
       category: workflowRequest.kind,
-      subtype: 'Direct',
+      form: 'Direct',
       scopeId: workflowRequest.scopeId
     };
   }
@@ -131,7 +131,7 @@
     detailId = '';
     session = {
       category: resourceCategory === '全部' ? '' : resourceCategory,
-      subtype: resourceSubtype === '全部' ? '' : resourceSubtype,
+      form: resourceForm === '全部' ? '' : resourceForm,
       scopeId: selectedScopeId
     };
   }
@@ -146,7 +146,7 @@
     onSelectResourceScope(resource.scope_id);
     session = {
       category: resourceCategoryFor(resource),
-      subtype: resourceSubtypeFor(resource),
+      form: resourceFormFor(resource),
       scopeId: resource.scope_id,
       resource
     };
@@ -372,7 +372,7 @@
   }
 
   let resourceCategory = '全部';
-  let resourceSubtype = '全部';
+  let resourceForm = '全部';
   let resourceSearch = '';
   let selectedCatalogTags: string[] = [];
   let resourceFilterQuery = '';
@@ -389,7 +389,7 @@
   const resourceSearchFields = [
     { key: 'name', label: '名称', placeholder: '输入资源名称' },
     { key: 'kind', label: '类型', placeholder: '输入资源类型' },
-    { key: 'subtype', label: '子类型', placeholder: '输入资源子类型' },
+    { key: 'form', label: '资源形态', placeholder: '输入资源形态' },
     { key: 'endpoint', label: '端点', placeholder: '输入连接端点' },
     { key: 'label', label: '标签', placeholder: '输入标签或 key=value' },
     {
@@ -415,7 +415,7 @@
     resourceFilterQuery,
     resourceSearchFields
   ).toLocaleLowerCase();
-  $: resourceFilterSignature = `${selectedScopeId}|${resourceCategory}|${resourceSubtype}|${resourceFilterQuery}|${JSON.stringify(resourceFieldValues)}`;
+  $: resourceFilterSignature = `${selectedScopeId}|${resourceCategory}|${resourceForm}|${resourceFilterQuery}|${JSON.stringify(resourceFieldValues)}`;
   $: if (resourceFilterSignature !== previousResourceFilterSignature) {
     previousResourceFilterSignature = resourceFilterSignature;
     resourcePage = 1;
@@ -429,7 +429,7 @@
     resourceScopeIDs.length > 0
       ? resourceScopeIDs
       : ['__no_visible_resource_scope__'];
-  $: resourceRequestSignature = `${resourceListScopeIDs.join(',')}|${resourceCategory}|${resourceSubtype}|${resourcePage}|${resourcePageSize}|${resourceFilterQuery}|${JSON.stringify(resourceFieldValues)}`;
+  $: resourceRequestSignature = `${resourceListScopeIDs.join(',')}|${resourceCategory}|${resourceForm}|${resourcePage}|${resourcePageSize}|${resourceFilterQuery}|${JSON.stringify(resourceFieldValues)}`;
   let previousResourceRequestSignature = '';
   $: if (
     !workflowOnly &&
@@ -451,7 +451,7 @@
         resourcePage,
         resourcePageSize,
         query,
-        resourceSubtype === '全部' ? '' : resourceSubtype,
+        resourceForm === '全部' ? '' : resourceForm,
         resourceListScopeIDs,
         resourceFieldValues
       );
@@ -467,9 +467,9 @@
       if (generation === resourceRequestGeneration) resourcePageLoading = false;
     }
   }
-  function selectResourceCategory(category: string, subtype = '全部') {
+  function selectResourceCategory(category: string, form = '全部') {
     resourceCategory = category;
-    resourceSubtype = subtype;
+    resourceForm = form;
   }
 
   function toggleCatalogTag(tag: string) {
@@ -494,7 +494,7 @@
     <ResourceCatalogRail
       resources={visibleResources}
       category={resourceCategory}
-      subtype={resourceSubtype}
+      form={resourceForm}
       {selectedCatalogTags}
       catalogQuery={resourceSearch}
       onCatalogQuery={(value) => (resourceSearch = value)}

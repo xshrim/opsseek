@@ -158,6 +158,59 @@ func TestCreateValidatesProjectAndCode(t *testing.T) {
 	}
 }
 
+func TestPrepareCreateInputUsesRuntimeIcon(t *testing.T) {
+	for _, test := range []struct {
+		runtimeKind string
+		wantIcon    string
+	}{
+		{RuntimeHost, "lucide:Server"},
+		{RuntimeDocker, "lucide:Boxes"},
+		{RuntimeKubernetes, "lucide:CloudCog"},
+	} {
+		selector := map[string]any{"process_command_line": "orders"}
+		if test.runtimeKind == RuntimeDocker {
+			selector = map[string]any{"container_name": "orders"}
+		} else if test.runtimeKind == RuntimeKubernetes {
+			selector = map[string]any{
+				"workload_name": "orders",
+				"namespace":     "default",
+				"workload_kind": "Deployment",
+			}
+		}
+		prepared, err := PrepareCreateInput(CreateInput{
+			ProjectID:   "project-1",
+			Name:        "Orders",
+			ID:          "orders-api",
+			RuntimeKind: test.runtimeKind,
+			Icon:        "data:image/png;base64,custom",
+			Instances: []CreateInstanceInput{{
+				Name:             "primary",
+				RuntimeKind:      test.runtimeKind,
+				TargetResourceID: "runtime-1",
+				Selector:         selector,
+			}},
+		})
+		if err != nil {
+			t.Fatalf("PrepareCreateInput(%s) error = %v", test.runtimeKind, err)
+		}
+		if prepared.Icon != test.wantIcon {
+			t.Fatalf("PrepareCreateInput(%s).Icon = %q, want %q", test.runtimeKind, prepared.Icon, test.wantIcon)
+		}
+	}
+}
+
+func TestUpdateInProjectUsesRuntimeIcon(t *testing.T) {
+	store := &testStore{app: Application{ID: "application-1", RuntimeKind: RuntimeDocker}}
+	service := NewService(store)
+	custom := "lucide:Heart"
+	if _, err := service.UpdateInProject(context.Background(), "project-1", "application-1", UpdateInput{Icon: &custom}); err != nil {
+		t.Fatalf("UpdateInProject() error = %v", err)
+	}
+	if store.update.Icon == nil || *store.update.Icon != "lucide:Boxes" {
+		t.Fatalf("updated icon = %v, want lucide:Boxes", store.update.Icon)
+	}
+}
+
 func TestCreateTopologyAnnotationRequiresProjectOrApplication(t *testing.T) {
 	store := &testStore{}
 	service := NewService(store)
@@ -444,8 +497,14 @@ func TestDiagnosticCandidatesUseDiagnosisScopeFilter(t *testing.T) {
 
 func TestSetTopologyPositionValidatesCoordinatesAndNodeID(t *testing.T) {
 	s := NewService(&testStore{})
-	if err := s.SetTopologyPosition(context.Background(), "project", "node", TopologyPositionInput{X: 100, Y: 100}); err == nil {
+	if err := s.SetTopologyPosition(context.Background(), "project", "not a node", TopologyPositionInput{X: 100, Y: 100}); err == nil {
 		t.Fatal("invalid node ID accepted")
+	}
+	if err := s.SetTopologyPosition(context.Background(), "project", "orders-api", TopologyPositionInput{X: 100, Y: 100}); err != nil {
+		t.Fatalf("valid application node ID rejected: %v", err)
+	}
+	if err := s.SetTopologyPosition(context.Background(), "project", "00000000-0000-4000-8000-000000000001", TopologyPositionInput{X: 100, Y: 100}); err != nil {
+		t.Fatalf("valid UUID node ID rejected: %v", err)
 	}
 	if err := s.SetTopologyPosition(context.Background(), "project", "00000000-0000-4000-8000-000000000001", TopologyPositionInput{X: -1, Y: 100}); err == nil {
 		t.Fatal("negative coordinate accepted")

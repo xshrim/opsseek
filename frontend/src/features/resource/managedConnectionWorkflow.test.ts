@@ -14,7 +14,7 @@ describe('managed connection workflow', () => {
           scopeId: 'scope-1',
           name: 'runner',
           labels: { env: 'test' },
-          subtype: 'Agent',
+          form: 'Agent',
           agentRef: 'mcp-1',
           config: {},
           credential: null
@@ -23,7 +23,7 @@ describe('managed connection workflow', () => {
       )
     ).toEqual({
       name: 'runner',
-      subtype: 'Agent',
+      form: 'Agent',
       agent_ref: 'mcp-1',
       labels: { env: 'test' },
       config: {}
@@ -40,7 +40,7 @@ describe('managed connection workflow', () => {
         scopeId: 'scope-1',
         name: 'host',
         labels: {},
-        subtype: 'Direct',
+        form: 'Direct',
         agentRef: '',
         config: { host: 'ssh://host' },
         credential: null
@@ -51,7 +51,7 @@ describe('managed connection workflow', () => {
     expect(update).toHaveBeenCalledWith('resource-1', {
       scope_id: 'scope-1',
       name: 'host',
-      subtype: 'Direct',
+      form: 'Direct',
       agent_ref: null,
       labels: {},
       config: { host: 'ssh://host' },

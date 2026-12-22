@@ -682,9 +682,9 @@ func previewLocalRepository(ctx context.Context, r *git.Repository, directory, p
 	return Preview{Branch: branch, CommitID: commitID, Branches: branches, Entries: entries, EntriesTruncated: truncated}, nil
 }
 
-func ParseEndpointSelection(subtype, remote, endpoint string) (string, string) {
+func ParseEndpointSelection(form, remote, endpoint string) (string, string) {
 	selection := strings.TrimSpace(endpoint)
-	if strings.EqualFold(subtype, "Git") {
+	if strings.EqualFold(form, "Git") {
 		prefix := strings.TrimSpace(remote) + " ["
 		if strings.HasPrefix(selection, prefix) && strings.HasSuffix(selection, "]") {
 			selection = strings.TrimSuffix(strings.TrimPrefix(selection, prefix), "]")

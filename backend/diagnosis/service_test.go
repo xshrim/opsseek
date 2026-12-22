@@ -159,6 +159,25 @@ func TestServiceAddTargetKeepsCompletedSession(t *testing.T) {
 	}
 }
 
+func TestServiceReplaceTargetsValidatesAndReplacesAtomically(t *testing.T) {
+	store := &memoryStore{
+		session: Session{ID: "session-1", ScopeID: "scope-1", ActorUserID: testActor("actor-1"), Status: StatusQueued},
+		targets: []Target{{SessionID: "session-1", ResourceID: "old"}},
+	}
+	service := NewService(store, fakeResources{items: map[string]resource.Resource{
+		"new-1": {ID: "new-1", ScopeID: "scope-1"},
+		"new-2": {ID: "new-2", ScopeID: "scope-1"},
+	}}, nil)
+	ctx := authorization.WithResourceFilter(context.Background(), authorization.ResourceFilter{SubjectID: "actor-1", ScopeIDs: []string{"scope-1"}})
+	items, err := service.ReplaceTargets(ctx, "session-1", []string{"new-1", "new-1", "new-2"})
+	if err != nil || len(items) != 2 || len(store.targets) != 2 {
+		t.Fatalf("ReplaceTargets() = %#v, %v; stored=%#v", items, err, store.targets)
+	}
+	if _, err := service.ReplaceTargets(ctx, "session-1", []string{"hidden"}); !errors.Is(err, authorization.ErrForbidden) {
+		t.Fatalf("unauthorized replacement error = %v, want ErrForbidden", err)
+	}
+}
+
 func TestServiceKeepsPrivateSessionsWithTheirCreator(t *testing.T) {
 	store := &memoryStore{session: Session{ID: "session-1", ScopeID: "scope-1", ActorUserID: testActor("owner-1"), Status: StatusSucceeded}}
 	service := NewService(store, fakeResources{}, nil)
@@ -373,7 +392,14 @@ func (*memoryStore) Delete(context.Context, string) error                      {
 func (m *memoryStore) Targets(context.Context, string) ([]Target, error)       { return m.targets, nil }
 func (*memoryStore) AddTarget(context.Context, string, string) (Target, error) { return Target{}, nil }
 func (*memoryStore) RemoveTarget(context.Context, string, string) error        { return nil }
-func (*memoryStore) Messages(context.Context, string, int) ([]Message, error)  { return nil, nil }
+func (m *memoryStore) ReplaceTargets(_ context.Context, sessionID string, resourceIDs []string) ([]Target, error) {
+	m.targets = make([]Target, 0, len(resourceIDs))
+	for _, resourceID := range resourceIDs {
+		m.targets = append(m.targets, Target{SessionID: sessionID, ResourceID: resourceID})
+	}
+	return m.targets, nil
+}
+func (*memoryStore) Messages(context.Context, string, int) ([]Message, error) { return nil, nil }
 func (m *memoryStore) AppendMessage(_ context.Context, id string, input AppendMessageInput) (Message, error) {
 	m.appended = input
 	if input.Role == "user" && terminalDiagnosisStatus(m.session.Status) {

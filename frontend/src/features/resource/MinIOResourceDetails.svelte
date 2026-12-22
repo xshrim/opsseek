@@ -8,7 +8,7 @@
   export let mcpServerEndpoint = '';
   export let formatDate: (value: string) => string;
 
-  $: agent = String(resource.subtype ?? '').toLowerCase() === 'agent';
+  $: agent = String(resource.form ?? '').toLowerCase() === 'agent';
   $: endpoint = agent
     ? mcpServerEndpoint || '关联 MCP'
     : resourceEndpointFor(resource);

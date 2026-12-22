@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Service) resolveMongoDBTools(ctx context.Context, item engine.ContextResource, add engineToolAdder) error {
-	if strings.EqualFold(strings.TrimSpace(item.Subtype), "agent") {
+	if strings.EqualFold(strings.TrimSpace(item.Form), "agent") {
 		return fmt.Errorf("MongoDB agent resources must use the MCP provider")
 	}
 	connection, err := s.mongoDBConnection(ctx, item)

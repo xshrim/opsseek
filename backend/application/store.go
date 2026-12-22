@@ -1369,7 +1369,7 @@ func (s *store) Topology(ctx context.Context, projectID string) (Topology, error
 		nodes[len(nodes)-1].Metadata["operations_owner_ids"] = app.OperationsOwnerIDs
 		edges = append(edges, TopologyEdge{ID: "contains:" + app.ID, SourceID: projectID, TargetID: app.ID, Relation: "contains"})
 	}
-	resourceQuery, resourceArgs := appendResourceScopeVisibility(`SELECT DISTINCT r.id::text,r.scope_id::text,r.name,r.kind,r.subtype,r.labels,r.config,
+	resourceQuery, resourceArgs := appendResourceScopeVisibility(`SELECT DISTINCT r.id::text,r.scope_id::text,r.name,r.kind,r.form,r.labels,r.config,
   COALESCE((SELECT c.status FROM resource_connection_checks c WHERE c.resource_id=r.id ORDER BY c.checked_at DESC,c.id DESC LIMIT 1),''),
   EXISTS (SELECT 1 FROM project_topology_resources ptr WHERE ptr.project_id=$2::text AND ptr.resource_id=r.id),resource_scope.scope_type,
   COALESCE(resource_platform.name, resource_team.name, resource_project.name, '')
@@ -1389,12 +1389,12 @@ func (s *store) Topology(ctx context.Context, projectID string) (Topology, error
 	resourceSet := make(map[string]struct{})
 	for resourceRows.Next() {
 		var node TopologyNode
-		var subtype, status string
+		var form, status string
 		var rawLabels, rawConfig []byte
 		var topologyMember bool
 		var scopeType string
 		var scopeName string
-		if err := resourceRows.Scan(&node.ID, &node.ScopeID, &node.Name, &node.ResourceKind, &subtype, &rawLabels, &rawConfig, &status, &topologyMember, &scopeType, &scopeName); err != nil {
+		if err := resourceRows.Scan(&node.ID, &node.ScopeID, &node.Name, &node.ResourceKind, &form, &rawLabels, &rawConfig, &status, &topologyMember, &scopeType, &scopeName); err != nil {
 			resourceRows.Close()
 			return Topology{}, fmt.Errorf("scan application topology resource: %w", err)
 		}
@@ -1409,7 +1409,7 @@ func (s *store) Topology(ctx context.Context, projectID string) (Topology, error
 			resourceRows.Close()
 			return Topology{}, fmt.Errorf("decode application topology resource config: %w", err)
 		}
-		node.Metadata = map[string]any{"subtype": subtype, "labels": labels, "status": status, "endpoint": topologyEndpoint(config), "external": node.ScopeID != project.ScopeID, "topology_member": topologyMember, "scope_type": scopeType, "scope_name": scopeName}
+		node.Metadata = map[string]any{"form": form, "labels": labels, "status": status, "endpoint": topologyEndpoint(config), "external": node.ScopeID != project.ScopeID, "topology_member": topologyMember, "scope_type": scopeType, "scope_name": scopeName}
 		nodes = append(nodes, node)
 		resourceSet[node.ID] = struct{}{}
 	}

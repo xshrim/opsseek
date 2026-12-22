@@ -11,9 +11,7 @@
   export let formatDate: (value: string) => string;
 
   $: accessMode =
-    String(resource.subtype ?? '').toLowerCase() === 'agent'
-      ? 'agent'
-      : 'direct';
+    String(resource.form ?? '').toLowerCase() === 'agent' ? 'agent' : 'direct';
   $: connectionModeKey =
     String(
       resource.config?.connection_mode ??

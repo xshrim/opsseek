@@ -45,7 +45,7 @@ const topology: Topology = {
         scope_name: '研发团队',
         external: true,
         endpoint: 'docker.example:2376',
-        subtype: 'Direct',
+        form: 'Direct',
         status: 'failed',
         labels: { environment: 'prod' }
       }

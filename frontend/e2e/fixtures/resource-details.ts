@@ -30,7 +30,7 @@ for (const kind of [
     kind,
     scope_id: 'scope',
     name: kind,
-    subtype: 'Direct',
+    form: 'Direct',
     schema_version: 1,
     config: {},
     labels: {},

@@ -2,7 +2,7 @@
   import ConnectionTest from '../../components/ConnectionTest.svelte';
 
   export let resourceName = '';
-  export let subtype = 'Git';
+  export let form = 'Git';
   export let url = '';
   export let defaultBranch = 'main';
   export let commitID = '';
@@ -34,8 +34,8 @@
     >
   </div>
   <div>
-    <span>接入方式</span><strong>{subtype}</strong>
-    {#if subtype === 'Git'}<small
+    <span>接入方式</span><strong>{form}</strong>
+    {#if form === 'Git'}<small
         >{url || '未设置仓库地址'} · {defaultBranch || 'main'}{commitID
           ? `:${commitID}`
           : ''}</small
@@ -44,7 +44,7 @@
         >{defaultBranch || '未选择分支'}{commitID ? `:${commitID}` : ''}</small
       >{/if}
   </div>
-  {#if subtype === 'Git'}
+  {#if form === 'Git'}
     <div>
       <span>HTTPS 凭据</span><strong
         >{credentialConfigured ? '已配置' : '未配置'}</strong

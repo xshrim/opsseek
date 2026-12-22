@@ -53,7 +53,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Resource, erro
 	if err != nil {
 		return Resource{}, err
 	}
-	if requiresDifyCredential(input.Kind, input.Subtype, input.Config) && (input.Credential == nil || strings.TrimSpace(input.Credential.Secret) == "") {
+	if requiresDifyCredential(input.Kind, input.Form, input.Config) && (input.Credential == nil || strings.TrimSpace(input.Credential.Secret) == "") {
 		return Resource{}, invalid("Direct Dify KnowledgeBase requires a Dataset API key")
 	}
 	if input.Kind == "Workflow" {
@@ -86,18 +86,18 @@ func (s *Service) prepareCreateInput(ctx context.Context, input CreateInput, req
 	if err := validateResourceInput(input.ScopeID, input.Kind, input.Name); err != nil {
 		return CreateInput{}, err
 	}
-	rawSubtype := strings.TrimSpace(input.Subtype)
-	accessMode, agentRef, err := s.normalizeAccess(ctx, "", input.Kind, rawSubtype, input.AgentRef)
+	rawForm := strings.TrimSpace(input.Form)
+	accessMode, agentRef, err := s.normalizeAccess(ctx, "", input.Kind, rawForm, input.AgentRef)
 	if err != nil {
 		return CreateInput{}, err
 	}
 	input.AgentRef = agentRef
 	if accessMode != "" {
-		input.Subtype = strings.ToUpper(accessMode[:1]) + accessMode[1:]
+		input.Form = strings.ToUpper(accessMode[:1]) + accessMode[1:]
 	} else {
-		input.Subtype = normalizeResourceSubtype(input.Kind, rawSubtype)
+		input.Form = normalizeResourceForm(input.Kind, rawForm)
 	}
-	if err := validateResourceSubtype(input.Kind, input.Subtype); err != nil {
+	if err := validateResourceForm(input.Kind, input.Form); err != nil {
 		return CreateInput{}, err
 	}
 	if requireImportedIdentity && (input.ExternalUID == "" || input.SourceResourceID == "") {
@@ -282,12 +282,12 @@ func (s *Service) prepareUpdate(ctx context.Context, id string, input UpdateInpu
 		}
 		input.Name = &value
 	}
-	if input.Subtype != nil {
-		value := strings.TrimSpace(*input.Subtype)
-		if err := validateResourceSubtype(current.Kind, value); err != nil {
+	if input.Form != nil {
+		value := strings.TrimSpace(*input.Form)
+		if err := validateResourceForm(current.Kind, value); err != nil {
 			return Resource{}, UpdateInput{}, err
 		}
-		input.Subtype = &value
+		input.Form = &value
 	}
 	if input.Labels != nil {
 		if err := validateLabels(*input.Labels); err != nil {
@@ -316,17 +316,17 @@ func (s *Service) prepareUpdate(ctx context.Context, id string, input UpdateInpu
 			}
 		}
 	}
-	subtypeInput := current.Subtype
-	if input.Subtype != nil {
-		subtypeInput = *input.Subtype
+	formInput := current.Form
+	if input.Form != nil {
+		formInput = *input.Form
 	}
 	agentRef := current.AgentRef
 	if input.AgentRef != nil {
 		agentRef = *input.AgentRef
-	} else if input.Subtype != nil && strings.EqualFold(strings.TrimSpace(*input.Subtype), "Direct") {
+	} else if input.Form != nil && strings.EqualFold(strings.TrimSpace(*input.Form), "Direct") {
 		agentRef = nil
 	}
-	accessMode, normalizedAgentRef, err := s.normalizeAccess(ctx, current.ID, current.Kind, subtypeInput, agentRef)
+	accessMode, normalizedAgentRef, err := s.normalizeAccess(ctx, current.ID, current.Kind, formInput, agentRef)
 	if err != nil {
 		return Resource{}, UpdateInput{}, err
 	}
@@ -349,14 +349,14 @@ func (s *Service) prepareUpdate(ctx context.Context, id string, input UpdateInpu
 		// retain Direct TLS credentials.
 		input.ClearCredential = true
 	}
-	if input.Subtype != nil || input.AgentRef != nil {
+	if input.Form != nil || input.AgentRef != nil {
 		if accessMode != "" {
 			value := strings.ToUpper(accessMode[:1]) + accessMode[1:]
-			input.Subtype = &value
+			input.Form = &value
 		}
 		input.AgentRef = &normalizedAgentRef
 	}
-	if input.ScopeID == nil && input.Name == nil && input.ExternalUID == nil && input.SourceResourceID == nil && input.Labels == nil && input.Config == nil && input.Credential == nil && !input.ClearCredential && input.Subtype == nil && input.AgentRef == nil {
+	if input.ScopeID == nil && input.Name == nil && input.ExternalUID == nil && input.SourceResourceID == nil && input.Labels == nil && input.Config == nil && input.Credential == nil && !input.ClearCredential && input.Form == nil && input.AgentRef == nil {
 		return Resource{}, UpdateInput{}, invalid("at least one field must be provided")
 	}
 	return current, input, nil
@@ -405,8 +405,8 @@ func requiresDifyCredential(kind, accessMode string, config map[string]any) bool
 	return kind == "KnowledgeBase" && accessMode == AccessModeDirect && strings.EqualFold(sourceType, "dify")
 }
 
-func (s *Service) normalizeAccess(ctx context.Context, resourceID, kind, subtype string, agentRef *string) (string, *string, error) {
-	mode, err := normalizeAccessMode(kind, subtype)
+func (s *Service) normalizeAccess(ctx context.Context, resourceID, kind, form string, agentRef *string) (string, *string, error) {
+	mode, err := normalizeAccessMode(kind, form)
 	if err != nil {
 		return "", nil, err
 	}
@@ -593,38 +593,38 @@ func supportsAccessMode(kind string) bool {
 	return ok
 }
 
-func normalizeAccessMode(kind, subtype string) (string, error) {
-	subtype = strings.ToLower(strings.TrimSpace(subtype))
+func normalizeAccessMode(kind, form string) (string, error) {
+	form = strings.ToLower(strings.TrimSpace(form))
 	if !supportsAccessMode(kind) {
 		return "", nil
 	}
-	accessMode := subtype
+	accessMode := form
 	if accessMode == "" {
 		accessMode = AccessModeDirect
 	}
 	if accessMode != AccessModeDirect && accessMode != AccessModeAgent {
-		return "", invalid(fmt.Sprintf("%s subtype must be Direct or Agent", kind))
+		return "", invalid(fmt.Sprintf("%s form must be Direct or Agent", kind))
 	}
 	return accessMode, nil
 }
 
-func normalizeResourceSubtype(kind, subtype string) string {
-	subtype = strings.TrimSpace(subtype)
+func normalizeResourceForm(kind, form string) string {
+	form = strings.TrimSpace(form)
 	if _, ok := directAgentKinds[kind]; !ok {
-		return subtype
+		return form
 	}
-	if subtype == "" {
+	if form == "" {
 		return "Direct"
 	}
-	return subtype
+	return form
 }
 
-func validateResourceSubtype(kind, subtype string) error {
+func validateResourceForm(kind, form string) error {
 	if _, ok := directAgentKinds[kind]; !ok {
 		return nil
 	}
-	if subtype != "Direct" && subtype != "Agent" {
-		return invalid(fmt.Sprintf("%s subtype must be Direct or Agent", kind))
+	if form != "Direct" && form != "Agent" {
+		return invalid(fmt.Sprintf("%s form must be Direct or Agent", kind))
 	}
 	return nil
 }

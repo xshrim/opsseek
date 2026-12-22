@@ -1,17 +1,19 @@
 package migrations
 
 import (
+	"io/fs"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
-func TestSingleBaseline(t *testing.T) {
+func TestBaseline(t *testing.T) {
 	items, err := load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 1 || items[0].version != 1 || items[0].name != "initial" {
-		t.Fatal("expected only 0001_initial.sql")
+	if len(items) == 0 || items[0].version != 1 || items[0].name != "initial" {
+		t.Fatal("expected 0001_initial.sql as the first migration")
 	}
 	sql := items[0].sql
 	if items[0].checksum != migrationChecksum([]byte(sql)) {
@@ -31,6 +33,76 @@ func TestSingleBaseline(t *testing.T) {
 		}
 	}
 }
+
+func TestResourceFormMigrationRenamesThePersistedField(t *testing.T) {
+	items, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) < 2 {
+		t.Fatalf("loaded %d migrations, want at least 2", len(items))
+	}
+	if items[1].version != 2 || items[1].name != "resource_form" {
+		t.Fatalf("second migration = %d/%s, want 2/resource_form", items[1].version, items[1].name)
+	}
+	for _, required := range []string{
+		"ALTER TABLE resources RENAME COLUMN subtype TO form",
+		"RENAME CONSTRAINT resources_subtype_check TO resources_form_check",
+		"RENAME TO resources_form_idx",
+	} {
+		if !strings.Contains(items[1].sql, required) {
+			t.Errorf("resource form migration missing %q", required)
+		}
+	}
+	if len(items) < 3 || items[2].version != 3 || items[2].name != "resource_config_form" {
+		t.Fatalf("third migration is missing or out of order: %#v", items)
+	}
+	if !strings.Contains(items[2].sql, "jsonb_build_object('form', config->'subtype')") {
+		t.Error("resource config migration does not preserve the existing subtype value")
+	}
+}
+
+func TestLoadSupportsOrderedIncrementalMigrations(t *testing.T) {
+	files := fstest.MapFS{
+		"sql/0002_add_column.sql": &fstest.MapFile{Data: []byte("ALTER TABLE example ADD COLUMN name text;")},
+		"sql/0001_initial.sql":    &fstest.MapFile{Data: []byte("CREATE TABLE example (id text PRIMARY KEY);")},
+		"sql/0003_index.sql":      &fstest.MapFile{Data: []byte("CREATE INDEX example_name_idx ON example(name);")},
+	}
+	items, err := loadFS(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 {
+		t.Fatalf("loaded %d migrations, want 3", len(items))
+	}
+	for index, want := range []struct {
+		version int64
+		name    string
+	}{
+		{1, "initial"},
+		{2, "add_column"},
+		{3, "index"},
+	} {
+		if items[index].version != want.version || items[index].name != want.name {
+			t.Fatalf("migration %d = %d/%s, want %d/%s", index, items[index].version, items[index].name, want.version, want.name)
+		}
+		if items[index].checksum != migrationChecksum([]byte(items[index].sql)) {
+			t.Fatalf("migration %d checksum was not calculated from its SQL", want.version)
+		}
+	}
+}
+
+func TestLoadRejectsDuplicateIncrementalVersions(t *testing.T) {
+	files := fstest.MapFS{
+		"sql/0001_initial.sql": &fstest.MapFile{Data: []byte("CREATE TABLE example (id text PRIMARY KEY);")},
+		"sql/0001_other.sql":   &fstest.MapFile{Data: []byte("CREATE TABLE other (id text PRIMARY KEY);")},
+	}
+	if _, err := loadFS(files); err == nil || !strings.Contains(err.Error(), "duplicate migration version 1") {
+		t.Fatalf("loadFS error = %v, want duplicate version error", err)
+	}
+}
+
+var _ fs.FS = migrationFiles
 
 func TestInitialSkillCatalogUsesStandardSkillID(t *testing.T) {
 	items, err := load()

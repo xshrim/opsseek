@@ -26,7 +26,18 @@ const (
 	RuntimeKubernetes = "cloud_native"
 )
 
-const maxIconLength = 262144
+func runtimeIcon(runtimeKind string) string {
+	switch runtimeKind {
+	case RuntimeHost:
+		return "lucide:Server"
+	case RuntimeDocker:
+		return "lucide:Boxes"
+	case RuntimeKubernetes:
+		return "lucide:CloudCog"
+	default:
+		return "lucide:Server"
+	}
+}
 
 type Store interface {
 	Create(context.Context, CreateInput) (Application, error)
@@ -278,7 +289,7 @@ func PrepareCreateInput(in CreateInput) (CreateInput, error) {
 	in.Description = strings.TrimSpace(in.Description)
 	in.ExternalUID = strings.TrimSpace(in.ExternalUID)
 	in.RuntimeKind = strings.TrimSpace(in.RuntimeKind)
-	in.Icon = strings.TrimSpace(in.Icon)
+	in.Icon = runtimeIcon(in.RuntimeKind)
 	var err error
 	if in.TechnicalOwnerIDs, err = normalizeOwnerIDs(in.TechnicalOwnerIDs); err != nil {
 		return CreateInput{}, err
@@ -291,9 +302,6 @@ func PrepareCreateInput(in CreateInput) (CreateInput, error) {
 	}
 	if in.Relations, err = normalizeRelations(in.Relations); err != nil {
 		return CreateInput{}, err
-	}
-	if in.Icon == "" || len([]rune(in.Icon)) > maxIconLength {
-		in.Icon = "lucide:AppWindow"
 	}
 	if err := validateCreate(in); err != nil {
 		return CreateInput{}, fmt.Errorf("%w: project, name, valid id, runtime kind and instance bindings are required", err)
@@ -351,13 +359,20 @@ func (s *Service) UpdateInProject(ctx context.Context, projectID, id string, in 
 		}
 		in.Name = &value
 	}
-	if in.Icon != nil {
-		value := strings.TrimSpace(*in.Icon)
-		if value == "" || len([]rune(value)) > maxIconLength {
-			value = "lucide:AppWindow"
-		}
-		in.Icon = &value
+	current, err := s.store.Get(ctx, strings.TrimSpace(projectID), strings.TrimSpace(id))
+	if err != nil {
+		return Application{}, err
 	}
+	runtimeKind := current.RuntimeKind
+	if in.RuntimeKind != nil {
+		runtimeKind = strings.TrimSpace(*in.RuntimeKind)
+		if !validRuntimeKind(runtimeKind) || (runtimeKind != current.RuntimeKind && in.Instances == nil) {
+			return Application{}, ErrInvalid
+		}
+		in.RuntimeKind = &runtimeKind
+	}
+	fixedIcon := runtimeIcon(runtimeKind)
+	in.Icon = &fixedIcon
 	if in.ExternalUID != nil {
 		value := strings.TrimSpace(*in.ExternalUID)
 		if len(value) > 512 {
@@ -394,18 +409,6 @@ func (s *Service) UpdateInProject(ctx context.Context, projectID, id string, in 
 		in.Relations = &relations
 	}
 	if in.RuntimeKind != nil || in.Instances != nil {
-		current, err := s.store.Get(ctx, strings.TrimSpace(projectID), strings.TrimSpace(id))
-		if err != nil {
-			return Application{}, err
-		}
-		runtimeKind := current.RuntimeKind
-		if in.RuntimeKind != nil {
-			runtimeKind = strings.TrimSpace(*in.RuntimeKind)
-			if !validRuntimeKind(runtimeKind) || (runtimeKind != current.RuntimeKind && in.Instances == nil) {
-				return Application{}, ErrInvalid
-			}
-			in.RuntimeKind = &runtimeKind
-		}
 		if in.Instances == nil {
 			item, err := s.store.Update(ctx, strings.TrimSpace(projectID), strings.TrimSpace(id), in)
 			if err == nil && in.RuntimeKind != nil {
@@ -736,10 +739,11 @@ func (s *Service) Topology(ctx context.Context, pid string) (Topology, error) {
 	return s.store.Topology(ctx, strings.TrimSpace(pid))
 }
 func (s *Service) SetTopologyPosition(ctx context.Context, pid, nodeID string, input TopologyPositionInput) error {
-	if strings.TrimSpace(pid) == "" || !uuidPattern.MatchString(strings.TrimSpace(nodeID)) || input.X < 0 || input.Y < 0 || input.X > 10000 || input.Y > 10000 {
+	nodeID = strings.TrimSpace(nodeID)
+	if strings.TrimSpace(pid) == "" || (!uuidPattern.MatchString(nodeID) && !idPattern.MatchString(nodeID)) || input.X < 0 || input.Y < 0 || input.X > 10000 || input.Y > 10000 {
 		return ErrInvalid
 	}
-	return s.store.SetTopologyPosition(ctx, strings.TrimSpace(pid), strings.TrimSpace(nodeID), input)
+	return s.store.SetTopologyPosition(ctx, strings.TrimSpace(pid), nodeID, input)
 }
 func (s *Service) CreateTopologyAnnotation(ctx context.Context, pid string, input TopologyAnnotationInput) (TopologyNode, error) {
 	input.ProjectName = strings.TrimSpace(input.ProjectName)

@@ -5,6 +5,7 @@
     label: string;
     description?: string;
     iconKind?: string;
+    runtimeKind?: string;
     icon?: string;
     iconClassName?: string;
   };
@@ -12,8 +13,8 @@
 
 <script lang="ts">
   import { createEventDispatcher, tick } from 'svelte';
-  import { AppWindow } from 'lucide-svelte';
   import EntityBrandIcon from './EntityBrandIcon.svelte';
+  import ApplicationRuntimeIcon from './ApplicationRuntimeIcon.svelte';
 
   export let options: ComboboxOption[] = [];
   export let value = '';
@@ -156,9 +157,10 @@
           on:mouseenter={() => (activeIndex = index)}
           on:click={() => choose(option)}
         >
-          {#if option.iconKind === 'Application'}<AppWindow
-              class="project-application-node-icon"
+          {#if option.iconKind === 'Application'}<ApplicationRuntimeIcon
+              runtimeKind={option.runtimeKind || 'virtual_machine'}
               size={16}
+              className="project-application-node-icon"
             />{:else if option.iconKind}<EntityBrandIcon
               kind={option.iconKind}
               fallback={option.icon || 'lucide:Circle'}

@@ -50,8 +50,8 @@
     let uploaded = false;
     try {
       const existingId = state.editingResourceId;
-      const { name, labels, subtype, scopeId: scope_id } = metadata;
-      const fields = { name, labels, subtype, scope_id };
+      const { name, labels, form, scopeId: scope_id } = metadata;
+      const fields = { name, labels, form, scope_id };
       const result = await uploadBundle(
         state.bundleFile,
         existingId

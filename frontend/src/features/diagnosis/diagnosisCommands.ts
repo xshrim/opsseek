@@ -14,6 +14,10 @@ type DiagnosisSessionActions = {
     sessionID: string,
     resourceID: string
   ) => Promise<void>;
+  replaceDiagnosisTargets: (
+    sessionID: string,
+    resourceIDs: string[]
+  ) => Promise<unknown>;
   askDiagnosis: (
     sessionID: string,
     body: {
@@ -133,6 +137,9 @@ export function diagnosisMessageIDsReplacedByEdit(
 }
 
 export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
+  let targetReplaceQueue: Promise<void> = Promise.resolve();
+  let latestTargetReplace = 0;
+
   async function updateQueuedMessage(
     sessionID: string,
     messageID: string,
@@ -409,6 +416,42 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
     }
   }
 
+  async function replaceDiagnosisTargets(resourceIDs: string[]) {
+    const state = options.getState();
+    const nextIDs = [
+      ...new Set(resourceIDs.map((id) => id.trim()).filter(Boolean))
+    ];
+    if (nextIDs.length > 20) {
+      options.onError('一次诊断最多加载 20 个上下文资源。');
+      return;
+    }
+    // Update the local selection before queueing the request. This keeps a
+    // second group click based on the user's latest choice instead of the
+    // previous server snapshot.
+    options.updateState({ targetIDs: nextIDs });
+    if (!state.selectedSessionID) {
+      return;
+    }
+    const sessionID = state.selectedSessionID;
+    const requestID = ++latestTargetReplace;
+    const operation = targetReplaceQueue
+      .catch(() => {})
+      .then(async () => {
+        let committed = false;
+        await options.runAction(async () => {
+          await options.session.replaceDiagnosisTargets(sessionID, nextIDs);
+          committed = true;
+        });
+        // Only the last queued request should refresh the page. Earlier
+        // snapshots can otherwise briefly overwrite a newer optimistic choice.
+        if (requestID !== latestTargetReplace) return;
+        if (committed) options.updateState({ targetIDs: nextIDs });
+        await options.refreshDiagnosis(sessionID);
+      });
+    targetReplaceQueue = operation.catch(() => {});
+    await operation;
+  }
+
   function newDiagnosisSession() {
     options.session.close();
     options.resetStreamState();
@@ -552,6 +595,7 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
     startDiagnosis,
     setCollaboration,
     submitDiagnosisMessage,
-    toggleDiagnosisContext
+    toggleDiagnosisContext,
+    replaceDiagnosisTargets
   };
 }

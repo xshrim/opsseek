@@ -284,6 +284,35 @@ func (s *Service) RemoveTarget(ctx context.Context, sessionID, resourceID string
 	return nil
 }
 
+func (s *Service) ReplaceTargets(ctx context.Context, sessionID string, resourceIDs []string) ([]Target, error) {
+	session, err := s.store.Get(ctx, strings.TrimSpace(sessionID))
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureSessionOwner(ctx, session); err != nil {
+		return nil, err
+	}
+	resourceIDs = distinctStrings(resourceIDs)
+	if len(resourceIDs) > 20 {
+		return nil, invalid("a session may include at most 20 context resources")
+	}
+	if err := s.validateTargets(ctx, resourceIDs, true); err != nil {
+		return nil, err
+	}
+	replacer, ok := s.store.(interface {
+		ReplaceTargets(context.Context, string, []string) ([]Target, error)
+	})
+	if !ok {
+		return nil, errors.New("diagnosis target replacement is unavailable")
+	}
+	items, err := replacer.ReplaceTargets(ctx, session.ID, resourceIDs)
+	if err != nil {
+		return nil, err
+	}
+	_ = s.appendEvent(ctx, session.ID, CreateEventInput{Type: "targets.replaced", Payload: map[string]any{"resource_ids": resourceIDs}})
+	return items, nil
+}
+
 func (s *Service) Ask(ctx context.Context, sessionID, content string) (Message, error) {
 	return s.AskMessage(ctx, sessionID, AppendMessageInput{Content: content})
 }

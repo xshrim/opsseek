@@ -10,7 +10,7 @@ import {
   resourceEndpointFor,
   resourceCategoryIcon,
   brandNameFor,
-  resourceSubtypeFor
+  resourceFormFor
 } from './resourceCatalog';
 import { resourceHasConnector } from '../../lib/resources';
 import {
@@ -21,7 +21,7 @@ import {
 describe('resource catalog types and tags', () => {
   it('registers MongoDB with its brand icon and database endpoint', () => {
     expect(resourceCategoryOptions.MongoDB).toEqual(['Direct', 'Agent']);
-    expect(resourceSubtypeFor({ kind: 'MongoDB' })).toBe('Direct');
+    expect(resourceFormFor({ kind: 'MongoDB' })).toBe('Direct');
     expect(resourceCategoryIcon('MongoDB')).toBe(
       'iconify:simple-icons:mongodb'
     );
@@ -112,7 +112,7 @@ describe('resource catalog types and tags', () => {
       expect(resourceCategoryOptions[kind]).toEqual(['Direct', 'Agent']);
       expect(resourceCategoryFor({ kind })).toBe(kind);
     }
-    expect(resourceSubtypeFor({ kind: 'Tempo' })).toBe('Direct');
+    expect(resourceFormFor({ kind: 'Tempo' })).toBe('Direct');
     expect(resourceCatalogTagsFor('Prometheus')).toEqual(['指标度量']);
     expect(resourceCatalogTagsFor('Loki')).toEqual(['日志检索']);
     expect(resourceCatalogTagsFor('Skywalking')).toEqual(['链路追踪']);

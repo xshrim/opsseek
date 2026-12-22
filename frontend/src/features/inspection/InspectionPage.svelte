@@ -320,7 +320,7 @@
       description: `资源 · ${target.kind}`,
       searchFields: {
         name: target.name,
-        type: `资源 ${target.kind} ${target.subtype ?? ''}`,
+        type: `资源 ${target.kind} ${target.form ?? ''}`,
         level: scopeName(target.scope_id),
         endpoint: [
           target.config.endpoint,

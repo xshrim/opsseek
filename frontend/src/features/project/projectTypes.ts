@@ -62,6 +62,15 @@ export type ApplicationRuntimeKind =
 
 export type RuntimeResourceKind = 'Host' | 'Docker' | 'Kubernetes';
 
+export const runtimeIcon = (kind: string) => {
+  const icons: Record<string, string> = {
+    virtual_machine: 'lucide:Server',
+    containerized: 'lucide:Container',
+    cloud_native: 'lucide:ShipWheel'
+  };
+  return icons[kind] ?? 'lucide:Server';
+};
+
 export type ApplicationResourceCreationRequest = {
   id: string;
   kind: string;

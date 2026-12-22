@@ -121,7 +121,11 @@
             </th>
           {/if}
           {#each columns as column (column.key)}
-            <th class={column.className ?? ''} scope="col">{column.label}</th>
+            <th
+              class={column.className ?? ''}
+              scope="col"
+              style:text-align={column.align}>{column.label}</th
+            >
           {/each}
         </tr>
       </thead>
@@ -171,7 +175,10 @@
               </td>
             {/if}
             {#each columns as column (column.key)}
-              <td class={column.className ?? ''}>
+              <td
+                class={column.className ?? ''}
+                style:text-align={column.align}
+              >
                 <slot
                   name="cell"
                   {row}

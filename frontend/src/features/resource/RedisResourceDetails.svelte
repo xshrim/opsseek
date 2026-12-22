@@ -6,7 +6,7 @@
   export let resourceCheck: ConnectionCheck | null | undefined;
   export let mcpServerEndpoint = '';
   export let formatDate: (v: string) => string;
-  $: agent = String(resource.subtype ?? '').toLowerCase() === 'agent';
+  $: agent = String(resource.form ?? '').toLowerCase() === 'agent';
   $: endpoint = agent
     ? mcpServerEndpoint || '关联 MCP'
     : resourceEndpointFor(resource);

@@ -22,9 +22,9 @@ type repositoryBundleService interface {
 	UploadBundle(ctx context.Context, id string, r io.Reader) (repositorysvc.UploadResult, error)
 	Preview(ctx context.Context, id string) (repositorysvc.PreviewResult, error)
 	PreviewRevision(ctx context.Context, id, branch, commitID, directory string) (repositorysvc.PreviewResult, error)
-	PreviewDraft(ctx context.Context, subtype, url, branch, commitID, username, password, directory string) (repositorysvc.PreviewResult, error)
+	PreviewDraft(ctx context.Context, form, url, branch, commitID, username, password, directory string) (repositorysvc.PreviewResult, error)
 	Revisions(ctx context.Context, id string) ([]repositorytool.BranchRevisions, error)
-	RevisionsDraft(ctx context.Context, subtype, url, username, password string) ([]repositorytool.BranchRevisions, error)
+	RevisionsDraft(ctx context.Context, form, url, username, password string) ([]repositorytool.BranchRevisions, error)
 }
 
 type repositoryBundleUploadLocker interface {
@@ -41,7 +41,7 @@ type repositoryBundleResourceService interface {
 }
 
 type repositoryPreviewRequest struct {
-	Subtype   string `json:"subtype"`
+	Form      string `json:"form"`
 	URL       string `json:"url"`
 	Branch    string `json:"branch"`
 	CommitID  string `json:"commit_id"`
@@ -232,7 +232,7 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 			return
 		}
 		defer bundle.Close()
-		if body.Kind != "Repository" || !strings.EqualFold(body.Subtype, "Bundle") {
+		if body.Kind != "Repository" || !strings.EqualFold(body.Form, "Bundle") {
 			writeError(w, r, http.StatusBadRequest, "invalid_upload", "resource must be a Bundle Repository")
 			return
 		}
@@ -295,7 +295,7 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 				writeError(w, r, 400, "invalid_repository_preview", err.Error())
 				return
 			}
-			out, err := service.RevisionsDraft(r.Context(), body.Subtype, body.URL, body.Username, body.Password)
+			out, err := service.RevisionsDraft(r.Context(), body.Form, body.URL, body.Username, body.Password)
 			if err != nil {
 				writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
 				return
@@ -308,7 +308,7 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 				writeError(w, r, 400, "invalid_repository_preview", err.Error())
 				return
 			}
-			out, err := service.PreviewDraft(r.Context(), body.Subtype, body.URL, body.Branch, body.CommitID, body.Username, body.Password, body.Directory)
+			out, err := service.PreviewDraft(r.Context(), body.Form, body.URL, body.Branch, body.CommitID, body.Username, body.Password, body.Directory)
 			if err != nil {
 				writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
 				return
@@ -342,7 +342,7 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 				writeError(w, r, 400, "invalid_repository_preview", err.Error())
 				return
 			}
-			out, err := service.RevisionsDraft(r.Context(), body.Subtype, body.URL, body.Username, body.Password)
+			out, err := service.RevisionsDraft(r.Context(), body.Form, body.URL, body.Username, body.Password)
 			if err != nil {
 				writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
 				return
@@ -355,7 +355,7 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 				writeError(w, r, 400, "invalid_repository_preview", err.Error())
 				return
 			}
-			out, err := service.PreviewDraft(r.Context(), body.Subtype, body.URL, body.Branch, body.CommitID, body.Username, body.Password, body.Directory)
+			out, err := service.PreviewDraft(r.Context(), body.Form, body.URL, body.Branch, body.CommitID, body.Username, body.Password, body.Directory)
 			if err != nil {
 				writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
 				return

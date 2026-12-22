@@ -11,7 +11,7 @@ import (
 )
 
 func (s *Service) resolveRocketMQTools(ctx context.Context, item engine.ContextResource, add engineToolAdder) error {
-	if strings.EqualFold(strings.TrimSpace(item.Subtype), "agent") {
+	if strings.EqualFold(strings.TrimSpace(item.Form), "agent") {
 		return fmt.Errorf("RocketMQ agent resources must use the MCP provider")
 	}
 	in := rmq.ConnectionInput{NameServerAddrs: brokerAddresses(item.Config["namesrv_addrs"]), BrokerAddr: stringValue(item.Config, "broker_addr"), Namespace: stringValue(item.Config, "namespace"), TimeoutSeconds: intValue(item.Config, "timeout_seconds")}

@@ -20,7 +20,7 @@
     resourceCategoryIcon,
     resourceCategoryOptions,
     resourceCatalogDomainOrder,
-    resourceSubtypeFor,
+    resourceFormFor,
     resourceCatalogTagOptions,
     resourceCatalogTagsFor,
     resourceCatalogTagClass,
@@ -29,8 +29,8 @@
 
   export let resources: Resource[] = [];
   export let category = '全部';
-  export let subtype = '全部';
-  export let onSelect: (category: string, subtype?: string) => void = () => {};
+  export let form = '全部';
+  export let onSelect: (category: string, form?: string) => void = () => {};
   export let selectedCatalogTags: string[] = [];
   export let catalogQuery = '';
   export let onCatalogQuery: (value: string) => void = () => {};
@@ -93,14 +93,14 @@
     }))
     .filter((group) => group.categories.length > 0);
 
-  function select(categoryName: string, subtypeName = '全部') {
+  function select(categoryName: string, formName = '全部') {
     expandedCategory =
       categoryName === '全部'
         ? ''
-        : subtypeName === '全部' && expandedCategory === categoryName
+        : formName === '全部' && expandedCategory === categoryName
           ? ''
           : categoryName;
-    onSelect(categoryName, subtypeName);
+    onSelect(categoryName, formName);
   }
 </script>
 
@@ -189,10 +189,10 @@
           <strong>{group.domain}</strong>
         </button>
         {#if expandedDomains[group.domain]}
-          {#each group.categories as [categoryName, subtypes]}
+          {#each group.categories as [categoryName, forms]}
             <div class="catalog-category">
               <button
-                class:active={category === categoryName && subtype === '全部'}
+                class:active={category === categoryName && form === '全部'}
                 class="catalog-category-button"
                 type="button"
                 on:click={() => select(categoryName)}
@@ -218,33 +218,33 @@
                 >
               </button>
               {#if expandedCategory === categoryName}
-                <div class="catalog-subtypes">
-                  {#each subtypes as subtypeName}
+                <div class="catalog-forms">
+                  {#each forms as formName}
                     <button
                       class:active={category === categoryName &&
-                        subtype === subtypeName}
+                        form === formName}
                       type="button"
-                      on:click={() => select(categoryName, subtypeName)}
+                      on:click={() => select(categoryName, formName)}
                     >
                       <span class="catalog-name"
-                        ><span class="catalog-icon subtype-icon"
+                        ><span class="catalog-icon form-icon"
                           ><ResourceBrandIcon
                             resource={{
                               kind: categoryName,
-                              subtype: subtypeName
+                              form: formName
                             }}
                             fallback={resourceCategoryIcon(categoryName)}
                             size={15}
                             brandOnly
                             monochrome
                           /></span
-                        >{subtypeName}</span
+                        >{formName}</span
                       >
                       <span
                         >{resources.filter(
                           (item) =>
                             resourceCategoryFor(item) === categoryName &&
-                            resourceSubtypeFor(item) === subtypeName
+                            resourceFormFor(item) === formName
                         ).length}</span
                       >
                     </button>

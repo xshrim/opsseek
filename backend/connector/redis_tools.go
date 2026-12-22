@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Service) resolveRedisTools(ctx context.Context, item engine.ContextResource, add engineToolAdder) error {
-	if strings.EqualFold(strings.TrimSpace(item.Subtype), "agent") {
+	if strings.EqualFold(strings.TrimSpace(item.Form), "agent") {
 		return fmt.Errorf("Redis agent resources must use the MCP provider")
 	}
 	connection, err := s.redisConnection(ctx, item)

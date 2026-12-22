@@ -87,6 +87,10 @@ type DiagnosisSessionAPI = {
     sessionID: string,
     resourceID: string
   ) => Promise<void>;
+  replaceDiagnosisTargets: (
+    sessionID: string,
+    resourceIDs: string[]
+  ) => Promise<DiagnosisTarget[]>;
   deleteDiagnosis: (id: string) => Promise<void>;
 };
 
@@ -585,6 +589,10 @@ export function createDiagnosisSessionController(
     );
   }
 
+  function replaceDiagnosisTargets(sessionID: string, resourceIDs: string[]) {
+    return options.api.replaceDiagnosisTargets(sessionID, resourceIDs);
+  }
+
   function deleteDiagnosis(sessionID: string) {
     return options.api.deleteDiagnosis(sessionID);
   }
@@ -598,6 +606,7 @@ export function createDiagnosisSessionController(
   return {
     addDiagnosisTarget,
     removeDiagnosisTarget,
+    replaceDiagnosisTargets,
     askDiagnosis,
     updateDiagnosisQueuedMessage,
     deleteDiagnosisQueuedMessage,

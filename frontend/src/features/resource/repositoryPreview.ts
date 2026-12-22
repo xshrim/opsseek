@@ -43,12 +43,12 @@ export function repositoryRevisionGroups(
 }
 
 export function repositoryRevisionFromEndpoint(
-  subtype: string,
+  form: string,
   url: string,
   endpoint: string
 ) {
   let selection = endpoint.trim();
-  if (subtype.toLowerCase() === 'git') {
+  if (form.toLowerCase() === 'git') {
     const prefix = `${url.trim()} [`;
     if (selection.startsWith(prefix) && selection.endsWith(']')) {
       selection = selection.slice(prefix.length, -1);

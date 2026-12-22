@@ -38,6 +38,7 @@
   } from '../../lib/api';
   import { errorMessage as formatErrorMessage } from '../../lib/errorMessage';
   import EntityBrandIcon from '../../components/EntityBrandIcon.svelte';
+  import ApplicationRuntimeIcon from '../../components/ApplicationRuntimeIcon.svelte';
   import ResourceBrandIcon from '../../components/ResourceBrandIcon.svelte';
   import StatusBadge from '../../components/StatusBadge.svelte';
   import ExpandableTable from '../../components/ExpandableTable.svelte';
@@ -61,9 +62,11 @@
   import ProjectNodeStatus from './ProjectNodeStatus.svelte';
   import TopologyApplicationCreate from './TopologyApplicationCreate.svelte';
   import ProjectTopologyView from './ProjectTopology.svelte';
+  import TopologyResourceBindingEditor from './TopologyResourceBindingEditor.svelte';
   import ProjectCreateForm from './ProjectCreateForm.svelte';
   import {
     runtimeLabel,
+    runtimeIcon,
     matchesSearchFields,
     projectNodeStatusLabel,
     type ApplicationDraft,
@@ -140,7 +143,6 @@
     applicationName: string;
   };
   let topologyComponentIntent: TopologyComponentIntent | null = null;
-  let topologyApplicationId = '';
   let topologyResourceId = '';
   let topologyAnnotationDescription = '';
   let topologyAnnotationProjectName = '';
@@ -177,6 +179,11 @@
   let applicationWizardOpen = false;
   let topologyApplicationCreateOpen = false;
   let topologyEditApplication: Application | null = null;
+  let topologyResourceBinding: {
+    applicationId: string;
+    resourceId: string;
+    dependencyId?: string;
+  } | null = null;
   let editingApplication: Application | null = null;
   let deletingProject: Project | null = null;
   let deletingApplications: Application[] = [];
@@ -190,15 +197,22 @@
   const applicationColumns: ReadonlyTableColumn[] = [
     { key: 'application', label: '应用', width: '29%' },
     { key: 'runtime', label: '运行时', width: '12%' },
-    { key: 'endpoints', label: '端点', width: '14%' },
+    { key: 'endpoints', label: '端点', width: '18%' },
     { key: 'instances', label: '实例', width: '5%' },
     { key: 'resources', label: '资源', width: '5%' },
     { key: 'labels', label: '标签', width: '13%' },
-    { key: 'status', label: '状态', width: '9%' },
+    {
+      key: 'status',
+      label: '状态',
+      width: '9%',
+      align: 'center',
+      className: 'application-status-column'
+    },
     {
       key: 'actions',
       label: '操作',
       width: '9%',
+      align: 'center',
       className: 'application-actions-column'
     }
   ];
@@ -829,6 +843,61 @@
       loadingTopology = false;
     }
   }
+  async function refreshTopologyData() {
+    await loadWorkspace(selectedProjectId);
+    await loadTopology();
+  }
+  function openTopologyResourceBinding(intent: {
+    applicationId: string;
+    resourceId: string;
+    dependencyId?: string;
+  }) {
+    topologyResourceBinding = intent;
+  }
+  async function saveTopologyResourceBinding(binding: {
+    applicationId: string;
+    resourceId: string;
+    dependencyId?: string;
+    dependencyKind: string;
+    values: Record<string, string>;
+    required: boolean;
+  }) {
+    const application = await api.application(
+      selectedProjectId,
+      binding.applicationId
+    );
+    const existing = application.dependencies.find(
+      (dependency) => dependency.id === binding.dependencyId
+    );
+    const next = {
+      target_resource_id: binding.resourceId,
+      dependency_kind: binding.dependencyKind,
+      binding: binding.values,
+      required: binding.required,
+      status: existing?.status ?? 'active'
+    };
+    await api.updateApplication(
+      selectedProjectId,
+      application.id,
+      applicationUpdateBody(
+        application,
+        application.relations,
+        existing
+          ? application.dependencies.map((dependency) =>
+              dependency.id === existing.id
+                ? { ...dependency, ...next }
+                : dependency
+            )
+          : [
+              ...application.dependencies,
+              next as Application['dependencies'][number]
+            ]
+      )
+    );
+    topologyResourceBinding = null;
+    await refreshTopologyData();
+    onNotice('资源关联已保存');
+  }
   function mergeWorkspaceEndpoints(items: WorkspaceEndpoint[]) {
     if (!workspace || items.length === 0) return;
     const updates = new globalThis.Map(
@@ -923,9 +992,13 @@
     }
   }
   function configureTopologyComponent(intent: TopologyComponentIntent) {
-    if (intent.kind === 'application' && !intent.id) {
-      topologyComponentIntent = intent;
-      topologyApplicationCreateOpen = true;
+    if (intent.kind === 'application') {
+      if (!intent.id) {
+        topologyComponentIntent = intent;
+        topologyApplicationCreateOpen = true;
+        return;
+      }
+      void useExistingTopologyComponent(intent);
       return;
     }
     if (intent.kind === 'resource' && !intent.id) {
@@ -938,10 +1011,6 @@
       return;
     }
     topologyComponentIntent = intent;
-    topologyApplicationId =
-      intent.kind === 'application' && intent.id
-        ? intent.id
-        : (workspace?.applications[0]?.id ?? '');
     topologyResourceId =
       intent.kind === 'resource' && intent.id
         ? intent.id
@@ -963,21 +1032,7 @@
     if (!intent || !selectedProjectId || topologyConfigBusy) return;
     topologyConfigBusy = true;
     try {
-      if (intent.kind === 'application') {
-        const node = projectTopology?.nodes.find(
-          (item) =>
-            item.kind === 'application' && item.id === topologyApplicationId
-        );
-        if (!node) throw new Error('请选择当前项目中已存在的应用');
-        topologyComponentIntent = null;
-        if (intent.position)
-          await api.setProjectTopologyPosition(
-            selectedProjectId,
-            node.id,
-            intent.position
-          );
-        await loadTopology();
-      } else if (intent.kind === 'resource') {
+      if (intent.kind === 'resource') {
         if (!topologyResourceId) throw new Error('请选择资源');
         await api.addProjectTopologyResource(
           selectedProjectId,
@@ -1027,7 +1082,7 @@
       name: draft.name,
       id: draft.id,
       description: draft.description,
-      icon: draft.icon,
+      icon: runtimeIcon(draft.runtimeKind),
       labels: draft.labels,
       runtime_kind: draft.runtimeKind,
       external_uid: draft.externalUid,
@@ -1156,9 +1211,8 @@
     try {
       await api.updateApplication(selectedProjectId, app.id, {
         name: draft.name,
-        id: draft.id,
         description: draft.description,
-        icon: draft.icon,
+        icon: runtimeIcon(draft.runtimeKind),
         runtime_kind: draft.runtimeKind,
         external_uid: draft.externalUid,
         labels: draft.labels,
@@ -1260,9 +1314,8 @@
   ) {
     return {
       name: application.name,
-      id: application.id,
       description: application.description,
-      icon: application.icon,
+      icon: runtimeIcon(application.runtime_kind),
       runtime_kind: application.runtime_kind,
       external_uid: application.external_uid ?? '',
       labels: application.labels,
@@ -1831,9 +1884,10 @@
                 <svelte:fragment slot="cell" let:row let:column>
                   {#if column.key === 'application'}
                     <span class="application-table-name"
-                      ><AppWindow
-                        class="project-application-node-icon"
+                      ><ApplicationRuntimeIcon
+                        runtimeKind={row.runtime_kind}
                         size={17}
+                        className="project-application-node-icon"
                       /><span
                         ><strong>{row.name}</strong><small>{row.id}</small
                         ></span
@@ -1930,12 +1984,6 @@
                         >
                       </div>
                       <div>
-                        <small>端点</small><ApplicationEndpoints
-                          instances={row.instances}
-                          showInstanceNames={false}
-                        />
-                      </div>
-                      <div>
                         <small>关键</small><strong
                           >{row.critical ? '是' : '否'}</strong
                         >
@@ -2014,10 +2062,11 @@
               {resourceEventCounts}
               {users}
               onSelectionChange={inspectTopologySelection}
-              onRefresh={loadTopology}
+              onRefresh={refreshTopologyData}
               onConfigureNode={configureTopologyComponent}
               onEditApplication={(application) =>
                 void openTopologyApplicationEditor(application)}
+              onEditResourceBinding={openTopologyResourceBinding}
               {onNotice}
               {onError}
             />
@@ -2026,9 +2075,38 @@
       </section>
       <aside
         class="map-side-column"
-        class:topology-configuring={Boolean(topologyComponentIntent)}
+        class:topology-configuring={Boolean(
+          topologyComponentIntent || topologyResourceBinding
+        )}
       >
-        {#if projectAreaTab === 'topology' && topologyMode === 'edit' && topologyEditApplication}
+        {#if projectAreaTab === 'topology' && topologyMode === 'edit' && topologyResourceBinding}
+          {@const bindingApplication = workspace?.applications.find(
+            (item) => item.id === topologyResourceBinding?.applicationId
+          )}
+          {@const bindingResource = availableResources.find(
+            (item) => item.id === topologyResourceBinding?.resourceId
+          )}
+          {#if bindingApplication && bindingResource}
+            {#key `${bindingApplication.id}:${bindingResource.id}:${topologyResourceBinding.dependencyId ?? ''}`}
+              <TopologyResourceBindingEditor
+                application={bindingApplication}
+                resource={bindingResource}
+                dependencyId={topologyResourceBinding.dependencyId ?? ''}
+                onSave={saveTopologyResourceBinding}
+                onCancel={() => (topologyResourceBinding = null)}
+              />
+            {/key}
+          {:else}
+            <section class="panel topology-relation-editor">
+              <p>关联对象已不存在，请刷新拓扑后重试。</p>
+              <button
+                class="secondary"
+                type="button"
+                on:click={() => (topologyResourceBinding = null)}>关闭</button
+              >
+            </section>
+          {/if}
+        {:else if projectAreaTab === 'topology' && topologyMode === 'edit' && topologyEditApplication}
           <div class="topology-application-create-region">
             <TopologyApplicationCreate
               resources={availableResources}
@@ -2105,9 +2183,10 @@
               {#each relationshipResourceRows as row, index (`${row.application?.id ?? 'unlinked'}:${row.resource.id}:${index}`)}
                 <div class="relationship-row resource-association-row">
                   <div class="relationship-row-app">
-                    {#if row.application}<AppWindow
-                        class="project-application-node-icon"
+                    {#if row.application}<ApplicationRuntimeIcon
+                        runtimeKind={row.application.runtime_kind}
                         size={15}
+                        className="project-application-node-icon"
                       /><button
                         class="text-link"
                         type="button"
@@ -2178,9 +2257,10 @@
               {#each relationshipApplicationRows as row, index (`${row.application.id}:${row.relation?.id ?? row.annotation?.id ?? index}`)}
                 <div class="relationship-row application-dependency-row">
                   <div class="relationship-row-app">
-                    <AppWindow
-                      class="project-application-node-icon"
+                    <ApplicationRuntimeIcon
+                      runtimeKind={row.application.runtime_kind}
                       size={15}
+                      className="project-application-node-icon"
                     /><button
                       class="text-link"
                       type="button"
@@ -2223,9 +2303,14 @@
                               row.applicationName
                           );
                       }}
-                      ><AppWindow
-                        class="project-application-node-icon"
+                      ><ApplicationRuntimeIcon
+                        runtimeKind={workspace?.applications.find(
+                          (application) =>
+                            application.id ===
+                            row.relation?.target_application_id
+                        )?.runtime_kind ?? row.application.runtime_kind}
                         size={15}
+                        className="project-application-node-icon"
                       />{row.applicationName}</button
                     >
                   </span>
@@ -2328,15 +2413,12 @@
               {/each}
             {/if}
           </section>
-          {#if projectAreaTab === 'topology' && topologyMode === 'edit' && topologyComponentIntent && !applicationWizardOpen && !topologyApplicationCreateOpen && !topologyResourceRequestId}
+          {#if projectAreaTab === 'topology' && topologyMode === 'edit' && topologyComponentIntent && topologyComponentIntent.kind !== 'application' && !applicationWizardOpen && !topologyApplicationCreateOpen && !topologyResourceRequestId}
             <div class="topology-config-overlay">
               <section class="topology-config-window" aria-label="配置拓扑组件">
                 <header>
                   <span class="topology-config-icon"
-                    >{#if topologyComponentIntent.kind === 'application'}<AppWindow
-                        class="project-application-node-icon"
-                        size={17}
-                      />{:else if topologyComponentIntent.kind === 'resource'}<ResourceBrandIcon
+                    >{#if topologyComponentIntent.kind === 'resource'}<ResourceBrandIcon
                         resource={{
                           kind: topologyComponentIntent.resourceKind ?? 'Host'
                         }}
@@ -2348,32 +2430,14 @@
                   >
                   <div>
                     <strong
-                      >{topologyComponentIntent.kind === 'application'
-                        ? '配置应用节点'
-                        : topologyComponentIntent.kind === 'resource'
-                          ? '配置资源节点'
-                          : '配置实体'}</strong
+                      >{topologyComponentIntent.kind === 'resource'
+                        ? '配置资源节点'
+                        : '配置实体'}</strong
                     ><small>确认组件内容后添加到项目拓扑</small>
                   </div>
                 </header>
                 <div class="topology-config-body">
-                  {#if topologyComponentIntent.kind === 'application'}
-                    <label
-                      >应用<select bind:value={topologyApplicationId}
-                        ><option value="">选择应用</option
-                        >{#each workspace?.applications ?? [] as application (application.id)}<option
-                            value={application.id}
-                            >{application.name} · {application.id}</option
-                          >{/each}</select
-                      ></label
-                    >
-                    <button
-                      class="secondary"
-                      type="button"
-                      on:click={() => (applicationWizardOpen = true)}
-                      ><Plus size={14} />新增应用</button
-                    >
-                  {:else if topologyComponentIntent.kind === 'resource'}
+                  {#if topologyComponentIntent.kind === 'resource'}
                     <label
                       >资源<select bind:value={topologyResourceId}
                         ><option value="">选择资源</option

@@ -8,7 +8,7 @@
   export let resourceCheck: ConnectionCheck | null | undefined;
   export let mcpServerEndpoint = '';
 
-  $: agent = String(resource.subtype ?? '').toLowerCase() === 'agent';
+  $: agent = String(resource.form ?? '').toLowerCase() === 'agent';
   $: status =
     resourceCheck?.status === 'succeeded'
       ? `正常·${resourceCheck.latency_ms}ms`

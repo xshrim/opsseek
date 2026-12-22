@@ -21,9 +21,9 @@ func TestWorkspaceResourcesAndLatestChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
-		`INSERT INTO resources(id,name,scope_id,kind,subtype) SELECT 'host-'||i,'h'||i,$1,'Host','Direct' FROM generate_series(1,125)i`,
-		`INSERT INTO resources(id,name,scope_id,kind,subtype) VALUES('server','server',$1,'MCP','StreamHTTP')`,
-		`INSERT INTO resources(id,name,scope_id,kind,subtype,agent_ref) VALUES('agent','agent',$1,'Host','Agent','server')`,
+		`INSERT INTO resources(id,name,scope_id,kind,form) SELECT 'host-'||i,'h'||i,$1,'Host','Direct' FROM generate_series(1,125)i`,
+		`INSERT INTO resources(id,name,scope_id,kind,form) VALUES('server','server',$1,'MCP','StreamHTTP')`,
+		`INSERT INTO resources(id,name,scope_id,kind,form,agent_ref) VALUES('agent','agent',$1,'Host','Agent','server')`,
 		`INSERT INTO mcp_server_snapshots(server_resource_id,scope_id,status,content_hash) VALUES('server',$1,'succeeded',repeat('0',64))`,
 	} {
 		if _, err := pool.Exec(ctx, q, platform.Scope.ID); err != nil {

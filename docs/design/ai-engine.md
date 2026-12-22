@@ -597,7 +597,7 @@ Scope 和检索词，`KnowledgeRetriever` 返回不可信知识片段及可追�
 无环校验。`WorkflowRun` 使用显式的 pending/running/waiting_approval/succeeded/
 failed/cancelled 状态迁移，为后续持久化快照、审批恢复和断点续跑提供状态机边界。
 
-KnowledgeBase 资源的 `subtype` 独立决定检索路径：`Direct` 由受控的来源适配器检索，`Agent`
+KnowledgeBase 资源的 `form` 独立决定检索路径：`Direct` 由受控的来源适配器检索，`Agent`
 由知识检索层调用关联 MCP 的 `knowledge_search` 工具；模型始终只看到 Engine 的统一知识检索工具。
 `config.source_type` 选择 `local` 或 `dify` 来源。Local 使用 PostgreSQL/pgvector 索引；Dify
 Direct 调用 Dataset Retrieve API。Agent MCP 工具接收 `knowledge_base_id`、`source_type`、`source_id`、

@@ -12,14 +12,14 @@ type BundleUploadPayload = {
 
 export function repositoryBody(
   state: RepositoryState,
-  subtype: string,
+  form: string,
   existing: Resource | undefined
 ) {
   const id = state.editingResourceId;
   if (id && existing?.id !== id)
     throw new Error('原仓库不在当前资源列表中，请刷新后重试。');
   const { selectedBranch: branch, selectedCommit: commit } = state;
-  if (subtype === 'Bundle') {
+  if (form === 'Bundle') {
     if (!existing) throw new Error('请先上传 Bundle 文件。');
     return {
       config: {
@@ -122,7 +122,7 @@ export function repositoryDraft(resource?: Resource) {
   state.url = String(resource.config.url ?? '');
   state.defaultBranch = String(resource.config.default_branch ?? 'main');
   const revision = repositoryRevisionFromEndpoint(
-    resource.subtype ?? 'Git',
+    resource.form ?? 'Git',
     state.url,
     String(resource.config.endpoint ?? '')
   );
@@ -133,11 +133,11 @@ export function repositoryDraft(resource?: Resource) {
 
 export function repositoryConfigurationError(
   state: RepositoryState,
-  subtype: string
+  form: string
 ) {
   if (state.bundleUploading || state.previewBusy || state.revisionLoading)
     return '请等待仓库内容加载完成。';
-  if (subtype === 'Git') {
+  if (form === 'Git') {
     if (!state.url.trim() || !state.selectedBranch || !state.selectedCommit)
       return '请填写仓库地址并选择分支和 Commit ID。';
   } else if (

@@ -201,10 +201,10 @@ Application 是项目级业务资源，不单独配置 MCP 传输。它的运行
 
 Application 作为 AI 上下文时应采用混合设计：Application 是权限、审计和业务语义主体；工具实现复用关联 Host/Docker/Kubernetes/Loki 的公共只读工具，并由 Application 实例固定目标参数。Application 不读取或区分关联资源的 Direct/Agent 接入方式，统一调用器按关联资源自身配置选择唯一 Provider；缺少受控工具时明确失败且不回退。不得将整个关联资源的通用工具集原样暴露给模型，否则模型可以访问与该 Application 无关的进程、容器、命名空间或工作负载。仅在跨实例汇总、实例状态和应用日志等 Application 语义无法由底层资源表达时新增 Application 工具。
 
-所有资源使用统一结构；接入方式是 `subtype` 的值，Agent 传输入口使用统一的 `agent_ref`。不得为 Direct 和 Agent 建立两套结构体。目标字段为：
+所有资源使用统一结构；接入方式是 `form` 的值，Agent 传输入口使用统一的 `agent_ref`。不得为 Direct 和 Agent 建立两套结构体。目标字段为：
 
 ```text
-subtype: Direct | Agent（或资源定义的其他子类型）
+form: Direct | Agent（或资源定义的其他资源形态）
 agent_ref: UUID，可为空
 config: JSONB
 credential_ciphertext: 加密的资源连接密文，可为空
@@ -216,19 +216,19 @@ credential_purpose: 密文用途说明
 
 ```text
 direct:
-  subtype = Direct
+  form = Direct
   config/resource secret 满足对应资源工具集要求
   agent_ref 为空
 
 agent:
-  subtype = Agent
+  form = Agent
   agent_ref 必须存在
   关联资源的 kind 必须为 MCP
 ```
 
 关联不能绕过 Scope 可见性和资源使用授权。一个 MCP 可以服务多个逻辑资源，但每次执行仍以逻辑资源 ID 作为权限、证据和审计主体。
 
-`subtype` 和 `agent_ref` 是唯一权威来源，不再保留 `access_mode` 或 `mcp_server_resource_id`。
+`form` 和 `agent_ref` 是唯一权威来源，不再保留 `access_mode` 或 `mcp_server_resource_id`。
 
 KnowledgeBase 也使用 `Direct` / `Agent`，但 Agent 不把 MCP 工具集合直接暴露给模型。知识检索层
 调用固定的只读 `knowledge_search` MCP 契约，再将返回结果归一化为 Engine `KnowledgeRetriever`
@@ -238,7 +238,7 @@ Dify Dataset ID，Direct 由平台调用 Dify Dataset Retrieve API，Agent 由 M
 
 ## 8. Engine 上下文解析
 
-用户勾选资源后，Context Resolver 按资源的 `subtype` 选择唯一路径：
+用户勾选资源后，Context Resolver 按资源的 `form` 选择唯一路径：
 
 ```text
 selected resource
@@ -256,7 +256,7 @@ Engine 不因为资源类型没有内置工具就尝试把它转换成 MCP，也
 
 ```text
 logical_resource_id
-subtype
+form
 transport_resource_id
 tool_name
 ```

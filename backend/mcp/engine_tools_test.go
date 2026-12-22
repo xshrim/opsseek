@@ -11,7 +11,7 @@ import (
 
 func TestPostgreSQLAgentArgumentsUseResourceConnection(t *testing.T) {
 	p := mcpContextProvider{service: &Service{}}
-	resource := engine.ContextResource{Kind: "PostgreSQL", Subtype: "agent", Config: map[string]any{"host": "configured-db", "port": float64(5432), "database": "ops", "timeout_seconds": float64(10)}}
+	resource := engine.ContextResource{Kind: "PostgreSQL", Form: "agent", Config: map[string]any{"host": "configured-db", "port": float64(5432), "database": "ops", "timeout_seconds": float64(10)}}
 	got, err := p.agentArguments(context.Background(), resource, map[string]any{"host": "model-db", "database": "other"})
 	if err != nil {
 		t.Fatalf("agentArguments(): %v", err)
@@ -51,7 +51,7 @@ func TestAgentToolNamesMatchSupportedResourceToolkits(t *testing.T) {
 
 func TestDatabaseAgentUsesApplicationTargetWithoutChangingLogin(t *testing.T) {
 	p := mcpContextProvider{service: &Service{}}
-	resource := engine.ContextResource{Kind: "PostgreSQL", Subtype: "agent", Config: map[string]any{"database": "postgres", "username": "reader", "password": "secret"}, Binding: map[string]any{"database": "opsseek", "username": "app"}}
+	resource := engine.ContextResource{Kind: "PostgreSQL", Form: "agent", Config: map[string]any{"database": "postgres", "username": "reader", "password": "secret"}, Binding: map[string]any{"database": "opsseek", "username": "app"}}
 	got, err := p.agentArguments(context.Background(), resource, map[string]any{"database": "model-db", "username": "model-user"})
 	if err != nil || got["database"] != "opsseek" || got["username"] != "reader" || got["password"] != "secret" {
 		t.Fatalf("incorrect Agent target or authentication: %v", err)
@@ -82,7 +82,7 @@ func TestRepositoryAgentSchemaHidesStorageConnectionFields(t *testing.T) {
 
 func TestKubernetesAgentContextArgumentOverridesResourceDefault(t *testing.T) {
 	p := mcpContextProvider{service: &Service{}}
-	resource := engine.ContextResource{Kind: "Kubernetes", Subtype: "agent", Config: map[string]any{"context": "resource-default", "connection_mode": "kubeconfig"}}
+	resource := engine.ContextResource{Kind: "Kubernetes", Form: "agent", Config: map[string]any{"context": "resource-default", "connection_mode": "kubeconfig"}}
 	got, err := p.agentArguments(context.Background(), resource, map[string]any{"context": " alternate "})
 	if err != nil || got["context"] != "alternate" {
 		t.Fatalf("explicit context arguments=%#v err=%v", got, err)
@@ -156,7 +156,7 @@ func TestPostgreSQLAgentSchemaHidesConnectionFields(t *testing.T) {
 
 func TestOracleAgentArgumentsAndSchemaHideConnection(t *testing.T) {
 	p := mcpContextProvider{service: &Service{}}
-	r := engine.ContextResource{Kind: "Oracle", Subtype: "agent", Config: map[string]any{"host": "configured-oracle", "port": float64(1521), "service_name": "ORCL", "timeout_seconds": float64(10)}}
+	r := engine.ContextResource{Kind: "Oracle", Form: "agent", Config: map[string]any{"host": "configured-oracle", "port": float64(1521), "service_name": "ORCL", "timeout_seconds": float64(10)}}
 	got, err := p.agentArguments(context.Background(), r, map[string]any{"host": "model-oracle"})
 	if err != nil || got["host"] != "configured-oracle" || got["service_name"] != "ORCL" {
 		t.Fatalf("arguments=%#v err=%v", got, err)
@@ -183,7 +183,7 @@ func TestOracleAgentArgumentsAndSchemaHideConnection(t *testing.T) {
 
 func TestOceanBaseAgentArgumentsAndSchemaHideConnection(t *testing.T) {
 	p := mcpContextProvider{service: &Service{}}
-	r := engine.ContextResource{Kind: "OceanBase", Subtype: "agent", Config: map[string]any{"host": "configured-ob", "port": float64(2881), "mode": "oracle", "service_name": "ORCL"}}
+	r := engine.ContextResource{Kind: "OceanBase", Form: "agent", Config: map[string]any{"host": "configured-ob", "port": float64(2881), "mode": "oracle", "service_name": "ORCL"}}
 	got, err := p.agentArguments(context.Background(), r, map[string]any{"host": "model-ob"})
 	if err != nil || got["host"] != "configured-ob" || got["mode"] != "oracle" {
 		t.Fatalf("arguments=%#v err=%v", got, err)
@@ -210,7 +210,7 @@ func TestOceanBaseAgentArgumentsAndSchemaHideConnection(t *testing.T) {
 
 func TestRedisAgentArgumentsUseResourceConnection(t *testing.T) {
 	p := mcpContextProvider{service: &Service{}}
-	r := engine.ContextResource{Kind: "Redis", Subtype: "agent", Config: map[string]any{"host": "configured-redis", "port": float64(6379), "database": float64(2), "timeout_seconds": float64(9)}}
+	r := engine.ContextResource{Kind: "Redis", Form: "agent", Config: map[string]any{"host": "configured-redis", "port": float64(6379), "database": float64(2), "timeout_seconds": float64(9)}}
 	got, err := p.agentArguments(context.Background(), r, map[string]any{"host": "model-redis", "database": 0})
 	if err != nil || got["host"] != "configured-redis" || got["database"] != float64(2) {
 		t.Fatalf("arguments=%#v err=%v", got, err)
@@ -237,7 +237,7 @@ func TestRedisAgentSchemaHidesConnectionFields(t *testing.T) {
 
 func TestTongRDSAgentArgumentsUseResourceConnection(t *testing.T) {
 	p := mcpContextProvider{service: &Service{}}
-	r := engine.ContextResource{Kind: "TongRDS", Subtype: "agent", Config: map[string]any{"host": "configured-tongrds", "port": float64(6379), "database": float64(2), "timeout_seconds": float64(9)}}
+	r := engine.ContextResource{Kind: "TongRDS", Form: "agent", Config: map[string]any{"host": "configured-tongrds", "port": float64(6379), "database": float64(2), "timeout_seconds": float64(9)}}
 	got, err := p.agentArguments(context.Background(), r, map[string]any{"host": "model-tongrds", "database": 0})
 	if err != nil || got["host"] != "configured-tongrds" || got["database"] != float64(2) {
 		t.Fatalf("arguments=%#v err=%v", got, err)
@@ -264,7 +264,7 @@ func TestNacosAgentSchemaHidesConnectionFields(t *testing.T) {
 
 func TestRabbitMQAgentArgumentsUseResourceConnection(t *testing.T) {
 	p := mcpContextProvider{service: &Service{}}
-	r := engine.ContextResource{Kind: "RabbitMQ", Subtype: "agent", Config: map[string]any{"url": "http://configured:15672", "timeout_seconds": float64(12), "tls_insecure": true}}
+	r := engine.ContextResource{Kind: "RabbitMQ", Form: "agent", Config: map[string]any{"url": "http://configured:15672", "timeout_seconds": float64(12), "tls_insecure": true}}
 	got, err := p.agentArguments(context.Background(), r, map[string]any{"url": "http://model:1"})
 	if err != nil || got["url"] != "http://configured:15672" {
 		t.Fatalf("arguments=%#v err=%v", got, err)
@@ -273,7 +273,7 @@ func TestRabbitMQAgentArgumentsUseResourceConnection(t *testing.T) {
 
 func TestNATSAgentArgumentsAndSchemaHideConnection(t *testing.T) {
 	p := mcpContextProvider{service: &Service{}}
-	r := engine.ContextResource{Kind: "NATS", Subtype: "agent", Config: map[string]any{"url": "nats://configured:4222", "monitoring_url": "http://configured:8222", "timeout_seconds": float64(10)}}
+	r := engine.ContextResource{Kind: "NATS", Form: "agent", Config: map[string]any{"url": "nats://configured:4222", "monitoring_url": "http://configured:8222", "timeout_seconds": float64(10)}}
 	got, err := p.agentArguments(context.Background(), r, map[string]any{"url": "nats://model:4222", "stream": "EVENTS"})
 	if err != nil || got["url"] != "nats://configured:4222" || got["stream"] != "EVENTS" {
 		t.Fatalf("arguments=%#v err=%v", got, err)
@@ -354,7 +354,7 @@ func TestElasticsearchAgentSchemaKeepsOperationRequirements(t *testing.T) {
 
 func TestMinIOAgentArgumentsUseResourceConnection(t *testing.T) {
 	p := mcpContextProvider{service: &Service{}}
-	r := engine.ContextResource{Kind: "MinIO", Subtype: "agent", Config: map[string]any{"endpoint": "configured:9000", "region": "us-east-1", "secure": true}}
+	r := engine.ContextResource{Kind: "MinIO", Form: "agent", Config: map[string]any{"endpoint": "configured:9000", "region": "us-east-1", "secure": true}}
 	got, err := p.agentArguments(context.Background(), r, map[string]any{"endpoint": "model:9000"})
 	if err != nil || got["endpoint"] != "configured:9000" || got["region"] != "us-east-1" || got["secure"] != true {
 		t.Fatalf("arguments=%#v err=%v", got, err)
@@ -364,8 +364,8 @@ func TestMinIOAgentArgumentsUseResourceConnection(t *testing.T) {
 func TestDockerAgentArgumentsUseResourceConnection(t *testing.T) {
 	p := mcpContextProvider{service: &Service{}}
 	resource := engine.ContextResource{
-		Kind:    "Docker",
-		Subtype: "agent",
+		Kind: "Docker",
+		Form: "agent",
 		Config: map[string]any{
 			"daemon_type":     "containerd",
 			"namespace":       "k8s.io",
@@ -388,7 +388,7 @@ func TestDockerAgentArgumentsUseResourceConnection(t *testing.T) {
 
 func TestDockerAgentArgumentsAlwaysUseConfiguredConnection(t *testing.T) {
 	p := mcpContextProvider{service: &Service{}}
-	resource := engine.ContextResource{Kind: "Docker", Subtype: "agent", Config: map[string]any{"host": "tcp://configured:2376"}}
+	resource := engine.ContextResource{Kind: "Docker", Form: "agent", Config: map[string]any{"host": "tcp://configured:2376"}}
 	arguments := map[string]any{"host": "tcp://model-supplied:2376"}
 	got, err := p.dockerAgentArguments(context.Background(), resource, arguments)
 	if err != nil {
@@ -401,7 +401,7 @@ func TestDockerAgentArgumentsAlwaysUseConfiguredConnection(t *testing.T) {
 
 func TestDockerAgentArgumentsWithEmptyConfigLeaveModelArgumentsUntouched(t *testing.T) {
 	p := mcpContextProvider{service: &Service{}}
-	resource := engine.ContextResource{Kind: "Docker", Subtype: "agent", Config: map[string]any{}}
+	resource := engine.ContextResource{Kind: "Docker", Form: "agent", Config: map[string]any{}}
 	arguments := map[string]any{"host": "tcp://model-supplied:2376"}
 	got, err := p.dockerAgentArguments(context.Background(), resource, arguments)
 	if err != nil || !reflect.DeepEqual(got, arguments) {

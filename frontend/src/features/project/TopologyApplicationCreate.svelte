@@ -4,7 +4,7 @@
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import EntityBrandIcon from '../../components/EntityBrandIcon.svelte';
   import FormField from '../../components/FormField.svelte';
-  import IconPicker from '../../components/IconPicker.svelte';
+  import ApplicationRuntimeIcon from '../../components/ApplicationRuntimeIcon.svelte';
   import ResourceBrandIcon from '../../components/ResourceBrandIcon.svelte';
   import TextArea from '../../components/TextArea.svelte';
   import TextInput from '../../components/TextInput.svelte';
@@ -21,6 +21,7 @@
     preserveConfiguredValue,
     resourcesForRuntime,
     runtimeLabel,
+    runtimeIcon,
     slugify,
     type ApplicationDraft,
     type ApplicationRuntimeKind
@@ -74,7 +75,6 @@
 
   let name = '';
   let id = '';
-  let icon = 'lucide:AppWindow';
   let critical = false;
   let technicalOwnerIds: string[] = [];
   let operationsOwnerIds: string[] = [];
@@ -140,7 +140,6 @@
     }
     name = initialApplication.name;
     id = initialApplication.id;
-    icon = initialApplication.icon || 'lucide:AppWindow';
     critical = initialApplication.critical;
     technicalOwnerIds = [...initialApplication.technical_owner_ids];
     operationsOwnerIds = [...initialApplication.operations_owner_ids];
@@ -218,7 +217,6 @@
     }
     name = candidate.name;
     id = slugify(candidate.name);
-    icon = 'lucide:AppWindow';
     critical = false;
     technicalOwnerIds = [];
     operationsOwnerIds = [];
@@ -249,7 +247,6 @@
     if (initialApplication) return;
     name = '';
     id = '';
-    icon = 'lucide:AppWindow';
     critical = false;
     technicalOwnerIds = [];
     operationsOwnerIds = [];
@@ -331,7 +328,7 @@
         name: name.trim(),
         id: id.trim(),
         description: description.trim(),
-        icon,
+        icon: runtimeIcon(runtimeKind),
         labels: parseLabels(labels),
         runtimeKind,
         externalUid:
@@ -570,13 +567,7 @@
     {#if selectedCandidate}
       <section class="topology-application-details">
         <div class="topology-application-section-heading">
-          <span
-            ><IconPicker
-              value={icon}
-              onSelect={(value) => (icon = value)}
-              ariaLabel="选择应用图标"
-            /></span
-          >
+          <ApplicationRuntimeIcon {runtimeKind} size={20} />
           <div>
             <strong>应用信息</strong><small
               >{initialApplication

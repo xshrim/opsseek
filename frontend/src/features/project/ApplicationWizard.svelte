@@ -1,7 +1,6 @@
 <script lang="ts">
   import {
     ArrowRight,
-    AppWindow,
     ChevronDown,
     ListChecks,
     ListX,
@@ -15,11 +14,11 @@
   import { onDestroy, onMount } from 'svelte';
   import ApplicationEndpoints from './ApplicationEndpoints.svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
+  import ApplicationRuntimeIcon from '../../components/ApplicationRuntimeIcon.svelte';
   import Combobox, {
     type ComboboxOption
   } from '../../components/Combobox.svelte';
   import FormField from '../../components/FormField.svelte';
-  import IconPicker from '../../components/IconPicker.svelte';
   import ResourceBrandIcon from '../../components/ResourceBrandIcon.svelte';
   import ScopeLevelBadge from '../../components/ScopeLevelBadge.svelte';
   import TextArea from '../../components/TextArea.svelte';
@@ -38,6 +37,7 @@
   import {
     resourcesForRuntime,
     runtimeLabel,
+    runtimeIcon,
     javaArtifactFromCommandLine,
     normalizeRepositoryBinding,
     slugify,
@@ -51,7 +51,7 @@
   import {
     resourceCatalogTagClass,
     resourceCatalogTagsFor,
-    resourceSubtypeFor
+    resourceFormFor
   } from '../resource/resourceCatalog';
 
   export let resources: Resource[] = [];
@@ -481,7 +481,7 @@
       name: application.name,
       id: application.id,
       description: application.description,
-      icon: application.icon || 'lucide:AppWindow',
+      icon: runtimeIcon(application.runtime_kind),
       labels: formatLabels(application.labels),
       critical: application.critical,
       technicalOwnerIds: [...application.technical_owner_ids],
@@ -593,7 +593,7 @@
         name: '',
         id: '',
         description: '',
-        icon: 'lucide:AppWindow',
+        icon: runtimeIcon(runtimeKind),
         labels: '',
         critical: false,
         technicalOwnerIds: [],
@@ -843,7 +843,7 @@
           name: candidate.name,
           id: slugify(candidate.name),
           description: '',
-          icon: 'lucide:AppWindow',
+          icon: runtimeIcon(runtimeKind),
           labels: '',
           critical: false,
           technicalOwnerIds: [],
@@ -1394,7 +1394,7 @@
       name: draft.name.trim(),
       id: draft.id.trim(),
       description: draft.description.trim(),
-      icon: draft.icon,
+      icon: runtimeIcon(runtimeKind),
       labels: parseLabels(draft.labels),
       runtimeKind,
       externalUid:
@@ -1742,7 +1742,11 @@
                     on:change={() => toggleCandidate(candidate.key)}
                   />
                 {/if}
-                <AppWindow class="project-application-node-icon" size={17} />
+                <ApplicationRuntimeIcon
+                  runtimeKind={candidate.runtime_kind || runtimeKind}
+                  size={17}
+                  className="project-application-node-icon"
+                />
                 <span
                   ><span class="application-candidate-name"
                     ><strong>{candidate.name}</strong
@@ -1781,12 +1785,7 @@
         <section class="kubernetes-application-pane" aria-label="应用配置">
           {#if activeCandidate && activeDraft}
             <div class="kubernetes-application-heading">
-              <IconPicker
-                value={activeDraft.icon}
-                onSelect={(value) =>
-                  updateDraft(activeCandidate.key, 'icon', value)}
-                ariaLabel="选择应用图标"
-              />
+              <ApplicationRuntimeIcon {runtimeKind} size={20} />
               <div>
                 <h3>{activeDraft.name || activeCandidate.name}</h3>
                 <p>
@@ -2032,7 +2031,7 @@
                         <span class="application-binding-heading-meta">
                           {#if resource}
                             <small
-                              >{resource.kind} · {resourceSubtypeFor(
+                              >{resource.kind} · {resourceFormFor(
                                 resource
                               )}</small
                             >
@@ -2138,7 +2137,8 @@
                               value: item.id,
                               label: item.name,
                               description: item.project_name || item.id,
-                              iconKind: 'Application'
+                              iconKind: 'Application',
+                              runtimeKind: item.runtime_kind
                             }))}
                           value={row.targetApplicationId ||
                             row.applicationText ||

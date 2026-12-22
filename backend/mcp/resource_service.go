@@ -182,10 +182,10 @@ func (s *Service) Call(ctx context.Context, resourceID, name string, arguments m
 // discovery must succeed, the resource-specific health tool must be exposed,
 // and the tool itself must complete successfully.
 func (s *Service) TestAgentHealth(ctx context.Context, item resource.Resource) error {
-	if !strings.EqualFold(strings.TrimSpace(item.Subtype), resource.AccessModeAgent) || item.AgentRef == nil || strings.TrimSpace(*item.AgentRef) == "" {
+	if !strings.EqualFold(strings.TrimSpace(item.Form), resource.AccessModeAgent) || item.AgentRef == nil || strings.TrimSpace(*item.AgentRef) == "" {
 		return errors.New("Agent resource requires an MCP association")
 	}
-	contextResource := engine.ContextResource{ID: item.ID, ScopeID: item.ScopeID, Kind: item.Kind, Name: item.Name, Subtype: item.Subtype, AgentRef: item.AgentRef, Config: item.Config}
+	contextResource := engine.ContextResource{ID: item.ID, ScopeID: item.ScopeID, Kind: item.Kind, Name: item.Name, Form: item.Form, AgentRef: item.AgentRef, Config: item.Config}
 	arguments, err := (mcpContextProvider{service: s}).agentArguments(ctx, contextResource, map[string]any{})
 	if err != nil {
 		return fmt.Errorf("prepare Agent health check: %w", err)
@@ -199,9 +199,9 @@ func (s *Service) TestAgentHealth(ctx context.Context, item resource.Resource) e
 func (s *Service) TestDraftAgentHealth(ctx context.Context, input DraftAgentHealthInput) (int64, error) {
 	started := time.Now()
 	contextResource := engine.ContextResource{
-		Kind:    input.Kind,
-		Subtype: resource.AccessModeAgent,
-		Config:  input.Config,
+		Kind:   input.Kind,
+		Form:   resource.AccessModeAgent,
+		Config: input.Config,
 	}
 	if resourceID := strings.TrimSpace(input.ResourceID); resourceID != "" {
 		item, err := s.resources.Get(ctx, resourceID)
