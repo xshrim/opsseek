@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 type SkillActivation struct{ Source, Identifier, SkillID, VersionID string }
@@ -19,6 +20,7 @@ func (event Event) SkillActivation() (SkillActivation, bool) {
 }
 
 type skillCandidate struct {
+	started        time.Time
 	onDemand       bool
 	source         string
 	reason         string
@@ -129,6 +131,7 @@ func (r *Runtime) activateSkillCandidates(ctx context.Context, request *Request,
 	seenSkills := make(map[string]struct{}, len(candidates))
 	instructionBytes := 0
 	for _, candidate := range candidates {
+		candidate.started = time.Now()
 		plan, err := r.resolveSkillCandidate(ctx, request.ScopeID, candidate)
 		if err != nil {
 			return nil, 0, err
@@ -206,6 +209,7 @@ func emitSkillActivated(sink EventSink, candidate skillCandidate, plan Execution
 		"skill_version_id": plan.SourceVersionID, "content_sha256": plan.ContentSHA256,
 		"name": plan.Name, "reason": candidate.reason,
 	}
+	payload["duration_us"] = time.Since(candidate.started).Microseconds()
 	if candidate.onDemand {
 		payload["activation"] = "on_demand"
 	}

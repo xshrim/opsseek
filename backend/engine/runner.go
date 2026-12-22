@@ -491,7 +491,7 @@ func functionResponseObservation(request Request, response *genai.FunctionRespon
 		if output, ok := response.Response["output"]; ok {
 			observation = output
 		}
-		if _, failed := response.Response["error"]; failed {
+		if _, failed := response.Response["error"]; failed || response.Response["error_code"] == "no_matches" {
 			item["outcome"] = "error"
 		}
 	}
@@ -505,10 +505,7 @@ func functionResponseObservation(request Request, response *genai.FunctionRespon
 // reason over all of their observations together. A single-call payload keeps
 // the historical fields for clients that only render one tool; multi-call
 // payloads additionally expose the ordered observation list and parallel flag.
-func emitModelResumed(sink EventSink, executionID string, iteration int, observations []map[string]any) {
-	if sink == nil || len(observations) == 0 {
-		return
-	}
+func emitModelResumed(sink EventSink, executionID string, iteration int, observations []map[string]any) string {
 	anyError := false
 	allError := true
 	for _, observation := range observations {
@@ -541,6 +538,7 @@ func emitModelResumed(sink EventSink, executionID string, iteration int, observa
 		payload["observation"] = map[string]any{"tools": observations, "count": len(observations)}
 	}
 	_ = sink(Event{ExecutionID: executionID, Type: "model.resumed", Status: StatusRunning, Payload: payload})
+	return outcome
 }
 
 func agentToolAllowed(profile *Expert, declared []string, restricted bool, name string) bool {
@@ -672,12 +670,24 @@ func failedResult(executionID string, calls int64, ctx context.Context, err erro
 // function names or model-private reasoning when the model emits no narration.
 func toolDecisionProgressText(names []string) string {
 	labels := map[string]string{
-		"repository_tree":     "读取代码仓库目录结构",
-		"repository_file":     "读取代码文件内容",
-		"repository_search":   "检索代码仓库内容",
-		"repository_branches": "读取代码分支和提交信息",
-		"repository_status":   "检查代码仓库状态",
-		"repository_metadata": "读取代码仓库元数据",
+		"diagnosis_scope_teams":         "查看团队列表",
+		"diagnosis_scope_projects":      "查看项目列表",
+		"diagnosis_scope_applications":  "查看应用列表",
+		"diagnosis_application_context": "核对应用配置和依赖",
+		"diagnosis_scope_topology":      "查看项目拓扑",
+		"diagnosis_investigate":         "分头排查相关问题",
+		"list_resource_targets":         "确认涉及的资源",
+		"load_resource_context":         "查看资源详情",
+		"read_observation":              "查看之前的完整记录",
+		"read_builtin_skill":            "查看相关排查方法",
+		"search_auxiliary_knowledge":    "查找相关知识文档",
+		"host_processes":                "检查主机进程",
+		"repository_tree":               "读取代码仓库目录结构",
+		"repository_file":               "读取代码文件内容",
+		"repository_search":             "检索代码仓库内容",
+		"repository_branches":           "读取代码分支和提交信息",
+		"repository_status":             "检查代码仓库状态",
+		"repository_metadata":           "读取代码仓库元数据",
 	}
 	actions := make([]string, 0, len(names))
 	for _, name := range names {
@@ -692,7 +702,7 @@ func toolDecisionProgressText(names []string) string {
 	case 2, 3:
 		return "正在并行" + strings.Join(actions, "、") + "。"
 	default:
-		return "正在调用已授权资源收集当前任务所需的信息。"
+		return "正在继续排查。"
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"opsseek/backend/authorization"
 	resourcetool "opsseek/backend/tool"
@@ -82,6 +83,7 @@ func (r *Runtime) attachSkillReader(authCtx context.Context, request *Request, c
 	}, Fn: func(ctx context.Context, args map[string]any) (ToolResult, error) {
 		mu.Lock()
 		defer mu.Unlock()
+		started := time.Now()
 		id, _ := args["id"].(string)
 		reason, _ := args["reason"].(string)
 		item, exists := byID[id]
@@ -134,7 +136,7 @@ func (r *Runtime) attachSkillReader(authCtx context.Context, request *Request, c
 			}
 			return ToolResult{}, fmt.Errorf("combined skill instruction budget exceeded")
 		}
-		if err := emitSkillActivated(sink, skillCandidate{source: "context", id: id, reason: reason, onDemand: true}, plan); err != nil {
+		if err := emitSkillActivated(sink, skillCandidate{source: "context", id: id, reason: reason, onDemand: true, started: started}, plan); err != nil {
 			return ToolResult{}, err
 		}
 		used += len(plan.Instruction)

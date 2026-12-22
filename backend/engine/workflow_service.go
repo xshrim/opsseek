@@ -51,14 +51,16 @@ func (s *WorkflowService) ExecuteRun(ctx context.Context, workflow Workflow, run
 	})
 }
 
+type workflowTraceKey struct{}
+
 func (s *WorkflowService) executeWithCancellation(ctx context.Context, runID string, execute func(context.Context) (WorkflowRun, error)) (result WorkflowRun, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	traceCtx, executionTrace := observability.StartExecution(ctx, "workflow",
 		attribute.String("opsseek.workflow.run_id", runID))
-	defer executionTrace.End(err)
-	ctx = traceCtx
+	defer func() { executionTrace.End(err) }()
+	ctx = context.WithValue(traceCtx, workflowTraceKey{}, executionTrace)
 	runCtx, cancel := context.WithCancel(ctx)
 	if _, loaded := s.active.LoadOrStore(runID, context.CancelFunc(cancel)); loaded {
 		cancel()

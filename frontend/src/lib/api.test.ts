@@ -129,16 +129,22 @@ describe('request', () => {
         )
       );
 
-    await api.resources('Redis', 1, 20, 'cache', 'Direct', ['scope-1'], {
-      label: 'team=platform',
-      level: 'project'
+    await api.resources('scope-1', 1, 20, {
+      kind: 'Redis',
+      query: 'cache',
+      form: 'Direct',
+      search: { label: 'team=platform', level: 'project' }
     });
 
     const requestURL = new URL(String(fetchMock.mock.calls[0][0]));
     expect(requestURL.searchParams.get('q')).toBe('cache');
     expect(requestURL.searchParams.get('search_label')).toBe('team=platform');
     expect(requestURL.searchParams.get('search_level')).toBe('project');
-    expect(requestURL.searchParams.get('scope_id')).toBe('scope-1');
+    expect(requestURL.searchParams.get('workspace_scope_id')).toBe('scope-1');
+    expect(requestURL.searchParams.has('scope_id')).toBe(false);
+    expect(requestURL.searchParams.get('page_size')).toBe('20');
+    expect(requestURL.searchParams.get('kind')).toBe('Redis');
+    expect(requestURL.searchParams.get('form')).toBe('Direct');
     document.querySelector('base')?.remove();
   });
 

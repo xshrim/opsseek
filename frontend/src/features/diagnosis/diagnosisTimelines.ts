@@ -561,6 +561,7 @@ export function diagnosisLiveTimeline(
     }
     if (event.type === 'model.started' || event.type === 'model.resumed') {
       currentGroup = null;
+      lastAnalysis = '';
       continue;
     }
     if (event.type === 'context.compacted') {

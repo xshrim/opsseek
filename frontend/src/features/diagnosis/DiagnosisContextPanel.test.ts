@@ -40,7 +40,6 @@ function application(
     project_id: projectID,
     name,
     description: '',
-    icon: '',
     runtime_kind: 'container',
     status: 'active',
     labels: {},
@@ -705,7 +704,18 @@ it('shows actual resource read results without requiring every target to be read
     }
   });
 
-  expect(document.body.textContent).toContain('1 / 2 个本轮对象已加载或读取');
-  expect(document.body.textContent).toContain('已加载上下文');
-  expect(document.body.textContent).toContain('尚未读取');
+  expect(document.body.textContent).not.toContain('对象覆盖状态');
+  const tabs = document.querySelectorAll<HTMLButtonElement>(
+    '.diagnosis-context-tabs [role="tab"]'
+  );
+  tabs[1].click();
+  flushSync();
+
+  const coverage = document.querySelector('[aria-label="对象覆盖状态"]');
+  expect(coverage?.nextElementSibling?.getAttribute('aria-label')).toBe(
+    '精选因果证据链'
+  );
+  expect(coverage?.textContent).toContain('1 / 2 个本轮对象已加载或读取');
+  expect(coverage?.textContent).toContain('已加载上下文');
+  expect(coverage?.textContent).toContain('尚未读取');
 });

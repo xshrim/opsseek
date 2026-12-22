@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   actorPermissionsAtScope,
-  canManageResource,
+  hasResourcePermission,
+  resourcePermissionLabel,
   organizationScopeVisible,
   resourceVisibleToScope,
   userRoleBindings,
@@ -364,20 +365,21 @@ describe('access helpers', () => {
     expect(organizationScopeVisible(scopes, 'other', ['project'])).toBe(false);
   });
 
-  it('limits resource management to the selected scope and permission', () => {
-    const resource = { scope_id: 'team' } as never;
-    expect(
-      canManageResource(resource, 'resource:update', 'team', false, [
-        'resource:update'
-      ])
-    ).toBe(true);
-    expect(
-      canManageResource(resource, 'resource:delete', 'team', false, [
-        'resource:update'
-      ])
-    ).toBe(false);
-    expect(
-      canManageResource(resource, 'resource:delete', 'project', true, [])
-    ).toBe(true);
-  });
+  it.each([
+    [undefined, '可查看', false, false, false],
+    ['resource:read', '可查看', false, false, false],
+    ['resource:create', '可查看', false, false, false],
+    ['resource:use', '可使用', true, false, false],
+    ['resource:update', '可管理', false, true, false],
+    ['resource:delete', '可管理', false, false, true]
+  ] as const)(
+    'uses the effective resource grant %s for labels and actions',
+    (grant, label, use, update, remove) => {
+      const resource = { permissions: grant ? [grant] : undefined };
+      expect(resourcePermissionLabel(resource)).toBe(label);
+      expect(hasResourcePermission(resource, 'resource:use')).toBe(use);
+      expect(hasResourcePermission(resource, 'resource:update')).toBe(update);
+      expect(hasResourcePermission(resource, 'resource:delete')).toBe(remove);
+    }
+  );
 });

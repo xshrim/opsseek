@@ -247,14 +247,17 @@ export function createDiagnosisSessionController(
       watchChain(sessionID);
       void reconnect(sessionID, generation);
     }
+    const snapshot = options.getSnapshot();
     const nextSnapshot = appendDiagnosisEvent(
-      options.getSnapshot(),
+      snapshot,
       eventType,
       payload,
       eventCursor
     );
-    if (nextSnapshot && nextSnapshot !== options.getSnapshot()) {
+    if (nextSnapshot && nextSnapshot !== snapshot) {
       options.setSnapshot(nextSnapshot);
+      if (nextSnapshot.session.status !== snapshot?.session.status)
+        options.updateSession(nextSnapshot.session);
     }
     const currentRunEvent =
       streamRunID !== '' &&
@@ -514,6 +517,7 @@ export function createDiagnosisSessionController(
     ) {
       return null;
     }
+    options.updateSession(snapshot.session);
     return snapshot;
   }
 

@@ -22,7 +22,7 @@ var _ Store = (*store)(nil)
 func NewStore(pool *pgxpool.Pool) Store { return &store{pool: pool} }
 
 const appSelect = `SELECT a.id::text, a.project_id::text, p.scope_id::text,
-       a.name, a.description, a.icon,
+       a.name, a.description,
        CASE
          WHEN a.status = 'disabled' THEN 'disabled'
          WHEN NOT EXISTS (SELECT 1 FROM application_instances missing_instance WHERE missing_instance.application_id = a.id) THEN 'unknown'
@@ -44,7 +44,7 @@ func scanApp(row rowScanner) (Application, error) {
 	var item Application
 	var labels []byte
 	if err := row.Scan(&item.ID, &item.ProjectID, &item.ProjectScopeID, &item.Name,
-		&item.Description, &item.Icon, &item.Status, &item.RuntimeKind, &item.ExternalUID,
+		&item.Description, &item.Status, &item.RuntimeKind, &item.ExternalUID,
 		&labels, &item.Critical,
 		&item.TechnicalOwnerIDs, &item.OperationsOwnerIDs, &item.CreatedAt, &item.UpdatedAt, &item.CreatedBy, &item.UpdatedBy); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -121,9 +121,9 @@ func (s *store) CreateMany(ctx context.Context, inputs []CreateInput) ([]Applica
 			return nil, fmt.Errorf("encode application labels: %w", err)
 		}
 		var id string
-		if err := tx.QueryRow(ctx, `INSERT INTO applications(project_id,name,id,description,icon,runtime_kind,external_uid,labels,critical,technical_owner_ids,operations_owner_ids,created_by,updated_by)
-VALUES($1::text,$2,$3,$4,$5,$6,$7,$8,$9,$10::text[],$11::text[],NULLIF($12,'')::text,NULLIF($12,'')::text) RETURNING id::text`, input.ProjectID, input.Name, input.ID,
-			input.Description, input.Icon, input.RuntimeKind, input.ExternalUID, labels, input.Critical, input.TechnicalOwnerIDs, input.OperationsOwnerIDs, authorization.ActorID(ctx)).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO applications(project_id,name,id,description,runtime_kind,external_uid,labels,critical,technical_owner_ids,operations_owner_ids,created_by,updated_by)
+VALUES($1::text,$2,$3,$4,$5,$6,$7,$8,$9::text[],$10::text[],NULLIF($11,'')::text,NULLIF($11,'')::text) RETURNING id::text`, input.ProjectID, input.Name, input.ID,
+			input.Description, input.RuntimeKind, input.ExternalUID, labels, input.Critical, input.TechnicalOwnerIDs, input.OperationsOwnerIDs, authorization.ActorID(ctx)).Scan(&id); err != nil {
 			return nil, mapStoreError(err)
 		}
 		if err := insertInstances(ctx, tx, id, input.Instances); err != nil {
@@ -537,9 +537,6 @@ func (s *store) Update(ctx context.Context, projectID, applicationID string, inp
 	if input.Description != nil {
 		current.Description = *input.Description
 	}
-	if input.Icon != nil {
-		current.Icon = *input.Icon
-	}
 	if input.Status != nil {
 		current.Status = *input.Status
 	}
@@ -568,7 +565,7 @@ func (s *store) Update(ctx context.Context, projectID, applicationID string, inp
 	if err != nil {
 		return Application{}, fmt.Errorf("encode application labels: %w", err)
 	}
-	args := []any{applicationID, current.Name, current.Description, current.Icon, current.Status, current.RuntimeKind, current.ExternalUID, labels, current.Critical, current.TechnicalOwnerIDs, current.OperationsOwnerIDs}
+	args := []any{applicationID, current.Name, current.Description, current.Status, current.RuntimeKind, current.ExternalUID, labels, current.Critical, current.TechnicalOwnerIDs, current.OperationsOwnerIDs}
 	query, args := applicationUpdateQuery(ctx, projectID, args)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -649,14 +646,14 @@ FROM jsonb_each($2::jsonb) entry WHERE i.application_id=$1::text AND i.id::text=
 }
 
 func applicationUpdateQuery(ctx context.Context, projectID string, args []any) (string, []any) {
-	query := `UPDATE applications a SET name=$2,description=$3,icon=$4,status=$5,runtime_kind=$6,external_uid=$7,labels=$8,critical=$9,technical_owner_ids=$10::text[],operations_owner_ids=$11::text[]`
+	query := `UPDATE applications a SET name=$2,description=$3,status=$4,runtime_kind=$5,external_uid=$6,labels=$7,critical=$8,technical_owner_ids=$9::text[],operations_owner_ids=$10::text[]`
 	if strings.TrimSpace(projectID) != "" {
 		args = append(args, projectID)
-		query += `,updated_by=NULLIF($13,'')::text,updated_at=now()
-FROM projects p
-		WHERE a.id=$1::text AND a.project_id=p.id AND a.deleted_at IS NULL AND p.deleted_at IS NULL AND a.project_id=$12::text`
-	} else {
 		query += `,updated_by=NULLIF($12,'')::text,updated_at=now()
+FROM projects p
+		WHERE a.id=$1::text AND a.project_id=p.id AND a.deleted_at IS NULL AND p.deleted_at IS NULL AND a.project_id=$11::text`
+	} else {
+		query += `,updated_by=NULLIF($11,'')::text,updated_at=now()
 FROM projects p
 WHERE a.id=$1::text AND a.project_id=p.id AND a.deleted_at IS NULL AND p.deleted_at IS NULL`
 	}
@@ -1020,7 +1017,7 @@ func (s *store) DiagnosticContext(ctx context.Context, scopeID, applicationID st
 	}
 	return DiagnosticContext{
 		Application: DiagnosticApplication{
-			ID: item.ID, ProjectID: item.ProjectID, Name: item.Name, Icon: item.Icon,
+			ID: item.ID, ProjectID: item.ProjectID, Name: item.Name,
 			Description: item.Description, RuntimeKind: item.RuntimeKind, Status: item.Status,
 			Critical: item.Critical, Labels: cloneLabels(item.Labels),
 			Instances: diagnosticInstances(item.Instances, allowedResources), ResourceDependencies: diagnosticDependencies(item.Dependencies, allowedResources),
@@ -1364,7 +1361,7 @@ func (s *store) Topology(ctx context.Context, projectID string) (Topology, error
 	for _, app := range apps {
 		appIDs = append(appIDs, app.ID)
 		appSet[app.ID] = struct{}{}
-		nodes = append(nodes, TopologyNode{ID: app.ID, Kind: "application", Name: app.Name, ProjectID: projectID, ProjectName: project.Name, Instances: instanceEndpointGroups(app.Instances), Metadata: map[string]any{"id": app.ID, "icon": app.Icon, "runtime_kind": app.RuntimeKind, "description": app.Description, "status": app.Status, "critical": app.Critical, "labels": app.Labels, "instance_count": len(app.Instances)}})
+		nodes = append(nodes, TopologyNode{ID: app.ID, Kind: "application", Name: app.Name, ProjectID: projectID, ProjectName: project.Name, Instances: instanceEndpointGroups(app.Instances), Metadata: map[string]any{"id": app.ID, "runtime_kind": app.RuntimeKind, "description": app.Description, "status": app.Status, "critical": app.Critical, "labels": app.Labels, "instance_count": len(app.Instances)}})
 		nodes[len(nodes)-1].Metadata["technical_owner_ids"] = app.TechnicalOwnerIDs
 		nodes[len(nodes)-1].Metadata["operations_owner_ids"] = app.OperationsOwnerIDs
 		edges = append(edges, TopologyEdge{ID: "contains:" + app.ID, SourceID: projectID, TargetID: app.ID, Relation: "contains"})

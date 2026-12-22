@@ -5,6 +5,16 @@ import {
 } from './diagnosisMarkdown';
 
 describe('diagnosis markdown rendering', () => {
+  it('keeps citations next to the relevant phrase inside a paragraph', () => {
+    const html = renderDiagnosisMarkdown(
+      '高峰耗时 **20 ms**[evidence:ev-1]，低于手册阈值[knowledge:kb-1]。继续看队列。\n\n建议先观察。'
+    );
+    expect(html).toContain('<strong>20 ms</strong><a ');
+    expect(html).toContain('>证</a>，低于手册阈值<a ');
+    expect(html).toContain('>知</a>。继续看队列。</p>');
+    expect(html).toContain('<p>建议先观察。</p>');
+  });
+
   it('renders a standard heading and paragraph without rewriting the source', () => {
     const source = '## 结论\n\n当前运行正常。';
     expect(normalizeDiagnosisMarkdown(source)).toBe(source);

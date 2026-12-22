@@ -108,15 +108,15 @@ func prepareMigrationHistory(ctx context.Context, conn *pgxpool.Conn, migrations
 		item, exists := embedded[version]
 		if !exists {
 			rows.Close()
-			return nil, fmt.Errorf("applied migration %d (%s) is not embedded in this binary", version, name)
+			return nil, fmt.Errorf("database migration history is incompatible with the current init baseline: applied migration %d (%s) is not embedded; initialize a fresh database or manually reconcile its schema and migration history", version, name)
 		}
 		if item.name != name {
 			rows.Close()
-			return nil, fmt.Errorf("applied migration %d name is %q, embedded name is %q", version, name, item.name)
+			return nil, fmt.Errorf("database migration history is incompatible with the current init baseline: applied migration %d is named %q, embedded name is %q; initialize a fresh database or manually reconcile its schema and migration history", version, name, item.name)
 		}
 		if checksum != item.checksum {
 			rows.Close()
-			return nil, fmt.Errorf("applied migration %d (%s) checksum does not match embedded SQL", version, name)
+			return nil, fmt.Errorf("database migration history is incompatible with the current init baseline: applied migration %d (%s) checksum does not match embedded SQL; initialize a fresh database or manually reconcile its schema and migration history", version, name)
 		}
 		applied[version] = struct{}{}
 	}

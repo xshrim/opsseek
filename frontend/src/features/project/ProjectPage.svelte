@@ -66,7 +66,6 @@
   import ProjectCreateForm from './ProjectCreateForm.svelte';
   import {
     runtimeLabel,
-    runtimeIcon,
     matchesSearchFields,
     projectNodeStatusLabel,
     type ApplicationDraft,
@@ -1082,7 +1081,6 @@
       name: draft.name,
       id: draft.id,
       description: draft.description,
-      icon: runtimeIcon(draft.runtimeKind),
       labels: draft.labels,
       runtime_kind: draft.runtimeKind,
       external_uid: draft.externalUid,
@@ -1212,7 +1210,6 @@
       await api.updateApplication(selectedProjectId, app.id, {
         name: draft.name,
         description: draft.description,
-        icon: runtimeIcon(draft.runtimeKind),
         runtime_kind: draft.runtimeKind,
         external_uid: draft.externalUid,
         labels: draft.labels,
@@ -1315,7 +1312,6 @@
     return {
       name: application.name,
       description: application.description,
-      icon: runtimeIcon(application.runtime_kind),
       runtime_kind: application.runtime_kind,
       external_uid: application.external_uid ?? '',
       labels: application.labels,

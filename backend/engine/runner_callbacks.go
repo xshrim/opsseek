@@ -22,6 +22,7 @@ import (
 // callbacks. Keeping the callbacks together makes their budget and event
 // accounting use the same execution state.
 type agentRunCallbacks struct {
+	beginModelTurn        func() bool
 	request               Request
 	model                 ModelBuildResult
 	requestedOutputTokens int
@@ -112,6 +113,9 @@ func (c *agentRunCallbacks) onToolError(toolCtx agent.Context, failedTool tool.T
 func (c *agentRunCallbacks) beforeModel(_ agent.Context, req *model.LLMRequest) (*model.LLMResponse, error) {
 	if req == nil {
 		return nil, nil
+	}
+	if !c.beginModelTurn() {
+		return nil, errors.New("iteration budget exceeded")
 	}
 	if c.sharedBudget != nil && c.sharedBudget.tokens.Load() >= c.sharedBudget.maxTokens {
 		return nil, fmt.Errorf("total token budget exhausted before model request (%d / %d)", c.sharedBudget.tokens.Load(), c.sharedBudget.maxTokens)

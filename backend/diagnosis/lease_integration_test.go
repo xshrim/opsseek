@@ -184,6 +184,78 @@ func TestRecoveryFencesExpiredWorkerAndCancellationClosesQueue(t *testing.T) {
 	}
 }
 
+func TestGuidanceOnlyDuringStreamingAnswer(t *testing.T) {
+	pool := testdb.Pool(t)
+	ctx := t.Context()
+	var scope string
+	if err := pool.QueryRow(ctx, "SELECT scope_id FROM platforms LIMIT 1").Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(pool)
+	session, err := s.Start(ctx, StartInput{ScopeID: scope, Question: "first", ScopeShared: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(visible int, queued ...string) {
+		t.Helper()
+		snapshot, err := NewStore(pool).Snapshot(ctx, session.ID, 0)
+		if err != nil || len(snapshot.Messages) != visible || len(snapshot.QueuedMessages) != len(queued) {
+			t.Fatalf("visible=%d guidance=%+v error=%v", len(snapshot.Messages), snapshot.QueuedMessages, err)
+		}
+		for i, want := range queued {
+			if got := snapshot.QueuedMessages[i].Content; got != want {
+				t.Fatalf("guidance[%d] = %q, want %q", i, got, want)
+			}
+		}
+	}
+	ask := func(content string) Message {
+		t.Helper()
+		msg, err := s.AppendMessage(ctx, session.ID, AppendMessageInput{Role: "user", Content: content})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return msg
+	}
+	check(1)
+	claimed, ok, err := s.ClaimRunLease(ctx, session.ID, "owner", time.Minute)
+	if err != nil || !ok {
+		t.Fatalf("claim: %v", err)
+	}
+	owner := claimed.executionContext(ctx, "owner")
+	emit := func(kind string, payload map[string]any) {
+		t.Helper()
+		if _, err := s.AppendEvent(owner, session.ID, CreateEventInput{Type: kind, Payload: payload}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	emit("model.started", map[string]any{"iteration": 1})
+	emit("assistant.delta", map[string]any{"text": " \n\t"})
+	emit("tool.requested", map[string]any{"iteration": 1})
+	ask("collecting")
+	check(2)
+	emit("assistant.delta", map[string]any{"text": "answer"})
+	msg := ask("during answer")
+	if msg.GuidanceFor != claimed.activeRun.ID {
+		t.Fatalf("guidance run = %q", msg.GuidanceFor)
+	}
+	check(2, "during answer")
+	if _, err = s.(queuedMessageEditor).UpdateQueuedMessage(ctx, session.ID, msg.ID, "edited"); err != nil {
+		t.Fatal(err)
+	}
+	emit("assistant.progress", map[string]any{"kind": "tool_decision"})
+	emit("tool.requested", map[string]any{"iteration": 2})
+	ask("during tool")
+	emit("tool.completed", map[string]any{"iteration": 2})
+	emit("model.resumed", map[string]any{"iteration": 2})
+	emit("assistant.progress", map[string]any{"kind": "tool_decision"})
+	ask("after resume")
+	check(2, "edited", "during tool", "after resume")
+	if err = s.Finish(owner, session.ID, successfulTurn("answer")); err != nil {
+		t.Fatal(err)
+	}
+	check(6)
+}
+
 func TestSnapshotWindowKeepsRunningQuestionAndAuthorizedStream(t *testing.T) {
 	pool := testdb.Pool(t)
 	ctx := t.Context()

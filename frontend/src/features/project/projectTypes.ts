@@ -99,7 +99,6 @@ export type ApplicationDraft = {
   name: string;
   id: string;
   description: string;
-  icon: string;
   labels: Record<string, string>;
   runtimeKind: ApplicationRuntimeKind;
   externalUid?: string;

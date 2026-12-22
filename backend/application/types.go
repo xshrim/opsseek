@@ -11,7 +11,6 @@ type Application struct {
 	ProjectScopeID string `json:"-"`
 	Name           string `json:"name"`
 	Description    string `json:"description"`
-	Icon           string `json:"icon"`
 	// RuntimeKind is the application's declared runtime family. Each instance
 	// repeats the same value so its binding can be validated and diagnosed in
 	// isolation.
@@ -210,7 +209,6 @@ type DiagnosticApplication struct {
 	ID                   string                 `json:"id"`
 	ProjectID            string                 `json:"project_id"`
 	Name                 string                 `json:"name"`
-	Icon                 string                 `json:"icon,omitempty"`
 	Description          string                 `json:"description,omitempty"`
 	RuntimeKind          string                 `json:"runtime_kind"`
 	Status               string                 `json:"status"`
@@ -377,7 +375,6 @@ type CreateInput struct {
 	ID                 string                  `json:"id"`
 	Name               string                  `json:"name"`
 	Description        string                  `json:"description"`
-	Icon               string                  `json:"icon"`
 	RuntimeKind        string                  `json:"runtime_kind"`
 	ExternalUID        string                  `json:"external_uid,omitempty"`
 	Labels             map[string]string       `json:"labels"`
@@ -389,16 +386,16 @@ type CreateInput struct {
 	Relations          []CreateRelationInput   `json:"relations,omitempty"`
 }
 type UpdateInput struct {
-	Name, Description, Icon, Status *string
-	RuntimeKind                     *string
-	ExternalUID                     *string
-	Labels                          *map[string]string
-	Critical                        *bool
-	TechnicalOwnerIDs               *[]string
-	OperationsOwnerIDs              *[]string
-	Instances                       *[]CreateInstanceInput
-	Dependencies                    *[]CreateDependencyInput
-	Relations                       *[]CreateRelationInput
+	Name, Description, Status *string
+	RuntimeKind               *string
+	ExternalUID               *string
+	Labels                    *map[string]string
+	Critical                  *bool
+	TechnicalOwnerIDs         *[]string
+	OperationsOwnerIDs        *[]string
+	Instances                 *[]CreateInstanceInput
+	Dependencies              *[]CreateDependencyInput
+	Relations                 *[]CreateRelationInput
 }
 type CreateInstanceInput struct {
 	ApplicationID    string         `json:"application_id,omitempty"`

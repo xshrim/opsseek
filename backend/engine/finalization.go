@@ -87,7 +87,7 @@ func finishAgentResult(ctx context.Context, request Request, lifecycle *executio
 	}
 	result.ExecutionID = request.ExecutionID
 	if result.Status == "" || result.Status == StatusSucceeded {
-		ids, evidenceErr := validateEvidenceOutput(ctx, request, result)
+		ids, evidenceErr := validateEvidenceOutput(ctx, request, &result)
 		if evidenceErr != nil {
 			result.Output = ""
 			result.Status, result.ErrorCode, result.ErrorMessage = StatusFailed, "evidence_citation_invalid", publicError(evidenceErr)
@@ -135,7 +135,8 @@ func finishAgentResult(ctx context.Context, request Request, lifecycle *executio
 		}})
 	} else {
 		if request.deferCompletion && request.Stream {
-			if err := sink(Event{Type: "assistant.completed", Status: StatusRunning, Payload: map[string]any{"text": result.Output, "evidence_validated": request.RequireEvidence}}); err != nil {
+			payload := map[string]any{"text": result.Output, "evidence_validated": request.RequireEvidence && !result.EvidenceIncomplete, "evidence_incomplete": result.EvidenceIncomplete}
+			if err := sink(Event{Type: "assistant.completed", Status: StatusRunning, Payload: payload}); err != nil {
 				result.Status, result.ErrorCode, result.ErrorMessage = StatusFailed, "event_sink", publicError(err)
 				_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
 				return result, err

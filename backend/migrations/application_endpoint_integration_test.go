@@ -35,7 +35,7 @@ func TestApplicationInstanceEndpointPersistence(t *testing.T) {
 	}
 	store := application.NewStore(pool)
 	app, err := store.Create(ctx, application.CreateInput{
-		ProjectID: project.ID, Name: "Orders", ID: "orders", Description: "Processes orders", Icon: "AppWindow", Labels: map[string]string{"env": "prod"}, RuntimeKind: application.RuntimeHost,
+		ProjectID: project.ID, Name: "Orders", ID: "orders", Description: "Processes orders", Labels: map[string]string{"env": "prod"}, RuntimeKind: application.RuntimeHost,
 		TechnicalOwnerIDs: []string{}, OperationsOwnerIDs: []string{},
 		Instances: []application.CreateInstanceInput{
 			{Name: "first", RuntimeKind: application.RuntimeHost, TargetResourceID: host.ID, Selector: map[string]any{"process_command_line": "first"}},
@@ -100,7 +100,7 @@ func TestApplicationInstanceEndpointPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.Create(ctx, application.CreateInput{ProjectID: otherProject.ID, Name: "Consumer", ID: "consumer", Icon: "AppWindow", Labels: map[string]string{}, RuntimeKind: application.RuntimeHost, TechnicalOwnerIDs: []string{}, OperationsOwnerIDs: []string{}, Relations: []application.CreateRelationInput{{TargetApplicationID: app.ID, RelationKind: "depends_on"}}})
+	_, err = store.Create(ctx, application.CreateInput{ProjectID: otherProject.ID, Name: "Consumer", ID: "consumer", Labels: map[string]string{}, RuntimeKind: application.RuntimeHost, TechnicalOwnerIDs: []string{}, OperationsOwnerIDs: []string{}, Relations: []application.CreateRelationInput{{TargetApplicationID: app.ID, RelationKind: "depends_on"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestApplicationDetailsHideResourcesOutsideResourceFilter(t *testing.T) {
 	}
 	applications := application.NewStore(pool)
 	created, err := applications.Create(ctx, application.CreateInput{
-		ProjectID: project.ID, Name: "Scoped Application", ID: "scoped-application", Icon: "AppWindow", Labels: map[string]string{}, RuntimeKind: application.RuntimeHost,
+		ProjectID: project.ID, Name: "Scoped Application", ID: "scoped-application", Labels: map[string]string{}, RuntimeKind: application.RuntimeHost,
 		TechnicalOwnerIDs: []string{}, OperationsOwnerIDs: []string{},
 		Instances: []application.CreateInstanceInput{
 			{Name: "visible-instance", RuntimeKind: application.RuntimeHost, TargetResourceID: visible.ID, Selector: map[string]any{"process_command_line": "public"}},

@@ -53,7 +53,7 @@ describe('topology endpoint summary', () => {
 });
 
 describe('application edit fields', () => {
-  it('uses fixed icons for each application runtime', () => {
+  it('maps runtime kinds to display icons', () => {
     expect(runtimeIcon('virtual_machine')).toBe('lucide:Server');
     expect(runtimeIcon('containerized')).toBe('lucide:Container');
     expect(runtimeIcon('cloud_native')).toBe('lucide:ShipWheel');

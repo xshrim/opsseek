@@ -237,6 +237,77 @@ it('returns to the incomplete parent configuration when nested MCP creation is c
   ).toBe('demo.local');
 });
 
+it('allows actions and bulk selection only on authorized inherited resources', async () => {
+  const ResourcePage = (await import('./ResourcePage.svelte')).default;
+  const scopes = [
+    { id: 'platform', type: 'platform', name: 'Platform' },
+    { ...scope, parentId: 'platform' },
+    { id: 'project', type: 'project', name: 'Project', parentId: scope.id }
+  ];
+  const items = [
+    {
+      ...resource,
+      id: 'shared',
+      scope_id: 'platform',
+      name: 'shared',
+      permissions: ['resource:read']
+    },
+    {
+      ...resource,
+      permissions: [
+        'resource:read',
+        'resource:use',
+        'resource:update',
+        'resource:delete'
+      ]
+    }
+  ];
+  const list = vi
+    .spyOn(api, 'resources')
+    .mockResolvedValue({ items, total: 2, has_more: false, next: null });
+  component = mount(ResourcePage, {
+    target: document.body,
+    props: {
+      selectedScopeId: 'project',
+      resources: items,
+      scopeType: (id: string) => scopes.find((s) => s.id === id)?.type ?? '',
+      scopeName: (id: string) => id,
+      resourceIcon: () => '',
+      formatDate: () => ''
+    }
+  });
+  flushSync();
+  await vi.waitFor(() =>
+    expect(document.querySelectorAll('.resource-catalog-row')).toHaveLength(2)
+  );
+  expect(list).toHaveBeenCalledWith('project', 1, expect.any(Number), {
+    kind: '',
+    form: '',
+    query: '',
+    search: {}
+  });
+  const [readonly, managed] = document.querySelectorAll(
+    '.resource-catalog-row'
+  );
+  expect(readonly.textContent).toContain('可查看');
+  expect(managed.textContent).toContain('可管理');
+  expect(
+    readonly.querySelectorAll('.resource-row-actions button:disabled')
+  ).toHaveLength(3);
+  expect(
+    managed.querySelectorAll('.resource-row-actions button:enabled')
+  ).toHaveLength(3);
+  expect(readonly.querySelector('input[type=checkbox]:disabled')).toBeTruthy();
+  click('thead input[type=checkbox]');
+  expect(readonly.querySelector('input:checked')).toBeNull();
+  expect(managed.querySelector('input:checked')).toBeTruthy();
+  expect(
+    [
+      ...document.querySelectorAll('.resource-catalog-row .connection-test')
+    ].map((el) => el.getAttribute('aria-disabled'))
+  ).toEqual(['true', 'false']);
+});
+
 it('completes an application workflow once without mounting or querying the resource catalog', async () => {
   const ResourcePage = (await import('./ResourcePage.svelte')).default;
   const list = vi.spyOn(api, 'resources');
@@ -269,7 +340,6 @@ it('completes an application workflow once without mounting or querying the reso
       workflowOnly: true,
       workflowRequest: { id: 'request', kind: 'Host', scopeId: 'scope' },
       resourceCreateScopeOptions: [scope],
-      resourceCanManage: () => true,
       scopeType: () => scope.type,
       scopeName: () => scope.name,
       resourceIcon: () => '',

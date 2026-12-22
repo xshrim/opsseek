@@ -70,6 +70,25 @@ function snapshot(
 }
 
 describe('diagnosis session event handling', () => {
+  it('deduplicates progress within a tool round but keeps subsequent rounds', () => {
+    const text = '还没找到超时请求，我再看下一页日志。';
+    const events = [
+      'execution.started',
+      'assistant.progress',
+      'assistant.progress',
+      'model.resumed',
+      'assistant.progress'
+    ].map((type, index) => ({
+      id: index + 1,
+      session_id: 'session-1',
+      type,
+      payload: { kind: 'tool_decision', text, iteration: index < 4 ? 1 : 2 },
+      created_at: '2026-01-01T00:00:00Z'
+    }));
+    const timeline = diagnosisLiveTimeline(snapshot({ events }));
+    expect(timeline.map((item) => item.iteration)).toEqual([1, 2]);
+  });
+
   it('keeps investigation task updates in one ongoing diagnosis timeline', () => {
     const current = snapshot({
       events: [

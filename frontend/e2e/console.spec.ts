@@ -803,10 +803,82 @@ test.describe('T07 console', () => {
     ]);
   });
 
+  test('keeps shared resources manageable when switching from team to project', async ({
+    page
+  }) => {
+    await pageData(page);
+    const shared = {
+      id: 'shared',
+      scope_id: ids.team,
+      kind: 'Redis',
+      name: 'shared-cache',
+      form: 'Direct',
+      status: 'active',
+      config: { host: 'cache.local' },
+      labels: {},
+      permissions: [
+        'resource:read',
+        'resource:use',
+        'resource:update',
+        'resource:delete'
+      ]
+    };
+    await page.route('**/api/v1/resources?*', (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const scope = params.get('workspace_scope_id');
+      const visible =
+        !params.has('scope_id') &&
+        (scope === ids.team || scope === ids.project);
+      return route.fulfill({ json: collection(visible ? [shared] : []) });
+    });
+    await page.route('**/api/v1/resources/shared/', (route) => {
+      expect(route.request().method()).toBe('PATCH');
+      expect(route.request().postDataJSON()).toEqual({ status: 'disabled' });
+      return route.fulfill({
+        json: { ...shared, status: 'disabled', permissions: undefined }
+      });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: '资源', exact: true }).click();
+    const row = page
+      .locator('.resource-catalog-row')
+      .filter({ hasText: shared.name });
+    await expect(row).toContainText('可管理');
+    await row.getByRole('checkbox').check();
+    await page.getByRole('button', { name: /切换范围：平台工程/ }).click();
+    await page
+      .locator('.global-scope-project-option')
+      .filter({ hasText: '支付服务' })
+      .click();
+    await expect(row.getByRole('checkbox')).not.toBeChecked();
+    await expect(row).toContainText('可管理');
+    await expect(row.getByRole('checkbox')).toBeEnabled();
+    await expect(
+      row.locator('.resource-row-actions button:enabled')
+    ).toHaveCount(3);
+    await expect(page.locator('.resource-delete-selected')).toBeDisabled();
+    await expect(page.locator('.catalog-root')).toContainText('1');
+    await row.getByRole('button', { name: '编辑资源' }).click();
+    const dialog = page.locator('.resource-workflow-dialog');
+    await expect(dialog.getByRole('textbox', { name: '资源名称' })).toHaveValue(
+      shared.name
+    );
+    await expect(dialog).toContainText('团队 · 平台工程');
+    await dialog.getByRole('button', { name: '取消', exact: true }).click();
+    await row.getByRole('button', { name: '停用资源' }).click();
+    await expect(row.getByRole('button', { name: '启用资源' })).toBeEnabled();
+    await expect(row).toContainText('可管理');
+    await row.getByRole('checkbox').check();
+    await expect(page.locator('.resource-delete-selected')).toBeEnabled();
+    await row.getByRole('button', { name: '删除资源' }).click();
+    await expect(page.getByText('删除资源“shared-cache”？')).toBeVisible();
+  });
+
   test('edits Redis without replacing saved credentials', async ({ page }) => {
     await pageData(page, false, true);
     const resource = {
       id: 'redis-edit',
+      permissions: ['resource:read', 'resource:use', 'resource:update'],
       scope_id: ids.platform,
       name: 'redis-example',
       kind: 'Redis',
@@ -1245,6 +1317,179 @@ test.describe('T10 and T11 workbenches', () => {
     ).toBeVisible();
   });
 
+  test('keeps the active history row in sync with the live diagnosis phase', async ({
+    page
+  }) => {
+    await pageData(page);
+    await page.addInitScript(() => {
+      class SessionEvents extends EventTarget {
+        constructor() {
+          super();
+          window.addEventListener('diagnosis-test-event', this.relay);
+        }
+        relay = (event: Event) => {
+          if (event instanceof CustomEvent)
+            this.dispatchEvent(
+              new MessageEvent(event.detail.type, event.detail)
+            );
+        };
+        close() {
+          window.removeEventListener('diagnosis-test-event', this.relay);
+        }
+      }
+      Object.defineProperty(window, 'EventSource', { value: SessionEvents });
+    });
+    const session = {
+      id: ids.session,
+      scope_id: ids.project,
+      title: '支付服务诊断',
+      status: 'queued',
+      created_at: user.created_at,
+      updated_at: user.updated_at
+    };
+    await page.route('**/api/v1/diagnosis-sessions?*', (route) =>
+      route.fulfill({ json: collection([session]) })
+    );
+    await page.route(
+      '**/api/v1/diagnosis-sessions/' + ids.session + '/',
+      (route) =>
+        route.fulfill({
+          json: {
+            session,
+            targets: [],
+            messages: [],
+            events: [],
+            evidence: [],
+            causal_chains: [],
+            runs: [
+              {
+                id: 'live',
+                session_id: ids.session,
+                sequence: 1,
+                attempt: 0,
+                status: 'queued'
+              }
+            ]
+          }
+        })
+    );
+    await page.goto('/');
+    await page.getByRole('button', { name: '诊断', exact: true }).click();
+    const header = page.locator('.diagnosis-head-status');
+    const history = page.locator(
+      '.diagnosis-session-row-f.active .diagnosis-session-status-f'
+    );
+    await expect(
+      page.getByRole('heading', { name: session.title })
+    ).toBeVisible();
+    await expect(header).toHaveText('排队中');
+    await expect(history).toHaveText('排队中');
+    let id = 0;
+    for (const [type, payload, label] of [
+      ['phase.changed', { phase: 'planning' }, '规划中'],
+      ['phase.changed', { phase: 'collecting' }, '采集中'],
+      ['assistant.delta', { text: '正在分析结果' }, '回答中'],
+      ['tool.requested', {}, '采集中'],
+      ['phase.changed', { phase: 'analyzing' }, '分析中']
+    ] as const) {
+      await page.evaluate(
+        (detail) =>
+          window.dispatchEvent(
+            new CustomEvent('diagnosis-test-event', { detail })
+          ),
+        {
+          type,
+          data: JSON.stringify({ run_id: 'live', attempt: 1, ...payload }),
+          lastEventId: String(++id)
+        }
+      );
+      await expect(header).toHaveText(label);
+      await expect(history).toHaveText(label);
+    }
+  });
+
+  for (const guidance of [false, true]) {
+    test(`shows a follow-up in the ${guidance ? 'guidance queue' : 'conversation'} before snapshot refresh`, async ({
+      page
+    }) => {
+      await pageData(page);
+      let sent = false;
+      let release = () => {};
+      const refreshed = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const message = {
+        id: 'followup',
+        session_id: ids.session,
+        role: 'user',
+        content: '进一步查询缓存',
+        created_at: user.created_at,
+        guidance_for: guidance ? 'active' : undefined
+      };
+      await page.route(
+        '**/api/v1/diagnosis-sessions/' + ids.session + '**',
+        async (route) => {
+          const path = new URL(route.request().url()).pathname;
+          if (path.endsWith('/messages')) {
+            sent = true;
+            return route.fulfill({ status: 201, json: message });
+          }
+          if (path.endsWith('/events')) return route.fallback();
+          if (sent) await refreshed;
+          return route.fulfill({
+            json: {
+              session: {
+                id: ids.session,
+                scope_id: ids.project,
+                title: '支付服务诊断',
+                status: 'collecting',
+                created_at: user.created_at,
+                updated_at: user.created_at
+              },
+              messages: sent && !guidance ? [message] : [],
+              queued_messages: sent && guidance ? [message] : [],
+              runs: [
+                {
+                  id: 'active',
+                  session_id: ids.session,
+                  status: 'running',
+                  sequence: 1,
+                  attempt: 1
+                }
+              ],
+              events: [],
+              targets: [],
+              evidence: [],
+              causal_chains: []
+            }
+          });
+        }
+      );
+      await page.goto('/');
+      await page.getByRole('button', { name: '诊断', exact: true }).click();
+      await expect(
+        page.getByRole('heading', { name: '支付服务诊断' })
+      ).toBeVisible();
+      const composer = page.getByRole('textbox', { name: '输入诊断问题' });
+      await composer.fill(message.content);
+      await composer.press('Enter');
+      const bubble = page
+        .locator('.diagnosis-message-f.user')
+        .filter({ hasText: message.content });
+      const queue = page
+        .locator('.diagnosis-guidance-item')
+        .filter({ hasText: message.content });
+      try {
+        await expect(guidance ? queue : bubble).toBeVisible();
+        await expect(guidance ? bubble : queue).toHaveCount(0);
+      } finally {
+        release();
+      }
+      await expect(composer).toHaveValue('');
+      await expect(guidance ? queue : bubble).toHaveCount(1);
+    });
+  }
+
   test('restores a diagnosis session and its SSE-backed workbench', async ({
     page
   }) => {
@@ -1259,8 +1504,13 @@ test.describe('T10 and T11 workbenches', () => {
     ).toBeVisible();
     const expand = page.getByRole('button', { name: '展开诊断上下文' });
     if (await expand.isVisible()) await expand.click();
+    const coverage = page.getByRole('region', { name: '对象覆盖状态' });
+    await expect(coverage).toBeHidden();
+    await page.getByRole('tab', { name: '证据链', exact: true }).click();
     await expect(
-      page.getByRole('listitem').filter({ hasText: /resource-1\s*读取完成/ })
+      coverage
+        .getByRole('listitem')
+        .filter({ hasText: /resource-1\s*读取完成/ })
     ).toBeVisible();
   });
 });

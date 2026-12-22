@@ -54,66 +54,46 @@ export function flattenObservabilitySteps(
     } else roots.push(step);
   }
 
-  const flat: Array<{ step: ObservabilityStep; depth: number; group: string }> =
-    [];
+  const result: FlowStep[] = [];
   const visited = new Set<string>();
   function visit(step: ObservabilityStep, depth: number) {
     if (visited.has(step.id)) return;
     visited.add(step.id);
     const children = byParent.get(step.id) ?? [];
-    const group = step.parallel
-      ? step.parent_id || step.execution_id || ''
-      : '';
-    flat.push({ step, depth, group });
-    for (const child of children) visit(child, depth + 1);
+    result.push({
+      step,
+      depth,
+      children: children.length,
+      group: step.parallel ? step.parent_id : undefined
+    });
+    if (collapsedIDs.has(step.id)) {
+      for (const child of children) hide(child);
+      return;
+    }
+    // Parallel markers surround whole sibling subtrees, including their evidence.
+    const parallel = children.filter((child) => child.parallel);
+    const marker = (type: 'start' | 'end') => {
+      result.push({
+        step: null,
+        depth: depth + 1,
+        children: 0,
+        group: step.id,
+        parallelKind: parallel[0].kind,
+        marker: type
+      });
+    };
+    for (const child of children) {
+      if (parallel.length > 1 && child === parallel[0]) marker('start');
+      visit(child, depth + 1);
+      if (parallel.length > 1 && child === parallel.at(-1)) marker('end');
+    }
+  }
+  function hide(step: ObservabilityStep) {
+    if (visited.has(step.id)) return;
+    visited.add(step.id);
+    for (const child of byParent.get(step.id) ?? []) hide(child);
   }
   for (const root of roots) visit(root, 0);
   for (const step of items) visit(step, 0);
-
-  const byID = new Map(items.map((step) => [step.id, step]));
-  const visible = flat.filter(({ step }) => {
-    let parentID = step.parent_id;
-    const parents = new Set<string>();
-    while (parentID && !parents.has(parentID)) {
-      parents.add(parentID);
-      if (collapsedIDs.has(parentID)) return false;
-      parentID = byID.get(parentID)?.parent_id;
-    }
-    return true;
-  });
-  const result: FlowStep[] = [];
-  for (let index = 0; index < visible.length; index += 1) {
-    const item = visible[index];
-    const previous = visible[index - 1];
-    const next = visible[index + 1];
-    const begins = item.group && (!previous || previous.group !== item.group);
-    if (begins) {
-      result.push({
-        step: null,
-        depth: item.depth,
-        children: 0,
-        group: item.group,
-        parallelKind: item.step.kind,
-        marker: 'start'
-      });
-    }
-    result.push({
-      step: item.step,
-      depth: item.depth,
-      children: byParent.get(item.step.id)?.length ?? 0,
-      group: item.group
-    });
-    const ends = item.group && (!next || next.group !== item.group);
-    if (ends) {
-      result.push({
-        step: null,
-        depth: item.depth,
-        children: 0,
-        group: item.group,
-        parallelKind: item.step.kind,
-        marker: 'end'
-      });
-    }
-  }
   return result;
 }

@@ -50,8 +50,7 @@ for (const kind of [
       resourceCheck: check,
       connectionCheck: check,
       selectedResourceId: kind,
-      formatDate: () => '12月4日 10:30',
-      resourceCanManage: () => true
+      formatDate: () => '12月4日 10:30'
     }
   });
 }

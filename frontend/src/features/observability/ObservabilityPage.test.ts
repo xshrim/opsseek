@@ -53,6 +53,22 @@ it('ignores stale detail errors and avoids live subscriptions for finished recor
       record: items[1],
       steps: [
         {
+          id: 'skill',
+          parent_id: 'parent',
+          kind: 'skill',
+          name: '数据库检查',
+          status: 'succeeded',
+          metadata: { source: 'expert' }
+        },
+        {
+          id: 'expert',
+          parent_id: 'parent',
+          kind: 'expert',
+          name: '数据库专家组',
+          status: 'succeeded',
+          metadata: { member_count: 2, resolution_us: 1250 }
+        },
+        {
           id: 'parent',
           kind: 'execution',
           name: '任务编排',
@@ -99,6 +115,20 @@ it('ignores stale detail errors and avoids live subscriptions for finished recor
     document.querySelector('.trace-node-kind-text-tool')?.textContent
   ).toBe('工具调用');
   expect(document.querySelector('.trace-node-icon-tool')).not.toBeNull();
+  expect(
+    document.querySelector('.trace-node-kind-text-skill')?.textContent
+  ).toBe('技能加载');
+  expect(
+    document.querySelector('.trace-node-kind-text-expert')?.textContent
+  ).toBe('专家调查');
+  document.querySelector<HTMLElement>('.trace-node-kind-expert')?.click();
+  await tick();
+  expect(document.querySelector('.trace-detail-meta')?.textContent).toContain(
+    '1.25 ms'
+  );
+  expect(document.querySelector('.trace-detail-meta')?.textContent).toContain(
+    '2 人'
+  );
   const toggle =
     document.querySelector<HTMLButtonElement>('.trace-node-toggle');
   expect(toggle).not.toBeNull();

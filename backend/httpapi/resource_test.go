@@ -6,14 +6,65 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"opsseek/backend/authorization"
 	"opsseek/backend/health"
 	"opsseek/backend/identity"
 	"opsseek/backend/resource"
 )
+
+type listGrantStub struct {
+	stubAuthorizationService
+	calls int
+}
+
+func (s *listGrantStub) ResourceFilter(_ context.Context, subject authorization.Subject, p authorization.Permission) (authorization.ResourceFilter, error) {
+	s.calls++
+	var filter authorization.ResourceFilter
+	if subject.UserID == "operator" {
+		switch p {
+		case authorization.ResourceUse:
+			filter.ScopeIDs = []string{"project"}
+		case authorization.ResourceUpdate:
+			filter.ResourceIDs = []string{"editable"}
+		}
+	}
+	return filter, nil
+}
+
+func TestResourceListPermissionsBySubjectAndResource(t *testing.T) {
+	grants := &listGrantStub{}
+	h := resourceHandler{auth: grants}
+	items := []resource.Resource{
+		{ID: "shared", ScopeID: "team"},
+		{ID: "ordinary", ScopeID: "project"},
+		{ID: "editable", ScopeID: "project"},
+		{ID: "other", ScopeID: "project"},
+	}
+	for _, user := range []string{"operator", "viewer"} {
+		grants.calls = 0
+		rows, err := h.resourceListPermissions(t.Context(), authorization.Subject{UserID: user}, items)
+		if err != nil || len(rows) != len(items) || grants.calls != 3 {
+			t.Fatalf("rows=%d calls=%d err=%v", len(rows), grants.calls, err)
+		}
+		for _, row := range rows {
+			want := []authorization.Permission{authorization.ResourceRead}
+			if user == "operator" && row.ScopeID == "project" {
+				want = append(want, authorization.ResourceUse)
+				if row.ID == "editable" {
+					want = append(want, authorization.ResourceUpdate)
+				}
+			}
+			if !slices.Equal(row.Permissions, want) {
+				t.Errorf("%s on %s: got %v, want %v", user, row.ID, row.Permissions, want)
+			}
+		}
+	}
+}
 
 type stubResourceService struct {
 	deletedIDs     []string

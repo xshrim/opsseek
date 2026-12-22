@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as apiModule from '../../lib/api';
 import { api } from '../../lib/api';
 import * as edit from './resourceEdit';
 import {
@@ -8,7 +9,11 @@ import {
   reviewStatus
 } from './draftConnection';
 import { createRepositoryState } from './resourceDrafts';
-import { bundleUploadResult, repositoryBody } from './repositoryWorkflow';
+import {
+  bundleUploadResult,
+  repositoryBody,
+  uploadBundle
+} from './repositoryWorkflow';
 
 const source = {
   id: 'r1',
@@ -25,6 +30,33 @@ const ok = { status: 'succeeded', message: 'ok', latency_ms: 23 };
 
 afterEach(() => vi.restoreAllMocks());
 describe('resource edit', () => {
+  it('sends Bundle resource metadata before the file when creating a resource', async () => {
+    const upload = vi
+      .spyOn(apiModule, 'uploadWithProgressEvents')
+      .mockResolvedValue({
+        resource: { id: 'resource-1' } as never,
+        upload: {
+          commit_id: 'commit-1',
+          default_branch: 'main',
+          storage_key: 'storage-1',
+          storage_backend: 'postgres'
+        }
+      });
+    const file = new File(['bundle'], 'opsseek.bundle');
+
+    await uploadBundle(
+      file,
+      { create: { name: 'repository', form: 'Bundle' } },
+      () => {},
+      () => {},
+      new AbortController().signal
+    );
+
+    const form = upload.mock.calls[0][1];
+    expect([...form.keys()]).toEqual(['resource', 'bundle']);
+    expect(form.get('bundle')).toBe(file);
+  });
+
   it('initializes all connector drafts without reading secrets or carrying the previous result', () => {
     for (const create of Object.values(edit)) {
       const state = create(source);

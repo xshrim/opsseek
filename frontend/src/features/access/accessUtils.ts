@@ -164,15 +164,20 @@ export function viewerResourceRoleAllowed(
   );
 }
 
-export function canManageResource(
-  resource: Resource,
-  permission: string,
-  selectedScopeId: string,
-  isPlatformAdmin: boolean,
-  permissions: string[]
+export function hasResourcePermission(
+  resource: Pick<Resource, 'permissions'>,
+  permission: 'resource:use' | 'resource:update' | 'resource:delete'
 ) {
-  return (
-    isPlatformAdmin ||
-    (resource.scope_id === selectedScopeId && permissions.includes(permission))
-  );
+  return resource.permissions?.includes(permission) ?? false;
+}
+
+export function resourcePermissionLabel(
+  resource: Pick<Resource, 'permissions'>
+) {
+  if (
+    hasResourcePermission(resource, 'resource:update') ||
+    hasResourcePermission(resource, 'resource:delete')
+  )
+    return '可管理';
+  return hasResourcePermission(resource, 'resource:use') ? '可使用' : '可查看';
 }

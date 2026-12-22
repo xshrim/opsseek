@@ -79,7 +79,6 @@ it.each([
           labels: {},
           status: 'active',
           description: '',
-          icon: '',
           critical: false,
           created_at: '',
           updated_at: '',

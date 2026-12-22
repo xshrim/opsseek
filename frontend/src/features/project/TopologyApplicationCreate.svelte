@@ -21,7 +21,6 @@
     preserveConfiguredValue,
     resourcesForRuntime,
     runtimeLabel,
-    runtimeIcon,
     slugify,
     type ApplicationDraft,
     type ApplicationRuntimeKind
@@ -328,7 +327,6 @@
         name: name.trim(),
         id: id.trim(),
         description: description.trim(),
-        icon: runtimeIcon(runtimeKind),
         labels: parseLabels(labels),
         runtimeKind,
         externalUid:

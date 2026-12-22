@@ -212,7 +212,7 @@
       class="danger-button"
       on:click={onDelete}
       disabled={busy || resourceActionBusy || !selectedResourceCanDelete}
-      data-tooltip={selectedResourceCanDelete ? '删除资源' : '继承资源仅可查看'}
+      data-tooltip={selectedResourceCanDelete ? '删除资源' : '无删除权限'}
       >删除</button
     >
   </div>
@@ -307,9 +307,8 @@
     <button
       class="secondary"
       disabled={busy || saving || !selectedResourceCanUpdate}
-      data-tooltip={selectedResourceCanUpdate
-        ? '保存资源修改'
-        : '继承资源仅可查看'}>保存</button
+      data-tooltip={selectedResourceCanUpdate ? '保存资源修改' : '无编辑权限'}
+      >保存</button
     >
   </form>
   <ResourceConfigPreview resource={selectedResource} schema={selectedSchema} />

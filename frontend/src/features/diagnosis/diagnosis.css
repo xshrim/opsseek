@@ -331,6 +331,13 @@
   flex-direction: column;
   overflow: hidden;
 }
+.diagnosis-target-coverage {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  max-height: 25%;
+  padding: 0 1px 10px;
+}
 .diagnosis-causal-chain-panel {
   flex: 0 0 auto;
   max-height: 42%;
@@ -637,6 +644,7 @@
 .diagnosis-session-status-f.planning,
 .diagnosis-session-status-f.collecting,
 .diagnosis-session-status-f.analyzing,
+.diagnosis-session-status-f.generating,
 .diagnosis-session-status-f.answering {
   color: var(--theme-warning);
 }
@@ -2389,6 +2397,7 @@
 }
 .diagnosis-target-state-list {
   display: grid;
+  overflow-y: auto;
   gap: 4px;
   margin: 0;
   padding: 0;

@@ -47,6 +47,7 @@ type Target struct {
 }
 
 type Message struct {
+	GuidanceFor               string       `json:"guidance_for,omitempty"`
 	Partial                   bool         `json:"partial,omitempty"`
 	ID                        string       `json:"id"`
 	SessionID                 string       `json:"session_id"`

@@ -119,9 +119,6 @@ func (e WorkflowExecutor) executeRun(ctx context.Context, workflow Workflow, exp
 	}()
 	eventSequence := int64(run.Attempt-1) * 10000
 	emit := func(eventType string, status Status, node WorkflowNode, payload map[string]any) {
-		if e.Events == nil {
-			return
-		}
 		eventSequence++
 		if payload == nil {
 			payload = map[string]any{}
@@ -129,6 +126,12 @@ func (e WorkflowExecutor) executeRun(ctx context.Context, workflow Workflow, exp
 		payload["workflow_id"] = workflow.ID
 		if node.ID != "" {
 			payload["node_id"], payload["node_name"], payload["node_type"] = node.ID, node.Name, node.Type
+		}
+		if executionTrace, ok := ctx.Value(workflowTraceKey{}).(*observability.ExecutionTrace); ok {
+			executionTrace.Event(ctx, eventType, payload)
+		}
+		if e.Events == nil {
+			return
 		}
 		eventCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer stop()

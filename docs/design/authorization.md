@@ -132,7 +132,9 @@ resource_role_bindings(id, subject_type, subject_id, role_id, resource_id)
 
 资源读取与操作的最终过滤结果是“Scope 角色允许的全部资源”与“资源角色显式允许的资源”的并集。平台、团队和项目观察员默认只能读取自己可见的资源：平台资源向团队和项目可见，团队资源向项目可见；观察员不因可见而自动获得 `resource:use`。只有对具体资源追加 `ResourceViewer`、`ResourceOperator` 或 `ResourceAdmin` 后，主体才获得该资源对应的附加权限。观察员可追加自己可见范围内的资源，包括来自上级 Scope 的资源；服务端要求目标主体在与资源存在祖先/后代关系的 Scope 上拥有对应的 `PlatformViewer`、`TeamViewer` 或 `ProjectViewer`。
 
-管理员和操作员默认具有本级及上级可见资源的读取/使用权限。资源编辑和删除只允许资源所在 Scope 及其上级 Scope 的相应管理员权限，项目级权限不能修改团队或平台资源。资源授权仍由具备 `member:grant` 的管理员创建，不能绕过 Scope 边界。
+管理员和操作员默认具有本级及上级可见资源的读取/使用权限。仅凭项目级角色不能修改团队或平台资源。资源授权仍由具备 `member:grant` 的管理员创建，不能绕过 Scope 边界。
+
+资源页面的范围选择只筛选可见资源。每条资源的操作取决于当前用户在该资源上的有效权限。切换到项目后，用户仍可管理已获授权的团队或平台资源。编辑和启停要求 `resource:update`，删除和批量勾选要求 `resource:delete`，连接测试要求 `resource:use`。变更资源归属时还要检查目标 Scope 的更新权限，保留原归属时无需额外授权。
 
 鉴权过程：
 

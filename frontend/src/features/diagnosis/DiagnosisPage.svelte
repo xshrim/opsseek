@@ -505,6 +505,7 @@
 
   async function openDiagnosis(id: string) {
     diagnosisSessionController.close();
+    diagnosisGenerating = false;
     selectedDiagnosisId = id;
     diagnosisEditingMessageId = '';
     diagnosisEditDraft = '';
@@ -1393,18 +1394,22 @@
     target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
-  // "回答中" is a live generation state. Once the assistant completion event
-  // arrives, the durable session phase remains responsible for the label while
-  // report persistence and evidence-chain work finish in the background.
-  $: diagnosisAnswering = Boolean(
+  $: currentSession =
+    diagnosisSnapshot?.session.id === selectedDiagnosisId
+      ? diagnosisSnapshot.session
+      : diagnosisSessions.find((session) => session.id === selectedDiagnosisId);
+  $: currentStatus =
     diagnosisGenerating &&
     !diagnosisAnswerCompleted &&
     diagnosisStreamingText.trim()
-  );
-  $: diagnosisHistorySessions = diagnosisSessions.map((session) =>
-    session.id === selectedDiagnosisId && diagnosisAnswering
-      ? { ...session, status: 'answering' as DiagnosisStatus }
-      : session
+      ? 'answering'
+      : diagnosisGenerating && !isDiagnosisRunning(currentSession?.status ?? '')
+        ? 'generating'
+        : currentSession?.status;
+  $: currentInterruption = diagnosisInterruptionReason(
+    currentStatus,
+    currentSession?.error_message,
+    diagnosisInterruptedReason
   );
 
   function startDiagnosisResize(
@@ -1443,7 +1448,9 @@
 >
   {#if !diagnosisHistoryCollapsed}
     <DiagnosisSessionHistory
-      sessions={diagnosisHistorySessions}
+      sessions={diagnosisSessions}
+      {currentStatus}
+      {currentInterruption}
       bind:search={diagnosisSessionSearch}
       selectedId={selectedDiagnosisId}
       {currentUserId}
@@ -1496,21 +1503,10 @@
       <div class="diagnosis-head-actions">
         <span
           class="diagnosis-head-status"
-          data-tooltip={diagnosisInterruptionReason(
-            diagnosisSnapshot?.session.status,
-            diagnosisSnapshot?.session.error_message,
-            diagnosisInterruptedReason
-          ) || undefined}
-          ><i class:running={diagnosisGenerating}></i>{diagnosisAnswering
-            ? diagnosisStatusLabel('answering')
-            : diagnosisSnapshot &&
-                isDiagnosisRunning(diagnosisSnapshot.session.status)
-              ? diagnosisStatusLabel(diagnosisSnapshot.session.status)
-              : diagnosisGenerating
-                ? '正在生成回答'
-                : diagnosisSnapshot
-                  ? diagnosisStatusLabel(diagnosisSnapshot.session.status)
-                  : '等待提问'}</span
+          data-tooltip={currentInterruption || undefined}
+          ><i class:running={diagnosisGenerating}></i>{currentStatus
+            ? diagnosisStatusLabel(currentStatus)
+            : '等待提问'}</span
         ><button
           class="icon-button"
           type="button"

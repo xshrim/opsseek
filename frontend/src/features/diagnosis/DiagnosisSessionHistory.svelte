@@ -5,6 +5,8 @@
 
   export let sessions: DiagnosisSession[] = [];
   export let selectedId = '';
+  export let currentStatus: string | undefined;
+  export let currentInterruption: string;
   export let search = '';
   export let currentUserId = '';
   export let formatDate: (value: string) => string;
@@ -59,9 +61,13 @@
   />
   <div class="diagnosis-session-list-f">
     {#each visibleSessions as session (session.id)}
+      {@const selected = selectedId === session.id}
+      {@const status = selected
+        ? (currentStatus ?? session.status)
+        : session.status}
       <div class="diagnosis-session-item">
         <button
-          class:active={selectedId === session.id}
+          class:active={selected}
           class="diagnosis-session-row-f"
           on:click={() => void onOpen(session.id)}
         >
@@ -70,12 +76,11 @@
           >
           <span class="diagnosis-session-meta-f"
             ><small>{formatDate(session.created_at)}</small><em
-              class={`diagnosis-session-status-f ${session.status}`}
-              data-tooltip={interruptionReason(
-                session.status,
-                session.error_message,
-                ''
-              ) || undefined}>{statusLabel(session.status)}</em
+              class={`diagnosis-session-status-f ${status}`}
+              data-tooltip={(selected
+                ? currentInterruption
+                : interruptionReason(status, session.error_message, '')) ||
+                undefined}>{statusLabel(status)}</em
             ></span
           >
         </button>

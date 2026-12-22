@@ -90,7 +90,7 @@ func (c *executionEventCoordinator) result(fallback string, partial bool) Comple
 			fallback = text
 		}
 	}
-	if !c.requireProof && payload["evidence_validated"] != true {
+	if !c.requireProof && payload["evidence_validated"] != true && payload["evidence_incomplete"] != true {
 		if text := c.partialAnswerTextLocked(); strings.TrimSpace(text) != "" {
 			fallback = text
 		}

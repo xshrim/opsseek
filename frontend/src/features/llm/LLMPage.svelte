@@ -2866,7 +2866,7 @@
     height: 42px;
     min-height: 42px;
     padding: 0;
-    transform: translateY(-3px);
+    transform: translateY(-7px);
   }
   .provider-preview-connection-test {
     width: 80px;
@@ -2969,7 +2969,7 @@
   .provider-status-switch :global(.switch-control) {
     align-self: center;
     justify-self: center;
-    transform: translateY(-3px);
+    transform: translateY(-7px);
   }
   .provider-connection-test {
     display: flex;

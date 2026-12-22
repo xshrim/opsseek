@@ -323,8 +323,8 @@ func (s *store) CreateProject(ctx context.Context, input CreateProjectInput) (Pr
 			return Project{}, fmt.Errorf("encode application labels: %w", err)
 		}
 		var appID string
-		if err := tx.QueryRow(ctx, `INSERT INTO applications(project_id,name,id,description,icon,runtime_kind,external_uid,labels,critical,technical_owner_ids,operations_owner_ids,created_by,updated_by)
-			VALUES($1::text,$2,$3,$4,$5,$6,$7,$8,$9,$10::text[],$11::text[],NULLIF($12,'')::text,NULLIF($12,'')::text) RETURNING id::text`, projectID, app.Name, app.ID, app.Description, app.Icon, app.RuntimeKind, app.ExternalUID, appLabels, app.Critical, app.TechnicalOwnerIDs, app.OperationsOwnerIDs, authorization.ActorID(ctx)).Scan(&appID); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO applications(project_id,name,id,description,runtime_kind,external_uid,labels,critical,technical_owner_ids,operations_owner_ids,created_by,updated_by)
+			VALUES($1::text,$2,$3,$4,$5,$6,$7,$8,$9::text[],$10::text[],NULLIF($11,'')::text,NULLIF($11,'')::text) RETURNING id::text`, projectID, app.Name, app.ID, app.Description, app.RuntimeKind, app.ExternalUID, appLabels, app.Critical, app.TechnicalOwnerIDs, app.OperationsOwnerIDs, authorization.ActorID(ctx)).Scan(&appID); err != nil {
 			return Project{}, mapStoreError(err)
 		}
 		for _, instance := range app.Instances {

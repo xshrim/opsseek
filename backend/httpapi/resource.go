@@ -37,6 +37,12 @@ type resourceService interface {
 type resourceHandler struct {
 	resources resourceService
 	auditor   audit.Logger
+	auth      authorizationService
+}
+
+type resourceListItem struct {
+	resource.Resource
+	Permissions []authorization.Permission `json:"permissions"`
 }
 
 type createResourceRequest struct {
@@ -109,14 +115,9 @@ type setDefaultRequest struct {
 	ResourceID string `json:"resource_id"`
 }
 
-func registerResourceRoutes(router chi.Router, services resourceService, auditor audit.Logger, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
-	handler := resourceHandler{resources: services, auditor: auditor}
-	guard := func(permission authorization.Permission) func(http.Handler) http.Handler {
-		if requirePermission == nil {
-			return func(next http.Handler) http.Handler { return next }
-		}
-		return requirePermission(permission)
-	}
+func registerResourceRoutes(router chi.Router, services resourceService, auditor audit.Logger, auth authorizationService) {
+	handler := resourceHandler{resources: services, auditor: auditor, auth: auth}
+	guard := (authorizationHandler{service: auth}).requirePermission
 	if services != nil {
 		// Context selection must only expose resources the caller can use.
 		router.With(guard(authorization.ResourceUse)).Get("/resources/context", handler.listContextResources)
@@ -183,7 +184,35 @@ func (h resourceHandler) list(writer http.ResponseWriter, request *http.Request,
 		writeResourceError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, pageResponse(items.Items, items.Total, listRequest))
+	if contextList || len(items.Items) == 0 {
+		writeJSON(writer, http.StatusOK, pageResponse(items.Items, items.Total, listRequest))
+		return
+	}
+	rows, err := h.resourceListPermissions(request.Context(), authorization.Subject{UserID: currentUser(request).ID}, items.Items)
+	if err != nil {
+		writeInternalError(writer, request, "resource permissions lookup", err)
+		return
+	}
+	writeJSON(writer, http.StatusOK, pageResponse(rows, items.Total, listRequest))
+}
+
+func (h resourceHandler) resourceListPermissions(ctx context.Context, subject authorization.Subject, items []resource.Resource) ([]resourceListItem, error) {
+	rows := make([]resourceListItem, len(items))
+	for i, item := range items {
+		rows[i] = resourceListItem{Resource: item, Permissions: []authorization.Permission{authorization.ResourceRead}}
+	}
+	for _, permission := range []authorization.Permission{authorization.ResourceUse, authorization.ResourceUpdate, authorization.ResourceDelete} {
+		filter, err := h.auth.ResourceFilter(ctx, subject, permission)
+		if err != nil {
+			return nil, err
+		}
+		for i, item := range items {
+			if filter.Allows(item.ScopeID, item.ID) {
+				rows[i].Permissions = append(rows[i].Permissions, permission)
+			}
+		}
+	}
+	return rows, nil
 }
 
 func (h resourceHandler) createResource(writer http.ResponseWriter, request *http.Request) {

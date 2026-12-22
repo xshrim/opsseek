@@ -737,10 +737,6 @@
   color: var(--theme-action);
   background: var(--theme-bg-selected);
 }
-.kubernetes-application-heading .icon-picker {
-  flex: 0 0 auto;
-  margin-top: 1px;
-}
 .kubernetes-application-heading > div:nth-child(2) {
   min-width: 0;
   flex: 1;
@@ -897,12 +893,6 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
-}
-.application-icon-code-fields {
-  display: grid;
-  grid-template-columns: max-content max-content minmax(0, 1fr);
-  gap: 10px;
-  min-width: 0;
 }
 .application-identity-row .text-input-wrap,
 .application-form-grid textarea {
@@ -1169,8 +1159,7 @@
 .team-mark,
 .project-heading-icon,
 .project-heading-back,
-.project-card-icon,
-.application-icon {
+.project-card-icon {
   display: grid;
   place-items: center;
   flex: none;
@@ -2206,11 +2195,6 @@
   text-align: left;
   background: transparent;
   border: 0;
-}
-
-.application-icon {
-  width: 34px;
-  height: 34px;
 }
 
 .application-title {

@@ -270,10 +270,14 @@ func (s *Service) prepareUpdate(ctx context.Context, id string, input UpdateInpu
 	}
 	if input.ScopeID != nil {
 		value := strings.TrimSpace(*input.ScopeID)
-		if value == "" || !allowsExactScope(ctx, value) {
+		switch {
+		case value == current.ScopeID:
+			input.ScopeID = nil
+		case value == "" || !allowsExactScope(ctx, value):
 			return Resource{}, UpdateInput{}, authorization.ErrForbidden
+		default:
+			input.ScopeID = &value
 		}
-		input.ScopeID = &value
 	}
 	if input.Name != nil {
 		value := strings.TrimSpace(*input.Name)
@@ -356,7 +360,7 @@ func (s *Service) prepareUpdate(ctx context.Context, id string, input UpdateInpu
 		}
 		input.AgentRef = &normalizedAgentRef
 	}
-	if input.ScopeID == nil && input.Name == nil && input.ExternalUID == nil && input.SourceResourceID == nil && input.Labels == nil && input.Config == nil && input.Credential == nil && !input.ClearCredential && input.Form == nil && input.AgentRef == nil {
+	if input == (UpdateInput{}) {
 		return Resource{}, UpdateInput{}, invalid("at least one field must be provided")
 	}
 	return current, input, nil

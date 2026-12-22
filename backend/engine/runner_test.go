@@ -17,6 +17,25 @@ import (
 	"google.golang.org/genai"
 )
 
+func TestRunnerPresentationRespectsOutputFormat(t *testing.T) {
+	instruction, _, err := prepareRunnerRequest(Request{Instruction: "按技能要求回答"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range []string{"按技能要求回答", "语气自然", "遵循任务和已启用技能的具体输出格式", "Markdown", "列表", "表格", "加粗", "图标或 emoji", "不套固定模板"} {
+		if !strings.Contains(instruction, rule) {
+			t.Errorf("missing presentation guidance %q", rule)
+		}
+	}
+	schema := json.RawMessage(`{"type":"object"}`)
+	for _, req := range []Request{{OutputSchema: schema}, {ResolvedExpert: &Expert{OutputSchema: schema}}} {
+		instruction, _, err := prepareRunnerRequest(req)
+		if err != nil || strings.Contains(instruction, "回答风格") || !strings.Contains(instruction, "完整 JSON 对象") {
+			t.Errorf("unexpected structured output guidance: %q, err=%v", instruction, err)
+		}
+	}
+}
+
 type loopTestModel struct {
 	mu       sync.Mutex
 	turns    int
@@ -826,7 +845,7 @@ func TestToolDecisionProgressTextDescribesRepositoryWork(t *testing.T) {
 	if got := toolDecisionProgressText([]string{"repository_tree__resource_orders", "repository_search"}); got != "正在并行读取代码仓库目录结构、检索代码仓库内容。" {
 		t.Fatalf("parallel repository progress = %q", got)
 	}
-	if got := toolDecisionProgressText([]string{"unknown_tool"}); got != "正在调用已授权资源收集当前任务所需的信息。" {
+	if got := toolDecisionProgressText([]string{"unknown_tool"}); got != "正在继续排查。" {
 		t.Fatalf("generic progress = %q", got)
 	}
 }
@@ -914,8 +933,11 @@ func TestAgentRunnerContinuesAfterToolFailure(t *testing.T) {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 	failed, resumedError, secondModel := false, false, 0
+	var progress []string
 	for _, event := range events {
 		switch event.Type {
+		case "assistant.progress":
+			progress = append(progress, fmt.Sprint(event.Payload["text"]))
 		case "tool.failed":
 			failed = true
 		case "model.resumed":
@@ -925,6 +947,9 @@ func TestAgentRunnerContinuesAfterToolFailure(t *testing.T) {
 		case "model.started":
 			secondModel++
 		}
+	}
+	if !slices.Equal(progress, []string{"正在继续排查。", "第一次工具失败，改用备用查询。"}) {
+		t.Fatalf("expected one public update per batch, got %v", progress)
 	}
 	if !failed || !resumedError || secondModel < 3 {
 		t.Fatalf("missing correction loop events: failed=%v resumedError=%v modelTurns=%d events=%+v", failed, resumedError, secondModel, events)
@@ -980,7 +1005,7 @@ func TestAgentRunnerSurfacesUnknownToolObservation(t *testing.T) {
 		if event.Type == "assistant.progress" && event.Payload["kind"] == "tool_decision" {
 			progress = true
 			text := fmt.Sprint(event.Payload["text"])
-			if text != "正在调用已授权资源收集当前任务所需的信息。" || strings.Contains(text, "not_registered") {
+			if text != "正在继续排查。" || strings.Contains(text, "not_registered") {
 				t.Fatalf("fallback progress should describe the next action without tool names: %q", text)
 			}
 		}

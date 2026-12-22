@@ -164,7 +164,7 @@ func (o *Orchestrator) Process(parent context.Context, sessionID string) (err er
 	}
 	traceCtx, executionTrace := observability.StartExecution(parent, "diagnosis",
 		attribute.String("opsseek.diagnosis.session_id", sessionID))
-	defer executionTrace.End(err)
+	defer func() { executionTrace.End(err) }()
 	parent = traceCtx
 	ctx, stop := context.WithCancel(parent)
 	if _, loaded := o.pending.LoadOrStore(sessionID, context.CancelFunc(stop)); loaded {
@@ -530,23 +530,18 @@ func (o *Orchestrator) completeDiagnosisReport(
 	if evidenceIDs == nil {
 		evidenceIDs = []string{}
 	}
-	reportStatus, conclusion := "succeeded", output
+	reportStatus := "succeeded"
 	for _, item := range result.Evidence {
 		if item.Status != engine.StatusSucceeded || item.Partial {
 			reportStatus = "warning"
 			break
 		}
 	}
-	if len(targetIDs) > 0 && len(evidenceIDs) == 0 {
+	if result.EvidenceIncomplete || len(targetIDs) > 0 && len(evidenceIDs) == 0 {
 		reportStatus = "warning"
-		conclusion = output + "\n\n> 未采集到工具证据；涉及资源状态或内容的结论请进一步核验。"
-	}
-	recommendations := json.RawMessage(`[]`)
-	if len(evidenceIDs) > 0 {
-		recommendations, _ = json.Marshal([]string{"查看已引用 Evidence 的来源、时间窗口和原始内容后再执行任何变更。"})
 	}
 	completion.Status = StatusSucceeded
-	completion.Report = &Report{SessionID: session.ID, Status: reportStatus, Conclusion: conclusion, Recommendations: recommendations, EvidenceIDs: evidenceIDs}
+	completion.Report = &Report{SessionID: session.ID, Status: reportStatus, Conclusion: output, Recommendations: json.RawMessage(`[]`), EvidenceIDs: evidenceIDs}
 	if err := o.saveCompletion(ctx, session.ID, completion); err != nil {
 		o.fail(ctx, session.ID, "session_finish", err)
 		return

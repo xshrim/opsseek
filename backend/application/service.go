@@ -26,19 +26,6 @@ const (
 	RuntimeKubernetes = "cloud_native"
 )
 
-func runtimeIcon(runtimeKind string) string {
-	switch runtimeKind {
-	case RuntimeHost:
-		return "lucide:Server"
-	case RuntimeDocker:
-		return "lucide:Boxes"
-	case RuntimeKubernetes:
-		return "lucide:CloudCog"
-	default:
-		return "lucide:Server"
-	}
-}
-
 type Store interface {
 	Create(context.Context, CreateInput) (Application, error)
 	CreateMany(context.Context, []CreateInput) ([]Application, error)
@@ -289,7 +276,6 @@ func PrepareCreateInput(in CreateInput) (CreateInput, error) {
 	in.Description = strings.TrimSpace(in.Description)
 	in.ExternalUID = strings.TrimSpace(in.ExternalUID)
 	in.RuntimeKind = strings.TrimSpace(in.RuntimeKind)
-	in.Icon = runtimeIcon(in.RuntimeKind)
 	var err error
 	if in.TechnicalOwnerIDs, err = normalizeOwnerIDs(in.TechnicalOwnerIDs); err != nil {
 		return CreateInput{}, err
@@ -349,7 +335,7 @@ func (s *Service) UpdateInProject(ctx context.Context, projectID, id string, in 
 	if strings.TrimSpace(projectID) == "" || strings.TrimSpace(id) == "" {
 		return Application{}, ErrInvalid
 	}
-	if in.Name == nil && in.Description == nil && in.Icon == nil && in.Status == nil && in.RuntimeKind == nil && in.ExternalUID == nil && in.Labels == nil && in.Critical == nil && in.TechnicalOwnerIDs == nil && in.OperationsOwnerIDs == nil && in.Instances == nil && in.Dependencies == nil && in.Relations == nil {
+	if in.Name == nil && in.Description == nil && in.Status == nil && in.RuntimeKind == nil && in.ExternalUID == nil && in.Labels == nil && in.Critical == nil && in.TechnicalOwnerIDs == nil && in.OperationsOwnerIDs == nil && in.Instances == nil && in.Dependencies == nil && in.Relations == nil {
 		return Application{}, ErrInvalid
 	}
 	if in.Name != nil {
@@ -371,8 +357,6 @@ func (s *Service) UpdateInProject(ctx context.Context, projectID, id string, in 
 		}
 		in.RuntimeKind = &runtimeKind
 	}
-	fixedIcon := runtimeIcon(runtimeKind)
-	in.Icon = &fixedIcon
 	if in.ExternalUID != nil {
 		value := strings.TrimSpace(*in.ExternalUID)
 		if len(value) > 512 {

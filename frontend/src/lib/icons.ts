@@ -12,7 +12,6 @@ export function iconGlyph(icon: string | undefined) {
     cloud: 'lucide:Cloud',
     project: 'lucide:FolderKanban',
     kubernetes: 'iconify:simple-icons:kubernetes',
-    application: 'lucide:AppWindow',
     endpoint: 'lucide:ArrowLeftRight',
     schedule: 'lucide:CalendarClock',
     postgresql: 'iconify:simple-icons:postgresql',

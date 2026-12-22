@@ -276,26 +276,27 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       }
       const current = options.getState();
       if (current.selectedSessionID !== state.selectedSessionID) return;
-      options.updateState({
-        interruptedReason: '',
-        generating: true,
-        snapshot: current.snapshot
-          ? {
-              ...current.snapshot,
-              queued_messages: [
-                ...(current.snapshot.queued_messages ?? []).filter(
-                  (message) => message.id !== created.id
-                ),
-                created
-              ],
-              messages: current.snapshot.messages
-            }
-          : current.snapshot
-      });
-      if (forceGuide) {
+      const guide = forceGuide && Boolean(created.guidance_for);
+      const snapshot = current.snapshot;
+      if (
+        snapshot &&
+        !snapshot.runs.some((run) => run.question_message_id === created.id)
+      ) {
+        const field =
+          created.guidance_for && !guide ? 'queued_messages' : 'messages';
+        options.updateState({
+          interruptedReason: '',
+          generating: true,
+          snapshot: {
+            ...snapshot,
+            [field]: [...(snapshot[field] ?? []), created]
+          }
+        });
+      }
+      if (guide) {
         await guideQueuedMessageRequest(state.selectedSessionID, created.id);
       }
-      if (activeExecution && !forceGuide) {
+      if (activeExecution && !guide) {
         await options.session.refresh(state.selectedSessionID);
       } else {
         await options.session.followQuestion(
@@ -305,7 +306,8 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       }
       if (options.getState().selectedSessionID !== state.selectedSessionID)
         return;
-      await options.scrollToQuestion(created.id, content);
+      if (!created.guidance_for || guide)
+        await options.scrollToQuestion(created.id, content);
       if (
         stopRequested &&
         options.getState().selectedSessionID === state.selectedSessionID

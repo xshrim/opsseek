@@ -3,6 +3,7 @@
   import {
     Activity,
     AlertCircle,
+    BookOpenCheck,
     BrainCircuit,
     Braces,
     ChevronDown,
@@ -11,6 +12,7 @@
     GitBranch,
     RefreshCw,
     Search,
+    UserSearch,
     Workflow,
     Wrench,
     X
@@ -67,9 +69,13 @@
     succeeded: '已完成',
     failed: '失败',
     cancelled: '已取消',
+    skipped: '已跳过',
+    unavailable: '不可用',
     waiting_approval: '等待审批'
   };
   const stepKindLabels: Record<string, string> = {
+    skill: '技能加载',
+    expert: '专家调查',
     model: '模型推理',
     assistant: '模型输出',
     tool: '工具调用',
@@ -79,6 +85,8 @@
     execution: '任务编排'
   };
   const stepIconMap = {
+    skill: BookOpenCheck,
+    expert: UserSearch,
     model: BrainCircuit,
     assistant: Braces,
     tool: Wrench,
@@ -522,6 +530,50 @@
               <dt>开始</dt>
               <dd>{formatTime(selectedStep.started_at)}</dd>
             </div>
+            {#if selectedStep.kind === 'skill' || selectedStep.kind === 'expert'}
+              {@const meta = selectedStep.metadata ?? {}}
+              <div>
+                <dt>版本</dt>
+                <dd>
+                  {meta.version ??
+                    meta.skill_version_id ??
+                    meta.source_version_id ??
+                    meta.expert_version_id ??
+                    meta.expert_group_version_id ??
+                    '—'}
+                </dd>
+              </div>
+              {#if selectedStep.kind === 'skill'}
+                <div>
+                  <dt>来源</dt>
+                  <dd>
+                    {meta.activation === 'on_demand'
+                      ? '按需加载'
+                      : label(String(meta.source ?? 'user'), {
+                          user: '任务指定',
+                          context: '上下文匹配',
+                          expert: '专家绑定'
+                        })}
+                  </dd>
+                </div>
+                {#if meta.reason}
+                  <div>
+                    <dt>原因</dt>
+                    <dd>{meta.reason}</dd>
+                  </div>
+                {/if}
+              {:else}
+                {#if typeof meta.resolution_us === 'number'}<div>
+                    <dt>配置解析</dt>
+                    <dd>{meta.resolution_us / 1000} ms</dd>
+                  </div>{/if}
+                {#if meta.member_count != null}
+                  <div>
+                    <dt>专家组成员</dt>
+                    <dd>{meta.member_count} 人</dd>
+                  </div>{/if}
+              {/if}
+            {/if}
             <div>
               <dt>父步骤</dt>
               <dd>{selectedStep.parent_id || '顶层步骤'}</dd>
@@ -992,6 +1044,12 @@
     box-sizing: border-box;
     margin-bottom: 10px;
   }
+  .trace-node-kind-skill {
+    --trace-kind-color: var(--theme-info, var(--theme-action));
+  }
+  .trace-node-kind-expert {
+    --trace-kind-color: var(--theme-accent);
+  }
   .trace-node-kind-model {
     --trace-kind-color: var(--theme-action);
   }
@@ -1029,33 +1087,9 @@
     border: 1px solid var(--theme-border);
     border-radius: 6px;
   }
-  .trace-node-icon-model,
-  .trace-node-kind-text-model {
-    color: var(--theme-action);
-  }
-  .trace-node-icon-assistant,
-  .trace-node-kind-text-assistant {
-    color: var(--theme-fg-muted);
-  }
-  .trace-node-icon-tool,
-  .trace-node-kind-text-tool {
-    color: var(--theme-success);
-  }
-  .trace-node-icon-knowledge,
-  .trace-node-kind-text-knowledge {
-    color: var(--theme-warning);
-  }
-  .trace-node-icon-workflow,
-  .trace-node-kind-text-workflow {
-    color: var(--theme-info, var(--theme-action));
-  }
-  .trace-node-icon-evidence,
-  .trace-node-kind-text-evidence {
-    color: var(--theme-accent);
-  }
-  .trace-node-icon-execution,
-  .trace-node-kind-text-execution {
-    color: var(--theme-action);
+  .trace-node-icon,
+  .trace-node-kind-label {
+    color: var(--trace-kind-color);
   }
   .trace-node-copy {
     min-width: 0;

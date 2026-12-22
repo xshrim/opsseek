@@ -12,6 +12,7 @@
   import Pagination from '../../components/Pagination.svelte';
   import { pageSizePreference } from '../../lib/paginationPreferences';
   import { resourceHasConnector } from '../../lib/resources';
+  import { hasResourcePermission } from '../access/accessUtils';
   import {
     removeResource,
     removeResources,
@@ -36,8 +37,6 @@
   } from '../../lib/api';
   import type { ApplicationResourceCreationRequest } from '../project/projectTypes';
 
-  export let visibleResources: Resource[] = [];
-  export let resourceScopeIDs: string[] = [];
   export let workflowOnly = false;
   export let workflowRequest: ApplicationResourceCreationRequest | null = null;
   export let workflowPositionTarget = '';
@@ -46,20 +45,12 @@
     resource: Resource | null
   ) => void = () => {};
   export let selectedResourceId = '';
-  export let resourceNavigationTarget: {
-    id: string;
-    name: string;
-    token: number;
-  } | null = null;
+  export let initialResourceName = '';
   export let resourceConnectionChecks: Record<string, ConnectionCheck | null> =
     {};
   export let operationSnapshots: Record<string, MCPSnapshot[]> = {};
   export let busy = false;
   export let connectionBusy = false;
-  export let resourceCanManage: (
-    resource: Resource,
-    permission: string
-  ) => boolean;
   export let resourceCreateScopeOptions: Array<{
     id: string;
     type: string;
@@ -70,18 +61,12 @@
     type: string;
     name: string;
   }> = [];
-  export let resourcePermissionLabel: (resource: Resource) => string = () =>
-    '可查看';
   export let onSelectResourceScope: (scopeId: string) => void = () => {};
   export let onWorkspaceReload: () => void | Promise<void> = () => {};
   export let scopeType: (id: string) => string;
   export let formatDate: (value: string) => string;
   export let resourceIcon: (kind: string) => string;
-  export let selectedResource: Resource | null = null;
-  export let selectedResourceCanDelete = false;
-  export let selectedResourceHasConnector = false;
   export let selectedScopeId = '';
-  export let selectedResourceCanUpdate = false;
   export let scopeName: (id: string) => string;
   export let onNotice: (message: string) => void = () => {};
   export let onError: (message: string) => void = () => {};
@@ -106,6 +91,14 @@
   } | null = null;
   let detailId = '';
   let detailRequest: AbortController | undefined;
+  $: selectedResource =
+    serverResourceItems.find((item) => item.id === selectedResourceId) ??
+    resources.find((item) => item.id === selectedResourceId);
+  $: selectedResourceHasConnector = Boolean(
+    selectedResource &&
+    hasResourcePermission(selectedResource, 'resource:use') &&
+    resourceHasConnector(selectedResource)
+  );
   $: connectionCheck = resourceConnectionChecks[selectedResourceId] ?? null;
   $: childSurfaceActive = Boolean(session || detailId);
   $: if (detailId && selectedResourceId !== detailId) detailId = '';
@@ -135,7 +128,17 @@
       scopeId: selectedScopeId
     };
   }
+  function editScopeOptions(
+    resource: Resource | undefined,
+    options: typeof resourceUpdateScopeOptions
+  ) {
+    if (!resource || options.some((scope) => scope.id === resource.scope_id))
+      return options;
+    const id = resource.scope_id;
+    return [{ id, type: scopeType(id), name: scopeName(id) }, ...options];
+  }
   function openResourceEditor(resource: Resource) {
+    if (!hasResourcePermission(resource, 'resource:update')) return;
     selectedResourceId = resource.id;
     if (!resourceEditorFor(resource.kind)) {
       detailId = resource.id;
@@ -143,7 +146,6 @@
       return;
     }
     detailId = '';
-    onSelectResourceScope(resource.scope_id);
     session = {
       category: resourceCategoryFor(resource),
       form: resourceFormFor(resource),
@@ -156,6 +158,14 @@
     if (workflowRequest) onWorkflowComplete(workflowRequest.id, resource);
   }
   function upsertResource(saved: Resource) {
+    const previous =
+      serverResourceItems.find((item) => item.id === saved.id) ??
+      resources.find((item) => item.id === saved.id);
+    if (previous && previous.scope_id !== saved.scope_id) {
+      if (!workflowOnly) void onWorkspaceReload();
+    } else if (!saved.permissions && previous?.permissions) {
+      saved = { ...saved, permissions: previous.permissions };
+    }
     resources = resources.some((item) => item.id === saved.id)
       ? resources.map((item) => (item.id === saved.id ? saved : item))
       : [saved, ...resources];
@@ -191,7 +201,7 @@
     }
   }
   async function toggleResourceStatus(resource: Resource) {
-    if (busy) return;
+    if (busy || !hasResourcePermission(resource, 'resource:update')) return;
     const status = resource.status === 'active' ? 'disabled' : 'active';
     busy = true;
     try {
@@ -297,12 +307,14 @@
   }
 
   async function testResourceRowConnection(resource: Resource) {
+    if (!hasResourcePermission(resource, 'resource:use')) return;
     selectedResourceId = resource.id;
     await testResourceConnection(resource);
   }
 
   async function deleteSelectedResource(resource = selectedResource) {
-    if (!resource || !resourceCanManage(resource, 'resource:delete')) return;
+    if (!resource || !hasResourcePermission(resource, 'resource:delete'))
+      return;
     resourceActionBusy = true;
     onError('');
     try {
@@ -327,7 +339,8 @@
     const ids = requestedIds.filter((id) =>
       resources.some(
         (resource) =>
-          resource.id === id && resourceCanManage(resource, 'resource:delete')
+          resource.id === id &&
+          hasResourcePermission(resource, 'resource:delete')
       )
     );
     if (ids.length === 0) return;
@@ -351,7 +364,7 @@
   }
 
   function requestResourceDelete(resource: Resource) {
-    if (resourceCanManage(resource, 'resource:delete'))
+    if (hasResourcePermission(resource, 'resource:delete'))
       resourceDeleteTargets = [resource];
   }
 
@@ -359,7 +372,7 @@
     resourceDeleteTargets = selectedResourceIds
       .map((id) => resources.find((resource) => resource.id === id))
       .filter((resource): resource is Resource =>
-        Boolean(resource && resourceCanManage(resource, 'resource:delete'))
+        Boolean(resource && hasResourcePermission(resource, 'resource:delete'))
       );
   }
 
@@ -375,7 +388,9 @@
   let resourceForm = '全部';
   let resourceSearch = '';
   let selectedCatalogTags: string[] = [];
-  let resourceFilterQuery = '';
+  let resourceFilterQuery = initialResourceName
+    ? `name:"${initialResourceName.replaceAll('"', '\\"')}"`
+    : '';
   let resourcePage = 1;
   $: resourcePageSize = $pageSizePreference;
   let previousResourceFilterSignature = '';
@@ -384,8 +399,9 @@
   let resourcePageLoading = false;
   let resourcePageError = '';
   let resourceRequestGeneration = 0;
-  let handledResourceNavigationToken = 0;
-  let resourceFieldValues: Record<string, string> = {};
+  let resourceFieldValues: Record<string, string> = initialResourceName
+    ? { name: initialResourceName }
+    : {};
   const resourceSearchFields = [
     { key: 'name', label: '名称', placeholder: '输入资源名称' },
     { key: 'kind', label: '类型', placeholder: '输入资源类型' },
@@ -402,15 +418,6 @@
       ]
     }
   ];
-  $: if (
-    resourceNavigationTarget &&
-    resourceNavigationTarget.token !== handledResourceNavigationToken
-  ) {
-    handledResourceNavigationToken = resourceNavigationTarget.token;
-    selectedResourceId = resourceNavigationTarget.id;
-    resourceFilterQuery = `name:"${resourceNavigationTarget.name.replaceAll('"', '\\"')}"`;
-    resourceFieldValues = { name: resourceNavigationTarget.name };
-  }
   $: resourceFreeQuery = freeSearchQuery(
     resourceFilterQuery,
     resourceSearchFields
@@ -425,14 +432,11 @@
     Math.ceil(resourceCatalogTotal / resourcePageSize)
   );
   $: if (resourcePage > resourcePageCount) resourcePage = resourcePageCount;
-  $: resourceListScopeIDs =
-    resourceScopeIDs.length > 0
-      ? resourceScopeIDs
-      : ['__no_visible_resource_scope__'];
-  $: resourceRequestSignature = `${resourceListScopeIDs.join(',')}|${resourceCategory}|${resourceForm}|${resourcePage}|${resourcePageSize}|${resourceFilterQuery}|${JSON.stringify(resourceFieldValues)}`;
+  $: resourceRequestSignature = `${resourceFilterSignature}|${resourcePage}|${resourcePageSize}`;
   let previousResourceRequestSignature = '';
   $: if (
     !workflowOnly &&
+    selectedScopeId &&
     resourceRequestSignature !== previousResourceRequestSignature
   ) {
     previousResourceRequestSignature = resourceRequestSignature;
@@ -447,16 +451,24 @@
     serverResourceItems = [];
     try {
       const result = await api.resources(
-        resourceCategory === '全部' ? '' : resourceCategory,
+        selectedScopeId,
         resourcePage,
         resourcePageSize,
-        query,
-        resourceForm === '全部' ? '' : resourceForm,
-        resourceListScopeIDs,
-        resourceFieldValues
+        {
+          kind: resourceCategory === '全部' ? '' : resourceCategory,
+          form: resourceForm === '全部' ? '' : resourceForm,
+          query,
+          search: resourceFieldValues
+        }
       );
       if (generation !== resourceRequestGeneration) return;
       serverResourceItems = result.items;
+      const currentPage = new Map(result.items.map((item) => [item.id, item]));
+      resources = resources.map((item) => currentPage.get(item.id) ?? item);
+      selectedResourceIds = selectedResourceIds.filter((id) => {
+        const row = currentPage.get(id);
+        return !row || hasResourcePermission(row, 'resource:delete');
+      });
       resourceCatalogTotal = result.total ?? result.items.length;
     } catch (error) {
       if (generation === resourceRequestGeneration) {
@@ -470,6 +482,14 @@
   function selectResourceCategory(category: string, form = '全部') {
     resourceCategory = category;
     resourceForm = form;
+    if (
+      category === '全部' &&
+      initialResourceName &&
+      resourceFieldValues.name === initialResourceName
+    ) {
+      resourceFilterQuery = '';
+      resourceFieldValues = {};
+    }
   }
 
   function toggleCatalogTag(tag: string) {
@@ -492,7 +512,7 @@
 <section class="resources-layout">
   {#if !workflowOnly}
     <ResourceCatalogRail
-      resources={visibleResources}
+      {resources}
       category={resourceCategory}
       form={resourceForm}
       {selectedCatalogTags}
@@ -578,8 +598,6 @@
             {resourceConnectionChecks}
             {busy}
             {connectionBusyResourceIds}
-            {resourceCanManage}
-            {resourcePermissionLabel}
             {scopeType}
             {resourceScopeLabel}
             {resourceIcon}
@@ -599,7 +617,6 @@
                 {selectedResourceId}
                 {connectionCheck}
                 {formatDate}
-                {resourceCanManage}
                 {mcpServerEndpointFor}
                 applicationReferences={applicationReferences[resource.id] ?? []}
                 on:resourceupdate={(event) => upsertResource(event.detail)}
@@ -624,7 +641,10 @@
           {workflowOnly}
           {workflowPositionTarget}
           {resourceCreateScopeOptions}
-          {resourceUpdateScopeOptions}
+          resourceUpdateScopeOptions={editScopeOptions(
+            session.resource,
+            resourceUpdateScopeOptions
+          )}
           {scopeName}
           {scopeType}
           {activeMessage}
@@ -644,20 +664,32 @@
           selectedSchema={schemas.find(
             (schema) => schema.kind === selectedResource?.kind
           ) ?? null}
-          {selectedResourceCanDelete}
+          selectedResourceCanDelete={hasResourcePermission(
+            selectedResource,
+            'resource:delete'
+          )}
           {selectedResourceHasConnector}
-          {selectedResourceCanUpdate}
+          selectedResourceCanUpdate={hasResourcePermission(
+            selectedResource,
+            'resource:update'
+          )}
           {busy}
           {resourceActionBusy}
           {connectionBusy}
           {connectionCheck}
           {resources}
-          scopeOptions={resourceUpdateScopeOptions}
+          scopeOptions={editScopeOptions(
+            selectedResource,
+            resourceUpdateScopeOptions
+          )}
           {formatDate}
           {scopeName}
           {onError}
           {onNotice}
-          onSaved={upsertResource}
+          onSaved={(saved) => {
+            upsertResource(saved);
+            void loadResourceCatalogPage();
+          }}
           onClose={() => (detailId = '')}
           onDelete={() =>
             selectedResource && requestResourceDelete(selectedResource)}

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"log"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -50,7 +51,11 @@ func Setup(ctx context.Context, serviceName, environment, endpoint string, build
 		return noopShutdown(), nil
 	}
 	headers := exporterHeaders(os.Getenv("OPSK_OTEL_HEADERS"))
-	traceOptions := []otlptracehttp.Option{otlptracehttp.WithEndpointURL(endpoint)}
+	base, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil || base.Host == "" || (base.Scheme != "http" && base.Scheme != "https") {
+		return noopShutdown(), nil
+	}
+	traceOptions := []otlptracehttp.Option{otlptracehttp.WithEndpointURL(base.JoinPath("v1/traces").String())}
 	if len(headers) > 0 {
 		traceOptions = append(traceOptions, otlptracehttp.WithHeaders(headers))
 	}
@@ -58,7 +63,7 @@ func Setup(ctx context.Context, serviceName, environment, endpoint string, build
 	if err != nil {
 		return noopShutdown(), nil
 	}
-	metricOptions := []otlpmetrichttp.Option{otlpmetrichttp.WithEndpointURL(endpoint)}
+	metricOptions := []otlpmetrichttp.Option{otlpmetrichttp.WithEndpointURL(base.JoinPath("v1/metrics").String())}
 	if len(headers) > 0 {
 		metricOptions = append(metricOptions, otlpmetrichttp.WithHeaders(headers))
 	}
@@ -189,6 +194,8 @@ var instruments struct {
 	executionQueueWait    metric.Float64Histogram
 	executionRetries      metric.Int64Counter
 	leaseRecoveries       metric.Int64Counter
+	llmSteps              metric.Int64Counter
+	llmStepDuration       metric.Float64Histogram
 	llmRequestDuration    metric.Float64Histogram
 	llmInputTokens        metric.Int64Counter
 	llmOutputTokens       metric.Int64Counter
@@ -224,6 +231,8 @@ func initializeInstruments() {
 		instruments.executionQueueWait, _ = meter.Float64Histogram("opsseek.execution.queue.wait.duration", metric.WithUnit("s"))
 		instruments.executionRetries, _ = meter.Int64Counter("opsseek.execution.retries")
 		instruments.leaseRecoveries, _ = meter.Int64Counter("opsseek.execution.lease.recoveries")
+		instruments.llmSteps, _ = meter.Int64Counter("opsseek.llm.steps")
+		instruments.llmStepDuration, _ = meter.Float64Histogram("opsseek.llm.step.duration", metric.WithUnit("s"))
 		instruments.llmRequestDuration, _ = meter.Float64Histogram("opsseek.llm.request.duration", metric.WithUnit("s"))
 		instruments.llmInputTokens, _ = meter.Int64Counter("opsseek.llm.request.input_tokens")
 		instruments.llmOutputTokens, _ = meter.Int64Counter("opsseek.llm.request.output_tokens")
@@ -257,15 +266,13 @@ func RecordLeaseRecovery(ctx context.Context, component string) {
 	instruments.leaseRecoveries.Add(ctx, 1, metric.WithAttributes(attribute.String("component", component)))
 }
 
-func RecordLLMRequest(ctx context.Context, duration time.Duration, inputTokens, outputTokens int64, result string) {
+func recordStep(ctx context.Context, purpose, kind, result string, duration time.Duration) {
 	initializeInstruments()
-	attrs := metric.WithAttributes(attribute.String("result", result))
-	instruments.llmRequestDuration.Record(ctx, duration.Seconds(), attrs)
-	if inputTokens > 0 {
-		instruments.llmInputTokens.Add(ctx, inputTokens, metric.WithAttributes(attribute.String("token.kind", "input")))
-	}
-	if outputTokens > 0 {
-		instruments.llmOutputTokens.Add(ctx, outputTokens, metric.WithAttributes(attribute.String("token.kind", "output")))
+	attrs := metric.WithAttributes(attribute.String("purpose", purpose), attribute.String("step.kind", kind), attribute.String("result", result))
+	instruments.llmSteps.Add(ctx, 1, attrs)
+	instruments.llmStepDuration.Record(ctx, duration.Seconds(), attrs)
+	if kind == "model" {
+		instruments.llmRequestDuration.Record(ctx, duration.Seconds(), metric.WithAttributes(attribute.String("result", result)))
 	}
 }
 

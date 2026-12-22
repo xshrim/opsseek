@@ -37,7 +37,6 @@
   import {
     resourcesForRuntime,
     runtimeLabel,
-    runtimeIcon,
     javaArtifactFromCommandLine,
     normalizeRepositoryBinding,
     slugify,
@@ -102,7 +101,6 @@
     name: string;
     id: string;
     description: string;
-    icon: string;
     labels: string;
     critical: boolean;
     technicalOwnerIds: string[];
@@ -481,7 +479,6 @@
       name: application.name,
       id: application.id,
       description: application.description,
-      icon: runtimeIcon(application.runtime_kind),
       labels: formatLabels(application.labels),
       critical: application.critical,
       technicalOwnerIds: [...application.technical_owner_ids],
@@ -593,7 +590,6 @@
         name: '',
         id: '',
         description: '',
-        icon: runtimeIcon(runtimeKind),
         labels: '',
         critical: false,
         technicalOwnerIds: [],
@@ -843,7 +839,6 @@
           name: candidate.name,
           id: slugify(candidate.name),
           description: '',
-          icon: runtimeIcon(runtimeKind),
           labels: '',
           critical: false,
           technicalOwnerIds: [],
@@ -1394,7 +1389,6 @@
       name: draft.name.trim(),
       id: draft.id.trim(),
       description: draft.description.trim(),
-      icon: runtimeIcon(runtimeKind),
       labels: parseLabels(draft.labels),
       runtimeKind,
       externalUid:

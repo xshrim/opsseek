@@ -126,7 +126,7 @@ AI 诊断工作台不再根据用户文本把会话拆分为“普通对话”�
 
 解析出的资源工具实现只绑定到当前 Engine 执行，不写入共享的会话级工具实现注册表；这样同一代码仓库被不同应用以不同目录关联时，并发诊断不会串用目录 binding。代码仓库工具按需创建执行级临时快照：第一次真正读取时才 clone 或物化，之后同一执行复用该快照，并在执行结束时清理。默认读取会固定该快照的 HEAD；应用关联的 `revision` 或 `branch` 会在服务端注入，模型不能把源码读取切换到另一个 revision。
 
-无资源上下文的回答不需要 Evidence 或诊断假设；已选择资源但模型未调用工具时，回答会保留原文，同时标注资源相关结论尚待核验。只有产生工具证据时，系统才持久化 Evidence、受支持假设和相应的可追溯建议。
+普通对话无需引用。选择资源后若模型未调用工具，报告状态为 `warning`，回答保留原文。引用标记放在对应内容旁边，不强制每句、每段引用。系统仅持久化实际采集到的来源，不自动添加诊断建议。
 
 ### 3.6 Expert
 
@@ -521,24 +521,26 @@ Reasoning summary（阶段性分析摘要）
 
 ### 8.4 诊断进度叙事与前端展示契约
 
+引擎统一提供面向用户的回答风格指引。语气自然、专业，先回应用户的问题。简单回答保持简短，较长内容按需使用小标题、列表、表格和加粗，图标或 emoji 仅辅助表达状态和重点。任务和技能可指定具体格式。请求或专家指定输出 Schema 时，引擎仅注入 JSON 格式约束，省略通用排版建议。
+
 诊断场景的实时过程应让用户看到“当前判断 -> 正在做什么 -> 得到什么 -> 下一步为什么这样做”，而不是只看到一串工具名称。`assistant.progress` 的文本应使用自然语言说明阶段目标和决策依据；工具事件负责提供可折叠的调用明细；`model.resumed` 负责明确 Observation 已经回到模型并触发重新规划。推荐的展示形式如下（工具名和耗时仅为示例）：
 
 ```text
-收到，用户反馈响应慢和超时，属于典型性能问题。我现在开始诊断流程，首先进行首次评估：获取实例/表信息、性能与 VACUUM 配置、扩展情况，同时查看慢查询和当前活动查询。
+我先看看数据库里有没有耗时特别长的查询。
 
 postgresql_e9483c86__getCurrentActiveQueries 已完成 982ms · 还有 4 个动作 · 总耗时 1.02s
 
-初步评估已完成。数据库表都非常小，慢查询记录为空，当前无活动查询，说明数据量和查询本身不是直接瓶颈。接下来我并行检查连接状态、锁等待、实例指标和应用容器状态。
+这段时间没查到慢查询。请求也可能在等连接，我再看看连接占用和锁等待。
 
 postgresql_e9483c86__pg_core_connection_saturation 已完成 1.6s · 还有 5 个动作 · 总耗时 2.73s
 
-数据库侧检查结果很关键：连接利用率仅 18%，无锁等待、无阻塞查询、无慢查询，数据库本身并不是瓶颈。下一步转向应用层日志和连接池配置。
+数据库连接只用了 18%，采样时也没有锁等待。我接下来会对照超时日志，看看应用侧的连接池有没有排队。
 ```
 
 对应的最小事件序列为：
 
 ```text
-assistant.progress  {kind:"analysis", text:"收到……开始诊断流程……", iteration:1,
+assistant.progress  {kind:"tool_decision", text:"我先看看数据库里有没有耗时特别长的查询。", iteration:1,
                      action_count:0, remaining_actions:6, elapsed_ms:120}
 tool.requested      {tool:"postgresql…getCurrentActiveQueries", action_index:1,
                      action_count:1, remaining_actions:6, iteration:1}
@@ -549,7 +551,7 @@ tool.completed      {tool:"postgresql…getCurrentActiveQueries", duration_ms:98
                      remaining_actions:4, iteration:1}
 model.resumed       {iteration:1, kind:"observation", observations:[…],
                      action_count:1, remaining_actions:4, elapsed_ms:1110}
-assistant.progress  {kind:"analysis", text:"初步评估已完成……接下来并行检查……",
+assistant.progress  {kind:"tool_decision", text:"这段时间没查到慢查询。请求也可能在等连接，我再看看连接占用和锁等待。",
                      iteration:2, action_count:1, remaining_actions:5, elapsed_ms:1180}
 ```
 
@@ -557,7 +559,7 @@ assistant.progress  {kind:"analysis", text:"初步评估已完成……接下来
 
 - 可以展示阶段摘要、工具用途、环境观察摘要、耗时和动作计数，但不得展示隐藏 Chain-of-Thought、逐 token 推理、系统 Prompt、凭据或未脱敏工具参数/结果。
 - 阶段摘要必须是事实性、可验证、限长的陈述；如果模型没有提供安全摘要，运行时使用稳定模板（如“正在整理工具结果并重新评估下一步”），不能用空白或虚构内容替代。
-- 阶段摘要应采用自然语言，禁止“阶段 1”“阶段 2”或其他机械编号；没有新观察或路径变化时不得重复上一条摘要。工具决策摘要应与同一轮的临时流式文本去重，用户只看到一份阶段说明。
+- 每轮工具返回后，用一两句话说明发现或具体限制，以及下一步要检查的内容和原因。并行调用合并说明一次，最后一轮直接回答。工具决策摘要与同一轮的临时流式文本去重。若模型只发出调用，系统按上一批返回状态和下一批已知动作简述进度，不推测业务结论。
 - `总耗时` 使用 `elapsed_ms`，`已完成` 使用当前工具的 `duration_ms`；两者不能互换。
 - `还有 N 个动作` 仅在运行时确实知道 N 时展示；否则显示“后续动作待评估”，避免把动态规划误报成预先固定的计划。
 - 工具失败时使用“返回错误，正在重新评估”一类中性叙事，并在可折叠明细中保留脱敏后的错误分类和 Observation；不得把失败吞掉后继续显示“已完成”。

@@ -84,8 +84,7 @@ export function resourceHasConnector(resource: Resource) {
     'MinIO',
     'MySQL',
     'Redis',
-    'Kafka',
-    'RocketMQ'
+    'Kafka'
   ].includes(resource.kind);
 }
 

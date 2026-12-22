@@ -1,4 +1,8 @@
 <script lang="ts">
+  import {
+    hasResourcePermission,
+    resourcePermissionLabel
+  } from '../access/accessUtils';
   import ExpandableTable from '../../components/ExpandableTable.svelte';
   import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
   import ConnectionTest from '../../components/ConnectionTest.svelte';
@@ -23,12 +27,6 @@
     {};
   export let busy = false;
   export let connectionBusyResourceIds: string[] = [];
-  export let resourceCanManage: (
-    resource: Resource,
-    permission: string
-  ) => boolean;
-  export let resourcePermissionLabel: (resource: Resource) => string = () =>
-    '可查看';
   export let scopeType: (id: string) => string;
   export let resourceScopeLabel: (resource: Resource) => string;
   export let resourceIcon: (kind: string) => string;
@@ -92,7 +90,8 @@
   expandable
   selectable
   selectedIds={selectedResourceIds}
-  canSelectRow={(resource) => resourceCanManage(resource, 'resource:delete')}
+  canSelectRow={(resource) =>
+    hasResourcePermission(resource, 'resource:delete')}
   onSelectionChange={(ids) => (selectedResourceIds = ids)}
   className="resource-expandable-table"
   rowClass={(resource) =>
@@ -157,7 +156,9 @@
           message={resourceCheck?.message ?? ''}
           checkedAt={resourceCheck?.checked_at ?? ''}
           busy={connectionBusyResourceIds.includes(resource.id)}
-          disabled={busy || !resourceHasConnector(resource)}
+          disabled={busy ||
+            !resourceHasConnector(resource) ||
+            !hasResourcePermission(resource, 'resource:use')}
           tooltipText={resourceHasConnector(resource)
             ? ''
             : '此资源暂不支持连接测试'}
@@ -170,8 +171,8 @@
           class="icon-button edit-action"
           type="button"
           on:click|stopPropagation={() => onEdit(resource)}
-          disabled={busy || !resourceCanManage(resource, 'resource:update')}
-          data-tooltip={resourceCanManage(resource, 'resource:update')
+          disabled={busy || !hasResourcePermission(resource, 'resource:update')}
+          data-tooltip={hasResourcePermission(resource, 'resource:update')
             ? '编辑资源'
             : '无编辑权限'}
           aria-label="编辑资源"><Pencil size={15} aria-hidden="true" /></button
@@ -179,7 +180,7 @@
           class="icon-button"
           type="button"
           on:click|stopPropagation={() => onToggleStatus(resource)}
-          disabled={busy || !resourceCanManage(resource, 'resource:update')}
+          disabled={busy || !hasResourcePermission(resource, 'resource:update')}
           data-tooltip={resource.status === 'active' ? '停用资源' : '启用资源'}
           aria-label={resource.status === 'active' ? '停用资源' : '启用资源'}
           ><svelte:component
@@ -191,8 +192,8 @@
           class="icon-button danger-action delete-action"
           type="button"
           on:click|stopPropagation={() => onDelete(resource)}
-          disabled={busy || !resourceCanManage(resource, 'resource:delete')}
-          data-tooltip={resourceCanManage(resource, 'resource:delete')
+          disabled={busy || !hasResourcePermission(resource, 'resource:delete')}
+          data-tooltip={hasResourcePermission(resource, 'resource:delete')
             ? '删除资源'
             : '无删除权限'}
           aria-label="删除资源"><Trash2 size={15} aria-hidden="true" /></button

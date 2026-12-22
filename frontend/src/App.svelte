@@ -29,7 +29,6 @@
     UserRoundCog
   } from 'lucide-svelte';
   import {
-    resourceHasConnector,
     resourceIcon as getResourceIcon,
     resourceSchemaName as getResourceSchemaName
   } from './lib/resources';
@@ -52,7 +51,6 @@
   } from './lib/workspace';
   import {
     actorPermissionsAtScope as getActorPermissionsAtScope,
-    canManageResource,
     userRoleBindings as getUserRoleBindings,
     memberIDsAtScopes
   } from './features/access/accessUtils';
@@ -85,8 +83,6 @@
     type Platform,
     type Project,
     type Resource,
-    type ResourceRoleBinding,
-    type ResourceRoleDefinition,
     type ResourceSchema,
     type RoleBinding,
     type RoleDefinition,
@@ -251,12 +247,7 @@
   let schemas: ResourceSchema[] = [];
   let selectedScopeId = '';
   let selectedResourceId = '';
-  let resourceNavigationToken = 0;
-  let resourceNavigationTarget: {
-    id: string;
-    name: string;
-    token: number;
-  } | null = null;
+  let resourceNavigationName = '';
   let projectApplicationFocusId = '';
   let selectedApplicationId = '';
   let connectionBusy = false;
@@ -265,8 +256,6 @@
   let groupMembers: Record<string, string[]> = {};
   let roles: RoleDefinition[] = [];
   let bindings: RoleBinding[] = [];
-  let resourceRoles: ResourceRoleDefinition[] = [];
-  let resourceRoleBindings: ResourceRoleBinding[] = [];
   let accessTab: AccessTab = 'teams';
   let openCreateTeamRequest = 0;
   let applicationResourceRequest: ApplicationResourceCreationRequest | null =
@@ -318,17 +307,6 @@
   $: visibleResources = selectedScopeId
     ? resources.filter((resource) => resourceInActiveWorkspace(resource))
     : resources;
-  $: resourceWorkspaceScopeIDs =
-    activeScope?.type === 'platform'
-      ? scopeChoices.map((scope) => scope.id)
-      : activeScope?.type === 'team'
-        ? [
-            ...(selectedTeam ? [selectedTeam.scope.id] : []),
-            ...selectedTeamProjects.map((project) => project.scope.id)
-          ]
-        : activeScope?.type === 'project' && selectedProject
-          ? [selectedProject.scope.id]
-          : scopeChoices.map((scope) => scope.id);
   $: overviewMemberScopeIDs =
     activeScope?.type === 'platform'
       ? scopeChoices.map((scope) => scope.id)
@@ -350,17 +328,6 @@
     ? memberIDsAtScopes(overviewMemberScopeIDs, bindings, groups, groupMembers)
         .size
     : null;
-  $: selectedResource =
-    resources.find((resource) => resource.id === selectedResourceId) ?? null;
-  $: selectedResourceCanUpdate = selectedResource
-    ? resourceCanManage(selectedResource, 'resource:update')
-    : false;
-  $: selectedResourceCanDelete = selectedResource
-    ? resourceCanManage(selectedResource, 'resource:delete')
-    : false;
-  $: selectedResourceHasConnector = Boolean(
-    selectedResource && resourceHasConnector(selectedResource)
-  );
   $: executableTargets = visibleResources;
   $: sidebarCompact =
     preferences.sidebar_mode === 'hover'
@@ -542,27 +509,13 @@
         api.teams(),
         api.schemas().catch(() => []),
         api.projects(),
-        Promise.allSettled([
-          api.groups(),
-          api.roles(),
-          api.bindings(),
-          api.resourceRoles(),
-          api.resourceBindings()
-        ])
+        Promise.allSettled([api.groups(), api.roles(), api.bindings()])
       ]);
       if (generation !== workspaceGeneration) return;
       platform = loadedPlatform;
       teams = teamPage;
       schemas = loadedSchemas;
       projects = loadedProjects;
-      resourceRoles =
-        permissionResult[3].status === 'fulfilled'
-          ? permissionResult[3].value
-          : [];
-      resourceRoleBindings =
-        permissionResult[4].status === 'fulfilled'
-          ? permissionResult[4].value
-          : [];
       groups =
         permissionResult[0].status === 'fulfilled'
           ? permissionResult[0].value
@@ -622,31 +575,33 @@
 
   async function loadScope(scopeID: string) {
     loadedScopeID = scopeID;
-    const generation = ++resourceGeneration;
     resources = [];
     resourceConnectionChecks = {};
     providers = [];
     skillCount = expertCount = 0;
     await Promise.all([
       loadDomainCatalogs(scopeID),
-      api
-        .workspaceResources(scopeID)
-        .then((items) => {
-          if (generation !== resourceGeneration || selectedScopeId !== scopeID)
-            return;
-          resources = items;
-          resourceConnectionChecks = Object.fromEntries(
-            resources.map((resource) => [
-              resource.id,
-              resource.connection_check ?? null
-            ])
-          );
-        })
-        .catch((error) => {
-          if (generation === resourceGeneration)
-            errorMessage = describeError(error, '工作区资源加载失败');
-        })
+      loadWorkspaceResources(scopeID)
     ]);
+  }
+
+  async function loadWorkspaceResources(scopeID: string) {
+    const generation = ++resourceGeneration;
+    try {
+      const items = await api.workspaceResources(scopeID);
+      if (generation !== resourceGeneration || selectedScopeId !== scopeID)
+        return;
+      resources = items;
+      resourceConnectionChecks = Object.fromEntries(
+        items.map((resource) => [
+          resource.id,
+          resource.connection_check ?? null
+        ])
+      );
+    } catch (error) {
+      if (generation === resourceGeneration)
+        errorMessage = describeError(error, '工作区资源加载失败');
+    }
   }
 
   async function loadDomainCatalogs(scopeID: string) {
@@ -756,7 +711,8 @@
     }
   }
 
-  function chooseView(nextView: View) {
+  function chooseView(nextView: View, resourceName = '') {
+    resourceNavigationName = resourceName;
     view = nextView;
     void loadPage(nextView);
     if (nextView !== 'diagnosis') selectedApplicationId = '';
@@ -1038,51 +994,6 @@
         scopeChoices
       ).includes('provider:manage')
   );
-
-  function resourceCanManage(resource: Resource, permission: string) {
-    return canManageResource(
-      resource,
-      permission,
-      selectedScopeId,
-      isPlatformAdmin,
-      actorPermissionsAtScope(resource.scope_id)
-    );
-  }
-
-  function resourcePermissionLabel(resource: Resource) {
-    if (isPlatformAdmin) return '可管理';
-    const permissions = new Set(actorPermissionsAtScope(resource.scope_id));
-    const rolePermissions = new Map(
-      resourceRoles.map((role) => [role.id, role.permissions])
-    );
-    const groupIDs = new Set(
-      groups
-        .filter((group) =>
-          groupMembers[group.id]?.includes(currentUser?.id ?? '')
-        )
-        .map((group) => group.id)
-    );
-    for (const binding of resourceRoleBindings) {
-      if (
-        binding.resource_id !== resource.id ||
-        (binding.subject_type === 'user' &&
-          binding.subject_id !== currentUser?.id) ||
-        (binding.subject_type === 'group' && !groupIDs.has(binding.subject_id))
-      )
-        continue;
-      for (const permission of rolePermissions.get(binding.role_id) ?? [])
-        permissions.add(String(permission));
-    }
-    if (
-      ['resource:create', 'resource:update', 'resource:delete'].some(
-        (permission) => permissions.has(permission)
-      )
-    )
-      return '可管理';
-    if (permissions.has('resource:use')) return '可使用';
-    if (permissions.has('resource:read')) return '可查看';
-    return '无权限';
-  }
 
   function userRoleBindings(userID: string) {
     return getUserRoleBindings(userID, groups, groupMembers, bindings);
@@ -1509,13 +1420,7 @@
               );
               selectedTeamId = project?.team_id ?? team?.id ?? '';
               selectedProjectId = project?.id ?? '';
-              resourceNavigationToken += 1;
-              resourceNavigationTarget = {
-                id: resource.id,
-                name: resource.name,
-                token: resourceNavigationToken
-              };
-              chooseView('resource');
+              chooseView('resource', resource.name);
             }}
             onNavigateToProjectApplication={async (project, applicationRef) => {
               selectedTeamId = project.team_id;
@@ -1545,7 +1450,6 @@
           </div>{/if}
         {#if applicationResourceRequest}
           {#if ResourcePage}<ResourcePage
-              {visibleResources}
               bind:selectedResourceId
               bind:childSurfaceActive={resourceChildSurfaceActive}
               bind:busy
@@ -1558,9 +1462,6 @@
                 selectedTeamId = project?.team_id ?? team?.id ?? '';
                 selectedProjectId = project?.id ?? '';
               }}
-              onWorkspaceReload={loadWorkspace}
-              {resourceCanManage}
-              {resourcePermissionLabel}
               {scopeType}
               {resourceCreateScopeOptions}
               {resourceUpdateScopeOptions}
@@ -1592,45 +1493,30 @@
             </div>{/if}
         {/if}
       {:else if view === 'resource'}
-        {#if ResourcePage}<ResourcePage
-            {visibleResources}
-            resourceScopeIDs={resourceWorkspaceScopeIDs}
-            bind:selectedResourceId
-            {resourceNavigationTarget}
-            bind:resourceConnectionChecks
-            bind:childSurfaceActive={resourceChildSurfaceActive}
-            bind:busy
-            bind:connectionBusy
-            onSelectResourceScope={(scopeId) => {
-              selectedScopeId = scopeId;
-              const project = projects.find(
-                (item) => item.scope.id === scopeId
-              );
-              const team = teams.find((item) => item.scope.id === scopeId);
-              selectedTeamId = project?.team_id ?? team?.id ?? '';
-              selectedProjectId = project?.id ?? '';
-            }}
-            onWorkspaceReload={loadWorkspace}
-            {resourceCanManage}
-            {resourcePermissionLabel}
-            {scopeType}
-            {resourceCreateScopeOptions}
-            {resourceUpdateScopeOptions}
-            {formatDate}
-            {resourceIcon}
-            {selectedResource}
-            {selectedResourceCanDelete}
-            {selectedResourceHasConnector}
-            {selectedScopeId}
-            {selectedResourceCanUpdate}
-            {scopeName}
-            onNotice={(message) => (notice = message)}
-            onError={(message) => (errorMessage = message)}
-            bind:resources
-            {schemas}
-            {activeMessage}
-            {activeMessageTone}
-          />{:else}<div class="page-loading" aria-busy="true">
+        {#if ResourcePage}{#key selectedScopeId}<ResourcePage
+              bind:selectedResourceId
+              initialResourceName={selectedResourceId
+                ? resourceNavigationName
+                : ''}
+              bind:resourceConnectionChecks
+              bind:childSurfaceActive={resourceChildSurfaceActive}
+              bind:busy
+              bind:connectionBusy
+              onWorkspaceReload={() => loadWorkspaceResources(selectedScopeId)}
+              {scopeType}
+              {resourceCreateScopeOptions}
+              {resourceUpdateScopeOptions}
+              {formatDate}
+              {resourceIcon}
+              {selectedScopeId}
+              {scopeName}
+              onNotice={(message) => (notice = message)}
+              onError={(message) => (errorMessage = message)}
+              bind:resources
+              {schemas}
+              {activeMessage}
+              {activeMessageTone}
+            />{/key}{:else}<div class="page-loading" aria-busy="true">
             正在加载页面…
           </div>{/if}
       {:else if view === 'llm'}

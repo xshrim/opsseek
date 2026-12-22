@@ -505,25 +505,6 @@
   />
   {#if diagnosisContextTab === 'context'}
     <div class="diagnosis-context-fixed">
-      {#if coverageTargets.length > 0}
-        <section class="diagnosis-context-section">
-          <div class="diagnosis-context-section-title">
-            <strong>对象覆盖状态</strong>
-            <small
-              >{observedTargetCount} / {coverageTargets.length} 个本轮对象已加载或读取</small
-            >
-          </div>
-          <ul class="diagnosis-target-state-list">
-            {#each coverageTargets as target (target.resource_id)}
-              <li>
-                <span>{diagnosisResourceName(target.resource_id)}</span><small
-                  >{targetStatusLabel(target.status)}</small
-                >
-              </li>
-            {/each}
-          </ul>
-        </section>
-      {/if}
       <div class="diagnosis-context-budget" aria-label="上下文窗口使用量">
         <div class="diagnosis-context-budget-head">
           <strong>上下文窗口</strong><span
@@ -1226,6 +1207,25 @@
     </div>
   {:else}
     <div class="diagnosis-evidence-pane">
+      {#if coverageTargets.length > 0}
+        <section class="diagnosis-target-coverage" aria-label="对象覆盖状态">
+          <div class="diagnosis-evidence-section-title">
+            <span>对象覆盖状态</span>
+            <small
+              >{observedTargetCount} / {coverageTargets.length} 个本轮对象已加载或读取</small
+            >
+          </div>
+          <ul class="diagnosis-target-state-list">
+            {#each coverageTargets as target (target.resource_id)}
+              <li>
+                <span>{diagnosisResourceName(target.resource_id)}</span><small
+                  >{targetStatusLabel(target.status)}</small
+                >
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
       <section class="diagnosis-causal-chain-panel" aria-label="精选因果证据链">
         <div class="diagnosis-evidence-section-title">
           <span>精选因果证据链</span>

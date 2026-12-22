@@ -26,6 +26,23 @@ it('distinguishes zero duration from unrecorded and active events', () => {
   ).toBe('进行中');
 });
 
+it('keeps evidence inside a single pair of parallel markers', () => {
+  const steps = [
+    { id: 'm', kind: 'model', name: 'm' },
+    { id: 'a', parent_id: 'm', kind: 'tool', name: 'a', parallel: true },
+    { id: 'b', parent_id: 'm', kind: 'knowledge', name: 'b', parallel: true },
+    { id: 'c', parent_id: 'a', kind: 'evidence', name: 'c' },
+    { id: 'd', parent_id: 'b', kind: 'evidence', name: 'd' }
+  ];
+  const ids = (collapsed: string[]) =>
+    flattenObservabilitySteps(steps, new Set(collapsed)).map(
+      (item) => item.marker ?? item.step?.id
+    );
+  expect(ids([])).toEqual(['m', 'start', 'a', 'c', 'b', 'd', 'end']);
+  expect(ids(['a'])).toEqual(['m', 'start', 'a', 'b', 'd', 'end']);
+  expect(ids(['m'])).toEqual(['m']);
+});
+
 it('keeps cyclic parent data renderable', () => {
   const steps = [
     { id: 'a', parent_id: 'b', kind: 'tool', name: 'a' },

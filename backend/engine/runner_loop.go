@@ -60,6 +60,16 @@ func (state *agentLoopState) beginTurn(request Request, sharedBudget *executionB
 }
 
 func (state *agentLoopState) commitTurn(sharedBudget *executionBudget, callbacks *agentRunCallbacks) {
+	if !state.turn.open {
+		return
+	}
+	if callbacks.sink != nil {
+		payload := map[string]any{"iteration": state.iterations, "has_tool_calls": state.turn.hasFunctionCall}
+		if usage := state.turn.usage; usage != nil {
+			payload["input_tokens"], payload["output_tokens"] = int64(usage.PromptTokenCount), int64(usage.CandidatesTokenCount)
+		}
+		_ = callbacks.sink(Event{Type: "model.completed", Status: StatusRunning, Payload: payload})
+	}
 	if state.turn.usage != nil {
 		state.promptTokens += int64(state.turn.usage.PromptTokenCount)
 		state.completionTokens += int64(state.turn.usage.CandidatesTokenCount)
@@ -106,14 +116,19 @@ func (execution *agentExecution) run(prompt string) (Result, error) {
 	callbacks := execution.callbacks
 	defer callbacks.releaseTokenReservation()
 	state := &agentLoopState{}
-	// Emit the first model-turn boundary before entering ADK. This makes model
-	// queue/network latency visible to streaming clients; subsequent turns are
-	// opened when ADK yields the next model response.
-	if !state.beginTurn(request, sharedBudget, sink, modelIteration, callbacks.model) {
+	var previousOutcome string
+	// Open each turn before ADK builds its input, including provider latency.
+	callbacks.beginModelTurn = func() bool {
+		return state.turn.open || state.beginTurn(request, sharedBudget, sink, modelIteration, callbacks.model)
+	}
+	if !callbacks.beginModelTurn() {
 		return state.partialResult(request, toolCalls.Load(), sink != nil, StatusFailed, "iteration_budget", "iteration budget exceeded"), errors.New("iteration budget exceeded")
 	}
 	for event, eventErr := range adkRunner.Run(ctx, request.ActorID, request.ExecutionID, genai.NewContentFromText(prompt, genai.RoleUser), agent.RunConfig{StreamingMode: streamingMode(request.Stream)}) {
 		if eventErr != nil {
+			if state.iterations > request.Budget.MaxIterations || sharedBudget != nil && sharedBudget.exceededIterations() {
+				return state.partialResult(request, toolCalls.Load(), sink != nil, StatusFailed, "iteration_budget", "iteration budget exceeded"), eventErr
+			}
 			if sinkErr := sinkFailure.get(); sinkErr != nil {
 				return state.partialResult(request, toolCalls.Load(), sink != nil, StatusFailed, "event_sink", publicError(sinkErr)), sinkErr
 			}
@@ -142,11 +157,6 @@ func (execution *agentExecution) run(prompt string) (Result, error) {
 			}
 			return state.partialResult(request, toolCalls.Load(), sink != nil, StatusFailed, code, publicError(errors.New(message))), errors.New(message)
 		}
-		if event.Content != nil && event.Content.Role == genai.RoleModel && !state.turn.open {
-			if !state.beginTurn(request, sharedBudget, sink, modelIteration, callbacks.model) {
-				return state.partialResult(request, toolCalls.Load(), sink != nil, StatusFailed, "iteration_budget", "iteration budget exceeded"), errors.New("iteration budget exceeded")
-			}
-		}
 		// Streaming providers may attach the same (or cumulative) usage metadata
 		// to several chunks. Keep the largest partial sample and replace it with
 		// the final aggregate, then commit exactly once when the turn closes.
@@ -173,8 +183,10 @@ func (execution *agentExecution) run(prompt string) (Result, error) {
 			if event.Content.Role == genai.RoleUser {
 				observations := execution.observeFunctionResponses(event.Content)
 				if len(observations) > 0 && sink != nil {
-					emitModelResumed(sink, request.ExecutionID, state.iterations, observations)
+					previousOutcome = emitModelResumed(sink, request.ExecutionID, state.iterations, observations)
 				}
+				// A batch of function responses does not close another model turn.
+				continue
 			}
 			if !event.Partial {
 				if state.turn.hasFunctionCall {
@@ -185,6 +197,16 @@ func (execution *agentExecution) run(prompt string) (Result, error) {
 					decisionText = safeProgressText(decisionText, 2000)
 					if decisionText == "" {
 						decisionText = toolDecisionProgressText(state.turn.toolNames)
+						if request.Purpose == PurposeDiagnosis && request.Profile == ProfileInteractive {
+							switch previousOutcome {
+							case "success":
+								decisionText = "上一步有了返回结果，" + decisionText
+							case "partial":
+								decisionText = "上一步只拿到了部分结果，" + decisionText
+							case "error":
+								decisionText = "上一步没拿到可用结果，" + decisionText
+							}
+						}
 					}
 					if sink != nil {
 						_ = sink(Event{ExecutionID: request.ExecutionID, Type: "assistant.progress", Status: StatusRunning, Payload: map[string]any{"text": decisionText, "iteration": state.iterations, "kind": "tool_decision", "tool_count": len(state.turn.toolNames), "parallel": len(state.turn.toolNames) > 1}})

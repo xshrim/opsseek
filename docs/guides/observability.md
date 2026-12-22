@@ -1,11 +1,12 @@
 # Execution observability
 
 OpsSeek uses OpenTelemetry as the only external tracing and metrics protocol.
-Set `OPSK_OTEL_ENDPOINT` to an OTLP HTTP endpoint exposed by an OpenTelemetry
+Set `OPSK_OTEL_ENDPOINT` to the OTLP HTTP base URL exposed by an OpenTelemetry
 Collector, Phoenix, Langfuse, or another compatible backend. The application
 continues to run when the collector is unavailable.
 For an endpoint that requires authentication, set `OPSK_OTEL_HEADERS` to a
 comma-separated list such as `Authorization=Bearer token`.
+OpsSeek appends `/v1/metrics` and `/v1/traces` to the base URL, preserving any proxy path prefix.
 
 Each diagnosis session, inspection run, and workflow run has an execution root
 span. Engine stages and model, tool, knowledge, evidence, and workflow-node
@@ -28,7 +29,7 @@ The top-level `观测` page searches the current
 user's visible diagnosis sessions, inspection runs, and workflow runs, then
 loads the durable Engine events for the selected record into a three-column
 trace view. The left column indexes executions, the middle column shows the
-ordered model, tool, retrieval, evidence, and workflow-node steps, and the
+ordered orchestration, skill, expert, model, tool, retrieval, evidence, and workflow-node steps, and the
 right column exposes the selected step's input, output, error, and metadata.
 The view is backed by the same PostgreSQL event store used for SSE and
 permission checks. Lists use `limit` and an opaque `cursor` ordered by creation time and ID. Pass the
@@ -60,6 +61,13 @@ spans and should be disabled again after the investigation.
 
 The following metrics are emitted through OTLP metrics.
 
+- `opsseek.llm.steps` counts finished steps and `opsseek.llm.step.duration` records their durations in seconds.
+  Both use `purpose`, `step.kind` and `result`. Step kinds include `execution`, `skill`, `expert`,
+  `model`, `tool`, `knowledge`, `evidence` and `workflow`. Filter by kind before aggregating durations because scopes overlap.
+  Expert investigation spans participation from expert or group resolution through execution termination.
+  Configuration resolution time is separate metadata. Each model round ends before tool execution.
+  Skipped skills and unavailable libraries have distinct results. Evidence status describes persistence,
+  with acquisition status in the event metadata. Names and execution IDs stay out of step metric labels.
 - `opsseek.engine.slot.active`, `opsseek.engine.slot.capacity`, and
   `opsseek.engine.slot.queued`
 - `opsseek.engine.slot.wait.duration` and `opsseek.execution.queue.wait.duration`

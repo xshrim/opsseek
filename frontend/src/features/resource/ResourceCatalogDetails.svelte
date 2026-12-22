@@ -1,4 +1,8 @@
 <script lang="ts">
+  import {
+    hasResourcePermission,
+    resourcePermissionLabel
+  } from '../access/accessUtils';
   import ReadonlyTable from '../../components/ReadonlyTable.svelte';
   import type {
     ApplicationReference,
@@ -31,10 +35,6 @@
   export let selectedResourceId = '';
   export let connectionCheck: ConnectionCheck | null = null;
   export let formatDate: (value: string) => string;
-  export let resourceCanManage: (
-    resource: Resource,
-    permission: string
-  ) => boolean;
   export let mcpServerEndpointFor: (resource: Resource) => string = () => '';
   export let applicationReferences: ApplicationReference[] = [];
 
@@ -145,7 +145,7 @@
     <RepositoryResourceDetails
       {resource}
       {formatDate}
-      canUpdate={resourceCanManage(resource, 'resource:update')}
+      canUpdate={hasResourcePermission(resource, 'resource:update')}
     />
   {:else}
     <GenericResourceDetails
@@ -154,7 +154,7 @@
       {connectionCheck}
       mcpServerEndpoint={mcpServerEndpointFor(resource)}
       {formatDate}
-      {resourceCanManage}
+      permissionLabel={resourcePermissionLabel(resource)}
     />
   {/if}
   <section class="resource-application-references">

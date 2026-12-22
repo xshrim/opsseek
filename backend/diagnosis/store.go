@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -379,13 +380,13 @@ func (s *store) Messages(ctx context.Context, sessionID string, limit int) ([]Me
 	return items, rows.Err()
 }
 
-// QueuedMessages returns only questions whose run has not started. Keeping
-// these messages separate from Messages prevents a future question from
-// entering the model prompt before the scheduler claims it.
+// Scheduler backlog and guidance for the currently streaming answer are distinct.
 func (s *store) QueuedMessages(ctx context.Context, sessionID string) ([]Message, error) {
 	rows, err := s.pool.Query(ctx, `SELECT m.id,m.session_id,m.role,m.content,m.metadata,m.created_at
 FROM diagnosis_runs r
 JOIN diagnosis_messages m ON m.id=r.question_message_id
+JOIN diagnosis_runs active ON active.id=m.metadata->>'guidance_for'
+ AND active.session_id=r.session_id AND active.status='running'
 WHERE r.session_id=$1 AND r.status='queued'
 ORDER BY r.sequence`, sessionID)
 	if err != nil {
@@ -420,7 +421,7 @@ func (s *store) UpdateQueuedMessage(ctx context.Context, sessionID, messageID, c
 	var metadata []byte
 	err = tx.QueryRow(ctx, `UPDATE diagnosis_messages m SET content=$3
 FROM diagnosis_runs r
-WHERE r.session_id=$1 AND r.question_message_id=m.id AND r.id=$2 AND r.status='queued'
+WHERE r.session_id=$1 AND r.question_message_id=m.id AND m.id=$2 AND r.status='queued'
 RETURNING m.id,m.session_id,m.role,m.content,m.metadata,m.created_at`, sessionID, messageID, content).
 		Scan(&item.ID, &item.SessionID, &item.Role, &item.Content, &metadata, &item.CreatedAt)
 	if err != nil {
@@ -554,7 +555,20 @@ func (s *store) AppendMessage(ctx context.Context, sessionID string, input Appen
 		return Message{}, mapStoreError(err)
 	}
 	var item Message
-	err = tx.QueryRow(ctx, `INSERT INTO diagnosis_messages(session_id,role,content,metadata) VALUES($1,$2,$3,$4::jsonb) RETURNING id,session_id,role,content,created_at,metadata`, sessionID, input.Role, input.Content, metadata).Scan(&item.ID, &item.SessionID, &item.Role, &item.Content, &item.CreatedAt, &metadata)
+	// A tool call can pause an answer without ending it. Finish commits the
+	// terminal events and run status under the same session lock.
+	err = tx.QueryRow(ctx, `WITH answering AS (
+ SELECT r.id FROM diagnosis_runs r
+ WHERE r.session_id=$1 AND r.status='running' AND EXISTS (
+   SELECT 1 FROM diagnosis_events e
+   WHERE e.run_id=r.id AND e.event_type='assistant.delta'
+     AND e.payload->>'attempt'=r.attempt::text AND e.payload->>'text' ~ '[^[:space:]]'
+ )
+)
+INSERT INTO diagnosis_messages(session_id,role,content,metadata)
+SELECT $1,$2,$3,$4::jsonb || COALESCE(
+ (SELECT jsonb_build_object('guidance_for',id) FROM answering), '{}'::jsonb)
+RETURNING id,session_id,role,content,created_at,metadata`, sessionID, input.Role, input.Content, metadata).Scan(&item.ID, &item.SessionID, &item.Role, &item.Content, &item.CreatedAt, &metadata)
 	if err != nil {
 		return Message{}, mapStoreError(err)
 	}
@@ -1061,6 +1075,13 @@ func readSnapshot(ctx context.Context, store Store, session Session) (Snapshot, 
 		queuedMessages, err = queueReader.QueuedMessages(ctx, session.ID)
 		if err != nil {
 			return Snapshot{}, err
+		}
+		if len(queuedMessages) > 0 {
+			queued := make(map[string]bool, len(queuedMessages))
+			for _, message := range queuedMessages {
+				queued[message.ID] = true
+			}
+			messages = slices.DeleteFunc(messages, func(message Message) bool { return queued[message.ID] })
 		}
 	}
 	evidence, _, evidenceNext, err := store.EvidencePage(ctx, session.ID, 50, nil)

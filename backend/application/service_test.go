@@ -158,59 +158,6 @@ func TestCreateValidatesProjectAndCode(t *testing.T) {
 	}
 }
 
-func TestPrepareCreateInputUsesRuntimeIcon(t *testing.T) {
-	for _, test := range []struct {
-		runtimeKind string
-		wantIcon    string
-	}{
-		{RuntimeHost, "lucide:Server"},
-		{RuntimeDocker, "lucide:Boxes"},
-		{RuntimeKubernetes, "lucide:CloudCog"},
-	} {
-		selector := map[string]any{"process_command_line": "orders"}
-		if test.runtimeKind == RuntimeDocker {
-			selector = map[string]any{"container_name": "orders"}
-		} else if test.runtimeKind == RuntimeKubernetes {
-			selector = map[string]any{
-				"workload_name": "orders",
-				"namespace":     "default",
-				"workload_kind": "Deployment",
-			}
-		}
-		prepared, err := PrepareCreateInput(CreateInput{
-			ProjectID:   "project-1",
-			Name:        "Orders",
-			ID:          "orders-api",
-			RuntimeKind: test.runtimeKind,
-			Icon:        "data:image/png;base64,custom",
-			Instances: []CreateInstanceInput{{
-				Name:             "primary",
-				RuntimeKind:      test.runtimeKind,
-				TargetResourceID: "runtime-1",
-				Selector:         selector,
-			}},
-		})
-		if err != nil {
-			t.Fatalf("PrepareCreateInput(%s) error = %v", test.runtimeKind, err)
-		}
-		if prepared.Icon != test.wantIcon {
-			t.Fatalf("PrepareCreateInput(%s).Icon = %q, want %q", test.runtimeKind, prepared.Icon, test.wantIcon)
-		}
-	}
-}
-
-func TestUpdateInProjectUsesRuntimeIcon(t *testing.T) {
-	store := &testStore{app: Application{ID: "application-1", RuntimeKind: RuntimeDocker}}
-	service := NewService(store)
-	custom := "lucide:Heart"
-	if _, err := service.UpdateInProject(context.Background(), "project-1", "application-1", UpdateInput{Icon: &custom}); err != nil {
-		t.Fatalf("UpdateInProject() error = %v", err)
-	}
-	if store.update.Icon == nil || *store.update.Icon != "lucide:Boxes" {
-		t.Fatalf("updated icon = %v, want lucide:Boxes", store.update.Icon)
-	}
-}
-
 func TestCreateTopologyAnnotationRequiresProjectOrApplication(t *testing.T) {
 	store := &testStore{}
 	service := NewService(store)

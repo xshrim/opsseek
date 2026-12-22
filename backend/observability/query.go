@@ -324,23 +324,36 @@ func scanEventSteps(rows pgx.Rows, err error, after map[string]int64) ([]TraceSt
 		if json.Unmarshal(raw, &payload) != nil {
 			payload = map[string]any{}
 		}
-		if terminalStatus := eventTerminalStatus(typ, status); terminalStatus != "" {
+		if terminalStatus := eventTerminalStatus(typ, status); terminalStatus != "" && isExecutionBoundary(typ) {
 			terminalByExecution[executionID] = struct {
 				status string
 				seq    int64
 				at     time.Time
 			}{terminalStatus, sequence, occurred}
 		}
+		if typ == "model.resumed" {
+			continue
+		}
 		key, parentID := traceStepKey(executionID, typ, payload)
+		if key != "" && (eventKind(typ) == "skill" || eventKind(typ) == "expert" || typ == "evidence.failed") {
+			key += fmt.Sprintf(":%d", sequence)
+		}
 		if key == "" {
 			continue
 		}
 		state := states[key]
 		if state == nil {
-			state = &traceStepState{step: TraceStep{ID: key, ExecutionID: executionID, ParentID: parentID, Kind: eventKind(typ), Status: "running", Metadata: map[string]any{}}}
+			state = &traceStepState{step: TraceStep{ID: key, ExecutionID: executionID, ParentID: parentID, Kind: stepKind(typ, payload), Status: "running", Metadata: map[string]any{}}}
 			states[key] = state
 		}
 		updateTraceStep(state, typ, status, occurred, sequence, payload)
+		if typ == "model.completed" {
+			if output := states[fmt.Sprintf("%s:assistant:%d", executionID, payloadInt(payload, "iteration"))]; output != nil {
+				output.step.Status = "succeeded"
+				output.step.CompletedAt = timePtr(occurred)
+				output.lastSequence = sequence
+			}
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -355,39 +368,9 @@ func scanEventSteps(rows pgx.Rows, err error, after map[string]int64) ([]TraceSt
 			state.step.ParentID = knowledgeParent
 		}
 	}
-	modelGroups := make(map[string][]*traceStepState)
-	for _, state := range states {
-		if state.step.Kind == "model" {
-			modelGroups[state.step.ExecutionID] = append(modelGroups[state.step.ExecutionID], state)
-		}
-	}
-	for _, models := range modelGroups {
-		slices.SortStableFunc(models, func(left, right *traceStepState) int {
-			if left.step.StartedAt == nil || right.step.StartedAt == nil {
-				return 0
-			}
-			if left.step.StartedAt.Before(*right.step.StartedAt) {
-				return -1
-			}
-			if left.step.StartedAt.After(*right.step.StartedAt) {
-				return 1
-			}
-			return 0
-		})
-		for index := 0; index+1 < len(models); index++ {
-			current, next := models[index], models[index+1]
-			if current.step.Status != "running" || next.step.StartedAt == nil {
-				continue
-			}
-			current.step.Status = "succeeded"
-			current.step.CompletedAt = next.step.StartedAt
-			current.lastAt = next.step.StartedAt
-			current.lastSequence = max(current.lastSequence, next.step.Sequence)
-		}
-	}
 	parallelGroups := make(map[string][]*traceStepState)
 	for _, state := range states {
-		if state.step.ParentID != "" && (state.step.Kind == "tool" || state.step.Kind == "knowledge") {
+		if strings.HasPrefix(state.step.ParentID, state.step.ExecutionID+":model:") && (state.step.Kind == "tool" || state.step.Kind == "knowledge") {
 			parallelGroups[state.step.ParentID] = append(parallelGroups[state.step.ParentID], state)
 		}
 	}
@@ -395,16 +378,19 @@ func scanEventSteps(rows pgx.Rows, err error, after map[string]int64) ([]TraceSt
 		if len(siblings) < 2 {
 			continue
 		}
+		var changed int64
+		for _, state := range siblings {
+			changed = max(changed, state.lastSequence)
+		}
 		for _, state := range siblings {
 			state.step.Parallel = true
-			state.lastSequence = max(state.lastSequence, afterSequence(states, state.step.ExecutionID))
+			state.lastSequence = changed
 		}
 	}
 	for _, state := range states {
 		if terminal, ok := terminalByExecution[state.step.ExecutionID]; ok && state.step.Status == "running" {
 			state.step.Status = terminal.status
 			state.step.CompletedAt = timePtr(terminal.at)
-			state.lastAt = timePtr(terminal.at)
 			state.lastSequence = terminal.seq
 		}
 		if state.step.DurationMS == nil && state.step.StartedAt != nil && state.step.CompletedAt != nil {
@@ -460,7 +446,7 @@ func addInvestigationGroup(states map[string]*traceStepState, after map[string]i
 			if branch.step.CompletedAt != nil && (group.step.CompletedAt == nil || branch.step.CompletedAt.After(*group.step.CompletedAt)) {
 				group.step.CompletedAt = branch.step.CompletedAt
 			}
-			group.lastSequence = max(group.lastSequence, branch.lastSequence)
+			group.lastSequence += branch.lastSequence
 			switch branch.step.Status {
 			case "failed":
 				hasFailed = true
@@ -503,19 +489,8 @@ func investigationGroup(executionID string) string {
 	return strings.Join(parts[:3], ":") + ":investigations"
 }
 
-func afterSequence(states map[string]*traceStepState, executionID string) int64 {
-	var sequence int64
-	for _, state := range states {
-		if state.step.ExecutionID == executionID {
-			sequence = max(sequence, state.lastSequence)
-		}
-	}
-	return sequence
-}
-
 type traceStepState struct {
 	step         TraceStep
-	lastAt       *time.Time
 	lastSequence int64
 }
 
@@ -526,36 +501,35 @@ func traceStepKey(executionID, typ string, payload map[string]any) (string, stri
 	if typ == "execution.started" || typ == "execution.completed" || typ == "execution.failed" || typ == "execution.cancelled" {
 		return executionID + ":execution", ""
 	}
+	if kind == "skill" || kind == "expert" || typ == "knowledge.unavailable" {
+		parent := executionID + ":execution"
+		if iteration > 0 {
+			parent = fmt.Sprintf("%s:model:%d", executionID, iteration)
+		}
+		return executionID + ":" + kind + ":" + typ, parent
+	}
 	if kind == "tool" || kind == "knowledge" {
-		if callID == "" {
-			callID = fmt.Sprintf("action-%d", payloadInt(payload, "action_index"))
-		}
-		if callID == "action-0" {
-			callID = fmt.Sprintf("sequence-%d", payloadInt(payload, "call_sequence"))
-		}
+		callID = eventCallID(payload)
 		return executionID + ":" + kind + ":" + callID, executionID + ":model:" + fmt.Sprint(iteration)
 	}
 	if kind == "evidence" {
 		evidenceID := payloadString(payload, "evidence_id")
-		if evidenceID == "" {
+		if evidenceID == "" && typ != "evidence.failed" {
 			return "", ""
 		}
-		parentID := ""
-		if callID != "" {
+		parentID := executionID + ":execution"
+		if callID != "" || payloadInt(payload, "call_sequence") > 0 {
+			callID = eventCallID(payload)
 			parentID = executionID + ":tool:" + callID
 		}
 		return executionID + ":evidence:" + evidenceID, parentID
 	}
-	if kind == "model" || strings.HasPrefix(typ, "assistant.") {
-		phase := kind
-		if strings.HasPrefix(typ, "assistant.") {
-			phase = "assistant"
-		}
+	if kind == "model" || kind == "assistant" {
 		parentID := fmt.Sprintf("%s:model:%d", executionID, iteration)
-		if phase == "model" {
+		if kind == "model" || iteration == 0 {
 			parentID = executionID + ":execution"
 		}
-		return fmt.Sprintf("%s:%s:%d", executionID, phase, iteration), parentID
+		return fmt.Sprintf("%s:%s:%d", executionID, kind, iteration), parentID
 	}
 	if strings.HasPrefix(typ, "workflow.node.") {
 		nodeID := payloadString(payload, "node_id")
@@ -564,7 +538,7 @@ func traceStepKey(executionID, typ string, payload map[string]any) (string, stri
 		}
 		return executionID + ":workflow-node:" + nodeID, executionID + ":workflow"
 	}
-	if typ == "workflow.started" || typ == "workflow.completed" || typ == "workflow.failed" || typ == "workflow.cancelled" {
+	if typ == "workflow.started" || typ == "workflow.waiting_approval" || kind == "workflow" && isExecutionBoundary(typ) {
 		return executionID + ":workflow", ""
 	}
 	return "", ""
@@ -573,13 +547,16 @@ func traceStepKey(executionID, typ string, payload map[string]any) (string, stri
 func updateTraceStep(state *traceStepState, typ, status string, occurred time.Time, sequence int64, payload map[string]any) {
 	step := &state.step
 	if step.StartedAt == nil {
-		started := occurred
+		started := occurred.Add(-eventDuration(payload))
 		step.StartedAt = &started
 	}
-	state.lastAt = timePtr(occurred)
 	state.lastSequence = max(state.lastSequence, sequence)
 	step.Sequence = max(step.Sequence, sequence)
-	if status != "" {
+	if typ == "workflow.started" {
+		step.CompletedAt = nil
+		step.DurationMS = nil
+	}
+	if status != "" && step.CompletedAt == nil {
 		step.Status = string(status)
 	}
 	if terminal := eventTerminalStatus(typ, status); terminal != "" {
@@ -596,7 +573,7 @@ func updateTraceStep(state *traceStepState, typ, status string, occurred time.Ti
 	if value, ok := payload["output"]; ok {
 		step.Output = value
 	}
-	if value, ok := payload["text"]; ok && step.Output == nil {
+	if value, ok := payload["text"]; ok && (step.Output == nil || typ == "assistant.completed" || typ == "assistant.progress") {
 		step.Output = value
 	}
 	if value, ok := payload["error"]; ok {
@@ -606,11 +583,11 @@ func updateTraceStep(state *traceStepState, typ, status string, occurred time.Ti
 		duration := int64(value)
 		step.DurationMS = &duration
 	}
-	if name := firstPayloadString(payload, "tool", "model_name", "node_name", "detail"); name != "" {
+	if name := firstPayloadString(payload, "name", "node_name", "model_name", "tool", "detail", "id"); name != "" {
 		step.Name = name
 	} else if step.Name == "" {
 		step.Name = map[string]string{
-			"execution": "任务编排",
+			"execution": "任务编排", "skill": "技能加载", "expert": "专家调查", "evidence": "证据处理", "knowledge": "知识库不可用", "tool": "工具调用",
 			"model":     "模型推理",
 			"assistant": "模型输出",
 			"workflow":  "工作流",
@@ -621,11 +598,13 @@ func updateTraceStep(state *traceStepState, typ, status string, occurred time.Ti
 	}
 	if callID := payloadString(payload, "call_id"); callID != "" {
 		step.CallID = callID
+	} else if step.Kind == "evidence" && payloadInt(payload, "call_sequence") > 0 {
+		step.CallID = eventCallID(payload)
 	}
 	if evidenceID := payloadString(payload, "evidence_id"); evidenceID != "" {
 		step.EvidenceID = evidenceID
 	}
-	if payloadBool(payload, "parallel") {
+	if payloadBool(payload, "parallel") && step.Kind != "model" && step.Kind != "assistant" {
 		step.Parallel = true
 	}
 	for key, value := range payload {
@@ -639,7 +618,13 @@ func updateTraceStep(state *traceStepState, typ, status string, occurred time.Ti
 
 func eventTerminalStatus(typ, status string) string {
 	switch {
-	case typ == "execution.completed" || typ == "workflow.completed" || typ == "assistant.completed" || strings.HasSuffix(typ, ".completed"):
+	case typ == "workflow.waiting_approval":
+		return "waiting_approval"
+	case typ == "execution.skill.skipped":
+		return "skipped"
+	case typ == "knowledge.unavailable":
+		return "unavailable"
+	case typ == "execution.skill.activated" || typ == "evidence.recorded" || typ == "execution.plan.resolved" || strings.HasSuffix(typ, ".completed"):
 		return "succeeded"
 	case typ == "execution.failed" || typ == "workflow.failed" || strings.HasSuffix(typ, ".failed"):
 		return "failed"
@@ -689,8 +674,48 @@ func payloadBool(payload map[string]any, key string) bool {
 
 func timePtr(value time.Time) *time.Time { return &value }
 
+func eventDuration(payload map[string]any) time.Duration {
+	return time.Duration(max(0, payloadInt(payload, "duration_us"))) * time.Microsecond
+}
+
+func isExecutionBoundary(typ string) bool {
+	switch typ {
+	case "execution.completed", "execution.failed", "execution.cancelled", "workflow.completed", "workflow.failed", "workflow.cancelled":
+		return true
+	}
+	return false
+}
+
+func eventCallID(payload map[string]any) string {
+	if id := payloadString(payload, "call_id"); id != "" {
+		return id
+	}
+	if seq := payloadInt(payload, "call_sequence"); seq > 0 {
+		return fmt.Sprintf("sequence-%d", seq)
+	}
+	return fmt.Sprintf("action-%d", payloadInt(payload, "action_index"))
+}
+
+func stepKind(typ string, payload map[string]any) string {
+	if strings.HasPrefix(typ, "workflow.node.") {
+		switch fmt.Sprint(payload["node_type"]) {
+		case "tool":
+			return "tool"
+		case "retrieval":
+			return "knowledge"
+		}
+	}
+	return eventKind(typ)
+}
+
 func eventKind(typ string) string {
 	switch {
+	case strings.HasPrefix(typ, "assistant."):
+		return "assistant"
+	case strings.HasPrefix(typ, "execution.skill.") || typ == "execution.plan.resolved":
+		return "skill"
+	case strings.HasPrefix(typ, "expert.") || strings.HasPrefix(typ, "expert_group."):
+		return "expert"
 	case strings.HasPrefix(typ, "model."):
 		return "model"
 	case strings.HasPrefix(typ, "tool."):

@@ -449,18 +449,19 @@ const EventContextCompacted = "context.compacted"
 type EventSink func(Event) error
 
 type Result struct {
-	ExecutionID      string                 `json:"execution_id"`
-	Status           Status                 `json:"status"`
-	Output           string                 `json:"output,omitempty"`
-	PromptTokens     int64                  `json:"prompt_tokens,omitempty"`
-	CompletionTokens int64                  `json:"completion_tokens,omitempty"`
-	TotalTokens      int64                  `json:"total_tokens,omitempty"`
-	ToolCallCount    int                    `json:"tool_call_count,omitempty"`
-	TargetStates     []TargetExecutionState `json:"target_states,omitempty"`
-	Evidence         []EvidenceReference    `json:"evidence,omitempty"`
-	CitedEvidenceIDs []string               `json:"cited_evidence_ids,omitempty"`
-	ErrorCode        string                 `json:"error_code,omitempty"`
-	ErrorMessage     string                 `json:"error_message,omitempty"`
+	ExecutionID        string                 `json:"execution_id"`
+	Status             Status                 `json:"status"`
+	Output             string                 `json:"output,omitempty"`
+	PromptTokens       int64                  `json:"prompt_tokens,omitempty"`
+	CompletionTokens   int64                  `json:"completion_tokens,omitempty"`
+	TotalTokens        int64                  `json:"total_tokens,omitempty"`
+	ToolCallCount      int                    `json:"tool_call_count,omitempty"`
+	TargetStates       []TargetExecutionState `json:"target_states,omitempty"`
+	Evidence           []EvidenceReference    `json:"evidence,omitempty"`
+	CitedEvidenceIDs   []string               `json:"cited_evidence_ids,omitempty"`
+	EvidenceIncomplete bool                   `json:"evidence_incomplete,omitempty"`
+	ErrorCode          string                 `json:"error_code,omitempty"`
+	ErrorMessage       string                 `json:"error_message,omitempty"`
 }
 
 type TargetExecutionState struct {

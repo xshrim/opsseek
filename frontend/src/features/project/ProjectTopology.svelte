@@ -43,8 +43,7 @@
     instanceEndpointsTooltip,
     matchesSearchFields,
     preferredInstanceEndpoint,
-    projectNodeStatusLabel,
-    runtimeIcon
+    projectNodeStatusLabel
   } from './projectTypes';
   import {
     resourceCategoryFor,
@@ -943,7 +942,6 @@
     return {
       name: application.name,
       description: application.description,
-      icon: runtimeIcon(application.runtime_kind),
       runtime_kind: application.runtime_kind,
       external_uid: application.external_uid,
       labels: application.labels,

@@ -782,7 +782,6 @@ CREATE TABLE applications (
     project_id text NOT NULL,
     name text NOT NULL,
     description text DEFAULT ''::text NOT NULL,
-    icon text DEFAULT 'AppWindow'::text NOT NULL,
     status text DEFAULT 'active'::text NOT NULL,
     external_uid text DEFAULT ''::text NOT NULL,
     labels jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -795,7 +794,6 @@ CREATE TABLE applications (
     critical boolean DEFAULT false NOT NULL,
     technical_owner_ids text[] DEFAULT '{}'::text[] NOT NULL,
     operations_owner_ids text[] DEFAULT '{}'::text[] NOT NULL,
-    CONSTRAINT applications_icon_length CHECK (((length(icon) >= 1) AND (length(icon) <= 262144))),
     CONSTRAINT applications_id_check CHECK ((id ~ '^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$'::text)),
     CONSTRAINT applications_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 120))),
     CONSTRAINT applications_runtime_kind_check CHECK ((runtime_kind = ANY (ARRAY['virtual_machine'::text, 'containerized'::text, 'cloud_native'::text]))),
@@ -1056,7 +1054,7 @@ CREATE TABLE resources (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     deleted_at timestamp with time zone,
-    subtype text DEFAULT ''::text NOT NULL,
+    form text DEFAULT ''::text NOT NULL,
     agent_ref text,
     credential_ciphertext bytea,
     credential_key_version text DEFAULT ''::text NOT NULL,
@@ -1078,7 +1076,7 @@ CREATE TABLE resources (
     CONSTRAINT resources_schema_version_check CHECK ((schema_version > 0)),
     CONSTRAINT resources_source_resource_id_check CHECK ((length(source_resource_id) <= 512)),
     CONSTRAINT resources_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text]))),
-    CONSTRAINT resources_subtype_check CHECK ((length(btrim(subtype)) <= 120))
+    CONSTRAINT resources_form_check CHECK ((length(btrim(form)) <= 120))
 );
 
 CREATE TABLE skill_scope_defaults (
@@ -2919,7 +2917,7 @@ CREATE INDEX resources_scope_idx ON resources USING btree (scope_id) WHERE (dele
 
 CREATE UNIQUE INDEX resources_scope_name_unique ON resources USING btree (scope_id, lower(name)) WHERE (deleted_at IS NULL);
 
-CREATE INDEX resources_subtype_idx ON resources USING btree (subtype) WHERE (deleted_at IS NULL);
+CREATE INDEX resources_form_idx ON resources USING btree (form) WHERE (deleted_at IS NULL);
 
 CREATE INDEX role_bindings_scope_idx ON role_bindings USING btree (scope_id);
 
@@ -3618,25 +3616,3 @@ ALTER TABLE ONLY users
 
 ALTER TABLE ONLY users
     ADD CONSTRAINT users_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
-
--- Integrated from 0002_resource_form.sql.
-ALTER TABLE resources RENAME COLUMN subtype TO form;
-ALTER TABLE resources RENAME CONSTRAINT resources_subtype_check TO resources_form_check;
-ALTER INDEX resources_subtype_idx RENAME TO resources_form_idx;
-
--- Integrated from 0003_resource_config_form.sql.
-UPDATE resources
-SET config = CASE
-    WHEN config ? 'form' THEN config - 'subtype'
-    ELSE (config - 'subtype') || jsonb_build_object('form', config->'subtype')
-END
-WHERE config ? 'subtype';
-
--- Integrated from 0004_application_runtime_icons.sql.
-UPDATE applications
-SET icon = CASE runtime_kind
-    WHEN 'virtual_machine' THEN 'lucide:Server'
-    WHEN 'containerized' THEN 'lucide:Boxes'
-    WHEN 'cloud_native' THEN 'lucide:CloudCog'
-    ELSE 'lucide:Server'
-END;

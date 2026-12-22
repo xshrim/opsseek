@@ -38,6 +38,74 @@ func TestObservationNotifications(t *testing.T) {
 	wait()
 }
 
+func TestObservationStepLifecycle(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Pool(t)
+	var scope, session, run string
+	if err := pool.QueryRow(ctx, `INSERT INTO diagnosis_sessions(scope_id,status,scope_shared) SELECT id,'collecting',true FROM scopes WHERE scope_type='platform' RETURNING scope_id,id`).Scan(&scope, &session); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO diagnosis_runs(session_id,sequence) VALUES($1,1) RETURNING id`, session).Scan(&run); err != nil {
+		t.Fatal(err)
+	}
+	id := engine.AttemptExecutionID("diagnosis", run, 1, "main", 1)
+	store := engine.NewPostgresStore(pool)
+	if err := store.EnsureExecution(ctx, engine.Request{ExecutionID: id, ScopeID: scope, ActorID: "actor", Purpose: engine.PurposeDiagnosis}); err != nil {
+		t.Fatal(err)
+	}
+	initial := time.Now()
+	events := []struct{ typ, payload string }{
+		{"execution.started", "{}"},
+		{"expert_group.resolved", `{"name":"DB experts","member_count":2}`},
+		{"execution.skill.activated", `{"name":"SQL","duration_us":1200}`},
+		{"execution.skill.skipped", `{"name":"SQL"}`},
+		{"model.started", `{"iteration":1}`},
+		{"model.completed", `{"iteration":1}`},
+		{"tool.requested", `{"iteration":1,"call_id":"a"}`},
+		{"knowledge.requested", `{"iteration":1,"call_id":"b"}`},
+		{"evidence.recorded", `{"evidence_id":"r","call_id":"b","duration_us":3500}`},
+		{"knowledge.completed", `{"iteration":1,"call_id":"b"}`},
+		{"tool.failed", `{"iteration":1,"call_id":"a"}`},
+		{"execution.completed", "{}"},
+	}
+	appendEvent := func(i int) {
+		_, err := pool.Exec(ctx, `INSERT INTO engine_execution_events(execution_id,scope_id,actor_id,sequence,type,status,occurred_at,payload) VALUES($1,$2,'actor',$3,$4,'running',$5,$6::jsonb)`, id, scope, i+1, events[i].typ, initial.Add(time.Duration(i)*time.Second), events[i].payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	query := observability.NewQuery(pool)
+	after := map[string]int64{}
+	read := func() map[string]observability.TraceStep {
+		_, steps, err := query.Get(ctx, authorization.ScopeFilter{ScopeIDs: []string{scope}}, "actor", "diagnosis", "diagnosis:"+session, after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items := map[string]observability.TraceStep{}
+		for _, step := range steps {
+			items[step.Kind+":"+step.Status] = step
+		}
+		return items
+	}
+	for i := 0; i < len(events)-1; i++ {
+		appendEvent(i)
+	}
+	steps := read()
+	for _, key := range []string{"expert:running", "skill:succeeded", "skill:skipped", "execution:running", "model:succeeded", "tool:failed", "knowledge:succeeded", "evidence:succeeded"} {
+		if _, ok := steps[key]; !ok {
+			t.Fatalf("missing %s: %+v", key, steps)
+		}
+	}
+	if steps["evidence:succeeded"].ParentID != steps["knowledge:succeeded"].ID || !steps["tool:failed"].Parallel || *steps["model:succeeded"].DurationMS != 1000 || *steps["evidence:succeeded"].DurationMS != 3 {
+		t.Fatalf("invalid hierarchy or durations %+v", steps)
+	}
+	appendEvent(len(events) - 1)
+	delta := read()
+	if len(delta) != 2 || delta["expert:succeeded"].Name != "DB experts" || delta["execution:succeeded"].ID == "" || len(read()) != 0 {
+		t.Fatalf("wrong terminal delta %+v", delta)
+	}
+}
+
 func TestHistoricalModelAndIncrementalSteps(t *testing.T) {
 	ctx := t.Context()
 	pool := testdb.Pool(t)

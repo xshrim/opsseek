@@ -16,7 +16,7 @@
 
 ## 决定
 
-采用方案 1，并随统一角色入口扩展到所有服务角色。`cmd/server` 在启动后台循环和监听 HTTP 端口前自动执行迁移；不再构建、部署或调用独立的 migrate/Migration 程序。初始 Schema 由唯一的 `0001_initial.sql` 建立；新安装无需顺序重放历史增量脚本。历史脚本仅通过 Git 查阅。新基线不自动升级旧库。迁移器记录版本、名称和前滚 SQL SHA-256，并使用 PostgreSQL session advisory lock 串行执行。每条迁移在独立事务中完成 SQL 和历史记录写入。
+采用方案 1，并随统一角色入口扩展到所有服务角色。`cmd/server` 在启动后台循环和监听 HTTP 端口前自动执行迁移；不再构建、部署或调用独立的 migrate/Migration 程序。新安装由唯一的 `0001_initial.sql` 建立当前 Schema。后续 Schema 演进继续使用按版本排序的增量 SQL，迁移器记录版本、名称和前滚 SQL SHA-256，并使用 PostgreSQL session advisory lock 串行执行。每条迁移在独立事务中完成 SQL 和历史记录写入。
 
 Server、Worker、Scheduler 或任意角色组合启动迁移失败时均不监听 HTTP 端口、不启动任务循环并退出；启动顺序不再依赖 Server 先建表。未来已部署版本的 Schema 演进应采用 Expand/Contract，应用回滚不自动执行 `down`，数据问题优先通过新的前滚迁移修复。
 
@@ -26,5 +26,5 @@ Server、Worker、Scheduler 或任意角色组合启动迁移失败时均不监�
 - 各角色镜像与迁移 SQL 来自同一 Commit，避免 SQL 与应用版本漂移。
 - advisory lock 防止误配置并发，但不代替发布系统的单任务编排。
 - 自定义迁移器需要自行维护校验和、兼容升级、回滚策略和集成测试。
-- `0001_initial` 用于全新数据库；I009 巡检重构未提供旧业务结构升级路径，已有数据库不可因某段历史链路可校验就视为兼容，必须备份后另行迁移或经确认重建，不能伪造 `schema_migrations` 记录。
+- 当前 `0001_initial` 是直接定义当前结构的初始化基线，不承载历史数据转换。项目尚未部署，当前不提供此前迭代数据库的升级迁移。遇到不匹配的迁移历史时，启动错误会要求新建数据库或人工完成结构与历史记录收敛，不得伪造 `schema_migrations` 记录。
 - 完整机制见[部署指南](../guides/deployment.md)。

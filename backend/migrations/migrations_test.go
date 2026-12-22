@@ -34,31 +34,27 @@ func TestBaseline(t *testing.T) {
 	}
 }
 
-func TestResourceFormMigrationRenamesThePersistedField(t *testing.T) {
+func TestBaselineIsCurrentSchemaAndIncrementalLoadingRemainsAvailable(t *testing.T) {
 	items, err := load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) < 2 {
-		t.Fatalf("loaded %d migrations, want at least 2", len(items))
-	}
-	if items[1].version != 2 || items[1].name != "resource_form" {
-		t.Fatalf("second migration = %d/%s, want 2/resource_form", items[1].version, items[1].name)
+	if len(items) != 1 {
+		t.Fatalf("loaded %d current migrations, want one init baseline", len(items))
 	}
 	for _, required := range []string{
-		"ALTER TABLE resources RENAME COLUMN subtype TO form",
-		"RENAME CONSTRAINT resources_subtype_check TO resources_form_check",
-		"RENAME TO resources_form_idx",
+		"form text DEFAULT ''::text NOT NULL",
+		"resources_form_check CHECK ((length(btrim(form)) <= 120))",
+		"CREATE INDEX resources_form_idx ON resources USING btree (form)",
 	} {
-		if !strings.Contains(items[1].sql, required) {
-			t.Errorf("resource form migration missing %q", required)
+		if !strings.Contains(items[0].sql, required) {
+			t.Errorf("current init baseline missing %q", required)
 		}
 	}
-	if len(items) < 3 || items[2].version != 3 || items[2].name != "resource_config_form" {
-		t.Fatalf("third migration is missing or out of order: %#v", items)
-	}
-	if !strings.Contains(items[2].sql, "jsonb_build_object('form', config->'subtype')") {
-		t.Error("resource config migration does not preserve the existing subtype value")
+	for _, forbidden := range []string{"subtype text", "resources_subtype_check", "resources_subtype_idx", "UPDATE resources", "DELETE FROM resources"} {
+		if strings.Contains(items[0].sql, forbidden) {
+			t.Errorf("current init baseline retains obsolete resource schema change %q", forbidden)
+		}
 	}
 }
 
@@ -187,15 +183,20 @@ func TestEndpointResourceSchemasAllowTimeoutSeconds(t *testing.T) {
 	}
 }
 
-func TestBaselineDefinesLatestColumnsWithoutIncrementalChanges(t *testing.T) {
+func TestBaselineDefinesLatestColumnsWithoutHistoricalDataChanges(t *testing.T) {
 	items, err := load()
 	if err != nil {
 		t.Fatal(err)
 	}
 	sql := items[0].sql
-	for _, forbidden := range []string{"ADD COLUMN", "DROP COLUMN", "Consolidated from", "UPDATE resource_schemas", "UPDATE resources", "UPDATE diagnosis_sessions", "listening_address"} {
+	for _, forbidden := range []string{"ADD COLUMN", "DROP COLUMN", "Consolidated from", "UPDATE resource_schemas", "UPDATE resources", "UPDATE diagnosis_sessions", "DELETE FROM resources", "listening_address"} {
 		if strings.Contains(sql, forbidden) {
 			t.Errorf("baseline contains historical change %q", forbidden)
+		}
+	}
+	for lineNumber, line := range strings.Split(sql, "\n") {
+		if strings.HasPrefix(line, "UPDATE ") || strings.HasPrefix(line, "DELETE FROM ") {
+			t.Errorf("baseline line %d contains a top-level data mutation: %s", lineNumber+1, line)
 		}
 	}
 	for _, expected := range []string{"CREATE TABLE project_topology_annotations", "CREATE TABLE project_topology_positions", "CREATE TABLE project_topology_edges", "scope_shared boolean", "collaboration smallint", "lease_owner text", "endpoints text[] DEFAULT '{}'::text[] NOT NULL", "endpoints_pending boolean DEFAULT true NOT NULL", "\"default\": 2883", "'Elasticsearch'", "Elasticsearch 文档数据库资源，支持集群、索引和分片诊断。", "'MongoDB'"} {

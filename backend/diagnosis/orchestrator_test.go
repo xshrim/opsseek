@@ -195,11 +195,33 @@ func TestOrchestratorMarksResourceAnswerWithoutEvidenceAsNeedsVerification(t *te
 	}}, time.Second)
 	orchestrator.run(context.Background(), "session-1")
 
-	if store.session.Status != StatusSucceeded || store.report.Status != "warning" || len(store.report.EvidenceIDs) != 0 {
+	if store.session.Status != StatusSucceeded || store.report.Status != "warning" || len(store.report.EvidenceIDs) != 0 || store.report.Conclusion != "可能是上游依赖变慢。" {
 		t.Fatalf("session/report = %#v / %#v", store.session, store.report)
 	}
 	if causalCalls != 0 {
 		t.Fatalf("causal model calls = %d, want 0 without run evidence", causalCalls)
+	}
+}
+
+func TestDiagnosisKeepsFinalAnswerWhenEvidenceIsRequiredOnUse(t *testing.T) {
+	store := newRecordingStore()
+	store.targets = nil
+	const final = "可能存在延迟。还需要看高峰时段的响应时间。"
+	runner := fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
+		if request.RequireEvidence {
+			t.Fatal("unexpected preset evidence requirement")
+		}
+		if err := request.EventSink(engine.Event{Type: "assistant.delta", Payload: map[string]any{"text": "可能存在延迟。"}}); err != nil {
+			return engine.Result{}, err
+		}
+		if err := request.EventSink(engine.Event{Type: "assistant.completed", Payload: map[string]any{"text": final, "evidence_incomplete": true}}); err != nil {
+			return engine.Result{}, err
+		}
+		return engine.Result{Output: final, EvidenceIncomplete: true}, nil
+	}}
+	NewOrchestrator(&Service{store: store}, runner, time.Second).run(t.Context(), "session-1")
+	if store.session.Status != StatusSucceeded || store.report.Status != "warning" || store.report.Conclusion != final || store.messages[len(store.messages)-1].Content != final {
+		t.Fatalf("session=%s report=%+v messages=%+v", store.session.Status, store.report, store.messages)
 	}
 }
 

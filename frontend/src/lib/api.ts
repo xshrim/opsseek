@@ -149,7 +149,6 @@ export interface Application {
   project_id: string;
   name: string;
   description: string;
-  icon: string;
   runtime_kind: string;
   status: string;
   external_uid?: string;
@@ -246,6 +245,7 @@ async function fetchAllPages<T>(
 }
 
 export interface Resource {
+  permissions?: string[];
   connection_check?: ConnectionCheck;
   id: string;
   scope_id: string;
@@ -863,6 +863,7 @@ export interface DiagnosisTarget {
 }
 
 export interface DiagnosisMessage {
+  guidance_for?: string;
   partial?: boolean;
   id: string;
   session_id: string;
@@ -1554,6 +1555,40 @@ function executionSearchParams(scopeId: string, options: ExecutionFilters) {
   return params;
 }
 
+function listWorkspaceResources(
+  scopeId: string,
+  page: number,
+  pageSize: number,
+  {
+    kind = '',
+    query = '',
+    form = '',
+    search = {},
+    includeChecks = false
+  }: {
+    kind?: string;
+    query?: string;
+    form?: string;
+    search?: Record<string, string>;
+    includeChecks?: boolean;
+  } = {}
+) {
+  if (!scopeId) throw new Error('请选择资源范围。');
+  const params = new URLSearchParams({
+    workspace_scope_id: scopeId,
+    page: String(page),
+    page_size: String(pageSize)
+  });
+  if (includeChecks) params.set('include_checks', 'true');
+  if (kind) params.set('kind', kind);
+  if (query.trim()) params.set('q', query.trim());
+  if (form) params.set('form', form);
+  for (const [key, value] of Object.entries(search)) {
+    if (value.trim()) params.set(`search_${key}`, value.trim());
+  }
+  return request<ListResult<Resource>>(`api/v1/resources?${params}`);
+}
+
 export const api = {
   mockError: (number?: number) =>
     request<never>(
@@ -1762,36 +1797,10 @@ export const api = {
   workspaceResources: (scopeId: string) =>
     fetchAllPages(
       (page, size) =>
-        request<ListResult<Resource>>(
-          `api/v1/resources?workspace_scope_id=${encodeURIComponent(scopeId)}&include_checks=true&page=${page}&page_size=${size}`
-        ),
+        listWorkspaceResources(scopeId, page, size, { includeChecks: true }),
       200
     ),
-  resources: (
-    kind = '',
-    page?: number,
-    pageSize?: number,
-    query = '',
-    form = '',
-    scopeIds: string[] = [],
-    search: Record<string, string> = {}
-  ) => {
-    const params = new URLSearchParams();
-    if (page !== undefined && pageSize !== undefined) {
-      params.set('page', String(page));
-      params.set('page_size', String(pageSize));
-    }
-    if (kind) params.set('kind', kind);
-    if (query.trim()) params.set('q', query.trim());
-    if (form) params.set('form', form);
-    for (const scopeId of scopeIds) params.append('scope_id', scopeId);
-    for (const [key, value] of Object.entries(search)) {
-      if (value.trim()) params.set(`search_${key}`, value.trim());
-    }
-    return request<ListResult<Resource>>(
-      `api/v1/resources?${params.toString()}`
-    );
-  },
+  resources: listWorkspaceResources,
   kubernetesContexts: (resourceId: string) =>
     request<ListResult<{ name: string; current: boolean }>>(
       `api/v1/resources/${resourceId}/kubernetes/contexts`

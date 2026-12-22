@@ -33,6 +33,7 @@ type executionLifecycle struct {
 	evidenceErr  error
 	evidence     []EvidenceReference
 	trace        *observability.ExecutionTrace
+	iteration    int
 }
 
 func newExecutionLifecycle(ctx context.Context, runtime *Runtime, request *Request) *executionLifecycle {
@@ -63,23 +64,28 @@ func (l *executionLifecycle) configureEvidenceSink() {
 	l.request.EvidenceSink = func(ctx context.Context, observation ToolObservation) (string, error) {
 		started := time.Now()
 		id, err := originalSink(ctx, observation)
-		observability.RecordEvidencePersistence(ctx, time.Since(started), err != nil)
+		duration := time.Since(started)
 		if err == nil && strings.TrimSpace(id) == "" {
 			err = errors.New("evidence storage returned no ID")
+		}
+		payload := map[string]any{
+			"call_id": observation.CallID, "tool": observation.ToolName,
+			"call_sequence": observation.CallSequence, "status": observation.Status,
+			"partial": observation.Result.Truncated, "error_code": observation.ErrorCode,
+			"observation_id": observation.ObservationID, "duration_us": duration.Microseconds(),
 		}
 		if err != nil {
 			l.evidenceMu.Lock()
 			l.evidenceErr = errors.Join(l.evidenceErr, err)
 			l.evidenceMu.Unlock()
+			payload["error_code"] = "evidence_storage"
+			payload["error"] = "证据保存失败"
+			_ = l.emit(Event{Type: "evidence.failed", Status: StatusRunning, Payload: payload})
 			return "", err
 		}
 		l.addEvidence([]EvidenceReference{evidenceReference(id, observation)})
-		return id, l.emit(Event{Type: "evidence.recorded", Status: StatusRunning, Payload: map[string]any{
-			"evidence_id": id, "call_id": observation.CallID, "tool": observation.ToolName,
-			"call_sequence": observation.CallSequence, "status": observation.Status,
-			"partial": observation.Result.Truncated, "error_code": observation.ErrorCode,
-			"observation_id": observation.ObservationID,
-		}})
+		payload["evidence_id"] = id
+		return id, l.emit(Event{Type: "evidence.recorded", Status: StatusRunning, Payload: payload})
 	}
 }
 
@@ -183,6 +189,11 @@ func (l *executionLifecycle) publish(event Event) error {
 	}
 	if event.Payload == nil {
 		event.Payload = make(map[string]any)
+	}
+	if event.Type == "model.started" {
+		l.iteration, _ = event.Payload["iteration"].(int)
+	} else if l.iteration > 0 && event.Payload["iteration"] == nil && (event.Type == "assistant.completed" || event.Payload["activation"] == "on_demand") {
+		event.Payload["iteration"] = l.iteration
 	}
 	if l.trace != nil {
 		l.trace.Event(l.ctx, event.Type, event.Payload)

@@ -85,8 +85,8 @@ export async function uploadBundle(
   signal: AbortSignal
 ) {
   const body = new FormData();
-  body.append('bundle', file);
   if ('id' in target) {
+    body.append('bundle', file);
     const data = await uploadWithProgressEvents<BundleUploadPayload>(
       `api/v1/resources/${target.id}/bundle`,
       body,
@@ -101,6 +101,7 @@ export async function uploadBundle(
     };
   }
   body.append('resource', JSON.stringify(target.create));
+  body.append('bundle', file);
   const data = await uploadWithProgressEvents<{
     resource?: Resource;
     upload?: BundleUploadPayload;

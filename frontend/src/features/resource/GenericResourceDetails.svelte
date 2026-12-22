@@ -10,10 +10,7 @@
   export let connectionCheck: ConnectionCheck | null = null;
   export let mcpServerEndpoint = '';
   export let formatDate: (value: string) => string;
-  export let resourceCanManage: (
-    resource: Resource,
-    permission: string
-  ) => boolean;
+  export let permissionLabel: string;
 
   $: isAgent = String(resource.form ?? '').toLowerCase() === 'agent';
   $: tags = labelTags(resource.labels);
@@ -34,11 +31,7 @@
     >
   </div>
   <div>
-    <span>管理范围</span><strong
-      >{resourceCanManage(resource, 'resource:update')
-        ? '当前 Scope 可管理'
-        : '继承资源，仅限查看'}</strong
-    >
+    <span>当前权限</span><strong>{permissionLabel}</strong>
   </div>
   <div>
     <span>连接凭据</span><strong

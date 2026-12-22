@@ -157,7 +157,7 @@ func (r *Runtime) Execute(parent context.Context, request Request) (result Resul
 		attribute.String("opsseek.provider.id", request.ProviderID),
 		attribute.String("opsseek.model", request.ModelName),
 	)
-	defer executionTrace.End(err)
+	defer func() { executionTrace.End(err) }()
 	parent = traceCtx
 	permit, nestedExecution := parent.Value(admissionContextKey{}).(admissionPermit)
 	nestedExecution = nestedExecution && permit.runtime == r
@@ -216,8 +216,11 @@ func (r *Runtime) Execute(parent context.Context, request Request) (result Resul
 	evidenceOnUse := request.Purpose == PurposeDiagnosis && request.EvidenceSink != nil && !request.RequireEvidence
 	if request.RequireEvidence || evidenceOnUse {
 		contract := evidenceOutputContract
+		if request.Purpose == PurposeDiagnosis && request.Profile == ProfileInteractive {
+			contract = diagnosisSourceGuidance
+		}
 		if evidenceOnUse {
-			contract = "如果本轮调用范围查询、资源调查或知识检索来获取证据，使用以下报告契约；普通对话照常回答。\n" + contract
+			contract = "普通对话照常回答。使用工具或知识检索时遵循以下规则。\n" + contract
 		}
 		request.Instruction = joinInstructions(request.Instruction, contract)
 		request.deferCompletion = true
@@ -392,6 +395,7 @@ func (r *Runtime) resolveExecutionCapabilities(ctx context.Context, request *Req
 		if r.plans == nil {
 			return failedRuntimeResult(*request, sink, "plan_unavailable", "execution plan resolver is unavailable")
 		}
+		started := time.Now()
 		plan, planErr := r.plans.ResolvePlan(ctx, request.ScopeID, request.SkillID, request.SkillVersionID)
 		if planErr != nil {
 			return failedRuntimeError(*request, sink, "plan_resolution", planErr)
@@ -403,10 +407,11 @@ func (r *Runtime) resolveExecutionCapabilities(ctx context.Context, request *Req
 		request.InputSchema = plan.InputSchema
 		request.OutputSchema = plan.OutputSchema
 		request.Requirements.Capabilities = append(request.Requirements.Capabilities, plan.Capabilities...)
-		if err := sink(Event{Type: "execution.plan.resolved", Status: StatusRunning, Payload: map[string]any{"source_skill_id": plan.SourceSkillID, "source_version_id": plan.SourceVersionID, "content_sha256": plan.ContentSHA256, "name": plan.Name, "tool_count": len(plan.Tools), "tool_hint_count": len(plan.ToolHints)}}); err != nil {
+		if err := sink(Event{Type: "execution.plan.resolved", Status: StatusRunning, Payload: map[string]any{"duration_us": time.Since(started).Microseconds(), "source_skill_id": plan.SourceSkillID, "source_version_id": plan.SourceVersionID, "content_sha256": plan.ContentSHA256, "name": plan.Name, "tool_count": len(plan.Tools), "tool_hint_count": len(plan.ToolHints)}}); err != nil {
 			return failedRuntimeError(*request, sink, "capability_reference", err)
 		}
 	}
+	started := time.Now()
 	if request.ExpertID != "" && request.ResolvedExpert == nil {
 		if r.expertResolver == nil {
 			result := Result{ExecutionID: request.ExecutionID, Status: StatusFailed, ErrorCode: "expert_unavailable", ErrorMessage: "expert resolver is unavailable"}
@@ -432,6 +437,12 @@ func (r *Runtime) resolveExecutionCapabilities(ctx context.Context, request *Req
 		}
 		request.ResolvedExpert = &profile
 	}
+	if request.ResolvedExpert != nil {
+		if err := sink(Event{Type: "expert.resolved", Status: StatusRunning, Payload: map[string]any{"resolution_us": time.Since(started).Microseconds(), "expert_id": request.ResolvedExpert.ExpertID, "expert_version_id": request.ResolvedExpert.ExpertVersionID, "revision": request.ResolvedExpert.Revision, "name": request.ResolvedExpert.Name, "version": request.ResolvedExpert.Version, "capabilities": request.ResolvedExpert.Capabilities, "allowed_tool_count": len(request.ResolvedExpert.AllowedTools)}}); err != nil {
+			return failedRuntimeError(*request, sink, "capability_reference", err)
+		}
+	}
+	started = time.Now()
 	if request.ExpertGroupID != "" && request.ResolvedExpertGroup == nil {
 		resolver, ok := r.expertResolver.(ExpertGroupResolver)
 		if !ok {
@@ -452,6 +463,11 @@ func (r *Runtime) resolveExecutionCapabilities(ctx context.Context, request *Req
 			return failedRuntimeError(*request, sink, "expert_group_resolution", groupErr)
 		}
 		request.ResolvedExpertGroup = &group
+	}
+	if request.ResolvedExpertGroup != nil {
+		if err := sink(Event{Type: "expert_group.resolved", Status: StatusRunning, Payload: map[string]any{"resolution_us": time.Since(started).Microseconds(), "expert_group_id": request.ResolvedExpertGroup.GroupID, "expert_group_version_id": request.ResolvedExpertGroup.ExpertGroupVersionID, "revision": request.ResolvedExpertGroup.Revision, "name": request.ResolvedExpertGroup.Name, "version": request.ResolvedExpertGroup.Version, "member_count": len(request.ResolvedExpertGroup.Members)}}); err != nil {
+			return failedRuntimeError(*request, sink, "capability_reference", err)
+		}
 	}
 	if request.Purpose != PurposeDiagnosis && request.Purpose != PurposeInspection && request.ResolvedExpertGroup != nil && strings.TrimSpace(request.ResolvedExpertGroup.Description) != "" {
 		request.Instruction = joinInstructions(request.ResolvedExpertGroup.Description, request.Instruction)
@@ -474,6 +490,7 @@ func (r *Runtime) resolveExecutionCapabilities(ctx context.Context, request *Req
 				return failedRuntimeResult(*request, sink, "skill_unavailable", "expert skill resolver is unavailable")
 			}
 			for _, binding := range bindings {
+				started := time.Now()
 				skillPlan, skillErr := r.plans.ResolvePlan(ctx, request.ScopeID, binding.SkillID, binding.SkillVersionID)
 				if skillErr != nil {
 					return failedRuntimeError(*request, sink, "skill_resolution", skillErr)
@@ -482,20 +499,10 @@ func (r *Runtime) resolveExecutionCapabilities(ctx context.Context, request *Req
 					return failedRuntimeResult(*request, sink, "skill_invalid", "expert skill instruction is empty")
 				}
 				request.Instruction = joinInstructions(request.Instruction, skillPlan.Instruction)
-				if err := emitSkillActivated(sink, skillCandidate{source: "expert"}, skillPlan); err != nil {
+				if err := emitSkillActivated(sink, skillCandidate{source: "expert", started: started}, skillPlan); err != nil {
 					return failedRuntimeError(*request, sink, "capability_reference", err)
 				}
 			}
-		}
-	}
-	if request.ResolvedExpert != nil {
-		if err := sink(Event{Type: "expert.resolved", Status: StatusRunning, Payload: map[string]any{"expert_id": request.ResolvedExpert.ExpertID, "expert_version_id": request.ResolvedExpert.ExpertVersionID, "revision": request.ResolvedExpert.Revision, "name": request.ResolvedExpert.Name, "version": request.ResolvedExpert.Version, "capabilities": request.ResolvedExpert.Capabilities, "allowed_tool_count": len(request.ResolvedExpert.AllowedTools)}}); err != nil {
-			return failedRuntimeError(*request, sink, "capability_reference", err)
-		}
-	}
-	if request.ResolvedExpertGroup != nil {
-		if err := sink(Event{Type: "expert_group.resolved", Status: StatusRunning, Payload: map[string]any{"expert_group_id": request.ResolvedExpertGroup.GroupID, "expert_group_version_id": request.ResolvedExpertGroup.ExpertGroupVersionID, "revision": request.ResolvedExpertGroup.Revision, "name": request.ResolvedExpertGroup.Name, "version": request.ResolvedExpertGroup.Version, "member_count": len(request.ResolvedExpertGroup.Members)}}); err != nil {
-			return failedRuntimeError(*request, sink, "capability_reference", err)
 		}
 	}
 	return Result{}, nil

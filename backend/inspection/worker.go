@@ -47,7 +47,7 @@ func (w *Worker) Process(ctx context.Context, id string) (claimedResult bool, er
 	}
 	traceCtx, executionTrace := observability.StartExecution(ctx, "inspection",
 		attribute.String("opsseek.inspection.run_id", id))
-	defer executionTrace.End(err)
+	defer func() { executionTrace.End(err) }()
 	ctx = traceCtx
 	permitCtx := ctx
 	release := func() {}

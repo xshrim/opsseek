@@ -121,7 +121,7 @@ func NewRouter(logger *slog.Logger, healthService *health.Service, build version
 				if options.Authorization != nil {
 					requirePermission = (authorizationHandler{service: options.Authorization}).requirePermission
 				}
-				registerResourceRoutes(resourceRouter, options.Resources, options.Auditor, requirePermission)
+				registerResourceRoutes(resourceRouter, options.Resources, options.Auditor, options.Authorization)
 				registerRepositoryRoutes(resourceRouter, options.RepositoryBundles, options.Resources, options.Auditor, requirePermission, options.RepositoryMaxBundleBytes)
 				registerConnectorRoutes(resourceRouter, options.Connectors, options.Auditor, requirePermission)
 			}
