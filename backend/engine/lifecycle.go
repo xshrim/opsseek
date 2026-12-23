@@ -27,6 +27,7 @@ type executionLifecycle struct {
 	delta        Event
 	deltaText    strings.Builder
 	lastDelta    time.Time
+	deltaTimer   *time.Timer
 	sinkErrMu    sync.Mutex
 	sinkErr      error
 	evidenceMu   sync.Mutex
@@ -49,7 +50,7 @@ func newExecutionLifecycle(ctx context.Context, runtime *Runtime, request *Reque
 }
 
 func (l *executionLifecycle) configureEvidenceSink() {
-	if l.request.RequireEvidence && l.request.EvidenceSink == nil {
+	if l.request.RequireEvidenceStorage && l.request.EvidenceSink == nil {
 		if store, ok := l.runtime.store.(EvidenceStore); ok {
 			l.request.EvidenceSink = func(ctx context.Context, observation ToolObservation) (string, error) {
 				return store.SaveExecutionEvidence(ctx, l.request.ExecutionID, l.request.ScopeID, observation)
@@ -131,7 +132,11 @@ func (l *executionLifecycle) emit(event Event) error {
 				l.delta = event
 			}
 			l.deltaText.WriteString(text)
-			if l.deltaText.Len() < 1024 && time.Since(l.lastDelta) < 50*time.Millisecond {
+			if remaining := 50*time.Millisecond - time.Since(l.lastDelta); l.deltaText.Len() < 1024 && remaining > 0 {
+				// A quiet provider must not hold an already received chunk until its next token.
+				if l.deltaTimer == nil {
+					l.deltaTimer = time.AfterFunc(remaining, l.flushDelta)
+				}
 				return nil
 			}
 			return l.flushDeltaLocked()
@@ -155,6 +160,10 @@ func (l *executionLifecycle) flushDelta() {
 func (l *executionLifecycle) flushDeltaLocked() error {
 	if l.deltaText.Len() == 0 {
 		return nil
+	}
+	if l.deltaTimer != nil {
+		l.deltaTimer.Stop()
+		l.deltaTimer = nil
 	}
 	event := l.delta
 	event.Payload["text"] = l.deltaText.String()
@@ -201,8 +210,7 @@ func (l *executionLifecycle) publish(event Event) error {
 	// Runtime owns the execution clock. Always replace a nested runner's
 	// relative value so persisted and streamed events share one time base.
 	event.Payload["elapsed_ms"] = time.Since(l.startedAt).Milliseconds()
-	if l.request.RequireEvidence && event.Payload["error_code"] != "target_coverage_incomplete" &&
-		(event.Type == "execution.failed" || event.Type == "execution.cancelled") {
+	if event.Payload["error_code"] == "evidence_access" {
 		event.Payload["answer_unverified"] = true
 	}
 

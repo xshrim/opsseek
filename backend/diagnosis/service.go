@@ -26,6 +26,7 @@ type ApplicationReader interface {
 }
 
 type Service struct {
+	modelAvailable       func(context.Context, string, string, string) error
 	defaultCollaboration int
 	store                Store
 	resources            ResourceReader
@@ -36,6 +37,11 @@ type Service struct {
 
 func NewService(store Store, resources ResourceReader, applications ApplicationReader) *Service {
 	return &Service{store: store, resources: resources, applications: applications, subscribers: make(map[string]map[chan struct{}]struct{})}
+}
+
+func (s *Service) WithModelValidation(validate func(context.Context, string, string, string) error) *Service {
+	s.modelAvailable = validate
+	return s
 }
 
 func (s *Service) WithDefaultCollaboration(value int) *Service {
@@ -79,12 +85,16 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 	if len(input.ApplicationIDs) == 0 && input.ApplicationID != "" {
 		input.ApplicationIDs = []string{input.ApplicationID}
 	}
-	var associatedResourceIDs []string
 	if len(input.ApplicationIDs) > 0 {
 		input.ApplicationID = input.ApplicationIDs[0]
 	}
 	input.ProviderID = strings.TrimSpace(input.ProviderID)
 	input.ModelName = strings.TrimSpace(input.ModelName)
+	if input.ProviderID != "" && input.ModelName != "" && s.modelAvailable != nil {
+		if err := s.modelAvailable(ctx, input.ScopeID, input.ProviderID, input.ModelName); err != nil {
+			return Session{}, err
+		}
+	}
 	input.SkillID = strings.TrimSpace(input.SkillID)
 	input.SkillVersionID = strings.TrimSpace(input.SkillVersionID)
 	input.ExpertID = strings.TrimSpace(input.ExpertID)
@@ -114,24 +124,37 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 	if len([]rune(input.Title)) > 200 || len([]rune(input.Question)) > 16000 {
 		return Session{}, invalid("diagnosis title or question is too long")
 	}
+	if err := s.resolveSelection(ctx, &input); err != nil {
+		return Session{}, err
+	}
+	if input.Title == "" {
+		input.Title = titleFromQuestion(input.Question)
+	}
+	return s.store.Start(ctx, input)
+}
+
+// An explicit selection (including []) takes precedence over application defaults.
+func (s *Service) resolveSelection(ctx context.Context, input *StartInput) error {
+	var associatedResourceIDs []string
+	input.ApplicationContext = json.RawMessage(`{}`)
 	if len(input.ApplicationIDs) > 0 {
 		if len(input.ApplicationIDs) > 20 {
-			return Session{}, invalid("a session may include at most 20 applications")
+			return invalid("a session may include at most 20 applications")
 		}
 		if s.applications == nil {
-			return Session{}, invalid("application context is unavailable")
+			return invalid("application context is unavailable")
 		}
 		contexts := make([]application.DiagnosticContext, 0, len(input.ApplicationIDs))
 		for _, applicationID := range input.ApplicationIDs {
 			app, err := s.applications.Get(ctx, applicationID)
 			if err != nil {
-				return Session{}, err
+				return err
 			}
 			if app.Status == "disabled" {
-				return Session{}, invalid("application is disabled")
+				return invalid("application is disabled")
 			}
 			if app.ProjectScopeID != "" && !allowsScope(ctx, app.ProjectScopeID) {
-				return Session{}, authorization.ErrForbidden
+				return authorization.ErrForbidden
 			}
 			applicationScopeID := input.ScopeID
 			if app.ProjectScopeID != "" {
@@ -139,12 +162,15 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 			}
 			applicationContext, contextErr := s.applications.DiagnosticContext(ctx, applicationID, applicationScopeID)
 			if contextErr != nil {
-				return Session{}, contextErr
+				return contextErr
 			}
 			contexts = append(contexts, applicationContext)
+			if input.TargetResourceIDs != nil {
+				continue
+			}
 			associated, err := s.applications.ContextResourceIDs(ctx, applicationID, applicationScopeID)
 			if err != nil {
-				return Session{}, err
+				return err
 			}
 			associatedResourceIDs = append(associatedResourceIDs, associated...)
 		}
@@ -152,36 +178,33 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 			Applications []application.DiagnosticContext `json:"applications"`
 		}{Applications: contexts})
 		if err != nil {
-			return Session{}, invalid("application context is not serializable")
+			return invalid("application context is not serializable")
 		}
 		// Bound persisted snapshots when an application has unusually many
 		// instance or dependency bindings.
 		if len(applicationContextJSON) > 1<<20 {
-			return Session{}, invalid("application diagnostic context is too large")
+			return invalid("application diagnostic context is too large")
 		}
 		input.ApplicationContext = applicationContextJSON
 	}
 	explicit := distinctIDs(input.TargetResourceIDs)
 	if len(explicit) > 20 {
-		return Session{}, invalid("a session may include at most 20 context resources")
+		return invalid("a session may include at most 20 context resources")
 	}
 	visible, err := s.visibleResources(ctx, distinctIDs(append(associatedResourceIDs, explicit...)), true)
 	if err != nil {
-		return Session{}, err
+		return err
 	}
 	for _, id := range explicit {
 		if !visible[id] {
-			return Session{}, authorization.ErrForbidden
+			return authorization.ErrForbidden
 		}
 	}
 	input.TargetResourceIDs = distinctIDs(append(slices.DeleteFunc(associatedResourceIDs, func(id string) bool { return !visible[id] }), explicit...))
 	if len(input.TargetResourceIDs) > 20 {
-		return Session{}, invalid("a session may include at most 20 context resources")
+		return invalid("a session may include at most 20 context resources")
 	}
-	if input.Title == "" {
-		input.Title = titleFromQuestion(input.Question)
-	}
-	return s.store.Start(ctx, input)
+	return nil
 }
 
 func (s *Service) Get(ctx context.Context, sessionID string, before int) (Snapshot, error) {
@@ -284,7 +307,7 @@ func (s *Service) RemoveTarget(ctx context.Context, sessionID, resourceID string
 	return nil
 }
 
-func (s *Service) ReplaceTargets(ctx context.Context, sessionID string, resourceIDs []string) ([]Target, error) {
+func (s *Service) ReplaceTargets(ctx context.Context, sessionID string, resourceIDs, applicationIDs []string) ([]Target, error) {
 	session, err := s.store.Get(ctx, strings.TrimSpace(sessionID))
 	if err != nil {
 		return nil, err
@@ -292,24 +315,18 @@ func (s *Service) ReplaceTargets(ctx context.Context, sessionID string, resource
 	if err := ensureSessionOwner(ctx, session); err != nil {
 		return nil, err
 	}
-	resourceIDs = distinctStrings(resourceIDs)
-	if len(resourceIDs) > 20 {
-		return nil, invalid("a session may include at most 20 context resources")
+	selection := StartInput{ScopeID: session.ScopeID, TargetResourceIDs: distinctIDs(resourceIDs)}
+	if applicationIDs != nil {
+		selection.ApplicationIDs = distinctIDs(applicationIDs)
 	}
-	if err := s.validateTargets(ctx, resourceIDs, true); err != nil {
+	if err := s.resolveSelection(ctx, &selection); err != nil {
 		return nil, err
 	}
-	replacer, ok := s.store.(interface {
-		ReplaceTargets(context.Context, string, []string) ([]Target, error)
-	})
-	if !ok {
-		return nil, errors.New("diagnosis target replacement is unavailable")
-	}
-	items, err := replacer.ReplaceTargets(ctx, session.ID, resourceIDs)
+	items, err := s.store.ReplaceTargets(ctx, session.ID, selection.TargetResourceIDs, selection.ApplicationIDs, selection.ApplicationContext)
 	if err != nil {
 		return nil, err
 	}
-	_ = s.appendEvent(ctx, session.ID, CreateEventInput{Type: "targets.replaced", Payload: map[string]any{"resource_ids": resourceIDs}})
+	_ = s.appendEvent(ctx, session.ID, CreateEventInput{Type: "targets.replaced", Payload: map[string]any{"resource_ids": selection.TargetResourceIDs, "application_ids": selection.ApplicationIDs}})
 	return items, nil
 }
 
@@ -362,7 +379,7 @@ func (s *Service) AskMessage(ctx context.Context, sessionID string, input Append
 }
 
 type queuedMessageEditor interface {
-	UpdateQueuedMessage(context.Context, string, string, string) (Message, error)
+	UpdateQueuedMessage(context.Context, string, string, string, bool) (Message, error)
 }
 
 type queuedMessageDeleter interface {
@@ -373,7 +390,7 @@ type queuedMessageGuider interface {
 	GuideQueuedMessage(context.Context, string, string) error
 }
 
-func (s *Service) UpdateQueuedMessage(ctx context.Context, sessionID, messageID, content string) (Message, error) {
+func (s *Service) UpdateQueuedMessage(ctx context.Context, sessionID, messageID, content string, guide bool) (Message, error) {
 	session, err := s.store.Get(ctx, strings.TrimSpace(sessionID))
 	if err != nil {
 		return Message{}, err
@@ -389,7 +406,7 @@ func (s *Service) UpdateQueuedMessage(ctx context.Context, sessionID, messageID,
 	if !ok {
 		return Message{}, errors.New("queued diagnosis message editing is unavailable")
 	}
-	item, err := editor.UpdateQueuedMessage(ctx, session.ID, strings.TrimSpace(messageID), content)
+	item, err := editor.UpdateQueuedMessage(ctx, session.ID, strings.TrimSpace(messageID), content, guide)
 	if err == nil {
 		s.notifyEventSubscribers(session.ID)
 	}
@@ -591,7 +608,7 @@ func (s *Service) visibleResources(ctx context.Context, ids []string, requireUse
 	}
 	visible := make(map[string]bool, len(items))
 	for _, item := range items {
-		visible[item.ID] = resourceVisible(ctx, item.ScopeID, item.ID, requireUse)
+		visible[item.ID] = (!requireUse || item.Status != "disabled") && resourceVisible(ctx, item.ScopeID, item.ID, requireUse)
 	}
 	return visible, nil
 }
@@ -606,6 +623,40 @@ func (s *Service) validateTargets(ctx context.Context, ids []string, requireUse 
 		}
 	}
 	return nil
+}
+
+// Keep the claimed selection fixed, including its linked metadata, but always
+// validate it using the execution actor's current permissions.
+func (s *Service) checkExecutionSelection(ctx context.Context, session Session, ids []string) error {
+	var snapshot rawApplicationResourceContext
+	if len(session.ApplicationContext) > 0 {
+		if err := json.Unmarshal(session.ApplicationContext, &snapshot); err != nil {
+			return err
+		}
+	}
+	apps := distinctIDs(append(slices.Clone(session.ApplicationIDs), session.ApplicationID))
+	targets := slices.Clone(ids)
+	for _, entry := range snapshot.Applications {
+		if !slices.Contains(apps, entry.Application.ID) {
+			return authorization.ErrForbidden
+		}
+		for _, link := range entry.Resources {
+			targets = append(targets, link.ID)
+		}
+	}
+	for _, id := range apps {
+		if s.applications == nil {
+			return authorization.ErrForbidden
+		}
+		app, err := s.applications.Get(ctx, id)
+		if err != nil {
+			return err
+		}
+		if app.Status == "disabled" || !allowsScope(ctx, app.ProjectScopeID) {
+			return authorization.ErrForbidden
+		}
+	}
+	return s.validateTargets(ctx, distinctIDs(targets), true)
 }
 
 func (s *Service) validateSessionTargets(ctx context.Context, session Session, requireUse bool) error {

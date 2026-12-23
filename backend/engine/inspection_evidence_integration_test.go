@@ -38,6 +38,14 @@ func TestInspectionEvidenceRequiresMatchingAuthorizedObservation(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].Summary == "" {
 		t.Fatalf("load summaries: %+v %v", got, err)
 	}
+	refs[0].ResourceID = ""
+	if _, err = s.InspectionEvidence(ctx, scope, refs); err != nil {
+		t.Fatal(err)
+	}
+	denied := authorization.WithResourceUseFilter(ctx, authorization.ResourceFilter{ResourceIDs: []string{"other"}})
+	if _, err = s.InspectionEvidence(denied, scope, refs); err == nil {
+		t.Fatal("revoked access accepted")
+	}
 	refs[0].ExecutionID = "other"
 	if _, err = s.InspectionEvidence(ctx, scope, refs); err == nil {
 		t.Fatal("wrong execution accepted")

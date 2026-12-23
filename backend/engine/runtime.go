@@ -179,7 +179,7 @@ func (r *Runtime) Execute(parent context.Context, request Request) (result Resul
 			code, status := "execution_admission", StatusFailed
 			switch {
 			case errors.Is(err, context.DeadlineExceeded):
-				code, status = "execution_queue_timeout", StatusCancelled
+				code, status = "execution_queue_timeout", StatusFailed
 			case errors.Is(err, context.Canceled):
 				code, status = "cancelled", StatusCancelled
 			case errors.Is(err, ErrExecutionQueueFull):
@@ -213,16 +213,8 @@ func (r *Runtime) Execute(parent context.Context, request Request) (result Resul
 	lifecycle.trace = executionTrace
 	ctx = lifecycle.ctx
 	sink := lifecycle.emit
-	evidenceOnUse := request.Purpose == PurposeDiagnosis && request.EvidenceSink != nil && !request.RequireEvidence
-	if request.RequireEvidence || evidenceOnUse {
-		contract := evidenceOutputContract
-		if request.Purpose == PurposeDiagnosis && request.Profile == ProfileInteractive {
-			contract = diagnosisSourceGuidance
-		}
-		if evidenceOnUse {
-			contract = "普通对话照常回答。使用工具或知识检索时遵循以下规则。\n" + contract
-		}
-		request.Instruction = joinInstructions(request.Instruction, contract)
+	collecting := request.RequireEvidenceStorage || request.EvidenceSink != nil
+	if collecting {
 		request.deferCompletion = true
 	}
 	// Keep the gateway available to the runner even when no context resources
@@ -273,7 +265,10 @@ func (r *Runtime) Execute(parent context.Context, request Request) (result Resul
 	}
 
 	stageCtx, endStage = executionTrace.Stage(ctx, "agent_execution")
-	result, err = r.executeAgentAndFinalize(stageCtx, request, lifecycle, sink, evidenceOnUse)
+	if collecting && request.supportsCitations() {
+		request.Instruction = joinInstructions(request.Instruction, citationGuidance)
+	}
+	result, err = r.executeAgentAndFinalize(stageCtx, request, lifecycle, sink)
 	endStage(err)
 	return result, err
 }
@@ -405,7 +400,9 @@ func (r *Runtime) resolveExecutionCapabilities(ctx context.Context, request *Req
 		}
 		request.Instruction = joinInstructions(plan.Instruction, request.Instruction)
 		request.InputSchema = plan.InputSchema
-		request.OutputSchema = plan.OutputSchema
+		if len(request.OutputSchema) == 0 {
+			request.OutputSchema = plan.OutputSchema
+		}
 		request.Requirements.Capabilities = append(request.Requirements.Capabilities, plan.Capabilities...)
 		if err := sink(Event{Type: "execution.plan.resolved", Status: StatusRunning, Payload: map[string]any{"duration_us": time.Since(started).Microseconds(), "source_skill_id": plan.SourceSkillID, "source_version_id": plan.SourceVersionID, "content_sha256": plan.ContentSHA256, "name": plan.Name, "tool_count": len(plan.Tools), "tool_hint_count": len(plan.ToolHints)}}); err != nil {
 			return failedRuntimeError(*request, sink, "capability_reference", err)

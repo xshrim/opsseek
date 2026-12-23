@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hasResourcePermission } from '../access/accessUtils';
   import { freeSearchQuery } from '../../components/searchInput';
   import {
     AppWindow,
@@ -65,6 +66,7 @@
   import TopologyResourceBindingEditor from './TopologyResourceBindingEditor.svelte';
   import ProjectCreateForm from './ProjectCreateForm.svelte';
   import {
+    applicationLinkPatch as applicationUpdateBody,
     runtimeLabel,
     matchesSearchFields,
     projectNodeStatusLabel,
@@ -410,14 +412,25 @@
     }
     latestInspectionRuns = latest;
   }
+  $: projectResourceIds = new Set(
+    workspace?.summary.project_id === selectedProjectId
+      ? workspace.resources.map((resource) => resource.id)
+      : []
+  );
+  $: projectResources = availableResources.filter((resource) =>
+    projectResourceIds.has(resource.id)
+  );
+  $: bindableResources = projectResources.filter((resource) =>
+    hasResourcePermission(resource, 'resource:use')
+  );
   $: topologyResourceOptions =
     topologyComponentIntent?.kind === 'resource'
-      ? availableResources.filter(
+      ? projectResources.filter(
           (resource) =>
             resourceCategoryFor(resource) ===
             topologyComponentIntent?.resourceKind
         )
-      : availableResources;
+      : projectResources;
   $: topologyResourceScopeTypes = Object.fromEntries(
     (workspace?.resources ?? []).map((resource) => [
       resource.id,
@@ -851,6 +864,12 @@
     resourceId: string;
     dependencyId?: string;
   }) {
+    if (
+      !bindableResources.some((resource) => resource.id === intent.resourceId)
+    ) {
+      onError('无权使用该资源，无法编辑关联');
+      return;
+    }
     topologyResourceBinding = intent;
   }
   async function saveTopologyResourceBinding(binding: {
@@ -945,16 +964,11 @@
       try {
         await api.addProjectTopologyResource(
           selectedProjectId,
-          resourceCreationResult.resource.id
+          resourceCreationResult.resource.id,
+          topologyComponentIntent?.position
         );
-        if (topologyComponentIntent?.position)
-          await api.setProjectTopologyPosition(
-            selectedProjectId,
-            resourceCreationResult.resource.id,
-            topologyComponentIntent.position
-          );
         topologyComponentIntent = null;
-        await loadTopology();
+        await refreshTopologyData();
       } catch (error) {
         onError(describeError(error, '资源已创建，但加入项目拓扑失败'));
       }
@@ -976,13 +990,13 @@
           );
         if (intent.position) await loadTopology();
       } else if (intent.kind === 'resource') {
-        await api.addProjectTopologyResource(selectedProjectId, intent.id);
-        if (intent.position)
-          await api.setProjectTopologyPosition(
-            selectedProjectId,
-            intent.id,
-            intent.position
-          );
+        if (!projectResourceIds.has(intent.id))
+          throw new Error('该资源不在当前项目可见范围内');
+        await api.addProjectTopologyResource(
+          selectedProjectId,
+          intent.id,
+          intent.position
+        );
         await loadTopology();
       }
       onNotice('拓扑组件已添加');
@@ -1013,7 +1027,7 @@
     topologyResourceId =
       intent.kind === 'resource' && intent.id
         ? intent.id
-        : (availableResources.find(
+        : (projectResources.find(
             (resource) => resourceCategoryFor(resource) === intent.resourceKind
           )?.id ?? '');
     topologyAnnotationDescription = '';
@@ -1035,14 +1049,9 @@
         if (!topologyResourceId) throw new Error('请选择资源');
         await api.addProjectTopologyResource(
           selectedProjectId,
-          topologyResourceId
+          topologyResourceId,
+          intent.position
         );
-        if (intent.position)
-          await api.setProjectTopologyPosition(
-            selectedProjectId,
-            topologyResourceId,
-            intent.position
-          );
         topologyComponentIntent = null;
         await loadTopology();
       } else {
@@ -1301,43 +1310,6 @@
           api.deleteProjectTopologyAnnotation(selectedProjectId, node.id)
         )
     );
-  }
-
-  function applicationUpdateBody(
-    application: Application,
-    relations = application.relations,
-    dependencies = application.dependencies,
-    instances = application.instances
-  ) {
-    return {
-      name: application.name,
-      description: application.description,
-      runtime_kind: application.runtime_kind,
-      external_uid: application.external_uid ?? '',
-      labels: application.labels,
-      critical: application.critical,
-      technical_owner_ids: application.technical_owner_ids,
-      operations_owner_ids: application.operations_owner_ids,
-      dependencies: dependencies.map((dependency) => ({
-        dependency_kind: dependency.dependency_kind,
-        target_resource_id: dependency.target_resource_id,
-        binding: dependency.binding,
-        required: dependency.required
-      })),
-      relations: relations.map((relation) => ({
-        target_application_id: relation.target_application_id,
-        relation_kind: relation.relation_kind,
-        status: relation.status
-      })),
-      instances: instances.map((instance) => ({
-        name: instance.name,
-        runtime_kind: instance.runtime_kind,
-        target_resource_id: instance.target_resource_id,
-        selector: instance.selector,
-        log_binding: instance.log_binding,
-        status: instance.status
-      }))
-    };
   }
 
   async function removeResourceAssociation(
@@ -2046,7 +2018,7 @@
               project={selectedProject!}
               topology={projectTopology}
               applications={workspace?.applications ?? []}
-              resources={availableResources}
+              resources={projectResources}
               resourceScopeTypes={topologyResourceScopeTypes}
               searchQuery={workspaceFreeSearch}
               searchFields={workspaceSearchFields}
@@ -2079,7 +2051,7 @@
           {@const bindingApplication = workspace?.applications.find(
             (item) => item.id === topologyResourceBinding?.applicationId
           )}
-          {@const bindingResource = availableResources.find(
+          {@const bindingResource = bindableResources.find(
             (item) => item.id === topologyResourceBinding?.resourceId
           )}
           {#if bindingApplication && bindingResource}
@@ -2105,7 +2077,7 @@
         {:else if projectAreaTab === 'topology' && topologyMode === 'edit' && topologyEditApplication}
           <div class="topology-application-create-region">
             <TopologyApplicationCreate
-              resources={availableResources}
+              resources={bindableResources}
               {users}
               applications={workspace?.applications ?? []}
               projectId={selectedProjectId}
@@ -2118,7 +2090,7 @@
         {:else if projectAreaTab === 'topology' && topologyMode === 'edit' && topologyApplicationCreateOpen && topologyComponentIntent?.kind === 'application'}
           <div class="topology-application-create-region">
             <TopologyApplicationCreate
-              resources={availableResources}
+              resources={bindableResources}
               {users}
               applications={workspace?.applications ?? []}
               projectId={selectedProjectId}
@@ -2509,7 +2481,9 @@
 
 {#if projectCreateOpen || editingProject}<ProjectCreateForm
     {teams}
-    resources={availableResources}
+    resources={availableResources.filter((resource) =>
+      hasResourcePermission(resource, 'resource:use')
+    )}
     resourceScopeTypes={applicationResourceScopeTypes}
     {users}
     initialProject={editingProject}
@@ -2524,7 +2498,7 @@
     }}
   />{/if}
 {#if applicationWizardOpen || editingApplication}<ApplicationWizard
-    resources={availableResources}
+    resources={bindableResources}
     resourceScopeTypes={applicationResourceScopeTypes}
     {users}
     applications={workspace?.applications ?? []}

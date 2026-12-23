@@ -20,6 +20,13 @@ func TestRuleConditionsUseExplicitValueAndConditionRelations(t *testing.T) {
 	}
 }
 
+func TestTaskNotificationContentIsLiteral(t *testing.T) {
+	subject, body := renderNotificationTemplate(NotificationRule{SubjectTemplate: "{{result.level}}", BodyTemplate: "{{report}}"}, Task{}, Run{ResultLevel: ResultNormal, NotificationLevel: ResultNotice, ReportMarkdown: "完整日报", NotificationContent: "在线 3 台 {{report}}"}, "", nil, nil)
+	if subject != "提示" || body != "在线 3 台 {{report}}" {
+		t.Fatalf("notification: %q %q", subject, body)
+	}
+}
+
 func TestRuleConditionsCanMixAndAndOr(t *testing.T) {
 	rule := NotificationRule{Conditions: []RuleCondition{
 		{Field: "result_level", Operator: "equals", Values: []string{ResultCritical}, ValueMatch: "any"},

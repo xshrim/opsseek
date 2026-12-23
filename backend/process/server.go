@@ -244,7 +244,7 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 		WithKnowledgeRetriever(workflowRetriever)
 	// Admission happens before Orchestrator.Process starts this context, so the
 	// execution budget measures model and tool work and excludes queue wait time.
-	diagnosisService := diagnosis.NewOrchestrator(diagnosis.NewService(diagnosis.NewStore(pool), resourceService, applicationService).WithDefaultCollaboration(cfg.DiagnosisCollaboration), engineRuntime, engine.DefaultBudget().Timeout).
+	diagnosisService := diagnosis.NewOrchestrator(diagnosis.NewService(diagnosis.NewStore(pool), resourceService, applicationService).WithDefaultCollaboration(cfg.DiagnosisCollaboration).WithModelValidation(llmService.ValidateDiagnosisModel), engineRuntime, engine.DefaultBudget().Timeout).
 		WithAuthorization(authorizationService).
 		WithSubagentLimits(cfg.DiagnosisMaxSubagents, cfg.DiagnosisSubagentConcurrency)
 	workflowService := engine.NewWorkflowService(workflowRunStore, engineRuntime, contextTooling.Gateway, workflowRetriever, aiStore).WithAdmission(engineRuntime)

@@ -151,9 +151,13 @@ func (factory *agentToolFactory) resourceTools() ([]tool.Tool, error) {
 				}
 				if request.ResolvedContext != nil {
 					for _, resource := range request.ResolvedContext.Resources {
-						if resource.ID == definition.ResourceID && IsDatabaseKind(resource.Kind) {
+						if resource.ID != definition.ResourceID {
+							continue
+						}
+						if IsDatabaseKind(resource.Kind) {
 							args = DatabaseToolArguments(resource.Kind, resource.Binding, definition.InputSchema, args)
-							break
+						} else if len(resource.Binding) > 0 {
+							args = ApplyLocatorHints(args, resource.Binding)
 						}
 					}
 				}
@@ -221,7 +225,7 @@ func (factory *agentToolFactory) resourceTools() ([]tool.Tool, error) {
 					ErrorCode: code, ObservationID: observationID, Result: toolResult,
 				}
 				evidenceID, evidenceErr := saveToolEvidence(toolCtx, request, observed)
-				if evidenceErr != nil && request.RequireEvidence {
+				if evidenceErr != nil && request.RequireEvidenceStorage {
 					return nil, evidenceErr
 				}
 				observed.EvidenceID = evidenceID
@@ -262,6 +266,8 @@ func (factory *agentToolFactory) internalTools() ([]tool.Tool, error) {
 	startedToolCalls, state := factory.startedToolCalls, factory.state
 	sharedBudget := factory.sharedBudget
 	result := make([]tool.Tool, 0)
+	// Loading, listing and finishing targets are bounded independently of reads.
+	var managementCalls atomic.Int64
 	for _, internal := range request.InternalTools {
 		definition := internal.Definition()
 		if definition.Name == "" || !definition.ReadOnly || !allowedInternalToolSource(definition.Source) {
@@ -274,15 +280,25 @@ func (factory *agentToolFactory) internalTools() ([]tool.Tool, error) {
 		def, toolImpl := definition, internal
 		item, err := functiontool.New(functiontool.Config{Name: def.Name, Description: def.Description, InputSchema: inputSchema}, func(toolCtx agent.Context, args map[string]any) (map[string]any, error) {
 			callID := toolCtx.FunctionCallID()
-			count := calls.Add(1)
-			if sharedBudget != nil {
-				sharedBudget.addToolCall()
+			management := def.Source == "engine-context"
+			var count int64
+			if management {
+				count = managementCalls.Add(1)
+			} else {
+				count = calls.Add(1)
+				if sharedBudget != nil {
+					sharedBudget.addToolCall()
+				}
 			}
 			call := ToolCall{ExecutionID: request.ExecutionID, Sequence: int(count), ActorID: request.ActorID, ScopeID: request.ScopeID, Name: def.Name, ModelToolName: def.Name, ProviderID: request.ProviderID, ModelName: request.ModelName, Arguments: args, Iteration: int(iteration.Load()), CallID: callID}
 			if startedToolCalls != nil && callID != "" {
 				startedToolCalls.Store(callID, struct{}{})
 			}
-			if count > int64(request.Budget.MaxToolCalls) || sharedBudget != nil && sharedBudget.exceededToolCalls() {
+			exceeded := count > int64(request.Budget.MaxToolCalls) || sharedBudget != nil && sharedBudget.exceededToolCalls()
+			if management {
+				exceeded = count > int64(3*request.Budget.MaxToolCalls+TargetBatchSize)
+			}
+			if exceeded {
 				if budgetExceeded != nil {
 					budgetExceeded.Store(true)
 				}

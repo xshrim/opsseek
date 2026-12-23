@@ -17,9 +17,6 @@ func TestDatabaseConnectionTargetKeepsResourceCredentials(t *testing.T) {
 	if _, err := DatabaseConnectionTarget("Oracle", nil, map[string]any{"service_name": "x", "sid": "y"}); err == nil {
 		t.Fatal("ambiguous service/SID accepted")
 	}
-	if _, err := DatabaseConnectionTarget("PostgreSQL", nil, map[string]any{"target_conflict": true}); err == nil {
-		t.Fatal("conflicting business targets accepted")
-	}
 }
 
 func TestDatabaseToolArgumentsOnlySuppliesSupportedSchema(t *testing.T) {

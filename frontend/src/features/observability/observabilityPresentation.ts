@@ -13,12 +13,38 @@ export function isTerminalStatus(status: string) {
   return ['succeeded', 'failed', 'cancelled'].includes(status);
 }
 
+export function formatElapsed(ms: number) {
+  if (!Number.isFinite(ms) || ms < 0) return '未记录';
+  if (ms > 0 && ms < 1) return Math.max(1, Math.round(ms * 1000)) + ' μs';
+  if (ms < 1000) return Number(ms.toFixed(2)) + ' ms';
+  const roundedSeconds = Math.round(ms / 10) / 100;
+  if (roundedSeconds < 60) return roundedSeconds + ' 秒';
+  const total = Math.round(ms / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  const seconds = total % 60;
+  return [
+    hours && hours + ' 小时',
+    minutes && minutes + ' 分',
+    seconds && seconds + ' 秒'
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 export function formatDuration(step: ObservabilityStep) {
-  if (step.duration_ms != null) return step.duration_ms + ' ms';
+  const micros = step.metadata?.duration_us;
+  if (
+    step.duration_ms === 0 &&
+    typeof micros === 'number' &&
+    micros > 0 &&
+    micros < 1000
+  )
+    return formatElapsed(micros / 1000);
+  if (step.duration_ms != null) return formatElapsed(step.duration_ms);
   if (step.started_at && step.completed_at)
-    return (
-      Math.max(0, Date.parse(step.completed_at) - Date.parse(step.started_at)) +
-      ' ms'
+    return formatElapsed(
+      Date.parse(step.completed_at) - Date.parse(step.started_at)
     );
   return step.status === 'running' && !step.name.endsWith('.completed')
     ? '进行中'
@@ -71,21 +97,25 @@ export function flattenObservabilitySteps(
       return;
     }
     // Parallel markers surround whole sibling subtrees, including their evidence.
-    const parallel = children.filter((child) => child.parallel);
-    const marker = (type: 'start' | 'end') => {
-      result.push({
-        step: null,
-        depth: depth + 1,
-        children: 0,
-        group: step.id,
-        parallelKind: parallel[0].kind,
-        marker: type
-      });
-    };
-    for (const child of children) {
-      if (parallel.length > 1 && child === parallel[0]) marker('start');
-      visit(child, depth + 1);
-      if (parallel.length > 1 && child === parallel.at(-1)) marker('end');
+    for (let i = 0; i < children.length;) {
+      const first = children[i];
+      let end = i + 1;
+      if (first.parallel) {
+        while (children[end]?.parallel) end++;
+      }
+      const parallel = end - i > 1;
+      const marker = (type: 'start' | 'end') =>
+        result.push({
+          step: null,
+          depth: depth + 1,
+          children: 0,
+          group: step.id,
+          parallelKind: first.kind,
+          marker: type
+        });
+      if (parallel) marker('start');
+      while (i < end) visit(children[i++], depth + 1);
+      if (parallel) marker('end');
     }
   }
   function hide(step: ObservabilityStep) {
@@ -96,4 +126,35 @@ export function flattenObservabilitySteps(
   for (const root of roots) visit(root, 0);
   for (const step of items) visit(step, 0);
   return result;
+}
+
+export type FlowNode = FlowStep & { step: ObservabilityStep };
+export type FlowBlock = FlowNode | { branches: FlowBlock[][] };
+
+// Each parallel lane contains one sibling and its entire subtree.
+export function diagramBlocks(rows: FlowStep[]): FlowBlock[] {
+  const blocks: FlowBlock[] = [];
+  const stack: {
+    depth: number;
+    parent: FlowBlock[];
+    branches: FlowBlock[][];
+  }[] = [];
+  let target = blocks;
+  for (const row of rows) {
+    if (row.marker === 'start') {
+      const branches: FlowBlock[][] = [];
+      target.push({ branches });
+      stack.push({ depth: row.depth, parent: target, branches });
+    } else if (row.marker === 'end') {
+      target = stack.pop()?.parent ?? blocks;
+    } else if (row.step) {
+      const fork = stack.at(-1);
+      if (fork && fork.depth === row.depth) {
+        target = [];
+        fork.branches.push(target);
+      }
+      target.push({ ...row, step: row.step });
+    }
+  }
+  return blocks;
 }

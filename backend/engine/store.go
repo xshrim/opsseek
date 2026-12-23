@@ -454,12 +454,13 @@ func (s *PostgresStore) InspectionEvidence(ctx context.Context, scope string, re
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT e.id,e.execution_id,e.resource_id,e.evidence_type,e.source,e.status,e.collected_at,e.summary
+	rows, err := s.pool.Query(ctx, `SELECT e.id,e.execution_id,coalesce(e.resource_id,''),coalesce(e.knowledge_base_id,''),e.evidence_type,e.source,e.status,e.collected_at,e.summary
  FROM jsonb_to_recordset($1::jsonb) ref(id text,execution_id text,resource_id text)
- JOIN engine_execution_evidence e USING(id,execution_id,resource_id)
+ JOIN engine_execution_evidence e ON e.id=ref.id AND e.execution_id=ref.execution_id
+ AND (ref.resource_id IS NULL OR (ref.resource_id=e.resource_id AND e.knowledge_base_id IS NULL))
  JOIN engine_executions x ON x.execution_id=e.execution_id AND x.purpose='inspection'
- JOIN resources r ON r.id=e.resource_id AND r.deleted_at IS NULL AND r.status<>'disabled'
- WHERE e.scope_id=$2 AND e.status='succeeded' AND NOT e.partial AND e.knowledge_base_id IS NULL
+ JOIN resources r ON r.id=coalesce(e.knowledge_base_id,e.resource_id) AND r.deleted_at IS NULL AND r.status<>'disabled'
+ WHERE e.scope_id=$2 AND e.status='succeeded' AND NOT e.partial
  AND (r.scope_id=ANY($3::text[]) OR r.id=ANY($4::text[])) ORDER BY e.collected_at,e.id`, data, scope, filter.ScopeIDs, filter.ResourceIDs)
 	if err != nil {
 		return nil, err
@@ -468,7 +469,7 @@ func (s *PostgresStore) InspectionEvidence(ctx context.Context, scope string, re
 	var items []EvidenceReference
 	for rows.Next() {
 		var e EvidenceReference
-		if err := rows.Scan(&e.ID, &e.ExecutionID, &e.ResourceID, &e.Type, &e.Source, &e.Status, &e.CollectedAt, &e.Summary); err != nil {
+		if err := rows.Scan(&e.ID, &e.ExecutionID, &e.ResourceID, &e.KnowledgeBaseID, &e.Type, &e.Source, &e.Status, &e.CollectedAt, &e.Summary); err != nil {
 			return nil, err
 		}
 		items = append(items, e)

@@ -633,21 +633,6 @@
   font-size: 9px;
   font-style: normal;
 }
-.diagnosis-session-status-f.succeeded {
-  color: var(--theme-success);
-}
-.diagnosis-session-status-f.failed,
-.diagnosis-session-status-f.cancelled {
-  color: var(--theme-danger);
-}
-.diagnosis-session-status-f.queued,
-.diagnosis-session-status-f.planning,
-.diagnosis-session-status-f.collecting,
-.diagnosis-session-status-f.analyzing,
-.diagnosis-session-status-f.generating,
-.diagnosis-session-status-f.answering {
-  color: var(--theme-warning);
-}
 .diagnosis-session-actions {
   position: absolute;
   z-index: 2;
@@ -828,7 +813,6 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--diagnosis-teal);
   font-size: 10px;
   white-space: nowrap;
 }
@@ -839,7 +823,6 @@
   background: currentColor;
 }
 .diagnosis-head-status i.running {
-  color: var(--diagnosis-accent);
   animation: diagnosis-pulse 1.2s ease-in-out infinite;
 }
 .diagnosis-message-list-f {
@@ -898,6 +881,9 @@
 .diagnosis-message-f.user {
   flex-direction: row-reverse;
   justify-content: flex-start;
+}
+.diagnosis-message-f.assistant:last-child {
+  padding-bottom: 20px;
 }
 .diagnosis-message-f.user .diagnosis-message-avatar {
   color: var(--theme-fg);
@@ -1236,6 +1222,9 @@
 }
 .diagnosis-process {
   display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0 32px 0 0;
   margin: 0;
   border: 0;
 }
@@ -1695,9 +1684,11 @@
   min-height: 20px;
   align-items: center;
   margin-top: 0;
-  margin-bottom: -8px;
   opacity: 0;
   transition: opacity 120ms ease;
+}
+.diagnosis-message-f:not(:last-child) .diagnosis-answer-actions {
+  margin-bottom: -8px;
 }
 .diagnosis-answer-actions-visible {
   opacity: 1;
@@ -1934,19 +1925,10 @@
   border: 1px solid var(--diagnosis-line-strong);
   border-bottom: 0;
 }
-.diagnosis-guidance-queue-heading,
 .diagnosis-guidance-item,
 .diagnosis-guidance-actions {
   display: flex;
   align-items: center;
-}
-.diagnosis-guidance-queue-heading {
-  justify-content: space-between;
-  color: var(--diagnosis-muted);
-  font-size: 10px;
-}
-.diagnosis-guidance-queue-heading small {
-  color: var(--diagnosis-subtle);
 }
 .diagnosis-guidance-item {
   gap: 8px;

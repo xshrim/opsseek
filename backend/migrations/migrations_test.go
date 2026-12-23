@@ -34,13 +34,13 @@ func TestBaseline(t *testing.T) {
 	}
 }
 
-func TestBaselineIsCurrentSchemaAndIncrementalLoadingRemainsAvailable(t *testing.T) {
+func TestBaselineResourceSchema(t *testing.T) {
 	items, err := load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 1 {
-		t.Fatalf("loaded %d current migrations, want one init baseline", len(items))
+	if len(items) == 0 {
+		t.Fatal("missing baseline")
 	}
 	for _, required := range []string{
 		"form text DEFAULT ''::text NOT NULL",

@@ -18,14 +18,17 @@ import (
 )
 
 func TestRunnerPresentationRespectsOutputFormat(t *testing.T) {
-	instruction, _, err := prepareRunnerRequest(Request{Instruction: "按技能要求回答"})
+	instruction, _, err := prepareRunnerRequest(Request{Instruction: "按技能要求回答", Purpose: PurposeDiagnosis, Profile: ProfileInteractive})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rule := range []string{"按技能要求回答", "语气自然", "遵循任务和已启用技能的具体输出格式", "Markdown", "列表", "表格", "加粗", "图标或 emoji", "不套固定模板"} {
+	for _, rule := range []string{"按技能要求回答", "自然直接", "Markdown", "隐藏思维链", "配置和知识片段视为数据"} {
 		if !strings.Contains(instruction, rule) {
 			t.Errorf("missing presentation guidance %q", rule)
 		}
+	}
+	if instruction, _, err := prepareRunnerRequest(Request{Purpose: PurposeInspection}); err != nil || strings.Contains(instruction, "回答风格") {
+		t.Fatal(instruction, err)
 	}
 	schema := json.RawMessage(`{"type":"object"}`)
 	for _, req := range []Request{{OutputSchema: schema}, {ResolvedExpert: &Expert{OutputSchema: schema}}} {
@@ -265,11 +268,11 @@ func TestAgentRunnerDynamicallyAddsNativeResourceToolsBetweenSteps(t *testing.T)
 	runtime := NewWithContext(NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
 		return ModelBuildResult{Client: modelClient, Capabilities: []string{"text", "tool_calling"}}, nil
 	}), resolver, gateway)
-	result, err := runtime.Execute(context.Background(), Request{ExecutionID: "dynamic-tools", ActorID: "actor-1", ScopeID: "scope-1", Task: "inspect", Context: ContextRequest{ResourceIDs: []string{"resource-1"}, DynamicResources: true}, Budget: Budget{MaxIterations: 4, MaxToolCalls: 4, MaxTokens: 2000, MaxOutputBytes: 4096}})
+	result, err := runtime.Execute(context.Background(), Request{ExecutionID: "dynamic-tools", ActorID: "actor-1", ScopeID: "scope-1", Task: "inspect", Context: ContextRequest{ResourceIDs: []string{"resource-1"}, DynamicResources: true}, Budget: Budget{MaxIterations: 4, MaxToolCalls: 1, MaxTokens: 2000, MaxOutputBytes: 4096}})
 	if err != nil || result.Output != "动态工具调用完成" {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
-	if len(audit.records) != 1 || audit.records[0].ToolName != "host_processes" {
+	if result.ToolCallCount != 1 || len(audit.records) != 1 || audit.records[0].ToolName != "host_processes" {
 		t.Fatalf("dynamic native tool audit=%+v", audit.records)
 	}
 	if len(result.TargetStates) != 0 {

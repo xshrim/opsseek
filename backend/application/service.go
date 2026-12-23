@@ -722,10 +722,29 @@ func (s *Service) Topology(ctx context.Context, pid string) (Topology, error) {
 	}
 	return s.store.Topology(ctx, strings.TrimSpace(pid))
 }
+
+var (
+	ErrTopologyProject  = errors.New("项目不存在或无权管理该项目拓扑")
+	ErrTopologyPosition = errors.New("节点坐标必须是 0 到 10000 之间的整数")
+	ErrResourceScope    = errors.New("只能关联当前项目、所属团队或所属平台的资源")
+	ErrResourceRead     = errors.New("资源不存在或无权查看该资源")
+	ErrResourceUse      = errors.New("无权使用关联资源，请检查资源使用权限")
+)
+
+func (p TopologyPositionInput) validate() error {
+	if p.X < 0 || p.Y < 0 || p.X > 10000 || p.Y > 10000 {
+		return ErrTopologyPosition
+	}
+	return nil
+}
+
 func (s *Service) SetTopologyPosition(ctx context.Context, pid, nodeID string, input TopologyPositionInput) error {
 	nodeID = strings.TrimSpace(nodeID)
-	if strings.TrimSpace(pid) == "" || (!uuidPattern.MatchString(nodeID) && !idPattern.MatchString(nodeID)) || input.X < 0 || input.Y < 0 || input.X > 10000 || input.Y > 10000 {
+	if strings.TrimSpace(pid) == "" || (!uuidPattern.MatchString(nodeID) && !idPattern.MatchString(nodeID)) {
 		return ErrInvalid
+	}
+	if err := input.validate(); err != nil {
+		return err
 	}
 	return s.store.SetTopologyPosition(ctx, strings.TrimSpace(pid), nodeID, input)
 }
@@ -744,7 +763,13 @@ func (s *Service) AddTopologyResource(ctx context.Context, pid string, input Top
 	if strings.TrimSpace(pid) == "" || strings.TrimSpace(input.ResourceID) == "" {
 		return ErrInvalid
 	}
-	return s.store.AddTopologyResource(ctx, strings.TrimSpace(pid), TopologyResourceInput{ResourceID: strings.TrimSpace(input.ResourceID)})
+	if input.Position != nil {
+		if err := input.Position.validate(); err != nil {
+			return err
+		}
+	}
+	input.ResourceID = strings.TrimSpace(input.ResourceID)
+	return s.store.AddTopologyResource(ctx, strings.TrimSpace(pid), input)
 }
 func (s *Service) RemoveTopologyResource(ctx context.Context, pid, resourceID string) error {
 	if strings.TrimSpace(pid) == "" || strings.TrimSpace(resourceID) == "" {

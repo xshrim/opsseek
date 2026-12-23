@@ -1,15 +1,38 @@
 import type { DiagnosisEvent, DiagnosisSnapshot } from '../../lib/api';
 
+export function isDiagnosisRunning(status: string) {
+  return ['queued', 'planning', 'collecting', 'analyzing'].includes(status);
+}
+export function diagnosisActivity(snapshot: DiagnosisSnapshot | null) {
+  const status = snapshot?.session.status ?? '';
+  const paused =
+    status === 'cancelled' && Boolean(snapshot?.queued_messages?.length);
+  const run = snapshot?.runs.find((r) => r.status === 'running');
+  const active = isDiagnosisRunning(status);
+  return {
+    active,
+    paused,
+    run: active ? run : undefined,
+    canEdit: !active && !paused && !snapshot?.queued_messages?.length
+  };
+}
+
 export function diagnosisInterruptionReason(
   status: string | undefined,
   persistedReason: string | undefined,
   liveReason: string
 ) {
   const live = liveReason.trim();
-  if (live) return live;
+  if (live) return describeInterruption(live);
   return status === 'failed' || status === 'cancelled'
-    ? (persistedReason ?? '').trim()
+    ? describeInterruption((persistedReason ?? '').trim())
     : '';
+}
+
+function describeInterruption(reason: string) {
+  return /provider response idle timeout/i.test(reason)
+    ? '模型响应超时，未生成最终回答。'
+    : reason;
 }
 
 export const diagnosisEventTypes = [
@@ -30,6 +53,10 @@ export const diagnosisEventTypes = [
   'tool.started',
   'tool.completed',
   'tool.failed',
+  'knowledge.requested',
+  'knowledge.started',
+  'knowledge.completed',
+  'knowledge.failed',
   'investigation.updated',
   'investigation.progress',
   'evidence.collected',
@@ -169,8 +196,7 @@ export function appendDiagnosisEvent(
 
 export function mergeDiagnosisSnapshot(
   snapshot: DiagnosisSnapshot,
-  localSnapshot: DiagnosisSnapshot | null,
-  hiddenMessageIDs: string[]
+  localSnapshot: DiagnosisSnapshot | null
 ) {
   const localEvents =
     localSnapshot?.session.id === snapshot.session.id
@@ -227,12 +253,8 @@ export function mergeDiagnosisSnapshot(
           Date.parse(right.created_at) - Date.parse(left.created_at) ||
           right.id.localeCompare(left.id)
       ),
-      messages: [...mergedMessages.values()].filter(
-        (message) => !hiddenMessageIDs.includes(message.id)
-      ),
-      queued_messages: [...mergedQueuedMessages.values()].filter(
-        (message) => !hiddenMessageIDs.includes(message.id)
-      )
+      messages: [...mergedMessages.values()],
+      queued_messages: [...mergedQueuedMessages.values()]
     },
     eventCursor: Math.max(0, ...events.map((event) => Number(event.id) || 0))
   };
@@ -240,7 +262,7 @@ export function mergeDiagnosisSnapshot(
 
 export type DiagnosisStreamState = {
   text: string;
-  turnBase: string;
+  pendingParagraph: boolean;
   startedAt: number;
   generating: boolean;
   answerCompleted: boolean;
@@ -267,6 +289,8 @@ function diagnosisFailureReason(
   const tokenBudget =
     String(payload.error_code ?? payload.code ?? '').toLowerCase() ===
       'token_budget' || /token budget exceeded/i.test(reason);
+  if (/provider response idle timeout/i.test(reason))
+    return describeInterruption(reason);
   if (timedOut)
     return payload.answer_unverified === true
       ? '诊断执行超时，请查看已采集的证据和待核实项。'
@@ -294,26 +318,25 @@ export function reduceDiagnosisStreamEvent(
   };
 
   if (eventType === 'model.started') {
-    state.turnBase = state.text;
     ensureStarted();
     state.generating = true;
     state.interruptedReason = '';
   } else if (eventType === 'assistant.delta') {
     const text = String(payload.text ?? '');
     if (text) {
+      if (state.pendingParagraph && state.text && !state.text.endsWith('\n\n'))
+        state.text += state.text.endsWith('\n') ? '\n' : '\n\n';
+      state.pendingParagraph = false;
       state.text += text;
       ensureStarted();
     }
     state.generating = true;
   } else if (eventType === 'assistant.progress') {
-    if (String(payload.kind ?? '') === 'tool_decision') {
-      state.text = state.turnBase;
-    }
     state.generating = true;
     ensureStarted();
   } else if (eventType === 'model.resumed') {
-    state.text = '';
-    state.turnBase = '';
+    // Keep the streamed draft visible until the canonical answer arrives.
+    state.pendingParagraph = true;
     state.generating = true;
   } else if (eventType === 'assistant.completed') {
     const finalText = String(payload.text ?? '');
@@ -337,6 +360,7 @@ export function reduceDiagnosisStreamEvent(
     state.generating = true;
   } else if (
     eventType === 'execution.started' ||
+    eventType.startsWith('knowledge.') ||
     eventType === 'tool.requested' ||
     eventType === 'tool.started' ||
     eventType === 'tool.completed' ||
@@ -347,12 +371,11 @@ export function reduceDiagnosisStreamEvent(
   ) {
     if (eventType === 'execution.started') {
       state.text = '';
-      state.turnBase = '';
+      state.pendingParagraph = false;
       state.startedAt = now;
       state.answerCompleted = false;
       state.interruptedReason = '';
     }
-    if (eventType === 'tool.requested') state.text = state.turnBase;
     if (!state.answerCompleted) state.generating = true;
     ensureStarted();
   } else if (
@@ -363,7 +386,7 @@ export function reduceDiagnosisStreamEvent(
   ) {
     if (payload.answer_unverified === true) {
       state.text = '';
-      state.turnBase = '';
+      state.pendingParagraph = false;
     }
     state.interruptedReason = diagnosisFailureReason(eventType, payload);
     state.generating = false;
@@ -391,7 +414,7 @@ export function restoreDiagnosisStream(
 ): DiagnosisStreamState {
   let state: DiagnosisStreamState = {
     text: '',
-    turnBase: '',
+    pendingParagraph: false,
     startedAt: 0,
     generating: true,
     answerCompleted: false,
@@ -419,8 +442,7 @@ export function restoreDiagnosisStream(
 
 export function prependDiagnosisHistory(
   current: DiagnosisSnapshot,
-  older: DiagnosisSnapshot,
-  hidden: string[] = []
+  older: DiagnosisSnapshot
 ): DiagnosisSnapshot {
   const unique = <T extends { id: string | number }>(items: T[]) => [
     ...new Map(items.map((item) => [item.id, item])).values()
@@ -439,12 +461,10 @@ export function prependDiagnosisHistory(
     ...current,
     before_sequence: older.before_sequence,
     runs,
-    messages: unique([...older.messages, ...current.messages])
-      .filter((m) => !hidden.includes(m.id))
-      .sort(
-        (a, b) =>
-          (sequence.get(a.id) ?? Infinity) - (sequence.get(b.id) ?? Infinity)
-      ),
+    messages: unique([...older.messages, ...current.messages]).sort(
+      (a, b) =>
+        (sequence.get(a.id) ?? Infinity) - (sequence.get(b.id) ?? Infinity)
+    ),
     evidence: unique([...older.evidence, ...current.evidence]),
     causal_chains: unique([...current.causal_chains, ...older.causal_chains]),
     events: unique([...(older.events ?? []), ...(current.events ?? [])]).sort(

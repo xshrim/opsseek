@@ -82,7 +82,7 @@ function createHarness(
   let current = snapshot();
   let streamState = {
     text: '',
-    turnBase: '',
+    pendingParagraph: false,
     startedAt: 0,
     generating: true,
     answerCompleted: false,
@@ -94,6 +94,9 @@ function createHarness(
     diagnosisSessions: vi.fn(async () => []),
     diagnosisSession: vi.fn(async (_id: string) => remote),
     diagnosisEventsURL: vi.fn(() => '/events'),
+    updateDiagnosisQueuedMessage: vi.fn(),
+    deleteDiagnosisQueuedMessage: vi.fn(),
+    guideDiagnosisQueuedMessage: vi.fn(),
     cancelDiagnosis: vi.fn(async () => {}),
     startDiagnosis: vi.fn(),
     setDiagnosisCollaboration: vi.fn(),
@@ -108,7 +111,6 @@ function createHarness(
     getSelectedDiagnosisId,
     getSnapshot: () => current,
     setSnapshot: (value) => (current = value),
-    getHiddenMessageIds: () => [],
     resetStreamState: () => {},
     setSubmissionPending: () => {},
     isSubmissionPending: () => false,
@@ -117,9 +119,7 @@ function createHarness(
     getStreamState: () => streamState,
     setStreamState: (value) => (streamState = value),
     updateSession: (value) => updatedSessions.push(value),
-    onError: vi.fn(),
-    isDiagnosisRunning: (status) =>
-      ['queued', 'planning', 'collecting', 'analyzing'].includes(status)
+    onError: vi.fn()
   });
   return {
     controller,
@@ -194,10 +194,10 @@ describe('diagnosis session controller lifecycle', () => {
       })
     );
     await h.controller.followQuestion('session-1', 'q2');
-    expect(h.getStreamState().text).toBe('');
+    expect(h.getStreamState().text).toBe('回答中');
     expect(h.api.diagnosisEventsURL).toHaveBeenCalledWith(
       'session-1',
-      0,
+      5,
       'a',
       1
     );
@@ -234,7 +234,13 @@ describe('diagnosis session controller lifecycle', () => {
     });
     const h = createHarness(remote);
     h.controller.resume(remote);
-    expect(h.getStreamState().text).toBe('');
+    expect(h.getStreamState().text).toBe('前半句');
+    expect(h.api.diagnosisEventsURL).toHaveBeenLastCalledWith(
+      'session-1',
+      2,
+      'r',
+      2
+    );
     ControllerEventSource.current?.emit('assistant.delta', 1, {
       run_id: 'r',
       attempt: 1,
@@ -251,6 +257,14 @@ describe('diagnosis session controller lifecycle', () => {
       text: '尾'
     });
     expect(h.getStreamState().text).toBe('前半句尾');
+    h.controller.resume(remote);
+    expect(h.getStreamState().text).toBe('前半句尾');
+    expect(h.api.diagnosisEventsURL).toHaveBeenLastCalledWith(
+      'session-1',
+      3,
+      'r',
+      2
+    );
     ControllerEventSource.current?.emit('assistant.completed', 4, {
       run_id: 'r',
       attempt: 2,

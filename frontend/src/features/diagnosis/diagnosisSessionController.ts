@@ -7,10 +7,13 @@ import type {
 } from '../../lib/api';
 import {
   appendDiagnosisEvent,
+  diagnosisActivity,
+  isDiagnosisRunning,
   endsDiagnosisStream,
   mergeDiagnosisSnapshot,
   openDiagnosisEventStream,
   reduceDiagnosisStreamEvent,
+  restoreDiagnosisStream,
   prependDiagnosisHistory,
   type DiagnosisEventStream,
   type DiagnosisStreamState
@@ -56,6 +59,8 @@ type DiagnosisSessionAPI = {
     id: string,
     body: {
       content: string;
+      guide?: boolean;
+      replace_message_id?: string;
       skill_id?: string;
       skill_version_id?: string;
       expert_id?: string;
@@ -66,16 +71,17 @@ type DiagnosisSessionAPI = {
       attachments?: DiagnosisAttachment[];
     }
   ) => Promise<DiagnosisMessage>;
-  updateDiagnosisQueuedMessage?: (
+  updateDiagnosisQueuedMessage: (
     sessionID: string,
     messageID: string,
-    content: string
+    content: string,
+    guide: boolean
   ) => Promise<DiagnosisMessage>;
-  deleteDiagnosisQueuedMessage?: (
+  deleteDiagnosisQueuedMessage: (
     sessionID: string,
     messageID: string
   ) => Promise<void>;
-  guideDiagnosisQueuedMessage?: (
+  guideDiagnosisQueuedMessage: (
     sessionID: string,
     messageID: string
   ) => Promise<void>;
@@ -89,7 +95,8 @@ type DiagnosisSessionAPI = {
   ) => Promise<void>;
   replaceDiagnosisTargets: (
     sessionID: string,
-    resourceIDs: string[]
+    resourceIDs: string[],
+    applicationIDs: string[]
   ) => Promise<DiagnosisTarget[]>;
   deleteDiagnosis: (id: string) => Promise<void>;
 };
@@ -99,7 +106,6 @@ export type DiagnosisSessionControllerOptions = {
   getSelectedDiagnosisId: () => string;
   getSnapshot: () => DiagnosisSnapshot | null;
   setSnapshot: (snapshot: DiagnosisSnapshot) => void;
-  getHiddenMessageIds: () => string[];
   resetStreamState: () => void;
   setSubmissionPending: (pending: boolean) => void;
   isSubmissionPending: () => boolean;
@@ -109,7 +115,6 @@ export type DiagnosisSessionControllerOptions = {
   setStreamState: (state: DiagnosisStreamState) => void;
   updateSession: (session: DiagnosisSession) => void;
   onError: (error: unknown, fallback: string) => void;
-  isDiagnosisRunning: (status: string) => boolean;
 };
 
 /**
@@ -173,38 +178,56 @@ export function createDiagnosisSessionController(
   }
 
   function resume(snapshot: DiagnosisSnapshot) {
-    const activeRun = snapshot.runs.find((run) => run.status === 'running');
-    if (activeRun && options.isDiagnosisRunning(snapshot.session.status)) {
+    const { run: activeRun, active } = diagnosisActivity(snapshot);
+    if (activeRun) {
+      if (
+        eventStream &&
+        streamRunID === activeRun.id &&
+        streamAttempt === (activeRun.attempt ?? 0)
+      ) {
+        // Reconnect after the last consumed event without replaying the visible draft.
+        open(snapshot.session.id, streamRunID, streamAttempt);
+        return;
+      }
       streamRunID = activeRun.id;
       streamAttempt = activeRun.attempt ?? 0;
+      const completeWindow =
+        (snapshot.events?.length ?? 0) < 5000 ||
+        snapshot.events?.some(
+          (e) =>
+            e.type === 'execution.started' &&
+            e.payload?.run_id === streamRunID &&
+            e.payload?.attempt === streamAttempt
+        );
       eventCursor = 0;
-      options.setStreamState({
-        text: '',
-        turnBase: '',
-        startedAt: 0,
-        generating: true,
-        answerCompleted: false,
-        interruptedReason: '',
-        liveProcessExpanded: false
-      });
+      if (completeWindow) {
+        options.setStreamState(restoreDiagnosisStream(snapshot));
+        syncCursor(snapshot);
+      } else
+        options.setStreamState({
+          text: '',
+          pendingParagraph: false,
+          startedAt: 0,
+          generating: true,
+          answerCompleted: false,
+          interruptedReason: '',
+          liveProcessExpanded: false
+        });
     } else {
       streamRunID = '';
       streamAttempt = 0;
       options.setStreamState({
         text: '',
-        turnBase: '',
+        pendingParagraph: false,
         startedAt: 0,
-        generating: options.isDiagnosisRunning(snapshot.session.status),
+        generating: active,
         answerCompleted: false,
         interruptedReason: '',
         liveProcessExpanded: false
       });
       syncCursor(snapshot);
     }
-    if (
-      options.isDiagnosisRunning(snapshot.session.status) ||
-      chainPending(snapshot)
-    )
+    if (active || chainPending(snapshot))
       open(snapshot.session.id, streamRunID, streamAttempt);
   }
 
@@ -227,15 +250,16 @@ export function createDiagnosisSessionController(
     const eventAttempt = Number(payload.attempt) || 0;
     if (
       !streamRunID &&
+      (eventType === 'phase.changed' || eventType === 'execution.started') &&
       eventRunID &&
       eventAttempt > 0 &&
-      options.isDiagnosisRunning(options.getSnapshot()?.session.status ?? '')
+      isDiagnosisRunning(options.getSnapshot()?.session.status ?? '')
     ) {
       streamRunID = eventRunID;
       streamAttempt = eventAttempt;
       options.setStreamState({
         text: '',
-        turnBase: '',
+        pendingParagraph: false,
         startedAt: 0,
         generating: true,
         answerCompleted: false,
@@ -362,24 +386,16 @@ export function createDiagnosisSessionController(
       ) {
         return false;
       }
-      const merged = mergeDiagnosisSnapshot(
-        snapshot,
-        options.getSnapshot(),
-        options.getHiddenMessageIds()
-      );
+      const merged = mergeDiagnosisSnapshot(snapshot, options.getSnapshot());
       const current = options.getSnapshot();
       // Only an explicit history request widens the live window.
       options.setSnapshot(
         historySession === sessionID && current?.session.id === sessionID
-          ? prependDiagnosisHistory(
-              merged.snapshot,
-              current,
-              options.getHiddenMessageIds()
-            )
+          ? prependDiagnosisHistory(merged.snapshot, current)
           : merged.snapshot
       );
       const state = options.getStreamState();
-      const active = options.isDiagnosisRunning(merged.snapshot.session.status);
+      const { active } = diagnosisActivity(merged.snapshot);
       options.setStreamState({
         ...state,
         generating: active && !state.answerCompleted && !state.interruptedReason
@@ -538,9 +554,7 @@ export function createDiagnosisSessionController(
       )
         return;
       historySession = sessionID;
-      options.setSnapshot(
-        prependDiagnosisHistory(current, older, options.getHiddenMessageIds())
-      );
+      options.setSnapshot(prependDiagnosisHistory(current, older));
     } catch (error) {
       if (sessionID === options.getSelectedDiagnosisId())
         options.onError(error, '较早的诊断记录加载失败');
@@ -554,34 +568,11 @@ export function createDiagnosisSessionController(
     return options.api.askDiagnosis(sessionID, body);
   }
 
-  function updateDiagnosisQueuedMessage(
-    sessionID: string,
-    messageID: string,
-    content: string
-  ) {
-    return (
-      options.api.updateDiagnosisQueuedMessage?.(
-        sessionID,
-        messageID,
-        content
-      ) ?? Promise.reject(new Error('queued message editing is unavailable'))
-    );
-  }
-
-  function deleteDiagnosisQueuedMessage(sessionID: string, messageID: string) {
-    return (
-      options.api.deleteDiagnosisQueuedMessage?.(sessionID, messageID) ??
-      Promise.reject(new Error('queued message deletion is unavailable'))
-    );
-  }
-
-  function guideDiagnosisQueuedMessage(sessionID: string, messageID: string) {
-    return (
-      options.api.guideDiagnosisQueuedMessage?.(sessionID, messageID) ??
-      Promise.reject(new Error('queued message guidance is unavailable'))
-    );
-  }
-
+  const {
+    updateDiagnosisQueuedMessage,
+    deleteDiagnosisQueuedMessage,
+    guideDiagnosisQueuedMessage
+  } = options.api;
   function addDiagnosisTarget(sessionID: string, resourceID: string) {
     return options.api.addDiagnosisTarget(sessionID, resourceID);
   }
@@ -593,8 +584,16 @@ export function createDiagnosisSessionController(
     );
   }
 
-  function replaceDiagnosisTargets(sessionID: string, resourceIDs: string[]) {
-    return options.api.replaceDiagnosisTargets(sessionID, resourceIDs);
+  function replaceDiagnosisTargets(
+    sessionID: string,
+    resourceIDs: string[],
+    applicationIDs: string[]
+  ) {
+    return options.api.replaceDiagnosisTargets(
+      sessionID,
+      resourceIDs,
+      applicationIDs
+    );
   }
 
   function deleteDiagnosis(sessionID: string) {

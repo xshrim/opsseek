@@ -2,6 +2,7 @@
   import { FilePenLine, Send, Trash2 } from 'lucide-svelte';
   import type { DiagnosisMessage } from '../../lib/api';
 
+  export let paused = false;
   export let messages: DiagnosisMessage[] = [];
   export let onGuide: (message: DiagnosisMessage) => void | Promise<void>;
   export let onEdit: (message: DiagnosisMessage) => void;
@@ -10,18 +11,14 @@
 
 {#if messages.length}
   <div class="diagnosis-guidance-queue" aria-label="引导队列">
-    <div class="diagnosis-guidance-queue-heading">
-      <span>引导队列</span>
-      <small>{messages.length} 条</small>
-    </div>
     {#each messages as message (message.id)}
       <div class="diagnosis-guidance-item">
         <div class="diagnosis-guidance-content">{message.content}</div>
         <div class="diagnosis-guidance-actions">
           <button
             type="button"
-            aria-label="立即引导"
-            data-tooltip="立即引导"
+            aria-label={paused ? '继续执行' : '立即引导'}
+            data-tooltip={paused ? '继续执行' : '立即引导'}
             on:click={() => void onGuide(message)}
           >
             <Send size={14} />

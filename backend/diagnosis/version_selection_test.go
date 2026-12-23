@@ -4,6 +4,13 @@ import "testing"
 
 func TestDefaultCapabilitySelectionResolvesAgain(t *testing.T) {
 	messages := []Message{{Role: "user", SkillID: "skill", SkillVersionID: "old", SkillVersionDefault: true, ExpertID: "expert", ExpertVersionID: "old-expert", ExpertVersionDefault: true}, {Role: "assistant"}, {Role: "user", Content: "继续"}}
+	if id, _ := effectiveUserSkillSelection(messages); id != "" {
+		t.Fatal("inherited previous skill")
+	}
+	if id, _, _, _ := effectiveExpertSelection(messages); id != "" {
+		t.Fatal("inherited previous expert")
+	}
+	messages = messages[:1]
 	if id, version := effectiveUserSkillSelection(messages); id != "skill" || version != "" {
 		t.Fatalf("default pinned stale version: %s %s", id, version)
 	}

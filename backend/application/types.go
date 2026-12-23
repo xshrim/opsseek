@@ -102,7 +102,8 @@ type TopologyAnnotationInput struct {
 }
 
 type TopologyResourceInput struct {
-	ResourceID string `json:"resource_id"`
+	ResourceID string                 `json:"resource_id"`
+	Position   *TopologyPositionInput `json:"position,omitempty"`
 }
 
 type TopologyPositionInput struct {

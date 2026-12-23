@@ -16,6 +16,22 @@ describe('request', () => {
     document.head.append(base);
   });
 
+  it('keeps resource placement optional and rounds standalone node moves', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 204 }));
+    await api.addProjectTopologyResource('orders', 'db');
+    await api.setProjectTopologyPosition('orders', 'db', { x: 100.7, y: 80.3 });
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      resource_id: 'db'
+    });
+    expect(fetchMock.mock.calls[1][1]?.method).toBe('PUT');
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+      x: 101,
+      y: 80
+    });
+  });
+
   it('preserves binary download mode after session refresh', async () => {
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')

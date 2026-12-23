@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"opsseek/backend/authorization"
@@ -29,16 +30,16 @@ func TestRuntimeAllowsExplicitlyUnboundedExecution(t *testing.T) {
 	}
 }
 
-func TestRuntimeRejectsEvidenceCitationOutsideCurrentExecution(t *testing.T) {
+func TestRuntimeRemovesInvalidCitationWithoutFailingAnswer(t *testing.T) {
 	runtime := New(fakeRunner{run: func(context.Context, Request) (Result, error) {
 		return Result{Status: StatusSucceeded, Output: "状态异常 [evidence:forged]"}, nil
 	}})
 	result, err := runtime.Execute(context.Background(), Request{
-		ExecutionID: "diagnosis-evidence-validation", ScopeID: "scope-1", Purpose: PurposeDiagnosis,
-		Task: "核验状态", RequireEvidence: true, EvidenceReferences: []EvidenceReference{{ID: "real-evidence"}},
+		ExecutionID: "diagnosis-evidence-validation", ScopeID: "scope-1", Purpose: PurposeDiagnosis, Profile: ProfileDiagnosis,
+		Task: "核验状态", RequireEvidenceStorage: true, EvidenceReferences: []EvidenceReference{{ID: "real-evidence", Status: StatusSucceeded}},
 	})
-	if err == nil || result.Status != StatusFailed || result.ErrorCode != "evidence_citation_invalid" {
-		t.Fatalf("Execute() = %#v, %v; want invalid citation failure", result, err)
+	if err != nil || result.Status != StatusSucceeded || strings.TrimSpace(result.Output) != "状态异常" || result.ErrorCode != "" || result.EvidenceIncomplete {
+		t.Fatalf("Execute() = %#v, %v; want successful answer without forged citation", result, err)
 	}
 }
 
@@ -454,7 +455,7 @@ func TestRuntimeSuppressesUnverifiedFailureOutputWhenEvidenceIsRequired(t *testi
 				return Result{Status: status, Output: "未核验的部分结论"}, nil
 			}})
 			result, err := runtime.Execute(context.Background(), Request{
-				ScopeID: "scope-1", Task: "inspect", RequireEvidence: true,
+				ScopeID: "scope-1", Task: "inspect", RequireEvidenceStorage: true,
 				EventSink: func(event Event) error {
 					events = append(events, event)
 					return nil
@@ -931,7 +932,7 @@ func TestRuntimeTimeoutReturnsCancelled(t *testing.T) {
 		return Result{}, ctx.Err()
 	}})
 	result, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", Task: "inspect", Budget: Budget{Timeout: time.Millisecond}})
-	if !errors.Is(err, context.DeadlineExceeded) || result.Status != StatusCancelled || result.ErrorCode != "timeout" {
+	if !errors.Is(err, context.DeadlineExceeded) || result.Status != StatusFailed || result.ErrorCode != "timeout" {
 		t.Fatalf("result = %+v, err = %v", result, err)
 	}
 }
@@ -944,6 +945,47 @@ func TestRuntimeDoesNotTreatProviderTimeoutAsExecutionCancellation(t *testing.T)
 	if !errors.Is(err, context.DeadlineExceeded) || result.Status != StatusFailed || result.ErrorCode != "provider_timeout" {
 		t.Fatalf("provider timeout result = %+v, err = %v", result, err)
 	}
+}
+
+func TestDiagnosisFlushesBufferedTextWhileProviderIsIdle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var got []string
+		req := Request{Purpose: PurposeDiagnosis, EventSink: func(e Event) error {
+			if e.Type == "assistant.delta" {
+				got = append(got, e.Payload["text"].(string))
+			} else {
+				got = append(got, e.Type)
+			}
+			return nil
+		}}
+		l := newExecutionLifecycle(context.Background(), &Runtime{}, &req)
+		send := func(text string) {
+			t.Helper()
+			if err := l.emit(Event{Type: "assistant.delta", Payload: map[string]any{"text": text}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		send("a")
+		send("b")
+		send("c")
+		if strings.Join(got, ",") != "a" {
+			t.Fatal(got)
+		}
+		time.Sleep(51 * time.Millisecond)
+		synctest.Wait()
+		if strings.Join(got, ",") != "a,bc" {
+			t.Fatal(got)
+		}
+		send("d")
+		if err := l.emit(Event{Type: "tool.started"}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if strings.Join(got, ",") != "a,bc,d,tool.started" {
+			t.Fatal(got)
+		}
+	})
 }
 
 func TestRuntimeStreamReturnsEvents(t *testing.T) {

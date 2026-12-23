@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hasResourcePermission } from '../access/accessUtils';
   import ApplicationEndpoints from './ApplicationEndpoints.svelte';
   import ProjectNodeStatus from './ProjectNodeStatus.svelte';
   import {
@@ -40,6 +41,7 @@
   } from '../../lib/api';
   import { api } from '../../lib/api';
   import {
+    applicationLinkPatch as applicationPayload,
     instanceEndpointsTooltip,
     matchesSearchFields,
     preferredInstanceEndpoint,
@@ -697,10 +699,7 @@
     const point = positions.get(drag.id);
     if (!point) return;
     try {
-      await api.setProjectTopologyPosition(project.id, drag.id, {
-        x: Math.round(point.x),
-        y: Math.round(point.y)
-      });
+      await api.setProjectTopologyPosition(project.id, drag.id, point);
     } catch (error) {
       positions = new Map(positions).set(drag.id, drag.origin);
       onError(error instanceof Error ? error.message : '保存节点位置失败');
@@ -934,42 +933,6 @@
     const top = Math.max(8, Math.min(canvasHeight - 250, centerY - 90));
     return `left:${left + offset.x}px;top:${top + offset.y}px;right:auto;bottom:auto;`;
   }
-  function applicationPayload(
-    application: Application,
-    relations = application.relations,
-    dependencies = application.dependencies
-  ) {
-    return {
-      name: application.name,
-      description: application.description,
-      runtime_kind: application.runtime_kind,
-      external_uid: application.external_uid,
-      labels: application.labels,
-      critical: application.critical,
-      technical_owner_ids: application.technical_owner_ids,
-      operations_owner_ids: application.operations_owner_ids,
-      relations: relations.map((item) => ({
-        target_application_id: item.target_application_id,
-        relation_kind: item.relation_kind,
-        status: item.status
-      })),
-      dependencies: dependencies.map((item) => ({
-        target_resource_id: item.target_resource_id,
-        dependency_kind: item.dependency_kind,
-        binding: item.binding,
-        required: item.required,
-        status: item.status
-      })),
-      instances: application.instances.map((item) => ({
-        name: item.name,
-        runtime_kind: item.runtime_kind,
-        target_resource_id: item.target_resource_id,
-        selector: item.selector,
-        log_binding: item.log_binding,
-        status: item.status
-      }))
-    };
-  }
   function parseBinding(value: string) {
     return Object.fromEntries(
       value
@@ -1148,6 +1111,9 @@
           ])
         );
       } else if (source.kind === 'application' && target.kind === 'resource') {
+        const resource = resources.find((item) => item.id === target.id);
+        if (!resource || !hasResourcePermission(resource, 'resource:use'))
+          throw new Error('无权使用该资源，无法建立应用关联');
         if (isRuntime(target))
           throw new Error(
             '运行时绑定请通过应用向导配置，以保留实例唯一定位校验'

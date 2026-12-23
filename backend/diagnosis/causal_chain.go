@@ -6,22 +6,18 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"opsseek/backend/engine"
 )
 
 const (
-	causalChainTimeout                   = 20 * time.Second
-	causalChainMaxTokens           int64 = 4000
-	causalChainMaxOutputTokens           = 1000
-	causalChainMaxObservations           = 6
-	causalChainObservationMaxChars       = 300
+	causalChainMaxObservations     = 6
+	causalChainObservationMaxChars = 300
 )
 
 const causalChainInstruction = `你是诊断证据编排器。只根据输入中给出的最终回答、Evidence 和公开分析摘要，输出一个紧凑的 JSON 因果论证图。不要调用工具，不要复述工具调用过程，不要输出隐藏思维过程。
 
-节点只描述已知事实、明确推断、排除项或待核验项。关系方向必须从因到果。一个节点或关系如无 Evidence 引用，状态必须为 unverified。AI 分析摘要只能解释证据关系，不能替代 Evidence。只能引用输入中出现的 evidence_ids 和 observation_ids；不要编造 ID。
+节点只描述已知事实、明确推断、排除项或待核验项。关系方向必须从因到果。引用可选，无来源的节点和关系将标为待核验。AI 分析摘要只能解释证据关系，不能替代 Evidence。只能引用输入中出现的 evidence_ids 和 observation_ids；不要编造 ID。
 
 kind 只能是 cause、mechanism、effect、exclusion、unknown；status 只能是 confirmed、likely、unverified、refuted；relation 只能是 causes、contributes_to、explains、contradicts、rules_out。节点 ID 使用 n1、n2 等简短稳定字符串。最多 6 个节点和 6 条关系。`
 
@@ -61,6 +57,8 @@ func (o *Orchestrator) compileCausalChain(ctx context.Context, session Session, 
 	if err != nil {
 		return CausalChain{}, fmt.Errorf("encode causal chain input: %w", err)
 	}
+	budget := engine.DefaultBudget()
+	budget.MaxIterations = 1
 	result, err := o.engine.Execute(ctx, engine.Request{
 		ExecutionID: engine.AttemptExecutionID("diagnosis", run.ID, run.Attempt, "chain", attempt),
 		ActorID:     dereference(session.ActorUserID), ScopeID: session.ScopeID,
@@ -70,7 +68,7 @@ func (o *Orchestrator) compileCausalChain(ctx context.Context, session Session, 
 		Instruction:   causalChainInstruction,
 		Messages:      []engine.Message{{Role: "user", Content: string(encoded)}},
 		OutputSchema:  causalChainSchema,
-		Budget:        engine.Budget{MaxIterations: 1, MaxToolCalls: 0, MaxTokens: causalChainMaxTokens, MaxOutputTokens: causalChainMaxOutputTokens, MaxOutputBytes: 8 << 10, Timeout: causalChainTimeout},
+		Budget:        budget,
 		RestrictTools: true,
 	})
 	if err != nil {
@@ -142,7 +140,12 @@ func validateCausalDraft(sessionID, runID string, draft causalChainDraft, eviden
 	}
 	validEvidence := make(map[string]struct{}, len(evidence))
 	for _, item := range evidence {
-		validEvidence[item.ID] = struct{}{}
+		var meta struct {
+			Status string `json:"status"`
+		}
+		if !item.Partial && json.Unmarshal(item.Summary, &meta) == nil && meta.Status == "succeeded" {
+			validEvidence[item.ID] = struct{}{}
+		}
 	}
 	validNodes := map[string]struct{}{}
 	for index := range draft.Nodes {
@@ -158,8 +161,8 @@ func validateCausalDraft(sessionID, runID string, draft causalChainDraft, eviden
 		validNodes[node.ID] = struct{}{}
 		node.EvidenceIDs = validReferences(node.EvidenceIDs, validEvidence)
 		node.ObservationIDs = validObservationIDs(node.ObservationIDs, observationIDs)
-		if len(node.EvidenceIDs) == 0 && node.Status != "unverified" {
-			return CausalChain{}, false
+		if len(node.EvidenceIDs) == 0 {
+			node.Status = "unverified"
 		}
 		node.Confidence = normalizedConfidence(node.Confidence)
 	}
@@ -177,8 +180,8 @@ func validateCausalDraft(sessionID, runID string, draft causalChainDraft, eviden
 		link.Statement = safeText(strings.TrimSpace(link.Statement), 600)
 		link.EvidenceIDs = validReferences(link.EvidenceIDs, validEvidence)
 		link.ObservationIDs = validObservationIDs(link.ObservationIDs, observationIDs)
-		if len(link.EvidenceIDs) == 0 && link.Status != "unverified" {
-			return CausalChain{}, false
+		if len(link.EvidenceIDs) == 0 {
+			link.Status = "unverified"
 		}
 		link.Confidence = normalizedConfidence(link.Confidence)
 	}

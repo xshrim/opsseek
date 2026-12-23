@@ -32,6 +32,29 @@ func TestModelTurnStateResetsAndKeepsStreamedTextCanonical(t *testing.T) {
 	}
 }
 
+func TestConversationCompletesToolSentenceBeforeContinuing(t *testing.T) {
+	var state agentLoopState
+	req := Request{Purpose: PurposeDiagnosis, Profile: ProfileInteractive}
+	var live string
+	sink := func(e Event) error { live += e.Payload["text"].(string); return nil }
+	state.turn.begin()
+	live += state.turn.addText("我先核对", true, false, sink)
+	state.turn.addText("我先核对日志。", false, false, sink)
+	state.turn.hasFunctionCall = true
+	state.commitText(req, sink)
+	if live != "我先核对日志。" {
+		t.Fatal(live)
+	}
+	state.turn.begin()
+	live += "\n\n"
+	live += state.turn.addText("需要修正，", true, false, sink)
+	state.turn.addText("需要修正，超时来自缓存。", false, false, sink)
+	state.commitText(req, sink)
+	if want := "我先核对日志。\n\n需要修正，超时来自缓存。"; live != want || state.output.String() != want {
+		t.Fatalf("live=%q saved=%q", live, state.output.String())
+	}
+}
+
 func TestModelTurnStatePrefersFinalUsage(t *testing.T) {
 	var turn modelTurnState
 	turn.observeUsage(&genai.GenerateContentResponseUsageMetadata{TotalTokenCount: 32}, true)

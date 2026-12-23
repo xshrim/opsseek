@@ -63,6 +63,17 @@ func TestInvestigationTargetsLoadsResourceMetadataInOneBatch(t *testing.T) {
 	}
 }
 
+func TestSharedResourceKeepsMainRefAcrossBindings(t *testing.T) {
+	store := newRecordingStore()
+	store.targets = []Target{{ResourceID: "db"}, {ResourceID: "repo"}}
+	store.session.ApplicationContext = json.RawMessage(`{"applications":[{"application":{"name":"A"},"resources":[{"id":"db","binding":{"database":"a"}}]},{"application":{"name":"B"},"resources":[{"id":"db","binding":{"database":"b"}}]}]}`)
+	resources := &batchCountingResources{items: map[string]resource.Resource{"db": {ID: "db", ScopeID: "scope-1", Name: "db"}, "repo": {ID: "repo", ScopeID: "scope-1", Name: "repo"}}}
+	targets, err := NewOrchestrator(&Service{store: store, resources: resources}, nil, 0).investigationTargets(t.Context(), store.session)
+	if err != nil || len(targets) != 3 || targets[0].Ref == targets[1].Ref || targets[0].ResourceRef != "target_1" || targets[1].ResourceRef != "target_1" || targets[2].Ref != "target_2" {
+		t.Fatalf("refs: %+v %v", targets, err)
+	}
+}
+
 func TestInvestigationBatchRechecksDistinctResourceAccessOnce(t *testing.T) {
 	resources := &batchCountingResources{items: map[string]resource.Resource{
 		"resource-1": {ID: "resource-1", ScopeID: "scope-1"},
@@ -87,7 +98,7 @@ func TestInvestigationFailureReasonsExplainsToolBudget(t *testing.T) {
 	}
 }
 
-func TestInvestigationOutputSchemaAcceptsStructuredEntries(t *testing.T) {
+func TestInvestigationOutputSchemaAcceptsUncitedStatements(t *testing.T) {
 	var schemaValue any
 	if err := json.Unmarshal([]byte(investigationOutputSchema), &schemaValue); err != nil {
 		t.Fatalf("unmarshal schema: %v", err)
@@ -102,38 +113,44 @@ func TestInvestigationOutputSchemaAcceptsStructuredEntries(t *testing.T) {
 	}
 	var report any
 	if err := json.Unmarshal([]byte(`{
-		"facts":[{"path":"backend/main.go","summary":"服务入口"}],
+		"facts":["服务入口"],
 		"inferences":[],
-		"unchecked":[{"scope":"未检查依赖服务"}],
-		"suggestions":[{"next":"检查运行日志"}]
+		"unchecked":["未检查依赖服务"],
+		"suggestions":["检查运行日志"]
 	}`), &report); err != nil {
 		t.Fatalf("unmarshal report: %v", err)
 	}
 	if err := schema.Validate(report); err != nil {
 		t.Fatalf("schema rejected structured investigation report: %v", err)
 	}
+	for _, invalid := range []any{"", 7} {
+		report.(map[string]any)["facts"] = []any{invalid}
+		if schema.Validate(report) == nil {
+			t.Fatal("invalid fact accepted")
+		}
+	}
 }
 
-func TestDecodeInvestigationResultAcceptsStructuredEntries(t *testing.T) {
+func TestDecodeInvestigationResultAcceptsUncitedStatements(t *testing.T) {
 	result, err := decodeInvestigationResult(`{
-		"facts":[{"path":"backend/main.go","summary":"服务入口"}],
+		"facts":["服务入口"],
 		"inferences":["入口可用"],
-		"unchecked":[{"scope":"未检查依赖服务"}],
-		"suggestions":[{"next":"检查运行日志"}]
+		"unchecked":["未检查依赖服务"],
+		"suggestions":["检查运行日志"]
 	}`)
 	if err != nil {
 		t.Fatalf("decodeInvestigationResult() error = %v", err)
 	}
-	if len(result.Facts) != 1 || result.Facts[0] != `{"path":"backend/main.go","summary":"服务入口"}` {
+	if len(result.Facts) != 1 || result.Facts[0] != "服务入口" {
 		t.Fatalf("facts = %#v", result.Facts)
 	}
 	if len(result.Inferences) != 1 || result.Inferences[0] != "入口可用" {
 		t.Fatalf("inferences = %#v", result.Inferences)
 	}
-	if len(result.Unchecked) != 1 || result.Unchecked[0] != `{"scope":"未检查依赖服务"}` {
+	if len(result.Unchecked) != 1 || result.Unchecked[0] != "未检查依赖服务" {
 		t.Fatalf("unchecked = %#v", result.Unchecked)
 	}
-	if len(result.Suggestions) != 1 || result.Suggestions[0] != `{"next":"检查运行日志"}` {
+	if len(result.Suggestions) != 1 || result.Suggestions[0] != "检查运行日志" {
 		t.Fatalf("suggestions = %#v", result.Suggestions)
 	}
 }

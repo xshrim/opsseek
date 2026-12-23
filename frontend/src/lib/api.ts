@@ -653,6 +653,8 @@ export interface InspectionRun {
   result_level: 'normal' | 'notice' | 'warning' | 'critical';
   notification_requested: boolean;
   notification_reason?: string;
+  notification_level?: string;
+  notification_content?: string;
   tool_call_count?: number;
   total_tokens?: number;
   partial?: boolean;
@@ -1589,6 +1591,12 @@ function listWorkspaceResources(
   return request<ListResult<Resource>>(`api/v1/resources?${params}`);
 }
 
+function topologyPosition({ x, y }: { x: number; y: number }) {
+  if (!Number.isFinite(x) || !Number.isFinite(y))
+    throw new Error('节点坐标无效，请重新拖拽');
+  return { x: Math.round(x), y: Math.round(y) };
+}
+
 export const api = {
   mockError: (number?: number) =>
     request<never>(
@@ -1689,12 +1697,18 @@ export const api = {
     ),
   projectTopology: (id: string) =>
     request<ProjectTopology>(`api/v1/projects/${id}/topology`),
-  addProjectTopologyResource: (projectId: string, resourceId: string) =>
-    request<void>(`api/v1/projects/${projectId}/topology/resources`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ resource_id: resourceId })
-    }),
+  addProjectTopologyResource: (
+    projectId: string,
+    resourceId: string,
+    position?: { x: number; y: number }
+  ) =>
+    request<void>(
+      `api/v1/projects/${projectId}/topology/resources`,
+      json({
+        resource_id: resourceId,
+        position: position && topologyPosition(position)
+      })
+    ),
   setProjectTopologyPosition: (
     projectId: string,
     nodeId: string,
@@ -1702,7 +1716,7 @@ export const api = {
   ) =>
     request<void>(
       `api/v1/projects/${projectId}/topology/nodes/${nodeId}/position`,
-      { ...json(position), method: 'PUT' }
+      { ...json(topologyPosition(position)), method: 'PUT' }
     ),
   removeProjectTopologyResource: (projectId: string, resourceId: string) =>
     request<void>(
@@ -2290,19 +2304,33 @@ export const api = {
       `api/v1/diagnosis-sessions/${sessionId}/targets/${encodeURIComponent(resourceId)}`,
       { method: 'DELETE' }
     ),
-  replaceDiagnosisTargets: (sessionId: string, resourceIds: string[]) =>
+  replaceDiagnosisTargets: (
+    sessionId: string,
+    resourceIds: string[],
+    applicationIds: string[]
+  ) =>
     request<DiagnosisTarget[]>(
       `api/v1/diagnosis-sessions/${sessionId}/targets`,
       {
         method: 'PUT',
-        body: JSON.stringify({ resource_ids: resourceIds }),
+        body: JSON.stringify({
+          resource_ids: resourceIds,
+          application_ids: applicationIds
+        }),
         headers: { 'Content-Type': 'application/json' }
       }
+    ),
+  setDiagnosisModel: (id: string, provider_id: string, model_name: string) =>
+    request<DiagnosisSession>(
+      `api/v1/diagnosis-sessions/${id}/model`,
+      patch({ provider_id, model_name })
     ),
   askDiagnosis: (
     sessionId: string,
     body: {
       content: string;
+      guide?: boolean;
+      replace_message_id?: string;
       skill_id?: string;
       skill_version_id?: string;
       expert_id?: string;
@@ -2320,11 +2348,12 @@ export const api = {
   updateDiagnosisQueuedMessage: (
     sessionId: string,
     messageId: string,
-    content: string
+    content: string,
+    guide = false
   ) =>
     request<DiagnosisMessage>(
       `api/v1/diagnosis-sessions/${sessionId}/messages/${encodeURIComponent(messageId)}`,
-      patch({ content })
+      patch({ content, guide })
     ),
   deleteDiagnosisQueuedMessage: (sessionId: string, messageId: string) =>
     request<void>(

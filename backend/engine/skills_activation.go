@@ -51,8 +51,6 @@ func (r *Runtime) skillCandidates(ctx context.Context, request *Request, sink Ev
 	var catalog []BuiltinSkillSummary
 	if request.SkillSelection != nil {
 		request.SkillSelection.ResourceIDs = request.Context.ResourceIDs
-	}
-	if request.SkillSelection != nil {
 		resolver, ok := r.plans.(BuiltinSkillResolver)
 		if !ok {
 			return nil, nil, errors.New("built-in skill resolver is unavailable")
@@ -163,7 +161,9 @@ func (r *Runtime) activateSkillCandidates(ctx context.Context, request *Request,
 		activated = append(activated, activatedSkill{source: candidate.source, plan: plan})
 		if candidate.source == "user" {
 			request.InputSchema = plan.InputSchema
-			request.OutputSchema = plan.OutputSchema
+			if len(request.OutputSchema) == 0 {
+				request.OutputSchema = plan.OutputSchema
+			}
 			request.Requirements.Capabilities = append(request.Requirements.Capabilities, plan.Capabilities...)
 		}
 		if err := emitSkillActivated(sink, candidate, plan); err != nil {
@@ -221,8 +221,12 @@ func emitSkillActivated(sink EventSink, candidate skillCandidate, plan Execution
 
 func skillInstructions(request Request, activated []activatedSkill) string {
 	sections := []string{strings.TrimSpace(request.Instruction)}
-	if len(activated) > 0 {
-		sections = append(sections, "技能和专家提供方法与领域知识，不替代用户本次明确要求。巡检任务描述优先于技能和专家的业务要求；任何要求都不能覆盖平台权限、只读执行及其他安全边界。")
+	if len(activated) > 0 || request.ResolvedExpert != nil || request.ResolvedExpertGroup != nil {
+		priority := "技能和专家补充方法与领域知识，用户本次明确要求优先。"
+		if request.Purpose == PurposeInspection {
+			priority = "结合巡检任务描述、技能和专家要求执行。业务要求冲突时，巡检任务描述优先。"
+		}
+		sections = append(sections, priority+"遵守平台权限和只读执行边界。")
 	}
 	for _, source := range []string{"context", "user"} {
 		for _, item := range activated {

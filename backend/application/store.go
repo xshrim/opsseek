@@ -113,6 +113,9 @@ func (s *store) CreateMany(ctx context.Context, inputs []CreateInput) ([]Applica
 	defer func() { _ = tx.Rollback(ctx) }()
 	ids := make([]string, 0, len(inputs))
 	for _, input := range inputs {
+		if err := ValidateResourceBindings(ctx, tx, projectID, input.Instances, input.Dependencies); err != nil {
+			return nil, err
+		}
 		if err := validateActiveUsers(ctx, tx, input.TechnicalOwnerIDs, input.OperationsOwnerIDs); err != nil {
 			return nil, err
 		}
@@ -576,6 +579,11 @@ func (s *store) Update(ctx context.Context, projectID, applicationID string, inp
 	if err := tx.QueryRow(ctx, query, args...).Scan(&updatedID); err != nil {
 		return Application{}, mapStoreError(err)
 	}
+	if input.Instances != nil || input.Dependencies != nil {
+		if err := checkResourceBindings(ctx, tx, current.ProjectID, updatedID, input.Instances, input.Dependencies); err != nil {
+			return Application{}, err
+		}
+	}
 	if input.Instances != nil {
 		if _, err := tx.Exec(ctx, `DELETE FROM application_instances WHERE application_id=$1::text`, updatedID); err != nil {
 			return Application{}, fmt.Errorf("replace application instances: %w", err)
@@ -726,7 +734,8 @@ func (s *store) Delete(ctx context.Context, projectID, applicationID string) err
 }
 
 func (s *store) CreateInstance(ctx context.Context, projectID, applicationID string, input CreateInstanceInput) (Instance, error) {
-	if _, err := s.Get(ctx, projectID, applicationID); err != nil {
+	app, err := s.Get(ctx, projectID, applicationID)
+	if err != nil {
 		return Instance{}, err
 	}
 	selector, err := json.Marshal(normalizeObject(input.Selector))
@@ -742,6 +751,9 @@ func (s *store) CreateInstance(ctx context.Context, projectID, applicationID str
 		return Instance{}, fmt.Errorf("begin create application instance: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := ValidateResourceBindings(ctx, tx, app.ProjectID, []CreateInstanceInput{input}, nil); err != nil {
+		return Instance{}, err
+	}
 	var id string
 	if err := tx.QueryRow(ctx, `INSERT INTO application_instances(application_id,name,runtime_kind,target_resource_id,selector,log_binding,status)
 VALUES($1::text,$2,$3,$4::text,$5::jsonb,$6::jsonb,COALESCE(NULLIF($7,''),'active')) RETURNING id::text`, applicationID,
@@ -1160,7 +1172,10 @@ func appendApplicationScopeFilter(query string, args []any, alias string, ctx co
 }
 
 func appendResourceScopeVisibility(query string, args []any, ctx context.Context, alias string) (string, []any) {
-	filter, restricted := authorization.ResourceUseFilterFromContext(ctx)
+	filter, restricted := authorization.ResourceReadFilterFromContext(ctx)
+	if _, resourceRoute := authorization.ResourceFilterFromContext(ctx); resourceRoute || !restricted {
+		filter, restricted = authorization.ResourceUseFilterFromContext(ctx)
+	}
 	if !restricted {
 		filter, restricted = authorization.ResourceFilterFromContext(ctx)
 	}
@@ -1306,12 +1321,14 @@ func (s *store) Workspace(ctx context.Context, projectID string) (Workspace, err
 }
 
 func (s *store) WorkspaceEndpoints(ctx context.Context, projectID string) ([]WorkspaceEndpoint, error) {
-	query, args := appendResourceScopeVisibility(`
+	query, args := visibleApplications(`
 SELECT instance.application_id::text,instance.id::text,instance.name,instance.endpoints,instance.endpoints_pending
   FROM application_instances instance
   JOIN applications application ON application.id=instance.application_id
+  JOIN projects p ON p.id=application.project_id AND p.deleted_at IS NULL
   JOIN resources resource ON resource.id=instance.target_resource_id
- WHERE application.project_id=$1::text AND application.deleted_at IS NULL AND resource.deleted_at IS NULL`, []any{projectID}, ctx, "resource")
+ WHERE application.project_id=$1::text AND application.deleted_at IS NULL AND resource.deleted_at IS NULL`, []any{projectID}, ctx)
+	query, args = appendResourceScopeVisibility(query, args, ctx, "resource")
 	rows, err := s.pool.Query(ctx, query+` ORDER BY instance.application_id,instance.name,instance.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list project workspace endpoints: %w", err)
@@ -1377,7 +1394,8 @@ func (s *store) Topology(ctx context.Context, projectID string) (Topology, error
 	LEFT JOIN projects resource_project ON resource_project.scope_id=r.scope_id AND resource_project.deleted_at IS NULL
 	JOIN projects current_project ON current_project.id=$2::text
 	-- Project resources are always topology nodes; visible platform/team resources need an explicit topology membership or application binding.
-	WHERE r.deleted_at IS NULL AND (r.scope_id=current_project.scope_id OR EXISTS (SELECT 1 FROM project_topology_resources topology_resource WHERE topology_resource.project_id=$2::text AND topology_resource.resource_id=r.id) OR EXISTS (SELECT 1 FROM application_instances i WHERE i.application_id=ANY($1::text[]) AND i.target_resource_id=r.id)
+	WHERE r.deleted_at IS NULL AND resource_scope.deleted_at IS NULL AND resource_scope_contains(r.scope_id,current_project.scope_id)
+	AND (r.scope_id=current_project.scope_id OR EXISTS (SELECT 1 FROM project_topology_resources topology_resource WHERE topology_resource.project_id=$2::text AND topology_resource.resource_id=r.id) OR EXISTS (SELECT 1 FROM application_instances i WHERE i.application_id=ANY($1::text[]) AND i.target_resource_id=r.id)
 		OR EXISTS (SELECT 1 FROM application_dependencies d WHERE d.application_id=ANY($1::text[]) AND d.target_resource_id=r.id))`, []any{appIDs, projectID}, ctx, "r")
 	resourceRows, err := s.pool.Query(ctx, resourceQuery, resourceArgs...)
 	if err != nil {
@@ -1559,9 +1577,10 @@ FROM applications WHERE id=ANY($1::text[]) AND deleted_at IS NULL`, externalIDs)
 		if err := details.Err(); err != nil {
 			return Topology{}, err
 		}
-		rows, err := s.pool.Query(ctx, `SELECT i.application_id::text,i.id::text,i.name,i.endpoints,i.endpoints_pending
+		endpointQuery, endpointArgs := appendResourceScopeVisibility(`SELECT i.application_id::text,i.id::text,i.name,i.endpoints,i.endpoints_pending
 FROM application_instances i JOIN resources r ON r.id=i.target_resource_id
-WHERE i.application_id=ANY($1::text[]) AND r.deleted_at IS NULL ORDER BY i.name,i.id`, externalIDs)
+WHERE i.application_id=ANY($1::text[]) AND r.deleted_at IS NULL`, []any{externalIDs}, ctx, "r")
+		rows, err := s.pool.Query(ctx, endpointQuery+" ORDER BY i.name,i.id", endpointArgs...)
 		if err != nil {
 			return Topology{}, err
 		}
@@ -1692,7 +1711,13 @@ func (s *store) SetTopologyPosition(ctx context.Context, projectID, nodeID strin
 	if !found {
 		return ErrNotFound
 	}
-	_, err = s.pool.Exec(ctx, `INSERT INTO project_topology_positions(project_id,node_id,position_x,position_y)
+	return saveTopologyPosition(ctx, s.pool, projectID, nodeID, input)
+}
+
+func saveTopologyPosition(ctx context.Context, db interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, projectID, nodeID string, input TopologyPositionInput) error {
+	_, err := db.Exec(ctx, `INSERT INTO project_topology_positions(project_id,node_id,position_x,position_y)
 VALUES($1::text,$2::text,$3,$4) ON CONFLICT(project_id,node_id) DO UPDATE SET position_x=EXCLUDED.position_x,position_y=EXCLUDED.position_y,updated_at=now()`, projectID, nodeID, input.X, input.Y)
 	if err != nil {
 		return fmt.Errorf("save project topology position: %w", err)
@@ -1765,25 +1790,46 @@ func topologyEndpoint(config map[string]any) string {
 }
 
 func (s *store) AddTopologyResource(ctx context.Context, projectID string, input TopologyResourceInput) error {
-	if err := s.projectExists(ctx, projectID); err != nil {
-		return err
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin topology resource update: %w", err)
 	}
-	query, args := appendResourceScopeVisibility(`SELECT r.scope_id::text,p.scope_id::text FROM resources r JOIN scopes resource_scope ON resource_scope.id=r.scope_id JOIN projects p ON p.id=$2::text WHERE r.id=$1::text AND r.deleted_at IS NULL AND resource_scope.deleted_at IS NULL AND p.deleted_at IS NULL`, []any{input.ResourceID, projectID}, ctx, "r")
-	var resourceScopeID, projectScopeID string
-	if err := s.pool.QueryRow(ctx, query, args...).Scan(&resourceScopeID, &projectScopeID); err != nil {
+	defer func() { _ = tx.Rollback(ctx) }()
+	query, args := visibleApplications(`SELECT p.scope_id FROM projects p
+		JOIN scopes s ON s.id=p.scope_id
+		WHERE p.id=$1 AND p.deleted_at IS NULL AND s.deleted_at IS NULL`, []any{projectID}, ctx)
+	var projectScopeID string
+	if err := tx.QueryRow(ctx, query+" FOR SHARE OF p, s", args...).Scan(&projectScopeID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
+			return ErrTopologyProject
 		}
 		return mapStoreError(err)
 	}
-	if resourceScopeID == projectScopeID {
-		return nil
+	query, args = appendResourceScopeVisibility(`SELECT r.scope_id=$2, resource_scope_contains(r.scope_id,$2)
+		FROM resources r JOIN scopes s ON s.id=r.scope_id
+		WHERE r.id=$1 AND r.deleted_at IS NULL AND s.deleted_at IS NULL`, []any{input.ResourceID, projectScopeID}, ctx, "r")
+	var local, inScope bool
+	if err := tx.QueryRow(ctx, query+" FOR SHARE OF r, s", args...).Scan(&local, &inScope); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrResourceRead
+		}
+		return mapStoreError(err)
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO project_topology_resources(project_id,resource_id) VALUES($1::text,$2::text) ON CONFLICT DO NOTHING`, projectID, input.ResourceID)
-	if err != nil {
-		return fmt.Errorf("add resource to project topology: %w", err)
+	if !inScope {
+		return ErrResourceScope
 	}
-	return nil
+	if !local {
+		if _, err := tx.Exec(ctx, `INSERT INTO project_topology_resources(project_id,resource_id)
+			VALUES($1,$2) ON CONFLICT DO NOTHING`, projectID, input.ResourceID); err != nil {
+			return fmt.Errorf("add resource to project topology: %w", err)
+		}
+	}
+	if input.Position != nil {
+		if err := saveTopologyPosition(ctx, tx, projectID, input.ResourceID, *input.Position); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *store) RemoveTopologyResource(ctx context.Context, projectID, resourceID string) error {
@@ -1872,20 +1918,6 @@ func (s *store) workspaceResources(ctx context.Context, projectID string) ([]Rel
   SELECT resource.id
     FROM resources resource JOIN project_scope scope ON resource_scope_contains(resource.scope_id,scope.scope_id)
    WHERE resource.deleted_at IS NULL
-  UNION
-  SELECT topology_resource.resource_id
-    FROM project_topology_resources topology_resource
-   WHERE topology_resource.project_id=$1::text
-  UNION
-  SELECT instance.target_resource_id
-    FROM application_instances instance
-    JOIN applications application ON application.id=instance.application_id
-   WHERE application.project_id=$1::text AND application.deleted_at IS NULL
-  UNION
-  SELECT dependency.target_resource_id
-    FROM application_dependencies dependency
-    JOIN applications application ON application.id=dependency.application_id
-   WHERE application.project_id=$1::text AND application.deleted_at IS NULL
 ), application_resource_references AS (
   SELECT app_refs.target_resource_id,COUNT(DISTINCT app_refs.application_id)::integer AS reference_count
     FROM (
@@ -1931,20 +1963,6 @@ WITH project_scope AS (
   SELECT resource.id
     FROM resources resource JOIN project_scope scope ON resource_scope_contains(resource.scope_id,scope.scope_id)
    WHERE resource.deleted_at IS NULL
-  UNION
-  SELECT topology_resource.resource_id
-    FROM project_topology_resources topology_resource
-   WHERE topology_resource.project_id=$1::text
-  UNION
-  SELECT instance.target_resource_id
-    FROM application_instances instance
-    JOIN applications application ON application.id=instance.application_id
-   WHERE application.project_id=$1::text AND application.deleted_at IS NULL
-  UNION
-  SELECT dependency.target_resource_id
-    FROM application_dependencies dependency
-    JOIN applications application ON application.id=dependency.application_id
-   WHERE application.project_id=$1::text AND application.deleted_at IS NULL
 )
 SELECT event.id::text,target.resource_id::text,event.level,event.title,
        CASE WHEN event.level IN ('critical','warning','notice') THEN 'warning' ELSE 'normal' END

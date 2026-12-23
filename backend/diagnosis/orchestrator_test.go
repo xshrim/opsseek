@@ -25,6 +25,10 @@ func TestDiagnosisRunContextWithoutTimeoutWaitsForCancellation(t *testing.T) {
 	}
 }
 
+func (*recordingStore) SetModel(context.Context, string, string, string) (Session, error) {
+	return Session{}, nil
+}
+
 type diagnosisAdmissionGate struct {
 	ready   chan struct{}
 	release chan struct{}
@@ -169,7 +173,7 @@ func TestOrchestratorPersistsDiagnosticTargetStatesWithoutRequiringCoverage(t *t
 	}}, time.Second)
 	orchestrator.run(context.Background(), "session-1")
 
-	if store.session.Status != StatusSucceeded || store.report.Status != "warning" {
+	if store.session.Status != StatusSucceeded || store.report.Status != "succeeded" {
 		t.Fatalf("session/report = %#v / %#v, ancillary state persistence failure must not fail diagnosis", store.session, store.report)
 	}
 	if len(store.targetStateWrites) != 2 {
@@ -184,19 +188,30 @@ func TestOrchestratorPersistsDiagnosticTargetStatesWithoutRequiringCoverage(t *t
 	}
 }
 
-func TestOrchestratorMarksResourceAnswerWithoutEvidenceAsNeedsVerification(t *testing.T) {
+func TestConversationWithSelectedResourcesDoesNotRequireEvidence(t *testing.T) {
 	store := newRecordingStore()
 	causalCalls := 0
-	orchestrator := NewOrchestrator(&Service{store: store}, fakeEngine{execute: func(context.Context, engine.Request) (engine.Result, error) {
-		return engine.Result{Output: "可能是上游依赖变慢。"}, nil
+	orchestrator := NewOrchestrator(&Service{store: store}, fakeEngine{execute: func(_ context.Context, req engine.Request) (engine.Result, error) {
+		if req.RequireEvidenceStorage || len(req.Context.ResourceIDs) == 0 || !strings.Contains(req.Instruction, "按最新消息判断意图") || !strings.Contains(req.Instruction, "无需诊断结论或证据引用") {
+			t.Fatal("resource selection must allow conversational follow-ups")
+		}
+		return engine.Result{Output: "你好！"}, nil
 	}, causal: func(context.Context, engine.Request) (engine.Result, error) {
 		causalCalls++
 		return engine.Result{}, nil
 	}}, time.Second)
 	orchestrator.run(context.Background(), "session-1")
 
-	if store.session.Status != StatusSucceeded || store.report.Status != "warning" || len(store.report.EvidenceIDs) != 0 || store.report.Conclusion != "可能是上游依赖变慢。" {
+	if store.session.Status != StatusSucceeded || store.report.Status != "succeeded" || len(store.report.EvidenceIDs) != 0 || store.report.Conclusion != "你好！" {
 		t.Fatalf("session/report = %#v / %#v", store.session, store.report)
+	}
+	for _, event := range store.events {
+		if event.Type == "report.ready" {
+			var payload map[string]any
+			if err := json.Unmarshal(event.Payload, &payload); err != nil || payload["chain_pending"] != false {
+				t.Fatalf("chat completion: %s, %v", event.Payload, err)
+			}
+		}
 	}
 	if causalCalls != 0 {
 		t.Fatalf("causal model calls = %d, want 0 without run evidence", causalCalls)
@@ -208,7 +223,7 @@ func TestDiagnosisKeepsFinalAnswerWhenEvidenceIsRequiredOnUse(t *testing.T) {
 	store.targets = nil
 	const final = "可能存在延迟。还需要看高峰时段的响应时间。"
 	runner := fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
-		if request.RequireEvidence {
+		if request.RequireEvidenceStorage {
 			t.Fatal("unexpected preset evidence requirement")
 		}
 		if err := request.EventSink(engine.Event{Type: "assistant.delta", Payload: map[string]any{"text": "可能存在延迟。"}}); err != nil {
@@ -225,7 +240,7 @@ func TestDiagnosisKeepsFinalAnswerWhenEvidenceIsRequiredOnUse(t *testing.T) {
 	}
 }
 
-func TestCompileCausalChainUsesOnlyCurrentEvidenceAndBoundedBudget(t *testing.T) {
+func TestCompileCausalChainUsesOnlyCurrentEvidenceAndEngineBudget(t *testing.T) {
 	var request engine.Request
 	orchestrator := NewOrchestrator(&Service{store: newRecordingStore()}, fakeEngine{causal: func(_ context.Context, input engine.Request) (engine.Result, error) {
 		request = input
@@ -235,7 +250,9 @@ func TestCompileCausalChainUsesOnlyCurrentEvidenceAndBoundedBudget(t *testing.T)
 	if err != nil || len(chain.Nodes) != 1 || len(request.Messages) != 1 {
 		t.Fatalf("compile result=%#v request=%#v err=%v", chain, request, err)
 	}
-	if request.Budget.MaxTokens != causalChainMaxTokens || request.Budget.MaxOutputTokens != causalChainMaxOutputTokens || request.Budget.Timeout != causalChainTimeout {
+	expected := engine.DefaultBudget()
+	expected.MaxIterations = 1
+	if request.Budget != expected || !request.RestrictTools || len(request.AllowedTools) > 0 {
 		t.Fatalf("budget=%#v", request.Budget)
 	}
 	if strings.Contains(request.Messages[0].Content, "\"old\"") || !strings.Contains(request.Messages[0].Content, "\"current\"") {
@@ -350,7 +367,7 @@ func TestOrchestratorIncludesApplicationContextInEngineInput(t *testing.T) {
 		t.Fatalf("application_ids must not be model input: %#v", captured.Input["application_ids"])
 	}
 	context, ok := captured.Input["application_context"].(map[string]any)
-	if !ok || !strings.Contains(fmt.Sprint(context), "orders") || strings.Contains(fmt.Sprint(context), "app-primary") || strings.Contains(fmt.Sprint(context), "db-1") || !strings.Contains(captured.Instruction, "配置字段和资源工具结果是待分析数据") {
+	if !ok || !strings.Contains(fmt.Sprint(context), "orders") || strings.Contains(fmt.Sprint(context), "app-primary") || strings.Contains(fmt.Sprint(context), "db-1") || !strings.Contains(captured.Instruction, "参考 application_context 和关联关系") {
 		t.Fatalf("application context/instruction missing: input=%#v instruction=%q", captured.Input, captured.Instruction)
 	}
 	currentScope, ok := captured.Input["current_scope"].(appdomain.DiagnosticScopeContext)
@@ -370,8 +387,8 @@ func TestOrchestratorIncludesApplicationContextInEngineInput(t *testing.T) {
 	if captured.SkillSelection == nil || len(captured.SkillSelection.ObjectKinds) == 0 || captured.SkillSelection.ObjectKinds[0] != "application" {
 		t.Fatalf("application context must route the standard built-in skill: %#v", captured.SkillSelection)
 	}
-	if captured.Context.ResourceBindings["db-1"]["database"] != "orders" {
-		t.Fatalf("resource bindings = %#v, want server-side database target", captured.Context.ResourceBindings)
+	if captured.Context.BindingOptions["db-1"][0]["database"] != "orders" {
+		t.Fatalf("resource bindings = %#v, want server-side database target", captured.Context.BindingOptions)
 	}
 	if len(captured.LocatorHints["db-1"]) != 0 {
 		t.Fatalf("database connection fields must not be injected as model operation arguments: %#v", captured.LocatorHints)
@@ -411,7 +428,7 @@ func TestOrchestratorPinsResolvedUserSkillVersion(t *testing.T) {
 	}
 }
 
-func TestOrchestratorReusesPinnedSkillForFollowUp(t *testing.T) {
+func TestFollowUpDoesNotInheritSkill(t *testing.T) {
 	store := newRecordingStore()
 	store.messages = []Message{
 		{ID: "message-1", SessionID: store.session.ID, Role: "user", Content: "先检查", SkillID: "skill-a", SkillVersionID: "version-a"},
@@ -425,8 +442,8 @@ func TestOrchestratorReusesPinnedSkillForFollowUp(t *testing.T) {
 	}}, time.Second)
 	orchestrator.run(context.Background(), store.session.ID)
 
-	if captured.SkillID != "skill-a" || captured.SkillVersionID != "version-a" {
-		t.Fatalf("follow-up must reuse pinned skill: %#v", captured)
+	if captured.SkillID != "" || captured.SkillVersionID != "" {
+		t.Fatalf("follow-up inherited pinned skill: %#v", captured)
 	}
 }
 
@@ -520,56 +537,14 @@ func TestBuildApplicationLocatorHintsDropsConflictingSelectors(t *testing.T) {
 	}
 }
 
-func TestBuildApplicationResourceBindingsUsesOnlyUnambiguousRepositoryDirectory(t *testing.T) {
-	input := json.RawMessage(`{"applications":[
-        {"application":{"id":"app-a","name":"Orders"},"resources":[{"id":"repo-1","kind":"Repository","relation":"association","binding":{"directory":"services/orders"}}]},
-        {"application":{"id":"app-b","name":"Billing"},"resources":[{"id":"repo-1","kind":"Repository","relation":"association","binding":{"directory":"services/billing"}}]},
-        {"application":{"id":"app-c","name":"Catalog"},"resources":[{"id":"repo-2","kind":"Repository","relation":"association","binding":{"path":"services/catalog"}}]}
-    ]}`)
-	bindings := buildApplicationResourceBindings(input)
-	if _, exists := bindings["repo-1"]; exists {
-		t.Fatalf("conflicting repository directory should not be selected: %#v", bindings)
-	}
-	if bindings["repo-2"]["directory"] != "services/catalog" {
-		t.Fatalf("legacy path binding = %#v, want canonical directory", bindings["repo-2"])
-	}
-}
-
-func TestBuildApplicationResourceBindingsCarriesStableRevisionAndRejectsConflicts(t *testing.T) {
-	input := json.RawMessage(`{"applications":[
-        {"application":{"id":"app-a","name":"Orders"},"resources":[{"id":"repo-1","kind":"Repository","relation":"association","binding":{"directory":"services/orders","revision":"abc123"}}]},
-        {"application":{"id":"app-b","name":"Billing"},"resources":[{"id":"repo-2","kind":"Repository","relation":"association","binding":{"directory":"services/billing","branch":"release"}}]},
-        {"application":{"id":"app-c","name":"Catalog"},"resources":[{"id":"repo-2","kind":"Repository","relation":"association","binding":{"directory":"services/billing","branch":"main"}}]}
-    ]}`)
-	bindings := buildApplicationResourceBindings(input)
-	if bindings["repo-1"]["revision"] != "abc123" {
-		t.Fatalf("repository revision = %#v, want abc123", bindings["repo-1"])
-	}
-	if _, exists := bindings["repo-2"]; exists {
-		t.Fatalf("conflicting repository branches should not be selected: %#v", bindings)
-	}
-}
-
-func TestBuildApplicationResourceBindingsCarriesCommitIDWithoutDirectory(t *testing.T) {
-	input := json.RawMessage(`{"applications":[
-        {"application":{"id":"app-a","name":"Orders"},"resources":[{"id":"repo-1","kind":"Repository","relation":"association","binding":{"branch":"release","commit_id":"a1b2c3d4"}}]},
-        {"application":{"id":"app-b","name":"Billing"},"resources":[{"id":"repo-2","kind":"Repository","relation":"association","binding":{"branch":"release","commit_id":"a1b2c3d4"}}]},
-        {"application":{"id":"app-c","name":"Catalog"},"resources":[{"id":"repo-2","kind":"Repository","relation":"association","binding":{"branch":"release","commit_id":"d4c3b2a1"}}]}
-    ]}`)
-	bindings := buildApplicationResourceBindings(input)
-	if bindings["repo-1"]["branch"] != "release" || bindings["repo-1"]["commit_id"] != "a1b2c3d4" {
-		t.Fatalf("repository binding = %#v, want branch and commit_id without directory", bindings["repo-1"])
-	}
-	if _, exists := bindings["repo-2"]; exists {
-		t.Fatalf("conflicting repository commit IDs should not be selected: %#v", bindings)
-	}
-}
-
-func TestDatabaseBindingsRejectConflictingBusinessTargets(t *testing.T) {
-	raw := json.RawMessage(`{"applications":[{"resources":[{"id":"db","kind":"PostgreSQL","relation":"association","binding":{"database":"orders"}}]},{"resources":[{"id":"db","kind":"PostgreSQL","relation":"association","binding":{"database":"billing"}}]}]}`)
-	bindings := buildApplicationResourceBindings(raw)
-	if bindings["db"]["target_conflict"] != true {
-		t.Fatalf("conflicting databases silently selected: %v", bindings)
+func TestSharedApplicationBindings(t *testing.T) {
+	raw := json.RawMessage(`{"applications":[
+ {"resources":[{"id":"db","binding":{"database":"orders"}},{"id":"repo","binding":{"directory":"orders","branch":"release"}}]},
+ {"resources":[{"id":"db","binding":{"database":"billing"}},{"id":"repo","binding":{"directory":"billing","commit_id":"abc"}}]}
+ ]}`)
+	choices := applicationBindings(raw, raw)
+	if len(choices["db"]) != 2 || choices["db"][0]["database"] != "orders" || choices["db"][1]["database"] != "billing" || len(choices["repo"]) != 2 || choices["repo"][0]["branch"] != "release" || choices["repo"][1]["commit_id"] != "abc" {
+		t.Fatalf("bindings: %+v", choices)
 	}
 }
 
@@ -709,7 +684,7 @@ func TestOrchestratorPersistsPartialAssistantBeforeFailure(t *testing.T) {
 		if err := request.EventSink(engine.Event{Type: "assistant.delta", Payload: map[string]any{"text": "已生成的部分回答"}}); err != nil {
 			return engine.Result{}, err
 		}
-		return engine.Result{Status: engine.StatusFailed, ErrorCode: "provider", ErrorMessage: "模型连接中断"}, errors.New("模型连接中断")
+		return engine.Result{Status: engine.StatusFailed, Output: "已生成的部分回答", ErrorCode: "provider", ErrorMessage: "模型连接中断"}, errors.New("模型连接中断")
 	}}, time.Second)
 	orchestrator.run(context.Background(), "session-1")
 
@@ -808,12 +783,12 @@ func TestOrchestratorPreservesPartialAssistantOnTimeout(t *testing.T) {
 		if err := request.EventSink(engine.Event{Type: "assistant.delta", Payload: map[string]any{"text": "已完成初步检查，"}}); err != nil {
 			return engine.Result{}, err
 		}
-		return engine.Result{Status: engine.StatusCancelled, ErrorCode: "timeout", ErrorMessage: "context deadline exceeded"}, context.DeadlineExceeded
+		return engine.Result{Status: engine.StatusCancelled, Output: "已完成初步检查，", ErrorCode: "timeout", ErrorMessage: "context deadline exceeded"}, context.DeadlineExceeded
 	}}, time.Second)
 	orchestrator.run(context.Background(), "session-1")
 
-	if store.session.Status != StatusCancelled || store.session.ErrorCode != "timeout" {
-		t.Fatalf("session = %#v, want timeout cancellation", store.session)
+	if store.session.Status != StatusFailed || store.session.ErrorCode != "timeout" {
+		t.Fatalf("session = %#v, want timeout failure", store.session)
 	}
 	if store.session.ErrorMessage != "诊断执行达到最长时限（1s），回答已中断，已保留已生成内容。" {
 		t.Fatalf("timeout message = %q, want a user-readable interruption reason", store.session.ErrorMessage)
@@ -832,14 +807,14 @@ func TestOrchestratorPreservesPartialAssistantOnTimeout(t *testing.T) {
 	}
 }
 
-func TestOrchestratorUsesStreamedTextForCompletionPersistence(t *testing.T) {
+func TestOrchestratorUsesFinalTextForCompletionPersistence(t *testing.T) {
 	store := newRecordingStore()
 	store.targets = nil
 	orchestrator := NewOrchestrator(&Service{store: store}, fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
 		_ = request.EventSink(engine.Event{Type: "assistant.delta", Payload: map[string]any{"text": "## 结论\n\n实时内容", "iteration": 1}})
-		// Simulate an adapter whose final aggregate has different whitespace.
-		_ = request.EventSink(engine.Event{Type: "assistant.completed", Payload: map[string]any{"text": "##结论当前内容", "iteration": 1}})
-		return engine.Result{Output: "##结论当前内容"}, nil
+		// The final answer can include corrections made during validation.
+		_ = request.EventSink(engine.Event{Type: "assistant.completed", Payload: map[string]any{"text": "## 结论\n\n最终内容", "iteration": 1}})
+		return engine.Result{Output: "## 结论\n\n最终内容"}, nil
 	}}, time.Second)
 	orchestrator.run(context.Background(), "session-1")
 
@@ -849,8 +824,8 @@ func TestOrchestratorUsesStreamedTextForCompletionPersistence(t *testing.T) {
 			assistant = append(assistant, message)
 		}
 	}
-	if len(assistant) != 1 || assistant[0].Content != "## 结论\n\n实时内容" {
-		t.Fatalf("assistant messages = %#v, want streamed canonical source", assistant)
+	if len(assistant) != 1 || assistant[0].Content != "## 结论\n\n最终内容" {
+		t.Fatalf("assistant messages = %#v, want canonical final answer", assistant)
 	}
 	for _, event := range store.events {
 		if event.Type == "assistant.completed" {
@@ -858,10 +833,32 @@ func TestOrchestratorUsesStreamedTextForCompletionPersistence(t *testing.T) {
 			if err := json.Unmarshal(event.Payload, &payload); err != nil {
 				t.Fatal(err)
 			}
-			if payload["text"] != "## 结论\n\n实时内容" {
-				t.Fatalf("assistant.completed payload text = %#v, want streamed canonical source", payload["text"])
+			if payload["text"] != "## 结论\n\n最终内容" {
+				t.Fatalf("assistant.completed payload text = %#v, want canonical final answer", payload["text"])
 			}
 		}
+	}
+}
+
+func TestOrchestratorKeepsPublicToolTextWhenNextTurnFails(t *testing.T) {
+	store := newRecordingStore()
+	store.targets = nil
+	orchestrator := NewOrchestrator(&Service{store: store}, fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
+		for _, event := range []engine.Event{
+			{Type: "assistant.delta", Payload: map[string]any{"text": "我先检查资源。", "iteration": 1}},
+			{Type: "assistant.progress", Payload: map[string]any{"kind": "tool_decision", "iteration": 1, "in_answer": true}},
+			{Type: "tool.requested", Payload: map[string]any{"iteration": 1}},
+			{Type: "assistant.delta", Payload: map[string]any{"text": "发现缓存超时。", "iteration": 2}},
+		} {
+			if err := request.EventSink(event); err != nil {
+				return engine.Result{}, err
+			}
+		}
+		return engine.Result{Status: engine.StatusFailed, Evidence: []engine.EvidenceReference{{ID: "seen", Status: engine.StatusSucceeded}}, Output: "我先检查资源。\n\n发现缓存超时。", ErrorCode: "provider"}, errors.New("模型连接中断")
+	}}, time.Second)
+	orchestrator.run(context.Background(), "session-1")
+	if len(store.messages) < 2 || store.messages[len(store.messages)-1].Content != "我先检查资源。\n\n发现缓存超时。" {
+		t.Fatalf("partial assistant message = %#v", store.messages)
 	}
 }
 
@@ -993,6 +990,9 @@ func (s *recordingStore) AddTarget(context.Context, string, string) (Target, err
 	return Target{}, nil
 }
 func (s *recordingStore) RemoveTarget(context.Context, string, string) error { return nil }
+func (*recordingStore) ReplaceTargets(context.Context, string, []string, []string, json.RawMessage) ([]Target, error) {
+	return nil, nil
+}
 func (s *recordingStore) Messages(context.Context, string, int) ([]Message, error) {
 	return s.messages, nil
 }
@@ -1049,11 +1049,8 @@ func (s *recordingStore) EvidencePage(_ context.Context, _ string, limit int, _ 
 	}
 	return items, false, nil, nil
 }
-func (s *recordingStore) RecentEvidence(_ context.Context, _ string, limit int) ([]Evidence, error) {
-	if limit <= 0 || limit > 8 {
-		limit = 8
-	}
-	start := max(0, len(s.evidence)-limit)
+func (s *recordingStore) RecentEvidence(_ context.Context, _ string, _ []string, _ string) ([]Evidence, error) {
+	start := max(0, len(s.evidence)-8)
 	return append([]Evidence(nil), s.evidence[start:]...), nil
 }
 func (s *recordingStore) EvidenceForRun(_ context.Context, _, runID string) ([]Evidence, error) {
@@ -1080,13 +1077,6 @@ func (s *recordingStore) FinishRun(_ context.Context, runID, status string) (Run
 	return Run{}, ErrNotFound
 }
 func (s *recordingStore) Runs(context.Context, string) ([]Run, error) { return s.runs, nil }
-func (s *recordingStore) SaveCausalChain(_ context.Context, input CausalChain) (CausalChain, error) {
-	input.ID = fmt.Sprintf("chain-%d", len(s.chains)+1)
-	input.Version = len(s.chains) + 1
-	s.chains = append(s.chains, input)
-	s.log = append(s.log, "causal-chain.saved")
-	return input, nil
-}
 func (s *recordingStore) CausalChains(context.Context, string) ([]CausalChain, error) {
 	return s.chains, nil
 }

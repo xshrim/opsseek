@@ -154,8 +154,8 @@ func (q *Query) List(ctx context.Context, filter authorization.ScopeFilter, acto
 	base := `WITH records AS (
 		SELECT 'diagnosis'::text kind, 'diagnosis:'||s.id id, s.scope_id, s.title,
 			s.status, s.created_at, s.started_at, s.completed_at,
-			COALESCE((SELECT e.execution_id FROM engine_executions e JOIN diagnosis_runs r ON split_part(e.execution_id,':',1)='diagnosis' AND split_part(e.execution_id,':',2)=r.id AND e.scope_id=s.scope_id WHERE r.session_id=s.id ORDER BY r.sequence DESC,e.created_at DESC,e.execution_id DESC LIMIT 1),'') execution_id,
-			COALESCE((SELECT array_agg(DISTINCT e.execution_id) FROM engine_executions e JOIN diagnosis_runs r ON split_part(e.execution_id,':',1)='diagnosis' AND split_part(e.execution_id,':',2)=r.id AND e.scope_id=s.scope_id WHERE r.session_id=s.id), ARRAY[]::text[]) execution_ids
+			COALESCE((SELECT e.execution_id FROM engine_executions e JOIN diagnosis_runs r ON split_part(e.execution_id,':',1)='diagnosis' AND split_part(e.execution_id,':',2)=r.id AND e.scope_id=s.scope_id WHERE r.session_id=s.id AND ` + visibleDiagnosisExecution + ` ORDER BY r.sequence DESC,e.created_at DESC,e.execution_id DESC LIMIT 1),'') execution_id,
+			COALESCE((SELECT array_agg(DISTINCT e.execution_id) FROM engine_executions e JOIN diagnosis_runs r ON split_part(e.execution_id,':',1)='diagnosis' AND split_part(e.execution_id,':',2)=r.id AND e.scope_id=s.scope_id WHERE r.session_id=s.id AND ` + visibleDiagnosisExecution + `), ARRAY[]::text[]) execution_ids
 		FROM diagnosis_sessions s
 		WHERE s.scope_id=ANY($1::text[]) AND (s.scope_shared OR s.actor_user_id=$2::text)
 		UNION ALL
@@ -217,6 +217,12 @@ func (q *Query) List(ctx context.Context, filter authorization.ScopeFilter, acto
 	return TracePage{Result: pagination.NewResult(items, &summary.Total, more, next), Summary: summary, Boundary: boundary}, nil
 }
 
+// Only the committed causal analysis belongs in the public trace. Its earlier
+// attempts and all of their child events remain in the engine audit log.
+const visibleDiagnosisExecution = `(split_part(e.execution_id,':',4)<>'chain' OR
+ (r.causal_chain_status IN ('succeeded','failed') AND e.execution_id =
+ 'diagnosis:'||r.id||':'||r.attempt||':chain:'||r.causal_chain_attempt))`
+
 func (q *Query) Get(ctx context.Context, filter authorization.ScopeFilter, actorID, kind, id string, after map[string]int64) (TraceRecord, []TraceStep, error) {
 	needle := strings.TrimSpace(id)
 	prefix := kind + ":"
@@ -234,7 +240,7 @@ func (q *Query) Get(ctx context.Context, filter authorization.ScopeFilter, actor
 	case "diagnosis":
 		err = q.pool.QueryRow(ctx, `SELECT 'diagnosis', 'diagnosis:'||s.id, s.scope_id, s.title,
 			s.status, s.created_at, s.started_at, s.completed_at,
-			COALESCE((SELECT e.execution_id FROM engine_executions e JOIN diagnosis_runs r ON split_part(e.execution_id,':',1)='diagnosis' AND split_part(e.execution_id,':',2)=r.id AND e.scope_id=s.scope_id WHERE r.session_id=s.id ORDER BY r.sequence DESC,e.created_at DESC,e.execution_id DESC LIMIT 1),'')
+			COALESCE((SELECT e.execution_id FROM engine_executions e JOIN diagnosis_runs r ON split_part(e.execution_id,':',1)='diagnosis' AND split_part(e.execution_id,':',2)=r.id AND e.scope_id=s.scope_id WHERE r.session_id=s.id AND `+visibleDiagnosisExecution+` ORDER BY r.sequence DESC,e.created_at DESC,e.execution_id DESC LIMIT 1),'')
 			FROM diagnosis_sessions s
 			WHERE s.id=$1 AND s.scope_id=ANY($2::text[]) AND (s.scope_shared OR s.actor_user_id=$3::text)`, rawID, filter.ScopeIDs, actorID).
 			Scan(&item.Kind, &item.ID, &item.ScopeID, &item.Title, &item.Status, &item.CreatedAt, &item.StartedAt, &item.CompletedAt, &item.ExecutionID)
@@ -272,9 +278,9 @@ func (q *Query) steps(ctx context.Context, filter authorization.ScopeFilter, act
 		if !filter.Allows(record.ScopeID) {
 			return nil, authorization.ErrForbidden
 		}
-		source = `SELECT x.* FROM diagnosis_sessions s JOIN diagnosis_runs r ON r.session_id=s.id
- JOIN engine_executions x ON x.scope_id=s.scope_id AND split_part(x.execution_id,':',1)='diagnosis' AND split_part(x.execution_id,':',2)=r.id
- WHERE s.id=$1 AND s.scope_id=$2 AND (s.scope_shared OR s.actor_user_id=$3)`
+		source = `SELECT e.* FROM diagnosis_sessions s JOIN diagnosis_runs r ON r.session_id=s.id
+ JOIN engine_executions e ON e.scope_id=s.scope_id AND split_part(e.execution_id,':',1)='diagnosis' AND split_part(e.execution_id,':',2)=r.id
+ WHERE s.id=$1 AND s.scope_id=$2 AND (s.scope_shared OR s.actor_user_id=$3) AND ` + visibleDiagnosisExecution
 		args = append(args, actorID)
 	case "inspection":
 		source = `SELECT x.* FROM inspection_runs r JOIN engine_executions x ON x.execution_id=ANY(r.execution_ids) AND x.scope_id=r.scope_id WHERE r.id=$1 AND r.scope_id=$2`
@@ -344,6 +350,9 @@ func scanEventSteps(rows pgx.Rows, err error, after map[string]int64) ([]TraceSt
 		state := states[key]
 		if state == nil {
 			state = &traceStepState{step: TraceStep{ID: key, ExecutionID: executionID, ParentID: parentID, Kind: stepKind(typ, payload), Status: "running", Metadata: map[string]any{}}}
+			if state.step.Kind == "execution" && strings.HasPrefix(executionID, "diagnosis:") && strings.Contains(executionID, ":chain:") {
+				state.step.Kind = "causal_chain"
+			}
 			states[key] = state
 		}
 		updateTraceStep(state, typ, status, occurred, sequence, payload)
@@ -583,7 +592,9 @@ func updateTraceStep(state *traceStepState, typ, status string, occurred time.Ti
 		duration := int64(value)
 		step.DurationMS = &duration
 	}
-	if name := firstPayloadString(payload, "name", "node_name", "model_name", "tool", "detail", "id"); name != "" {
+	if step.Kind == "causal_chain" {
+		step.Name = "因果分析"
+	} else if name := firstPayloadString(payload, "name", "node_name", "model_name", "tool", "detail", "id"); name != "" {
 		step.Name = name
 	} else if step.Name == "" {
 		step.Name = map[string]string{

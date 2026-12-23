@@ -58,6 +58,9 @@ func normalizeTask(input Task) (Task, error) {
 	if input.Retries < 0 || input.Retries > 10 || input.MaxToolCalls < 1 || input.MaxToolCalls > 100 || input.MaxTokens < 1000 || input.MaxTokens > 1000000 {
 		return Task{}, invalid("task retries or budget is out of range; token budget must be between 1000 and 1000000")
 	}
+	if input.Status != TaskDraft && input.MaxToolCalls < len(input.TargetResourceIDs) {
+		return Task{}, invalid("工具预算不能低于所选资源数")
+	}
 	return input, nil
 }
 

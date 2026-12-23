@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { executionStatusColor } from '../../lib/executionStatus';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import { onDestroy, onMount, tick } from 'svelte';
   import {
@@ -40,11 +41,15 @@
     Project,
     Team
   } from '../../lib/api';
-  import { api, type DiagnosisStatus } from '../../lib/api';
+  import { api } from '../../lib/api';
   import { providerModelSelection } from '../../lib/workspace';
   import { renderDiagnosisMarkdown } from './diagnosisMarkdown';
   import { createDiagnosisSessionController } from './diagnosisSessionController';
-  import { diagnosisInterruptionReason } from './diagnosisSession';
+  import {
+    diagnosisInterruptionReason,
+    isDiagnosisRunning,
+    diagnosisActivity
+  } from './diagnosisSession';
   import {
     createDiagnosisCommands,
     type DiagnosisCommandState
@@ -62,17 +67,12 @@
     diagnosisHasRunningActions,
     diagnosisStatusLabel
   } from './diagnosisUtils';
-  import {
-    diagnosisEvidenceTimeline,
-    diagnosisLiveTimeline,
-    diagnosisAssistantTimeline
-  } from './diagnosisTimelines';
+  import { diagnosisEvidenceTimeline } from './diagnosisTimelines';
   import {
     diagnosisEvidenceSourceTools as getDiagnosisEvidenceSourceTools,
     diagnosisEvidenceSummary as getDiagnosisEvidenceSummary,
     diagnosisCitationSources,
     diagnosisHasPersistedNewAnswer,
-    diagnosisProcessText as getDiagnosisProcessText,
     diagnosisResourceName as getDiagnosisResourceName,
     activeDiagnosisCausalChain,
     decodeDiagnosisCode,
@@ -139,7 +139,6 @@
   let diagnosisApplications: Application[] = [];
   let diagnosisApplicationCandidates: Application[] = [];
   let diagnosisLoadedContextItems: DiagnosisLoadedContextItem[] = [];
-  let selectedApplicationResourceIDs = new Set<string>();
   let diagnosisCollaboration = 2;
   let diagnosisCollaborationExplicit = false;
   let diagnosisGenerating = false;
@@ -287,25 +286,20 @@
   let diagnosisTargets: Resource[] = [];
   let diagnosisStopRequested = false;
   let diagnosisSubmissionPending = false;
-  let diagnosisStreamingTurnBase = '';
-  let diagnosisAutoScrollKey = '';
+  let diagnosisPendingParagraph = false;
+  let followingDiagnosisSession = '';
   let diagnosisAutoScrollEnabled = true;
   let diagnosisScrollListenerElement: HTMLDivElement | null = null;
   let diagnosisScrollListenerCleanup: (() => void) | null = null;
   let diagnosisProgrammaticScrollUntil = 0;
   let diagnosisQuestionAnchorPending = false;
   let diagnosisQuestionAnchorActive = false;
-  let diagnosisHiddenMessageIds: string[] = [];
-
-  function isDiagnosisRunning(status: DiagnosisStatus | string) {
-    return ['queued', 'planning', 'collecting', 'analyzing'].includes(status);
-  }
 
   function resetDiagnosisStreamState() {
     diagnosisAnswerCompleted = false;
     diagnosisLiveProcessExpanded = false;
     diagnosisStreamingText = '';
-    diagnosisStreamingTurnBase = '';
+    diagnosisPendingParagraph = false;
     diagnosisStreamingStartedAt = 0;
     diagnosisQuestionAnchorActive = false;
     diagnosisAutoScrollEnabled = true;
@@ -316,12 +310,11 @@
     getSelectedDiagnosisId: () => selectedDiagnosisId,
     getSnapshot: () => diagnosisSnapshot,
     setSnapshot: (snapshot) => (diagnosisSnapshot = snapshot),
-    getHiddenMessageIds: () => diagnosisHiddenMessageIds,
     resetStreamState: resetDiagnosisStreamState,
     setSubmissionPending: (pending) => (diagnosisSubmissionPending = pending),
     getStreamState: () => ({
       text: diagnosisStreamingText,
-      turnBase: diagnosisStreamingTurnBase,
+      pendingParagraph: diagnosisPendingParagraph,
       startedAt: diagnosisStreamingStartedAt,
       generating: diagnosisGenerating,
       answerCompleted: diagnosisAnswerCompleted,
@@ -330,7 +323,7 @@
     }),
     setStreamState: (state) => {
       diagnosisStreamingText = state.text;
-      diagnosisStreamingTurnBase = state.turnBase;
+      diagnosisPendingParagraph = state.pendingParagraph;
       diagnosisStreamingStartedAt = state.startedAt;
       diagnosisGenerating = state.generating;
       diagnosisAnswerCompleted = state.answerCompleted;
@@ -345,8 +338,7 @@
     onError: (error, fallback) => onError(describeError(error, fallback)),
     isSubmissionPending: () => diagnosisSubmissionPending,
     getStopRequested: () => diagnosisStopRequested,
-    setStopRequested: (requested) => (diagnosisStopRequested = requested),
-    isDiagnosisRunning
+    setStopRequested: (requested) => (diagnosisStopRequested = requested)
   });
 
   function getDiagnosisCommandState(): DiagnosisCommandState {
@@ -372,7 +364,6 @@
       stopRequested: diagnosisStopRequested,
       submissionPending: diagnosisSubmissionPending,
       interruptedReason: diagnosisInterruptedReason,
-      hiddenMessageIDs: diagnosisHiddenMessageIds,
       editingMessageID: diagnosisEditingMessageId,
       editDraft: diagnosisEditDraft,
       queuedEditMessageID: diagnosisQueuedEditMessageId
@@ -394,6 +385,10 @@
     if (patch.links !== undefined) diagnosisComposerLinks = patch.links;
     if (patch.attachments !== undefined)
       diagnosisComposerAttachments = patch.attachments;
+    if (patch.applicationIDs !== undefined) {
+      diagnosisApplicationIds = patch.applicationIDs;
+      applicationId = patch.applicationIDs[0] ?? '';
+    }
     if (patch.targetIDs !== undefined) diagnosisTargetIds = patch.targetIDs;
     if (patch.providerID !== undefined) selectedProviderId = patch.providerID;
     if (patch.modelName !== undefined) llmModelName = patch.modelName;
@@ -408,8 +403,6 @@
       diagnosisSubmissionPending = patch.submissionPending;
     if (patch.interruptedReason !== undefined)
       diagnosisInterruptedReason = patch.interruptedReason;
-    if (patch.hiddenMessageIDs !== undefined)
-      diagnosisHiddenMessageIds = patch.hiddenMessageIDs;
     if (patch.editingMessageID !== undefined)
       diagnosisEditingMessageId = patch.editingMessageID;
     if (patch.editDraft !== undefined) diagnosisEditDraft = patch.editDraft;
@@ -515,12 +508,6 @@
       const snapshot = await diagnosisSessionController.loadSnapshot(id);
       if (!snapshot || selectedDiagnosisId !== id) return;
       diagnosisSnapshot = snapshot;
-      diagnosisSnapshot = {
-        ...diagnosisSnapshot,
-        messages: diagnosisSnapshot.messages.filter(
-          (message) => !diagnosisHiddenMessageIds.includes(message.id)
-        )
-      };
       diagnosisCollaboration = diagnosisSnapshot.session.collaboration || 2;
       diagnosisCollaborationExplicit = false;
       diagnosisTargetIds = diagnosisSnapshot.targets.map(
@@ -584,6 +571,10 @@
   }
 
   async function submitDiagnosisMessage(forceGuide = false) {
+    if (modelSaving) {
+      onError('正在保存模型，请稍后发送。');
+      return;
+    }
     diagnosisAutoScrollEnabled = true;
     diagnosisQuestionAnchorPending = true;
     try {
@@ -855,7 +846,7 @@
     }
   }
 
-  async function scrollDiagnosisAnswerToBottom() {
+  async function scrollDiagnosisAnswerToBottom(sessionID: string) {
     await tick();
     if (typeof requestAnimationFrame === 'function')
       await new Promise<void>((resolve) =>
@@ -864,7 +855,17 @@
     const list =
       diagnosisMessageListElement ??
       document.querySelector<HTMLDivElement>('.diagnosis-message-list-f');
-    if (!list || !diagnosisGenerating || !diagnosisAutoScrollEnabled) return;
+    if (
+      !list ||
+      selectedDiagnosisId !== sessionID ||
+      diagnosisQuestionAnchorPending
+    )
+      return;
+    if (!diagnosisGenerating) {
+      diagnosisQuestionAnchorActive = false;
+      list.style.removeProperty('padding-bottom');
+    }
+    if (!diagnosisAutoScrollEnabled) return;
     const streamingMessage = list.querySelector<HTMLElement>(
       '.diagnosis-streaming-message'
     );
@@ -888,6 +889,30 @@
 
   function stopDiagnosisGeneration() {
     return diagnosisSessionController.stop();
+  }
+
+  let modelSaving = false;
+  async function changeModel(provider: string, name: string) {
+    if (modelSaving) return;
+    const id = selectedDiagnosisId;
+    if (!id) {
+      selectDiagnosisModelProvider(provider);
+      selectDiagnosisModel(name);
+      return;
+    }
+    modelSaving = true;
+    try {
+      const session = await api.setDiagnosisModel(id, provider, name);
+      if (id !== selectedDiagnosisId) return;
+      selectedProviderId = provider;
+      llmModelName = name;
+      if (diagnosisSnapshot)
+        diagnosisSnapshot = { ...diagnosisSnapshot, session };
+    } catch (error) {
+      onError(describeError(error, '模型保存失败'));
+    } finally {
+      modelSaving = false;
+    }
   }
 
   function selectDiagnosisModelProvider(providerID: string) {
@@ -916,6 +941,10 @@
   }
 
   function saveDiagnosisEdit() {
+    if (modelSaving) {
+      onError('正在保存模型，请稍后发送。');
+      return;
+    }
     return diagnosisCommands.saveDiagnosisEdit();
   }
 
@@ -925,22 +954,37 @@
 
   function toggleDiagnosisApplication(application: Application) {
     const selected = diagnosisApplicationIds.includes(application.id);
-    const nextApplicationIDs = selected
-      ? diagnosisApplicationIds.filter((id) => id !== application.id)
-      : [...diagnosisApplicationIds, application.id];
-    diagnosisApplicationIds = nextApplicationIDs;
-    applicationId = nextApplicationIDs[0] ?? '';
-    const associated = applicationResourceIDs(application);
-    const remainingAssociated = new Set(
-      diagnosisApplications
-        .filter((item) => nextApplicationIDs.includes(item.id))
-        .flatMap(applicationResourceIDs)
+    replaceDiagnosisApplications(
+      selected
+        ? diagnosisApplicationIds.filter((id) => id !== application.id)
+        : [...diagnosisApplicationIds, application.id]
     );
-    diagnosisTargetIds = selected
-      ? diagnosisTargetIds.filter(
-          (id) => remainingAssociated.has(id) || !associated.includes(id)
-        )
-      : [...new Set([...diagnosisTargetIds, ...associated])];
+  }
+
+  function replaceDiagnosisApplications(nextIDs: string[]) {
+    const previous = new Set(diagnosisApplicationIds);
+    const next = new Set(nextIDs);
+    const added = new Set<string>();
+    const removed = new Set<string>();
+    const retained = new Set<string>();
+    for (const app of diagnosisApplications) {
+      if (!next.has(app.id) && !previous.has(app.id)) continue;
+      const group = !next.has(app.id)
+        ? removed
+        : previous.has(app.id)
+          ? retained
+          : added;
+      for (const id of applicationResourceIDs(app)) group.add(id);
+    }
+    void diagnosisCommands.replaceDiagnosisTargets(
+      [
+        ...diagnosisTargetIds.filter(
+          (id) => !removed.has(id) || retained.has(id)
+        ),
+        ...added
+      ],
+      nextIDs
+    );
   }
 
   function applicationResourceIDs(application: Application) {
@@ -1041,11 +1085,6 @@
       resourceInActiveWorkspace(resource)
     );
   });
-  $: selectedApplicationResourceIDs = new Set(
-    diagnosisApplications
-      .filter((application) => diagnosisApplicationIds.includes(application.id))
-      .flatMap(applicationResourceIDs)
-  );
   $: {
     const selectedApplications = diagnosisApplicationIds
       .map((id) =>
@@ -1236,17 +1275,16 @@
     diagnosisScrollListenerCleanup?.();
   });
   $: {
-    const nextKey = `${diagnosisGenerating}:${diagnosisStreamingText.length}`;
-    if (nextKey !== diagnosisAutoScrollKey) {
-      diagnosisAutoScrollKey = nextKey;
-      if (
-        diagnosisGenerating &&
-        diagnosisAutoScrollEnabled &&
-        !diagnosisQuestionAnchorPending &&
-        diagnosisStreamingText
-      )
-        void scrollDiagnosisAnswerToBottom();
-    }
+    const finishing =
+      followingDiagnosisSession &&
+      followingDiagnosisSession === selectedDiagnosisId;
+    followingDiagnosisSession = diagnosisGenerating ? selectedDiagnosisId : '';
+    if (
+      (diagnosisGenerating || finishing || diagnosisAnswerCompleted) &&
+      !diagnosisQuestionAnchorPending &&
+      (diagnosisSnapshot?.events?.length || diagnosisStreamingText || finishing)
+    )
+      void scrollDiagnosisAnswerToBottom(selectedDiagnosisId);
   }
 
   onMount(() => {
@@ -1287,13 +1325,6 @@
     getIsLastDiagnosisUser(diagnosisSnapshot, index);
   const diagnosisResourceName = (resourceID?: string) =>
     getDiagnosisResourceName(resources, diagnosisTargets, resourceID);
-  const diagnosisLiveTimelineForDisplay = (
-    snapshot: DiagnosisSnapshot | null
-  ) => diagnosisLiveTimeline(snapshot);
-  const diagnosisHistoryTimelineForDisplay = (
-    snapshot: DiagnosisSnapshot | null,
-    answerID: string
-  ) => diagnosisAssistantTimeline(snapshot, answerID);
   const diagnosisEvidenceSummary = (evidence: DiagnosisEvidence) =>
     getDiagnosisEvidenceSummary(evidence);
   const diagnosisEvidenceSourceTools = (
@@ -1307,9 +1338,6 @@
       diagnosisStreamingText,
       diagnosisGenerating
     );
-
-  const diagnosisProcessText = (snapshot: DiagnosisSnapshot | null) =>
-    getDiagnosisProcessText(snapshot);
 
   function copyDiagnosisMessage(
     message: DiagnosisMessage,
@@ -1331,7 +1359,8 @@
     copyDiagnosisText(
       diagnosisStreamingClipboardText(
         diagnosisStreamingText,
-        diagnosisSnapshot
+        diagnosisSnapshot,
+        diagnosisLiveProcessExpanded
       ),
       onCopied,
       onNotice
@@ -1503,6 +1532,7 @@
       <div class="diagnosis-head-actions">
         <span
           class="diagnosis-head-status"
+          style:color={executionStatusColor(currentStatus)}
           data-tooltip={currentInterruption || undefined}
           ><i class:running={diagnosisGenerating}></i>{currentStatus
             ? diagnosisStatusLabel(currentStatus)
@@ -1538,8 +1568,6 @@
           citations: diagnosisCitationSources(diagnosisSnapshot)
         })}
       onEvidenceClick={scrollToDiagnosisEvidence}
-      diagnosisLiveTimeline={diagnosisLiveTimelineForDisplay}
-      diagnosisHistoryTimeline={diagnosisHistoryTimelineForDisplay}
       {diagnosisStatusLabel}
       {diagnosisHasRunningActions}
       {diagnosisHasPersistedNewAnswer}
@@ -1565,8 +1593,12 @@
         )}
     >
       <DiagnosisGuidanceQueue
+        paused={diagnosisActivity(diagnosisSnapshot).paused}
         messages={diagnosisSnapshot?.queued_messages ?? []}
-        onGuide={(message) => diagnosisCommands.guideQueuedMessage(message.id)}
+        onGuide={(message) =>
+          modelSaving
+            ? onError('正在保存模型，请稍后引导。')
+            : diagnosisCommands.guideQueuedMessage(message.id)}
         onEdit={(message) => diagnosisCommands.beginQueuedMessageEdit(message)}
         onDelete={(message) =>
           diagnosisCommands.deleteQueuedMessage(message.id)}
@@ -1792,14 +1824,14 @@
               menuWidth={modelPickerWidth}
               menuClass="diagnosis-model-menu"
               on:groupedchange={(event) => {
-                selectDiagnosisModelProvider(event.detail.group);
-                selectDiagnosisModel(event.detail.value);
+                void changeModel(event.detail.group, event.detail.value);
               }}
             />
             <button
               class="primary diagnosis-send-button"
               type="button"
               disabled={busy ||
+                modelSaving ||
                 diagnosisSubmissionPending ||
                 (!diagnosisComposerText.trim() &&
                   !diagnosisComposerAttachments.length &&
@@ -1847,6 +1879,7 @@
       bind:diagnosisContextTab
       {toggleDiagnosisContext}
       replaceDiagnosisTargets={diagnosisCommands.replaceDiagnosisTargets}
+      {replaceDiagnosisApplications}
       {toggleDiagnosisApplication}
       contextUsage={diagnosisContextUsage}
       {resourceIcon}

@@ -15,6 +15,7 @@ import (
 	"opsseek/backend/audit"
 	"opsseek/backend/authorization"
 	"opsseek/backend/diagnosis"
+	"opsseek/backend/llm"
 	"opsseek/backend/pagination"
 )
 
@@ -45,7 +46,7 @@ type diagnosisMessageAsker interface {
 }
 
 type diagnosisQueuedMessageEditor interface {
-	UpdateQueuedMessage(context.Context, string, string, string) (diagnosis.Message, error)
+	UpdateQueuedMessage(context.Context, string, string, string, bool) (diagnosis.Message, error)
 }
 
 type diagnosisQueuedMessageDeleter interface {
@@ -61,7 +62,7 @@ type diagnosisTargetRemover interface {
 }
 
 type diagnosisTargetReplacer interface {
-	ReplaceTargets(context.Context, string, []string) ([]diagnosis.Target, error)
+	ReplaceTargets(context.Context, string, []string, []string) ([]diagnosis.Target, error)
 }
 
 type diagnosisCanceller interface {
@@ -116,9 +117,12 @@ type addDiagnosisTargetRequest struct {
 }
 
 type replaceDiagnosisTargetsRequest struct {
-	ResourceIDs []string `json:"resource_ids"`
+	ResourceIDs    []string `json:"resource_ids"`
+	ApplicationIDs []string `json:"application_ids"`
 }
 type askDiagnosisRequest struct {
+	ReplaceMessageID     string                 `json:"replace_message_id"`
+	Guide                bool                   `json:"guide"`
 	Content              string                 `json:"content"`
 	SkillID              string                 `json:"skill_id,omitempty"`
 	SkillVersionID       string                 `json:"skill_version_id,omitempty"`
@@ -131,6 +135,7 @@ type askDiagnosisRequest struct {
 }
 
 type updateDiagnosisQueuedMessageRequest struct {
+	Guide   bool   `json:"guide"`
 	Content string `json:"content"`
 }
 
@@ -158,6 +163,7 @@ func registerDiagnosisRoutes(router chi.Router, service diagnosisService, audito
 		router.With(guard(authorization.DiagnosisStart)).Post("/targets", h.addTarget)
 		router.With(guard(authorization.DiagnosisStart)).Put("/targets", h.replaceTargets)
 		router.With(guard(authorization.DiagnosisStart)).Delete("/targets/{resourceID}", h.removeTarget)
+		router.With(guard(authorization.DiagnosisStart)).Patch("/model", h.setModel)
 		router.With(guard(authorization.DiagnosisStart)).Post("/messages", h.ask)
 		router.With(guard(authorization.DiagnosisStart)).Patch("/messages/{messageID}", h.updateQueuedMessage)
 		router.With(guard(authorization.DiagnosisStart)).Delete("/messages/{messageID}", h.deleteQueuedMessage)
@@ -327,7 +333,7 @@ func (h diagnosisHandler) replaceTargets(w http.ResponseWriter, r *http.Request)
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	items, err := replacer.ReplaceTargets(r.Context(), chi.URLParam(r, "sessionID"), body.ResourceIDs)
+	items, err := replacer.ReplaceTargets(r.Context(), chi.URLParam(r, "sessionID"), body.ResourceIDs, body.ApplicationIDs)
 	if err != nil {
 		writeDiagnosisError(w, r, err)
 		return
@@ -353,7 +359,7 @@ func (h diagnosisHandler) ask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	input := diagnosis.AppendMessageInput{Content: body.Content, SkillID: body.SkillID, SkillVersionID: body.SkillVersionID, ExpertID: body.ExpertID, ExpertVersionID: body.ExpertVersionID, ExpertGroupID: body.ExpertGroupID, ExpertGroupVersionID: body.ExpertGroupVersionID, Links: body.Links, Attachments: body.Attachments}
+	input := diagnosis.AppendMessageInput{Guide: body.Guide, ReplaceMessageID: body.ReplaceMessageID, Content: body.Content, SkillID: body.SkillID, SkillVersionID: body.SkillVersionID, ExpertID: body.ExpertID, ExpertVersionID: body.ExpertVersionID, ExpertGroupID: body.ExpertGroupID, ExpertGroupVersionID: body.ExpertGroupVersionID, Links: body.Links, Attachments: body.Attachments}
 	var item diagnosis.Message
 	var err error
 	if asker, ok := h.service.(diagnosisMessageAsker); ok {
@@ -379,7 +385,7 @@ func (h diagnosisHandler) updateQueuedMessage(w http.ResponseWriter, r *http.Req
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := editor.UpdateQueuedMessage(r.Context(), chi.URLParam(r, "sessionID"), chi.URLParam(r, "messageID"), body.Content)
+	item, err := editor.UpdateQueuedMessage(r.Context(), chi.URLParam(r, "sessionID"), chi.URLParam(r, "messageID"), body.Content, body.Guide)
 	if err != nil {
 		writeDiagnosisError(w, r, err)
 		return
@@ -542,7 +548,8 @@ func writeDiagnosisError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, authorization.ErrForbidden):
 		writeError(w, r, http.StatusForbidden, "forbidden", "You do not have permission for this diagnosis")
 	default:
-		if diagnosis.IsInvalid(err) {
+		var modelError *llm.ValidationError
+		if diagnosis.IsInvalid(err) || errors.As(err, &modelError) {
 			writeError(w, r, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
@@ -591,4 +598,29 @@ func (h diagnosisHandler) evidenceHistory(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (h diagnosisHandler) setModel(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Provider string `json:"provider_id"`
+		Name     string `json:"model_name"`
+	}
+	if !decodeRequest(w, r, &body) {
+		return
+	}
+	service, ok := h.service.(interface {
+		SetModel(context.Context, string, string, string) (diagnosis.Session, error)
+	})
+	if !ok {
+		w.WriteHeader(http.StatusNotImplemented)
+		return
+	}
+	id := chi.URLParam(r, "sessionID")
+	item, err := service.SetModel(r.Context(), id, body.Provider, body.Name)
+	if err != nil {
+		writeDiagnosisError(w, r, err)
+		return
+	}
+	h.record(r, "diagnosis.model.update", "diagnosis_session", id, item.ScopeID)
+	writeJSON(w, http.StatusOK, item)
 }

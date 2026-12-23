@@ -5,6 +5,28 @@ import {
 } from './diagnosisMarkdown';
 
 describe('diagnosis markdown rendering', () => {
+  it.each(['', '- ', '1. ', '- 上级\n  - '])(
+    'renders inline formatting with prefix %s',
+    (prefix) => {
+      const html = renderDiagnosisMarkdown(prefix + '`智能诊断平台`，**abc**');
+      expect(html).toContain('<code>智能诊断平台</code>，<strong>abc</strong>');
+    }
+  );
+
+  it('shortens only the evidence label and leaves code examples literal', () => {
+    const id = '1a2e5073-0987-4321-bcde-012345678901';
+    const html = renderDiagnosisMarkdown(
+      `- **结论**[evidence:${id}]\n- \`[evidence:example]\``,
+      { citations: { [id]: { title: '运行日志' } } }
+    );
+    expect(html).toContain('<strong>结论</strong><a ');
+    expect(html).toContain('data-tooltip="证据: 1a2e5073"');
+    expect(html).toContain('aria-label="证据: 1a2e5073"');
+    expect(html).toContain(`href="#evidence-${id}"`);
+    expect(html).toContain(`data-evidence-id="${id}"`);
+    expect(html).toContain('<code>[evidence:example]</code>');
+  });
+
   it('keeps citations next to the relevant phrase inside a paragraph', () => {
     const html = renderDiagnosisMarkdown(
       '高峰耗时 **20 ms**[evidence:ev-1]，低于手册阈值[knowledge:kb-1]。继续看队列。\n\n建议先观察。'

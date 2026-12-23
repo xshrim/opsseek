@@ -5,7 +5,10 @@ import {
   createObservationController,
   formatDuration
 } from './observationController';
-import { flattenObservabilitySteps } from './observabilityPresentation';
+import {
+  diagramBlocks,
+  flattenObservabilitySteps
+} from './observabilityPresentation';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -20,6 +23,16 @@ it('distinguishes zero duration from unrecorded and active events', () => {
     status: 'succeeded'
   };
   expect(formatDuration({ ...step, duration_ms: 0 })).toBe('0 ms');
+  expect(
+    formatDuration({ ...step, duration_ms: 0, metadata: { duration_us: 325 } })
+  ).toBe('325 μs');
+  expect(formatDuration({ ...step, duration_ms: 16 })).toBe('16 ms');
+  expect(formatDuration({ ...step, duration_ms: 1456 })).toBe('1.46 秒');
+  expect(formatDuration({ ...step, duration_ms: 59999 })).toBe('1 分');
+  expect(formatDuration({ ...step, duration_ms: 74123 })).toBe('1 分 14 秒');
+  expect(formatDuration({ ...step, duration_ms: 3723000 })).toBe(
+    '1 小时 2 分 3 秒'
+  );
   expect(formatDuration(step)).toBe('未记录');
   expect(
     formatDuration({ ...step, status: 'running', name: 'model.started' })
@@ -41,6 +54,33 @@ it('keeps evidence inside a single pair of parallel markers', () => {
   expect(ids([])).toEqual(['m', 'start', 'a', 'c', 'b', 'd', 'end']);
   expect(ids(['a'])).toEqual(['m', 'start', 'a', 'b', 'd', 'end']);
   expect(ids(['m'])).toEqual(['m']);
+  expect(diagramBlocks(flattenObservabilitySteps(steps))).toMatchObject([
+    { step: { id: 'm' } },
+    {
+      branches: [
+        [{ step: { id: 'a' } }, { step: { id: 'c' } }],
+        [{ step: { id: 'b' } }, { step: { id: 'd' } }]
+      ]
+    }
+  ]);
+});
+
+it('keeps serial steps between separate parallel groups', () => {
+  const rows = flattenObservabilitySteps([
+    { id: 'm', kind: 'model', name: 'model' },
+    ...['a', 'b', 'serial', 'c', 'd'].map((id) => ({
+      id,
+      parent_id: 'm',
+      kind: 'tool',
+      name: id,
+      parallel: id !== 'serial'
+    }))
+  ]);
+  expect(
+    diagramBlocks(rows).map((item) =>
+      'branches' in item ? item.branches.length : item.step.id
+    )
+  ).toEqual(['m', 2, 'serial', 2]);
 });
 
 it('keeps cyclic parent data renderable', () => {

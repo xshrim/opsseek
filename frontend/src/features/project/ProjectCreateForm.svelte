@@ -49,6 +49,12 @@
   let error = '';
 
   $: if (!teamId && teams[0]) teamId = teams[0].id;
+  $: teamScope = teams.find((team) => team.id === teamId)?.scope;
+  $: teamResources = resources.filter(
+    (resource) =>
+      resource.scope_id === teamScope?.id ||
+      resource.scope_id === teamScope?.parent_id
+  );
   $: teamOptions = teams.map((team) => ({
     value: team.id,
     label: team.name,
@@ -275,7 +281,7 @@
   </div>
 </ModalDialog>
 {#if applicationWizardOpen}<ApplicationWizard
-    {resources}
+    resources={teamResources}
     {resourceScopeTypes}
     {users}
     onSave={addApplications}

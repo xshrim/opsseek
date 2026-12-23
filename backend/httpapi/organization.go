@@ -307,6 +307,13 @@ func decodeRequestLimit(writer http.ResponseWriter, request *http.Request, desti
 			writeError(writer, request, http.StatusRequestEntityTooLarge, "payload_too_large", "Request body exceeds the size limit")
 			return false
 		}
+		var fieldErr *json.UnmarshalTypeError
+		_, move := destination.(*topologyPositionRequest)
+		_, add := destination.(*topologyResourceRequest)
+		if errors.As(err, &fieldErr) && (move || (add && (fieldErr.Field == "position" || fieldErr.Field == "position.x" || fieldErr.Field == "position.y"))) {
+			writeApplicationError(writer, request, application.ErrTopologyPosition)
+			return false
+		}
 		writeError(writer, request, http.StatusBadRequest, "invalid_json", "Request body must contain a valid JSON object")
 		return false
 	}
@@ -321,6 +328,8 @@ func writeOrganizationError(writer http.ResponseWriter, request *http.Request, e
 	var validationError *organization.ValidationError
 	var deleteBlocked *organization.DeleteBlockedError
 	switch {
+	case errors.Is(err, application.ErrResourceUse), errors.Is(err, application.ErrResourceScope), errors.Is(err, application.ErrResourceRead):
+		writeApplicationError(writer, request, err)
 	case errors.As(err, &validationError):
 		writeError(writer, request, http.StatusBadRequest, "invalid_request", validationError.Message)
 	case errors.Is(err, organization.ErrNotFound):

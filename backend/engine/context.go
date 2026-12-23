@@ -7,13 +7,14 @@ import (
 )
 
 type ContextResource struct {
-	ID       string  `json:"id"`
-	ScopeID  string  `json:"scope_id"`
-	Kind     string  `json:"kind"`
-	Name     string  `json:"name"`
-	Status   string  `json:"status,omitempty"`
-	Form     string  `json:"form,omitempty"`
-	AgentRef *string `json:"agent_ref,omitempty"`
+	bindingChoices []map[string]any
+	ID             string  `json:"id"`
+	ScopeID        string  `json:"scope_id"`
+	Kind           string  `json:"kind"`
+	Name           string  `json:"name"`
+	Status         string  `json:"status,omitempty"`
+	Form           string  `json:"form,omitempty"`
+	AgentRef       *string `json:"agent_ref,omitempty"`
 	// Binding is a server-owned relationship binding for the current execution
 	// (for example a Repository application directory), not resource config.
 	Binding map[string]any `json:"-"`
@@ -29,9 +30,10 @@ type ContextFact struct {
 }
 
 type ResolvedContext struct {
-	Resources []ContextResource `json:"resources"`
-	Tools     []ToolDefinition  `json:"tools"`
-	Facts     []ContextFact     `json:"facts"`
+	bindingIndex int
+	Resources    []ContextResource `json:"resources"`
+	Tools        []ToolDefinition  `json:"tools"`
+	Facts        []ContextFact     `json:"facts"`
 	// implementations and cleanups are execution-local and deliberately not
 	// serialized. They keep relationship bindings out of shared registries.
 	implementations map[string]Tool

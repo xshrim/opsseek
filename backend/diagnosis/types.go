@@ -211,6 +211,8 @@ type StartInput struct {
 }
 
 type AppendMessageInput struct {
+	ReplaceMessageID                                                                        string
+	Guide                                                                                   bool
 	Role, Content                                                                           string
 	SkillID, SkillVersionID, ExpertID, ExpertVersionID, ExpertGroupID, ExpertGroupVersionID string
 	SkillVersionDefault, ExpertVersionDefault, ExpertGroupVersionDefault                    bool

@@ -30,6 +30,14 @@ func requireAuthorizationConfigured(service authorizationService) func(http.Hand
 }
 
 func (h authorizationHandler) requirePermission(permission authorization.Permission) func(http.Handler) http.Handler {
+	return h.permissionGuard(permission, false)
+}
+
+func (h authorizationHandler) requireApplicationPermission(permission authorization.Permission) func(http.Handler) http.Handler {
+	return h.permissionGuard(permission, true)
+}
+
+func (h authorizationHandler) permissionGuard(permission authorization.Permission, applicationRoute bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 			user, ok := request.Context().Value(authenticatedUserContextKey{}).(identity.User)
@@ -83,10 +91,32 @@ func (h authorizationHandler) requirePermission(permission authorization.Permiss
 				return
 			}
 			if len(filter.ScopeIDs) == 0 {
+				if permission == authorization.ProjectManage {
+					writeError(writer, request, http.StatusForbidden, "forbidden", "缺少项目管理权限")
+					return
+				}
 				writeError(writer, request, http.StatusForbidden, "forbidden", "You do not have permission for this operation")
 				return
 			}
 			ctx := authorization.WithScopeFilter(request.Context(), filter)
+			// Keep the project scope separate from resource grants, including individual resources.
+			subject := authorization.Subject{UserID: user.ID}
+			if applicationRoute {
+				read, err := h.service.ResourceFilter(ctx, subject, authorization.ResourceRead)
+				if err != nil {
+					writeInternalError(writer, request, "project resource read permission lookup", err)
+					return
+				}
+				ctx = authorization.WithResourceReadFilter(ctx, read)
+			}
+			if permission == authorization.ProjectManage && (applicationRoute || request.Method == http.MethodPost) {
+				use, err := h.service.ResourceFilter(ctx, subject, authorization.ResourceUse)
+				if err != nil {
+					writeInternalError(writer, request, "project resource use permission lookup", err)
+					return
+				}
+				ctx = authorization.WithResourceUseFilter(ctx, use)
+			}
 			if permission == authorization.ExpertRead || permission == authorization.ExpertGroupRead {
 				if execution, ok := h.service.(interface {
 					WithExecutionCapabilities(context.Context, authorization.Subject) (context.Context, error)

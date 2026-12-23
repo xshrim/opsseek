@@ -8,7 +8,6 @@ import {
   reduceDiagnosisStreamEvent,
   type DiagnosisStreamState
 } from './diagnosisSession';
-import { diagnosisMessageIDsReplacedByEdit } from './diagnosisCommands';
 import {
   diagnosisAssistantTimeline,
   diagnosisLiveTimeline
@@ -36,7 +35,7 @@ class FakeEventSource {
 
 const state: DiagnosisStreamState = {
   text: '',
-  turnBase: '',
+  pendingParagraph: false,
   startedAt: 0,
   generating: false,
   answerCompleted: false,
@@ -306,6 +305,22 @@ describe('diagnosis session event handling', () => {
     FakeEventSource.current = null;
   });
 
+  it('subscribes to knowledge progress as named SSE events', () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    const receive = vi.fn();
+    const close = openDiagnosisEventStream('s', 0, () => '/events', receive);
+    for (const type of [
+      'knowledge.requested',
+      'knowledge.started',
+      'knowledge.completed',
+      'knowledge.failed'
+    ]) {
+      FakeEventSource.current?.emit(type);
+      expect(receive).toHaveBeenLastCalledWith({ type });
+    }
+    close();
+  });
+
   it('does not report normal terminal stream closure as an error', () => {
     const onError = vi.fn();
     vi.stubGlobal('EventSource', FakeEventSource);
@@ -369,7 +384,7 @@ describe('diagnosis session event handling', () => {
     expect(next?.causal_chains).toEqual([causal]);
   });
 
-  it('merges local live events and filters hidden edited messages', () => {
+  it('merges local live events and deduplicates committed messages', () => {
     const local = snapshot({
       messages: [
         {
@@ -411,10 +426,10 @@ describe('diagnosis session event handling', () => {
         }
       ]
     });
-    const merged = mergeDiagnosisSnapshot(remote, local, ['hidden']);
+    const merged = mergeDiagnosisSnapshot(remote, local);
     expect(merged.eventCursor).toBe(4);
     expect(merged.snapshot.events?.map((event) => event.id)).toEqual([3, 4]);
-    expect(merged.snapshot.messages).toEqual([]);
+    expect(merged.snapshot.messages).toEqual(remote.messages);
   });
 
   it('keeps a locally appended follow-up when the refresh response is stale', () => {
@@ -440,7 +455,7 @@ describe('diagnosis session event handling', () => {
       session: { ...local.session, status: 'analyzing' },
       messages: local.messages.slice(0, 1)
     });
-    const merged = mergeDiagnosisSnapshot(remote, local, []);
+    const merged = mergeDiagnosisSnapshot(remote, local);
     expect(merged.snapshot.messages.map((message) => message.id)).toEqual([
       'question-1',
       'question-2'
@@ -470,12 +485,10 @@ describe('diagnosis session event handling', () => {
         }
       ]
     });
-    expect(mergeDiagnosisSnapshot(remote, old, []).snapshot.messages).toEqual(
-      []
-    );
+    expect(mergeDiagnosisSnapshot(remote, old).snapshot.messages).toEqual([]);
   });
 
-  it('preserves tool rollback, context compaction, and report completion transitions', () => {
+  it('keeps the streamed draft through tool calls until the canonical answer arrives', () => {
     const started = reduceDiagnosisStreamEvent(state, 'model.started', {}, 100);
     const withCandidate = reduceDiagnosisStreamEvent(
       { ...started.state, text: '候选回答' },
@@ -483,16 +496,33 @@ describe('diagnosis session event handling', () => {
       { kind: 'tool_decision' },
       110
     );
-    expect(withCandidate.state.text).toBe('');
+    let draft = withCandidate.state;
+    expect(draft.text).toBe('候选回答');
+    for (const event of [
+      'tool.requested',
+      'tool.started',
+      'tool.completed',
+      'model.resumed',
+      'model.started'
+    ]) {
+      draft = reduceDiagnosisStreamEvent(draft, event, {}).state;
+      expect(draft.text).toBe('候选回答');
+    }
+    draft = reduceDiagnosisStreamEvent(draft, 'assistant.delta', {
+      text: '续'
+    }).state;
+    draft = reduceDiagnosisStreamEvent(draft, 'assistant.delta', {
+      text: '写'
+    }).state;
+    expect(draft.text).toBe('候选回答\n\n续写');
     expect(
       reduceDiagnosisStreamEvent(withCandidate.state, 'context.compacted', {})
         .state.generating
     ).toBe(true);
-    const completed = reduceDiagnosisStreamEvent(
-      withCandidate.state,
-      'assistant.completed',
-      {}
-    );
+    const completed = reduceDiagnosisStreamEvent(draft, 'assistant.completed', {
+      text: '候选回答\n\n续写\n\n最终回答'
+    });
+    expect(completed.state.text).toBe('候选回答\n\n续写\n\n最终回答');
     expect(completed.state.answerCompleted).toBe(true);
     expect(completed.state.generating).toBe(false);
     expect(completed.refresh).toBe(false);
@@ -522,11 +552,57 @@ describe('diagnosis session event handling', () => {
     expect(completedPhase.state.generating).toBe(false);
   });
 
+  it('keeps the explanation once across a tool call and a corrected answer', () => {
+    const first = '初步看是数据库超时，我会核对日志。';
+    const correction = '日志显示超时的是缓存请求。';
+    const transcript = first + '\n\n' + correction;
+    const events = [
+      { type: 'assistant.delta', payload: { iteration: 1, text: first } },
+      {
+        type: 'assistant.progress',
+        payload: {
+          iteration: 1,
+          text: first,
+          kind: 'tool_decision',
+          in_answer: true
+        }
+      },
+      { type: 'tool.requested', payload: { iteration: 1, tool: 'lookup' } },
+      { type: 'model.resumed', payload: { iteration: 1 } },
+      { type: 'assistant.delta', payload: { iteration: 2, text: correction } }
+    ].map((event, i) => ({
+      ...event,
+      id: i + 1,
+      session_id: 'session-1',
+      created_at: ''
+    }));
+    const live = events.reduce(
+      (s, e) => reduceDiagnosisStreamEvent(s, e.type, e.payload).state,
+      state
+    );
+    expect(live.text).toBe(transcript);
+    expect(
+      diagnosisLiveTimeline(snapshot({ events })).some(
+        (item) => item.kind === 'analysis' && item.text === first
+      )
+    ).toBe(false);
+    expect(
+      reduceDiagnosisStreamEvent(live, 'assistant.completed', {
+        text: transcript
+      }).state.text
+    ).toBe(transcript);
+    expect(
+      reduceDiagnosisStreamEvent(live, 'assistant.completed', {
+        text: correction
+      }).state.text
+    ).toBe(correction);
+  });
+
   it('clears stale streamed text on lease recovery and unverified cancellation', () => {
     const stale = {
       ...state,
       text: '旧回答',
-      turnBase: '旧片段',
+      pendingParagraph: true,
       startedAt: 1
     };
     const restarted = reduceDiagnosisStreamEvent(
@@ -537,7 +613,7 @@ describe('diagnosis session event handling', () => {
     );
     expect(restarted.state).toMatchObject({
       text: '',
-      turnBase: '',
+      pendingParagraph: false,
       startedAt: 99,
       generating: true
     });
@@ -546,7 +622,7 @@ describe('diagnosis session event handling', () => {
     });
     expect(stopped.state).toMatchObject({
       text: '',
-      turnBase: '',
+      pendingParagraph: false,
       generating: false
     });
   });
@@ -790,43 +866,6 @@ describe('diagnosis session event handling', () => {
         item.actions?.some((action) => action.tool === 'new_tool')
       )
     ).toBe(true);
-  });
-
-  it('replaces the edited question and its previous answer', () => {
-    const messages = [
-      {
-        id: 'question-1',
-        session_id: 'session-1',
-        role: 'user',
-        content: 'old',
-        created_at: ''
-      },
-      {
-        id: 'answer-1',
-        session_id: 'session-1',
-        role: 'assistant',
-        content: 'old answer',
-        created_at: ''
-      },
-      {
-        id: 'question-2',
-        session_id: 'session-1',
-        role: 'user',
-        content: 'later',
-        created_at: ''
-      },
-      {
-        id: 'answer-2',
-        session_id: 'session-1',
-        role: 'assistant',
-        content: 'later answer',
-        created_at: ''
-      }
-    ] as DiagnosisSnapshot['messages'];
-    expect(diagnosisMessageIDsReplacedByEdit(messages, 'question-2')).toEqual([
-      'question-2',
-      'answer-2'
-    ]);
   });
 
   it('binds a visible edited answer to its question-matching execution', () => {

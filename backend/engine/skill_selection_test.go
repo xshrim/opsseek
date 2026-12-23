@@ -32,12 +32,12 @@ func TestExplicitSkillReservesBudgetAndInspectionKeepsTaskDescription(t *testing
 	plans := routingPlanResolver{builtinPlans: map[string]ExecutionPlan{"large": {SourceSkillID: "auto", SourceVersionID: "v1", Instruction: strings.Repeat("x", maxSkillInstructionBytes)}}, plans: map[string]ExecutionPlan{"chosen:v1": {SourceSkillID: "chosen", SourceVersionID: "v1", Instruction: "用户技能"}}}
 	skipped := false
 	runtime := New(fakeRunner{run: func(_ context.Context, r Request) (Result, error) {
-		if !strings.Contains(r.Instruction, "任务描述") || !strings.Contains(r.Instruction, "用户技能") {
+		if !strings.Contains(r.Instruction, "仅汇总版本") || !strings.Contains(r.Instruction, "巡检任务描述优先") || !strings.Contains(r.Instruction, "用户技能") {
 			t.Fatalf("instruction lost: %q", r.Instruction)
 		}
 		return Result{Output: "ok"}, nil
 	}}).WithPlanResolver(plans)
-	_, err := runtime.Execute(context.Background(), Request{ScopeID: "scope", Purpose: PurposeInspection, Task: "inspect", Instruction: "任务描述", SkillID: "chosen", SkillVersionID: "v1", AutomaticSkills: []AutomaticSkill{{ID: "large"}}, EventSink: func(e Event) error {
+	_, err := runtime.Execute(context.Background(), Request{ScopeID: "scope", Purpose: PurposeInspection, Task: "inspect", Instruction: "仅汇总版本", SkillID: "chosen", SkillVersionID: "v1", AutomaticSkills: []AutomaticSkill{{ID: "large"}}, EventSink: func(e Event) error {
 		if e.Type == "execution.skill.skipped" {
 			skipped = true
 		}

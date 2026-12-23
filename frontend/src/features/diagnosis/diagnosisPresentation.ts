@@ -8,7 +8,8 @@ import type {
 import { diagnosisActionLabel } from './diagnosisUtils';
 import {
   diagnosisEvidenceTimeline,
-  diagnosisLiveTimeline
+  diagnosisAnswerView,
+  type DiagnosisLiveTimelineItem
 } from './diagnosisTimelines';
 import type { DiagnosisMarkdownCitation } from './diagnosisMarkdown';
 
@@ -122,10 +123,9 @@ export function diagnosisCitationSources(snapshot: DiagnosisSnapshot | null) {
   return citations;
 }
 
-export function diagnosisProcessText(snapshot: DiagnosisSnapshot | null) {
-  if (!snapshot) return '';
+function diagnosisProcessText(timeline: DiagnosisLiveTimelineItem[]) {
   const lines: string[] = [];
-  for (const item of diagnosisLiveTimeline(snapshot)) {
+  for (const item of timeline) {
     if (item.kind === 'analysis') {
       if (item.text) lines.push(item.text);
       continue;
@@ -203,14 +203,23 @@ export function diagnosisMessageClipboardText(
   processExpanded: boolean,
   snapshot: DiagnosisSnapshot | null
 ) {
-  const answer = message.content ?? '';
-  const process = processExpanded ? diagnosisProcessText(snapshot) : '';
-  return process ? `${answer}\n\n执行过程\n\n${process}` : answer;
+  if (message.role !== 'assistant' || message.partial) return message.content;
+  return diagnosisStreamingClipboardText(
+    message.content,
+    snapshot,
+    processExpanded,
+    message.id
+  );
 }
 
 export function diagnosisStreamingClipboardText(
   text: string,
-  snapshot: DiagnosisSnapshot | null
+  snapshot: DiagnosisSnapshot | null,
+  processExpanded: boolean,
+  answerID?: string
 ) {
-  return `${text}\n\n执行过程\n\n${diagnosisProcessText(snapshot)}`;
+  const { timeline, answer } = diagnosisAnswerView(snapshot, text, answerID);
+  if (!answer) return text;
+  const process = processExpanded ? diagnosisProcessText(timeline) : '';
+  return process ? `${process}\n\n${answer}` : answer;
 }

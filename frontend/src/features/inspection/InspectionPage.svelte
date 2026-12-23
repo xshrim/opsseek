@@ -194,10 +194,10 @@
 以实际采集结果和已知业务约束判断；没有明确阈值时不要自造阈值或将猜测当成故障。区分已核实、推测和未覆盖；权限不足或工具失败需说明原因。
 
 ## 报告格式
-使用清晰、可扫描的中文 Markdown，按任务选择标题、图标、列表、表格、强调或代码块，不要求固定章节或顺序。清楚区分事实、推断、待核实项和建议；可验证的关键结论逐条引用证据并说明采集窗口。仅需状态汇报时，按观察结果汇报。
+使用简洁的中文 Markdown，按需列出状态、统计、采集窗口及未核实项。来源标记可选。
 
-## 结果标记
-在报告最后单独添加 \`<!-- inspection-result: normal|notice|warning|critical; notify|skip; 原因 -->\`。normal 表示未发现需关注问题，notice 表示低风险关注或后续检查建议，warning 表示需要处理的问题，critical 仅用于服务不可用、数据丢失或安全等高影响风险。结果级别与是否请求通知独立，通知由平台规则统一路由。`;
+## 通知策略
+根据整体结果决定是否通知、通知级别及内容。仅需报告时不发送通知。`;
   let loadedScopeId = '';
   let loading = false;
   const taskColumns: ReadonlyTableColumn[] = [
@@ -937,7 +937,7 @@
           <FormField label="超时（秒）"
             ><TextInput
               type="number"
-              min="1000"
+              min="1"
               max="3600"
               bind:value={timeoutSeconds}
             /></FormField
@@ -1097,6 +1097,16 @@
                       run.result_level
                     )}{run.notification_requested ? ' · 已请求通知' : ''}
                   </p>
+                  {#if run.notification_level || run.notification_content}
+                    <details>
+                      <summary
+                        >通知内容{run.notification_level
+                          ? ' · ' + levelLabel(run.notification_level)
+                          : ''}</summary
+                      >
+                      <p>{run.notification_content || run.report_markdown}</p>
+                    </details>
+                  {/if}
                   {#if run.target_states?.length}
                     <p>
                       {run.target_states.filter(

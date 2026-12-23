@@ -70,8 +70,11 @@ export function renderDiagnosisMarkdown(
         : '';
     },
     html: ({ text }) => escapeHTML(text),
-    text({ text }) {
-      const source = String(text ?? '');
+    text(token) {
+      // Tight list items wrap inline formatting in a block-level text token.
+      if ('tokens' in token && token.tokens)
+        return this.parser.parseInline(token.tokens);
+      const source = String(token.text ?? '');
       const pattern = /\[(evidence|knowledge):([A-Za-z0-9_-]+)\]/g;
       let output = '';
       let offset = 0;
@@ -90,9 +93,11 @@ export function renderDiagnosisMarkdown(
         const href = externalKnowledgeLink
           ? (citation?.href ?? '')
           : `#evidence-${encodeURIComponent(id)}`;
-        const title = citation?.title?.trim() || `证据 ${id.slice(0, 8)}`;
         const label = kind === 'knowledge' ? '知' : '证';
-        const tooltip = `${kind === 'knowledge' ? '知识' : '证据'}：${title} · 编号：${id}`;
+        const tooltip =
+          kind === 'knowledge'
+            ? `知识：${citation?.title?.trim() || id.slice(0, 8)} · 编号：${id}`
+            : `证据: ${id.slice(0, 8)}`;
         output += `<a class="diagnosis-citation diagnosis-citation-${kind}" href="${escapeHTML(href)}" data-evidence-id="${escapeHTML(id)}" data-citation-kind="${kind}"${externalKnowledgeLink ? ' target="_blank" rel="noreferrer"' : ''} data-tooltip="${escapeHTML(tooltip)}" aria-label="${escapeHTML(tooltip)}">${label}</a>`;
         offset = index + match[0].length;
       }

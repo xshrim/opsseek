@@ -187,6 +187,24 @@ func (s *Service) Available(ctx context.Context, scopeID string, purpose Purpose
 	return nil, fmt.Errorf("provider catalog is unavailable")
 }
 
+func (s *Service) ValidateDiagnosisModel(ctx context.Context, scopeID, providerID, modelName string) error {
+	providers, err := s.Available(ctx, scopeID, PurposeDiagnosis)
+	if err != nil {
+		return err
+	}
+	for _, p := range providers {
+		if p.ID != providerID {
+			continue
+		}
+		for _, m := range p.Models {
+			if m.Name == modelName {
+				return nil
+			}
+		}
+	}
+	return invalid("当前范围内不可用的诊断渠道或模型")
+}
+
 func NewService(store Store, providers ProviderReader) *Service {
 	return &Service{store: store, providers: providers}
 }

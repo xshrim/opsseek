@@ -99,7 +99,7 @@ func NewRouter(logger *slog.Logger, healthService *health.Service, build version
 				applicationRouter := router.With(authHandler{service: options.Identity}.requireAuth).With(requireAuthorizationConfigured(options.Authorization))
 				var requirePermission func(authorization.Permission) func(http.Handler) http.Handler
 				if options.Authorization != nil {
-					requirePermission = (authorizationHandler{service: options.Authorization}).requirePermission
+					requirePermission = (authorizationHandler{service: options.Authorization}).requireApplicationPermission
 				}
 				registerApplicationRoutes(applicationRouter, options.Applications, path.Join(basePath, "api/v1"), requirePermission)
 			}

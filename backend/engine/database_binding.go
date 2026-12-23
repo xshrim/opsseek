@@ -23,9 +23,6 @@ func DatabaseConnectionTarget(kind string, defaults, binding map[string]any) (ma
 	if !IsDatabaseKind(kind) {
 		return result, nil
 	}
-	if binding["target_conflict"] == true {
-		return nil, fmt.Errorf("database resource has conflicting application targets; select one application before querying")
-	}
 	text := func(key string) string {
 		value, _ := binding[key].(string)
 		return strings.TrimSpace(value)

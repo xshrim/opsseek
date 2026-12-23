@@ -70,9 +70,21 @@ type createTopologyAnnotationRequest struct {
 	SourceApplicationID string `json:"dependency_source_application_id"`
 }
 type topologyPositionRequest struct {
-	X int `json:"x"`
-	Y int `json:"y"`
+	X *int `json:"x"`
+	Y *int `json:"y"`
 }
+type topologyResourceRequest struct {
+	ResourceID string                   `json:"resource_id"`
+	Position   *topologyPositionRequest `json:"position"`
+}
+
+func (p topologyPositionRequest) input() (*application.TopologyPositionInput, error) {
+	if p.X == nil || p.Y == nil {
+		return nil, application.ErrTopologyPosition
+	}
+	return &application.TopologyPositionInput{X: *p.X, Y: *p.Y}, nil
+}
+
 type topologyEdgeRequest struct {
 	SourceID string         `json:"source_id"`
 	TargetID string         `json:"target_id"`
@@ -163,7 +175,12 @@ func (h applicationHandler) setTopologyPosition(w http.ResponseWriter, r *http.R
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	if err := service.SetTopologyPosition(r.Context(), chi.URLParam(r, "projectID"), chi.URLParam(r, "nodeID"), application.TopologyPositionInput{X: body.X, Y: body.Y}); err != nil {
+	position, err := body.input()
+	if err != nil {
+		writeApplicationError(w, r, err)
+		return
+	}
+	if err := service.SetTopologyPosition(r.Context(), chi.URLParam(r, "projectID"), chi.URLParam(r, "nodeID"), *position); err != nil {
 		writeApplicationError(w, r, err)
 		return
 	}
@@ -222,11 +239,20 @@ func (h applicationHandler) addTopologyResource(w http.ResponseWriter, r *http.R
 		writeApplicationError(w, r, application.ErrInvalid)
 		return
 	}
-	var body application.TopologyResourceInput
+	var body topologyResourceRequest
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	if err := service.AddTopologyResource(r.Context(), chi.URLParam(r, "projectID"), body); err != nil {
+	input := application.TopologyResourceInput{ResourceID: body.ResourceID}
+	if body.Position != nil {
+		var err error
+		input.Position, err = body.Position.input()
+		if err != nil {
+			writeApplicationError(w, r, err)
+			return
+		}
+	}
+	if err := service.AddTopologyResource(r.Context(), chi.URLParam(r, "projectID"), input); err != nil {
 		writeApplicationError(w, r, err)
 		return
 	}
@@ -385,11 +411,15 @@ func (h applicationHandler) deleteInstance(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNoContent)
 }
 func writeApplicationError(w http.ResponseWriter, r *http.Request, e error) {
-	if errors.Is(e, application.ErrInvalid) {
+	if errors.Is(e, application.ErrInvalid) || errors.Is(e, application.ErrTopologyPosition) || errors.Is(e, application.ErrResourceScope) {
 		writeError(w, r, http.StatusBadRequest, "invalid_request", e.Error())
 		return
 	}
-	if errors.Is(e, application.ErrNotFound) {
+	if errors.Is(e, application.ErrResourceUse) {
+		writeError(w, r, http.StatusForbidden, "forbidden", e.Error())
+		return
+	}
+	if errors.Is(e, application.ErrNotFound) || errors.Is(e, application.ErrResourceRead) || errors.Is(e, application.ErrTopologyProject) {
 		writeError(w, r, http.StatusNotFound, "not_found", e.Error())
 		return
 	}

@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"opsseek/backend/authorization"
 )
 
 func TestProviderModelRequiresCanonicalStatusAndTags(t *testing.T) {
@@ -46,8 +48,8 @@ type embeddingProviderStub struct{ provider Provider }
 func (s embeddingProviderStub) GetProvider(context.Context, string) (Provider, error) {
 	return s.provider, nil
 }
-func (embeddingProviderStub) ListProviders(context.Context, string) ([]Provider, error) {
-	return nil, nil
+func (s embeddingProviderStub) ListProviders(context.Context, string) ([]Provider, error) {
+	return []Provider{s.provider}, nil
 }
 func (embeddingProviderStub) RevealProviderSecret(context.Context, string) ([]byte, error) {
 	return []byte(`{"token":"embedding-secret"}`), nil
@@ -111,5 +113,23 @@ func TestEmbedUsesAuthorizedModelAndRestoresResponseOrder(t *testing.T) {
 	service = NewService(embeddingStoreStub{}, embeddingProviderStub{provider: provider})
 	if _, err := service.Embed(context.Background(), "team-1", "provider-1", "embed-test", []string{"first"}); err == nil {
 		t.Fatal("model without embedding capability was accepted")
+	}
+}
+
+func TestValidateDiagnosisModel(t *testing.T) {
+	p := Provider{ID: "provider", ScopeID: "allowed", Status: "active", Config: ProviderConfig{Models: []ProviderModel{
+		{Name: "active", Status: "active", Tags: requiredCapabilities(PurposeDiagnosis)},
+		{Name: "disabled", Status: "disabled", Tags: requiredCapabilities(PurposeDiagnosis)},
+		{Name: "text", Status: "active", Tags: []string{"text"}},
+	}}}
+	svc := NewService(embeddingStoreStub{}, embeddingProviderStub{provider: p})
+	for _, tc := range []struct {
+		scope, model string
+		valid        bool
+	}{{"allowed", "active", true}, {"forbidden", "active", false}, {"allowed", "disabled", false}, {"allowed", "text", false}, {"allowed", "missing", false}} {
+		ctx := authorization.WithScopeFilter(t.Context(), authorization.ScopeFilter{ScopeIDs: []string{tc.scope}})
+		if err := svc.ValidateDiagnosisModel(ctx, tc.scope, p.ID, tc.model); (err == nil) != tc.valid {
+			t.Fatalf("%+v: %v", tc, err)
+		}
 	}
 }

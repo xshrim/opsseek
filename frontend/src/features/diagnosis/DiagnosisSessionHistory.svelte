@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { executionStatusColor } from '../../lib/executionStatus';
   import { FilePenLine, Plus, Share2, Trash2 } from 'lucide-svelte';
   import SearchInput from '../../components/SearchInput.svelte';
   import type { DiagnosisSession } from '../../lib/api';
@@ -76,7 +77,8 @@
           >
           <span class="diagnosis-session-meta-f"
             ><small>{formatDate(session.created_at)}</small><em
-              class={`diagnosis-session-status-f ${status}`}
+              class="diagnosis-session-status-f"
+              style:color={executionStatusColor(status)}
               data-tooltip={(selected
                 ? currentInterruption
                 : interruptionReason(status, session.error_message, '')) ||

@@ -110,6 +110,8 @@ function mountPanel(props: {
       diagnosisTargetIds: props.targetIds,
       diagnosisContextTab: 'context',
       toggleDiagnosisContext: props.toggleResource ?? (() => {}),
+      replaceDiagnosisTargets: vi.fn(),
+      replaceDiagnosisApplications: vi.fn(),
       toggleDiagnosisApplication: props.toggleApplication ?? (() => {}),
       contextUsage: { used: 0, total: 0 },
       resourceIcon: () => 'lucide:Circle',

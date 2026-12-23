@@ -1,4 +1,51 @@
-import type { ApplicationInstance, Resource } from '../../lib/api';
+import type { Application, ApplicationInstance, Resource } from '../../lib/api';
+
+// PATCH replaces every submitted collection. Leave untouched bindings and endpoints alone.
+export function applicationLinkPatch(
+  application: Application,
+  relations = application.relations,
+  dependencies = application.dependencies,
+  instances = application.instances
+) {
+  const changes: Record<string, unknown> = {};
+  if (relations !== application.relations)
+    changes.relations = relations.map(
+      ({ target_application_id, relation_kind, status }) => ({
+        target_application_id,
+        relation_kind,
+        status
+      })
+    );
+  if (dependencies !== application.dependencies)
+    changes.dependencies = dependencies.map(
+      ({ target_resource_id, dependency_kind, binding, required, status }) => ({
+        target_resource_id,
+        dependency_kind,
+        binding,
+        required,
+        status
+      })
+    );
+  if (instances !== application.instances)
+    changes.instances = instances.map(
+      ({
+        name,
+        runtime_kind,
+        target_resource_id,
+        selector,
+        log_binding,
+        status
+      }) => ({
+        name,
+        runtime_kind,
+        target_resource_id,
+        selector,
+        log_binding,
+        status
+      })
+    );
+  return changes;
+}
 
 export function projectNodeStatus(status: string, eventCount = 0) {
   if (

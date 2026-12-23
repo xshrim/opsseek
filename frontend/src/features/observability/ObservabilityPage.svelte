@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { executionStatusColor } from '../../lib/executionStatus';
   import { onDestroy } from 'svelte';
   import {
     Activity,
@@ -10,6 +11,9 @@
     Clock3,
     FileCheck2,
     GitBranch,
+    ListTree,
+    Link2,
+    Network,
     RefreshCw,
     Search,
     UserSearch,
@@ -26,7 +30,12 @@
     createObservationController,
     formatDuration
   } from './observationController';
-  import { flattenObservabilitySteps } from './observabilityPresentation';
+  import {
+    diagramBlocks,
+    formatElapsed,
+    type FlowBlock,
+    flattenObservabilitySteps
+  } from './observabilityPresentation';
   export let scopeId = '';
   const controller = createObservationController();
   $: ({
@@ -42,6 +51,7 @@
     detailError
   } = $controller);
   let stepID = '';
+  let diagram = true;
   $: selectedStep =
     steps.find((step) => step.id === stepID) ?? steps[0] ?? null;
   let query = '';
@@ -82,6 +92,7 @@
     knowledge: '知识检索',
     workflow: '工作流节点',
     evidence: '证据处理',
+    causal_chain: '因果分析',
     execution: '任务编排'
   };
   const stepIconMap = {
@@ -93,6 +104,7 @@
     knowledge: Search,
     workflow: Workflow,
     evidence: FileCheck2,
+    causal_chain: Link2,
     execution: GitBranch
   };
   $: if ((selected?.id ?? '') !== collapsedRecordID) {
@@ -119,18 +131,12 @@
       second: '2-digit'
     }).format(new Date(value));
   }
-  function formatAverageDuration(value: number) {
-    if (value <= 0) return '—';
-    return value < 1000
-      ? `${Math.round(value)} ms`
-      : `${(value / 1000).toFixed(1)} s`;
-  }
   function formatRecordDuration(record: {
     started_at?: string;
     completed_at?: string;
   }) {
     if (!record?.started_at || !record.completed_at) return '进行中';
-    return formatAverageDuration(
+    return formatElapsed(
       Math.max(
         0,
         Date.parse(record.completed_at) - Date.parse(record.started_at)
@@ -167,6 +173,22 @@
     if (next.has(id)) next.delete(id);
     else next.add(id);
     collapsedStepIDs = next;
+  }
+  function centerDiagram(canvas: HTMLElement) {
+    const viewport = canvas.parentElement!;
+    let previousCenter = 0;
+    const observer = new ResizeObserver(() => {
+      const center = Math.max(
+        0,
+        (canvas.offsetWidth - viewport.clientWidth) / 2
+      );
+      if (Math.abs(viewport.scrollLeft - previousCenter) < 2)
+        viewport.scrollLeft = center;
+      previousCenter = center;
+    });
+    observer.observe(canvas);
+    observer.observe(viewport);
+    return { destroy: () => observer.disconnect() };
   }
   function childCount(id: string) {
     return steps.filter((step) => step.parent_id === id).length;
@@ -229,6 +251,64 @@
     controller.destroy();
   });
 </script>
+
+{#snippet sequence(blocks: FlowBlock[])}
+  <div class="flow-sequence">
+    {#each blocks as block}
+      {#if 'branches' in block}
+        <div class="flow-fork">
+          {#each block.branches as branch}
+            <div class="flow-branch">{@render sequence(branch)}</div>
+          {/each}
+        </div>
+      {:else}
+        {@const step = block.step}
+        <div
+          class={`flow-card trace-node-kind-${step.kind}`}
+          class:selected={selectedStep?.id === step.id}
+        >
+          <button
+            type="button"
+            class="flow-select"
+            aria-pressed={selectedStep?.id === step.id}
+            on:click={() => selectFlowStep(step)}
+            data-tooltip={stepName(step)}
+          >
+            <span class={`trace-node-icon trace-node-icon-${step.kind}`}
+              ><svelte:component this={stepIcon(step.kind)} size={15} /></span
+            >
+            <strong>{stepName(step)}</strong>
+            <span
+              class={`trace-node-kind-label trace-node-kind-text-${step.kind}`}
+              >{stepLabel(step.kind)}</span
+            >
+            <span class="flow-result"
+              ><span style:color={executionStatusColor(step.status)}
+                >{label(step.status, statusLabels)}</span
+              >{formatDuration(step)}</span
+            >
+          </button>
+          {#if block.children}
+            {@const collapsed = collapsedStepIDs.has(step.id)}
+            <button
+              class="trace-node-toggle"
+              type="button"
+              aria-label={collapsed ? '展开子步骤' : '折叠子步骤'}
+              aria-expanded={!collapsed}
+              data-tooltip={collapsed ? '展开子步骤' : '折叠子步骤'}
+              on:click={() => toggleStepCollapsed(step.id)}
+            >
+              <ChevronDown
+                size={14}
+                style={collapsed ? 'transform:rotate(-90deg)' : ''}
+              />
+            </button>
+          {/if}
+        </div>
+      {/if}
+    {/each}
+  </div>
+{/snippet}
 
 <section class="observability-section">
   <div class="observability-heading-row">
@@ -313,7 +393,9 @@
     </article>
     <article>
       <span>平均耗时</span><strong
-        >{formatAverageDuration(summary.average_duration_ms)}</strong
+        >{summary.average_duration_ms > 0
+          ? formatElapsed(summary.average_duration_ms)
+          : '—'}</strong
       ><small>已结束的执行</small>
     </article>
   </section>
@@ -343,14 +425,18 @@
             type="button"
             on:click={() => controller.select(record)}
           >
-            <span class={`trace-kind ${kindClass(record.kind)}`}
-              >{label(record.kind, kindLabels)}</span
-            >
-            <strong>{record.title || '未命名执行'}</strong>
+            <span class="trace-record-title">
+              <strong data-tooltip={record.title}
+                >{record.title || '未命名执行'}</strong
+              >
+              <span class={`trace-kind ${kindClass(record.kind)}`}
+                >{label(record.kind, kindLabels)}</span
+              >
+            </span>
             <span class="trace-record-meta"
-              ><span>{label(record.status, statusLabels)}</span><time
-                >{formatTime(record.created_at)}</time
-              ></span
+              ><span style:color={executionStatusColor(record.status)}
+                >{label(record.status, statusLabels)}</span
+              ><time>{formatTime(record.created_at)}</time></span
             >
           </button>
         {:else}
@@ -373,7 +459,21 @@
     <section class="trace-flow panel" aria-label="运行流程">
       <div class="trace-panel-heading">
         <h3>运行流程</h3>
-        <span>{steps.length} 个步骤</span><button
+        <div class="flow-switch" role="group" aria-label="运行流程视图">
+          <button
+            type="button"
+            aria-pressed={diagram}
+            on:click={() => (diagram = true)}
+            ><Network size={13} />流程图</button
+          >
+          <button
+            type="button"
+            aria-pressed={!diagram}
+            on:click={() => (diagram = false)}
+            ><ListTree size={13} />瀑布图</button
+          >
+        </div>
+        <button
           class="icon-action"
           type="button"
           aria-label="刷新运行流程"
@@ -389,9 +489,13 @@
             <span class={`trace-kind ${kindClass(selected.kind)}`}
               >{label(selected.kind, kindLabels)}</span
             >
-            <h4>{selected.title || '未命名执行'}</h4>
+            <h4 data-tooltip={selected.title}>
+              {selected.title || '未命名执行'}
+            </h4>
           </div>
-          <span class={`trace-status status-${selected.status}`}
+          <span
+            class="trace-status"
+            style:color={executionStatusColor(selected.status)}
             >{label(selected.status, statusLabels)}</span
           >
         </div>
@@ -404,94 +508,110 @@
             >总耗时 {formatRecordDuration(selected)}</span
           ><span>{steps.length} 个步骤</span>
         </div>
-        <div class="trace-flow-scroll">
-          {#if detailLoading && steps.length === 0}<div class="trace-loading">
-              <Activity size={18} class="spin" />正在读取执行步骤…
-            </div>
-          {:else if steps.length === 0}<EmptyState
-              >该执行尚未记录可展示的步骤。</EmptyState
-            >
-          {:else}<div class:trace-updating={detailLoading} class="trace-nodes">
-              {#each flowSteps as item, index (item.step?.id ?? `${item.marker}-${index}`)}
-                {#if item.marker}<div
-                    class={`trace-parallel-marker trace-parallel-${item.marker}`}
-                    style={`--trace-depth: ${item.depth}`}
-                  >
-                    <svelte:component
-                      this={parallelIcon(item.parallelKind || '', item.marker)}
-                      size={13}
-                      aria-hidden="true"
-                    /><strong
-                      >{item.marker === 'start'
-                        ? parallelLabel(item.parallelKind || '')
-                        : '分支汇合'}</strong
-                    ><small
-                      >{item.marker === 'start'
-                        ? '同时执行的分支'
-                        : '分支结果已汇总'}</small
-                    >
-                  </div>{:else if item.step}<div
-                    style={`--trace-depth: ${item.depth}`}
-                    class={`trace-node trace-node-kind-${item.step.kind}`}
-                    class:selected={selectedStep?.id === item.step.id}
-                    class:collapsed={collapsedStepIDs.has(item.step.id)}
-                    role="button"
-                    tabindex="0"
-                    aria-pressed={selectedStep?.id === item.step.id}
-                    on:click={() => selectFlowStep(item.step)}
-                    on:keydown={(event) => activateFlowStep(event, item.step!)}
-                  >
-                    <span
-                      class={`trace-node-icon trace-node-icon-${item.step.kind}`}
+        {#key selected.id + diagram}
+          <div class="trace-flow-scroll" class:diagram>
+            {#if detailLoading && steps.length === 0}<div class="trace-loading">
+                <Activity size={18} class="spin" />正在读取执行步骤…
+              </div>
+            {:else if steps.length === 0}<EmptyState
+                >该执行尚未记录可展示的步骤。</EmptyState
+              >
+            {:else if diagram}
+              <div class="flow-canvas" use:centerDiagram>
+                {@render sequence(diagramBlocks(flowSteps))}
+              </div>
+            {:else}<div
+                class:trace-updating={detailLoading}
+                class="trace-nodes"
+              >
+                {#each flowSteps as item, index (item.step?.id ?? `${item.marker}-${index}`)}
+                  {#if item.marker}<div
+                      class={`trace-parallel-marker trace-parallel-${item.marker}`}
+                      style={`--trace-depth: ${item.depth}`}
                     >
                       <svelte:component
-                        this={stepIcon(item.step.kind)}
-                        size={15}
-                        strokeWidth={2}
+                        this={parallelIcon(
+                          item.parallelKind || '',
+                          item.marker
+                        )}
+                        size={13}
                         aria-hidden="true"
-                      />
-                    </span><span class="trace-node-copy"
-                      ><strong>{stepName(item.step)}</strong><small
-                        ><span
-                          class={`trace-node-kind-label trace-node-kind-text-${item.step.kind}`}
-                          >{stepLabel(item.step.kind)}</span
-                        >
-                        {#if item.children}<span
-                            >{collapsedStepIDs.has(item.step.id)
-                              ? `${item.children} 个子步骤已折叠`
-                              : `${item.children} 个子步骤`}</span
-                          >{/if}
-                        <span>开始 {formatTime(item.step.started_at)}</span>
-                        <span>耗时 {formatDuration(item.step)}</span></small
-                      ></span
-                    ><span class="trace-node-side"
-                      ><span class={`node-state status-${item.step.status}`}>
-                        {label(item.step.status, statusLabels)}</span
+                      /><strong
+                        >{item.marker === 'start'
+                          ? parallelLabel(item.parallelKind || '')
+                          : '分支汇合'}</strong
+                      ><small
+                        >{item.marker === 'start'
+                          ? '同时执行的分支'
+                          : '分支结果已汇总'}</small
                       >
-                      {#if item.children}<button
-                          class="trace-node-toggle"
-                          type="button"
-                          aria-label={collapsedStepIDs.has(item.step.id)
-                            ? '展开子步骤'
-                            : '折叠子步骤'}
-                          aria-expanded={!collapsedStepIDs.has(item.step.id)}
-                          data-tooltip={collapsedStepIDs.has(item.step.id)
-                            ? '展开子步骤'
-                            : '折叠子步骤'}
-                          on:click|stopPropagation={() =>
-                            toggleStepCollapsed(item.step!.id)}
-                          ><ChevronDown
-                            size={14}
-                            aria-hidden="true"
-                            style={collapsedStepIDs.has(item.step.id)
-                              ? 'transform: rotate(-90deg)'
-                              : ''}
-                          /></button
-                        >{/if}</span
+                    </div>{:else if item.step}<div
+                      style={`--trace-depth: ${item.depth}`}
+                      class={`trace-node trace-node-kind-${item.step.kind}`}
+                      class:selected={selectedStep?.id === item.step.id}
+                      class:collapsed={collapsedStepIDs.has(item.step.id)}
+                      role="button"
+                      tabindex="0"
+                      aria-pressed={selectedStep?.id === item.step.id}
+                      on:click={() => selectFlowStep(item.step)}
+                      on:keydown={(event) =>
+                        activateFlowStep(event, item.step!)}
                     >
-                  </div>{/if}{/each}
-            </div>{/if}
-        </div>
+                      <span
+                        class={`trace-node-icon trace-node-icon-${item.step.kind}`}
+                      >
+                        <svelte:component
+                          this={stepIcon(item.step.kind)}
+                          size={15}
+                          strokeWidth={2}
+                          aria-hidden="true"
+                        />
+                      </span><span class="trace-node-copy"
+                        ><strong>{stepName(item.step)}</strong><small
+                          ><span
+                            class={`trace-node-kind-label trace-node-kind-text-${item.step.kind}`}
+                            >{stepLabel(item.step.kind)}</span
+                          >
+                          {#if item.children}<span
+                              >{collapsedStepIDs.has(item.step.id)
+                                ? `${item.children} 个子步骤已折叠`
+                                : `${item.children} 个子步骤`}</span
+                            >{/if}
+                          <span>开始 {formatTime(item.step.started_at)}</span
+                          ></small
+                        ></span
+                      ><span class="trace-node-side">
+                        <span class="step-duration"
+                          >{formatDuration(item.step)}</span
+                        >
+                        <span class={`node-state status-${item.step.status}`}>
+                          {label(item.step.status, statusLabels)}</span
+                        >
+                        {#if item.children}<button
+                            class="trace-node-toggle"
+                            type="button"
+                            aria-label={collapsedStepIDs.has(item.step.id)
+                              ? '展开子步骤'
+                              : '折叠子步骤'}
+                            aria-expanded={!collapsedStepIDs.has(item.step.id)}
+                            data-tooltip={collapsedStepIDs.has(item.step.id)
+                              ? '展开子步骤'
+                              : '折叠子步骤'}
+                            on:click|stopPropagation={() =>
+                              toggleStepCollapsed(item.step!.id)}
+                            ><ChevronDown
+                              size={14}
+                              aria-hidden="true"
+                              style={collapsedStepIDs.has(item.step.id)
+                                ? 'transform: rotate(-90deg)'
+                                : ''}
+                            /></button
+                          >{/if}</span
+                      >
+                    </div>{/if}{/each}
+              </div>{/if}
+          </div>
+        {/key}
       {:else}<EmptyState>从左侧选择一条执行记录。</EmptyState>{/if}
     </section>
 
@@ -512,7 +632,18 @@
       <div class="trace-detail-scroll">
         {#if selectedStep}
           <div class="trace-detail-heading">
-            <div><strong>{selectedStep.name}</strong></div>
+            <div class={`trace-node-kind-${selectedStep.kind}`}>
+              <span class="trace-node-icon"
+                ><svelte:component
+                  this={stepIcon(selectedStep.kind)}
+                  size={15}
+                  aria-hidden="true"
+                /></span
+              >
+              <strong data-tooltip={stepName(selectedStep)}
+                >{stepName(selectedStep)}</strong
+              >
+            </div>
             <span class={`trace-status status-${selectedStep.status}`}
               >{label(selectedStep.status, statusLabels)}</span
             >
@@ -565,7 +696,7 @@
               {:else}
                 {#if typeof meta.resolution_us === 'number'}<div>
                     <dt>配置解析</dt>
-                    <dd>{meta.resolution_us / 1000} ms</dd>
+                    <dd>{formatElapsed(meta.resolution_us / 1000)}</dd>
                   </div>{/if}
                 {#if meta.member_count != null}
                   <div>
@@ -874,12 +1005,30 @@
   .trace-record.selected {
     background: var(--theme-bg-raised);
   }
+  .trace-record-title,
+  .trace-flow-heading > div,
+  .trace-detail-heading > div {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+  }
+  .trace-record-title {
+    justify-content: space-between;
+    margin-bottom: 6px;
+  }
+  .trace-detail-heading .trace-node-icon,
+  .trace-kind,
+  .trace-status {
+    flex: none;
+    white-space: nowrap;
+  }
   .trace-record strong {
     display: block;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    margin: 6px 0;
     font-size: 13px;
   }
   .trace-record-meta {
@@ -897,17 +1046,15 @@
     font-size: 10px;
     font-weight: 600;
   }
-  .trace-kind-diagnosis {
-    color: var(--theme-action);
-    background: var(--theme-bg-info-soft);
+  .trace-kind {
+    color: var(--theme-accent-contrast);
+    background: var(--theme-trace-diagnosis);
   }
   .trace-kind-inspection {
-    color: var(--theme-success);
-    background: var(--theme-bg-success-soft);
+    background: var(--theme-trace-inspection);
   }
   .trace-kind-workflow {
-    color: var(--theme-fg);
-    background: var(--theme-bg-warning-soft);
+    background: var(--theme-trace-workflow);
   }
   .trace-status {
     background: var(--theme-bg-raised);
@@ -934,7 +1081,7 @@
     font-size: 12px;
   }
   .trace-flow-heading h4 {
-    margin: 4px 0 0;
+    margin: 0;
     overflow: hidden;
     font-size: 13px;
     text-overflow: ellipsis;
@@ -948,6 +1095,7 @@
   }
   .trace-flow-meta {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 14px;
     padding: 9px 15px;
@@ -961,6 +1109,174 @@
   .trace-flow-scroll {
     flex: 1;
     padding: 20px 26px;
+  }
+  .flow-switch {
+    display: flex;
+    justify-self: end;
+    padding: 2px;
+    border-radius: 6px;
+    background: var(--theme-bg-raised);
+    border: 1px solid var(--theme-border);
+  }
+  .flow-switch button {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+    color: var(--theme-fg-muted);
+    border: 0;
+    background: transparent;
+    padding: 4px 8px;
+    font-size: 11px;
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+  .flow-switch button[aria-pressed='true'] {
+    color: var(--theme-fg);
+    background: var(--theme-bg-selected);
+    font-weight: 600;
+  }
+  .flow-switch button:hover {
+    color: var(--theme-fg);
+  }
+  .trace-flow-scroll.diagram {
+    padding: 0;
+    overflow: auto;
+    scrollbar-gutter: auto;
+  }
+  .flow-canvas {
+    --wire: var(--theme-flow-wire);
+    width: max-content;
+    min-width: 100%;
+    box-sizing: border-box;
+    padding: 16px 6px;
+    background: radial-gradient(var(--theme-border) 0.75px, transparent 0.85px)
+      center / 16px 16px;
+  }
+  .flow-sequence {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+    position: relative;
+  }
+  .flow-card {
+    position: relative;
+    width: 208px;
+    border: 1px solid var(--theme-border);
+    border-left: 3px solid var(--trace-kind-color, var(--theme-border));
+    border-radius: 7px;
+    background: var(--theme-bg-surface);
+    box-sizing: border-box;
+  }
+  .flow-card.selected,
+  .flow-card:hover,
+  .flow-card:focus-within {
+    border-color: var(--theme-action);
+    box-shadow: 0 0 0 2px var(--theme-border-icon-soft);
+  }
+  .flow-select {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    gap: 2px 8px;
+    align-items: center;
+    text-align: left;
+    width: 100%;
+    padding: 8px 10px;
+    color: var(--theme-fg);
+    font-size: 11px;
+    background: transparent;
+    border: 0;
+  }
+  .flow-select .trace-node-icon {
+    grid-row: span 2;
+  }
+  .flow-select strong {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 12px;
+  }
+  .flow-select:has(+ button) strong {
+    padding-right: 20px;
+  }
+  .flow-card .trace-node-toggle {
+    position: absolute;
+    right: 3px;
+    top: 3px;
+  }
+  .flow-result {
+    grid-column: 1/-1;
+    display: flex;
+    justify-content: space-between;
+    color: var(--theme-fg-muted);
+    font-size: 10px;
+    margin-top: 3px;
+  }
+  .flow-fork {
+    display: flex;
+    position: relative;
+  }
+  .flow-branch {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 22px 8px;
+  }
+  .flow-branch::before,
+  .flow-branch::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto;
+    height: 1px;
+    background: var(--wire);
+  }
+  .flow-branch::after {
+    top: auto;
+    bottom: 0;
+  }
+  .flow-branch:first-child::before,
+  .flow-branch:first-child::after {
+    left: 50%;
+  }
+  .flow-branch:last-child::before,
+  .flow-branch:last-child::after {
+    right: 50%;
+  }
+  .flow-branch::before {
+    z-index: 1;
+  }
+  .flow-branch > .flow-sequence {
+    flex: 1;
+  }
+  .flow-branch > .flow-sequence::after {
+    content: '';
+    flex: 1 0 22px;
+    width: 1px;
+    background: var(--wire);
+    margin: -24px 0 -22px;
+  }
+  .flow-sequence > * + *::before,
+  .flow-branch > .flow-sequence > :first-child::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: 100%;
+    width: 1px;
+    height: 24px;
+    background: var(--wire);
+  }
+  .flow-sequence > .flow-card + .flow-card::after,
+  .flow-sequence > .flow-fork + .flow-card::after,
+  .flow-branch > .flow-sequence > .flow-card:first-child::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: 100%;
+    transform: translateX(-50%);
+    border: 5px solid transparent;
+    border-top: 7px solid var(--wire);
+    border-bottom: 0;
   }
   .trace-detail-scroll {
     flex: 1;
@@ -1054,10 +1370,13 @@
     --trace-kind-color: var(--theme-action);
   }
   .trace-node-kind-assistant {
-    --trace-kind-color: var(--theme-fg-muted);
+    --trace-kind-color: var(--theme-trace-output);
+  }
+  .trace-node-kind-causal_chain {
+    --trace-kind-color: var(--theme-trace-analysis);
   }
   .trace-node-kind-tool {
-    --trace-kind-color: var(--theme-success);
+    --trace-kind-color: var(--theme-trace-tool);
   }
   .trace-node-kind-knowledge {
     --trace-kind-color: var(--theme-warning);
@@ -1066,7 +1385,7 @@
     --trace-kind-color: var(--theme-info, var(--theme-action));
   }
   .trace-node-kind-evidence {
-    --trace-kind-color: var(--theme-accent);
+    --trace-kind-color: var(--theme-evidence);
   }
   .trace-node-kind-execution {
     --trace-kind-color: var(--theme-action);
@@ -1140,6 +1459,10 @@
     background: var(--theme-bg-raised);
     border-color: var(--theme-border);
   }
+  .step-duration {
+    font-size: 11px;
+    color: var(--theme-fg-muted);
+  }
   .node-state {
     font-size: 10px;
   }
@@ -1160,7 +1483,7 @@
   }
   .trace-detail-meta {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
     gap: 8px;
     margin: 0;
     padding: 14px 15px;

@@ -404,10 +404,38 @@ export type DiagnosisLiveTimelineItem = {
   updatedAt?: string;
 };
 
-export function diagnosisLiveTimeline(
-  snapshot: DiagnosisSnapshot | null
-): DiagnosisLiveTimelineItem[] {
-  if (!snapshot) return [];
+export function diagnosisLiveTimeline(snapshot: DiagnosisSnapshot | null) {
+  return diagnosisAnswerView(snapshot, '').timeline;
+}
+
+// Only split the public answer at a tool boundary. Event text locates the
+// boundary, but the saved answer remains authoritative after citation cleanup.
+export function diagnosisAnswerView(
+  snapshot: DiagnosisSnapshot | null,
+  content: string,
+  answerID?: string
+) {
+  const empty = {
+    interruption: '',
+    timeline: [] as DiagnosisLiveTimelineItem[],
+    answer: content
+  };
+  if (!snapshot) return empty;
+  const run = answerID
+    ? snapshot.runs.find((item) => item.answer_message_id === answerID)
+    : snapshot.runs.find((item) => item.status === 'running');
+  if (answerID && !run) return empty;
+  if (run) {
+    snapshot = {
+      ...snapshot,
+      events: (snapshot.events ?? []).filter(
+        (event) =>
+          event.payload?.run_id === run.id &&
+          event.payload.attempt === run.attempt &&
+          event.type !== 'message.created'
+      )
+    };
+  }
   const events = sortedDiagnosisEvents(snapshot);
   const executionIndex = latestExecutionIndex(events);
   const latestMessageIndex = events.reduce(
@@ -418,28 +446,53 @@ export function diagnosisLiveTimeline(
   // A follow-up message is persisted before its background run starts. During
   // that gap, the last execution belongs to the previous answer and must not
   // be rendered as the new live process.
-  if (latestMessageIndex > executionIndex) return [];
+  if (latestMessageIndex > executionIndex) return empty;
   const activeEvents =
     executionIndex < 0 ? events : events.slice(executionIndex);
+  const interruption =
+    answerID && (run?.status === 'failed' || run?.status === 'cancelled')
+      ? String(
+          activeEvents.find(
+            (event) =>
+              event.type === 'diagnosis.failed' ||
+              event.type === 'diagnosis.cancelled'
+          )?.payload?.message ||
+            (run.status === 'cancelled' ? '已停止生成。' : '未生成最终回答。')
+        )
+      : '';
+  const completed =
+    run?.status === 'succeeded' ||
+    activeEvents.some((event) => event.type === 'assistant.completed');
   const items: DiagnosisLiveTimelineItem[] = [];
-  // A model delta is initially ambiguous: it can become the final answer or
-  // the short user-visible explanation that precedes a tool call. Resolve
-  // that ambiguity from the complete event batch without changing the text.
-  // Deltas belonging to an iteration that contains tool lifecycle events are
-  // rendered in the execution timeline in their original event position.
-  const toolIterations = new Set(
-    activeEvents
-      .filter(
-        (event) =>
-          event.type.startsWith('tool.') || event.type.startsWith('knowledge.')
-      )
-      .map((event) => Number(event.payload?.iteration ?? 0) || 0)
-      .filter((iteration) => iteration > 0)
-  );
-  const analysisByIteration = new Map<number, DiagnosisLiveTimelineItem>();
+  let answer = content;
+  let draft = '';
+  let draftStart: DiagnosisEvent | undefined;
+  function commitExplanation(event: DiagnosisEvent, fallback = '') {
+    const explanation = draft.trim() || fallback.trim();
+    const start = draftStart ?? event;
+    draft = '';
+    draftStart = undefined;
+    if (!explanation || !answer.trimStart().startsWith(explanation)) return;
+    const tail = answer.trimStart().slice(explanation.length);
+    if (tail && !tail.startsWith('\n')) return;
+    // A cleaned final answer can coincide with an earlier progress message.
+    if (completed && !tail.trim()) return;
+    items.push({
+      id: start.id,
+      kind: 'analysis',
+      text: explanation,
+      iteration: Number(start.payload?.iteration) || undefined,
+      createdAt: start.created_at
+    });
+    answer = tail.trimStart();
+  }
   const startedAt = activeEvents.find(
     (event) => event.type === 'execution.started'
   )?.created_at;
+  const calls = new Map<
+    string,
+    { group: DiagnosisLiveTimelineItem; action: DiagnosisLiveTimelineItem }
+  >();
   const toolStarted = new Map<string, string>();
   const toolRequested = new Map<string, string>();
   let currentGroup: DiagnosisLiveTimelineItem | null = null;
@@ -453,7 +506,7 @@ export function diagnosisLiveTimeline(
   const toolName = (event: DiagnosisEvent) =>
     String(event.payload?.tool ?? '').trim();
   const toolKey = (event: DiagnosisEvent) =>
-    String(event.payload?.call_id ?? event.payload?.call_sequence ?? event.id);
+    String(event.payload?.call_id || event.payload?.call_sequence || '');
   const actionLabel = (tool: string) => {
     const normalized = tool.toLowerCase();
     return /(?:^|[._-])(exec|command|shell|terminal|run)(?:$|[._-])/.test(
@@ -508,7 +561,9 @@ export function diagnosisLiveTimeline(
     });
   };
   const ensureGroup = (event: DiagnosisEvent) => {
-    if (currentGroup) return currentGroup;
+    const iteration = Number(event.payload?.iteration) || undefined;
+    if (currentGroup && currentGroup.iteration === iteration)
+      return currentGroup;
     currentGroup = {
       id: event.id,
       kind: 'action',
@@ -529,30 +584,20 @@ export function diagnosisLiveTimeline(
     const payload = event.payload ?? {};
     const iteration = Number(payload.iteration ?? 0) || undefined;
     if (event.type === 'assistant.delta') {
-      if (iteration && toolIterations.has(iteration)) {
-        let analysis = analysisByIteration.get(iteration);
-        if (!analysis) {
-          analysis = { id: event.id, kind: 'analysis', text: '', iteration };
-          analysisByIteration.set(iteration, analysis);
-          items.push(analysis);
-        }
-        analysis.text = `${analysis.text ?? ''}${String(payload.text ?? '')}`;
+      if (content && payload.text) {
+        currentGroup = null;
+        draftStart ??= event;
+        draft += String(payload.text);
       }
       continue;
     }
     if (event.type === 'assistant.progress') {
       currentGroup = null;
-      const text = String(payload.text ?? '').trim();
-      if (
-        String(payload.kind ?? '') === 'tool_decision' &&
-        iteration &&
-        toolIterations.has(iteration)
-      ) {
-        // The same sentence may have been emitted as deltas before the
-        // function call was finalized. Keep the delta version only once.
-        const analysis = analysisByIteration.get(iteration);
-        if (analysis && analysis.text) continue;
+      if (payload.in_answer === true) {
+        commitExplanation(event, String(payload.text ?? ''));
+        continue;
       }
+      const text = String(payload.text ?? '').trim();
       if (text && text !== lastAnalysis) {
         items.push({ id: event.id, kind: 'analysis', text, iteration });
         lastAnalysis = text;
@@ -596,6 +641,7 @@ export function diagnosisLiveTimeline(
       if (!ref) continue;
       let item = investigations.get(ref);
       if (!item) {
+        if (draftStart) commitExplanation(event);
         item = {
           id: event.id,
           kind: 'investigation',
@@ -711,16 +757,23 @@ export function diagnosisLiveTimeline(
     if (currentKnowledgeActivity !== knowledgeEvent) currentGroup = null;
     currentKnowledgeActivity = knowledgeEvent;
     const tool = toolName(event);
-    if (!tool || !Object.prototype.hasOwnProperty.call(payload, 'resource_id'))
-      continue;
-    const key = toolKey(event);
-    const group = ensureGroup(event);
+    if (!tool) continue;
+    const key = [
+      iteration,
+      lifecycle === event.type ? 'tool' : 'knowledge',
+      tool,
+      toolKey(event)
+    ].join(':');
+    const previous = calls.get(key);
+    if (
+      !previous &&
+      draftStart &&
+      (!iteration || iteration === draftStart.payload?.iteration)
+    )
+      commitExplanation(event);
+    const group = previous?.group ?? ensureGroup(event);
     const actions = group.actions ?? (group.actions = []);
-    let action = actions.find(
-      (item) =>
-        item.id === Number(key) ||
-        (item.tool === tool && item.createdAt === toolRequested.get(key))
-    );
+    let action = previous?.action;
     if (!action) {
       action = {
         id: event.id,
@@ -742,6 +795,7 @@ export function diagnosisLiveTimeline(
         updatedAt: event.created_at
       };
       actions.push(action);
+      calls.set(key, { group, action });
     }
     action.updatedAt = event.created_at;
     if (payload.arguments !== undefined)
@@ -810,8 +864,8 @@ export function diagnosisLiveTimeline(
   // reaches the client. Do not leave stale requested actions labelled as
   // "等待执行" next to an already persisted answer.
   const terminal = diagnosisRunIsTerminal(snapshot, events, executionIndex);
-  if (!terminal) return items;
-  return items.flatMap((item) => {
+  if (!terminal) return { timeline: items, answer, interruption };
+  const timeline = items.flatMap((item) => {
     if (
       item.kind === 'analysis' ||
       item.kind === 'investigation' ||
@@ -833,23 +887,12 @@ export function diagnosisLiveTimeline(
       }
     ];
   });
+  return { timeline, answer, interruption };
 }
 
-/** Build the execution trace belonging to one persisted assistant answer. */
 export function diagnosisAssistantTimeline(
   snapshot: DiagnosisSnapshot | null,
   answerID: string
 ): DiagnosisLiveTimelineItem[] {
-  if (!snapshot) return [];
-  const run = snapshot.runs.find((item) => item.answer_message_id === answerID);
-  if (!run) return [];
-  return diagnosisLiveTimeline({
-    ...snapshot,
-    events: (snapshot.events ?? []).filter(
-      (event) =>
-        event.payload?.run_id === run.id &&
-        event.payload.attempt === run.attempt &&
-        event.type !== 'message.created'
-    )
-  });
+  return diagnosisAnswerView(snapshot, '', answerID).timeline;
 }

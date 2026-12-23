@@ -18,6 +18,7 @@ import (
 )
 
 type Store interface {
+	SetModel(context.Context, string, string, string) (Session, error)
 	Snapshot(context.Context, string, int) (Snapshot, error)
 	Start(context.Context, StartInput) (Session, error)
 	Get(context.Context, string) (Session, error)
@@ -28,6 +29,7 @@ type Store interface {
 	Targets(context.Context, string) ([]Target, error)
 	AddTarget(context.Context, string, string) (Target, error)
 	RemoveTarget(context.Context, string, string) error
+	ReplaceTargets(context.Context, string, []string, []string, json.RawMessage) ([]Target, error)
 	Messages(context.Context, string, int) ([]Message, error)
 	AppendMessage(context.Context, string, AppendMessageInput) (Message, error)
 	PinMessageExecutionVersions(context.Context, string, string, AppendMessageInput) (Message, error)
@@ -38,10 +40,9 @@ type Store interface {
 	SaveEvidence(context.Context, string, CreateEvidenceInput) (Evidence, error)
 	Evidence(context.Context, string, string) ([]Evidence, error)
 	EvidencePage(context.Context, string, int, *pagination.Position) ([]Evidence, bool, *pagination.Position, error)
-	RecentEvidence(context.Context, string, int) ([]Evidence, error)
+	RecentEvidence(context.Context, string, []string, string) ([]Evidence, error)
 	EvidenceForRun(context.Context, string, string) ([]Evidence, error)
 	Runs(context.Context, string) ([]Run, error)
-	SaveCausalChain(context.Context, CausalChain) (CausalChain, error)
 	CausalChains(context.Context, string) ([]CausalChain, error)
 	Report(context.Context, string) (Report, error)
 	RunLeaseStore
@@ -51,6 +52,7 @@ type Store interface {
 }
 
 type CausalChainStore interface {
+	HeartbeatCausalChain(context.Context, string, string, time.Duration) (bool, error)
 	ClaimCausalChain(context.Context, string, string, time.Duration) (CausalChainWork, bool, error)
 	FinishCausalChain(context.Context, string, string, *CausalChain) error
 }
@@ -98,7 +100,7 @@ func (s *store) Snapshot(ctx context.Context, id string, before int) (Snapshot, 
 	rows, err := tx.Query(ctx, `WITH head AS (
  SELECT id,sequence FROM diagnosis_runs WHERE session_id=$1 AND $2::int=0 AND status IN ('queued','running') ORDER BY sequence LIMIT 1
  ), turns AS (
- (SELECT id,sequence FROM diagnosis_runs WHERE session_id=$1 AND ($2=0 OR sequence<$2) ORDER BY sequence DESC LIMIT 51)
+ (SELECT id,sequence FROM diagnosis_runs WHERE session_id=$1 AND NOT superseded AND ($2=0 OR sequence<$2) ORDER BY sequence DESC LIMIT 51)
  UNION SELECT * FROM head
  ) SELECT id,sequence,EXISTS(SELECT 1 FROM head WHERE head.id=turns.id) FROM turns ORDER BY sequence DESC`, id, before)
 	if err != nil {
@@ -300,7 +302,7 @@ func (s *store) RemoveTarget(ctx context.Context, sessionID, resourceID string) 
 
 // ReplaceTargets updates the complete target set in one transaction. The
 // session row lock keeps concurrent target edits from interleaving.
-func (s *store) ReplaceTargets(ctx context.Context, sessionID string, resourceIDs []string) ([]Target, error) {
+func (s *store) ReplaceTargets(ctx context.Context, sessionID string, resourceIDs, applicationIDs []string, applicationContext json.RawMessage) ([]Target, error) {
 	// pgx encodes a nil slice as SQL NULL. Use a non-nil empty array so the
 	// delete predicate also works when the caller intentionally clears all
 	// targets.
@@ -310,8 +312,13 @@ func (s *store) ReplaceTargets(ctx context.Context, sessionID string, resourceID
 		return nil, err
 	}
 	defer tx.Rollback(context.WithoutCancel(ctx))
-	if _, err = tx.Exec(ctx, `SELECT id FROM diagnosis_sessions WHERE id=$1 FOR UPDATE`, sessionID); err != nil {
-		return nil, err
+	// A resource-only API call leaves the current application selection intact.
+	if _, err = tx.Exec(ctx, `UPDATE diagnosis_sessions SET
+	 application_id=CASE WHEN $2::text[] IS NULL THEN application_id ELSE ($2::text[])[1] END,
+	 application_ids=coalesce($2::text[],application_ids),
+	 application_context=CASE WHEN $2::text[] IS NULL THEN application_context ELSE $3::jsonb END,
+	 updated_at=now() WHERE id=$1`, sessionID, applicationIDs, applicationContext); err != nil {
+		return nil, mapStoreError(err)
 	}
 	if len(resourceIDs) > 20 {
 		return nil, invalid("a session may include at most 20 context resources")
@@ -353,21 +360,33 @@ func (s *store) Messages(ctx context.Context, sessionID string, limit int) ([]Me
 	// The model receives completed turns plus exactly the claimed question.
 	run := currentRun(ctx)
 	rows, err := s.pool.Query(ctx, `SELECT m.id,m.session_id,m.role,m.content,m.metadata,m.created_at
- FROM (SELECT * FROM diagnosis_runs WHERE session_id=$1 AND ($4::text[] IS NULL OR id=ANY($4)) AND
-  ($3::int=0 OR sequence=$3 OR (sequence<$3 AND status='succeeded'))
-  ORDER BY sequence DESC LIMIT greatest(1,$2::int/2)) r
+ FROM (SELECT * FROM diagnosis_runs WHERE session_id=$1 AND NOT superseded AND ($4::text[] IS NULL OR id=ANY($4)) AND
+  ($3::int=0 OR sequence=$3 OR (sequence<$3 AND status IN ('succeeded','cancelled')))
+  ORDER BY sequence DESC LIMIT CASE WHEN $2::int>0 THEN greatest(1,$2::int/2) END) r
  JOIN diagnosis_messages m ON m.id IN (r.question_message_id,r.answer_message_id)
- ORDER BY r.sequence DESC,(m.role='assistant') DESC LIMIT $2`, sessionID, limit, run.Sequence, s.window)
+ ORDER BY r.sequence DESC,(m.role='assistant') DESC LIMIT NULLIF($2,0)`, sessionID, limit, run.Sequence, s.window)
 	if err != nil {
 		return nil, fmt.Errorf("list diagnosis messages: %w", err)
 	}
 	defer rows.Close()
+	// The runner applies the selected model's window. Bound the database read
+	// separately so a long session with attachments cannot exhaust memory.
+	remaining := 4 << 20
 	items := make([]Message, 0)
 	for rows.Next() {
 		var item Message
 		var metadata []byte
 		if err := rows.Scan(&item.ID, &item.SessionID, &item.Role, &item.Content, &metadata, &item.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan diagnosis message: %w", err)
+		}
+		if limit == 0 {
+			remaining -= len(item.Content) + len(metadata) + 128
+			if remaining < 0 && len(items) > 0 {
+				if items[len(items)-1].Role == "assistant" {
+					items = items[:len(items)-1]
+				}
+				break
+			}
 		}
 		if err := json.Unmarshal(metadata, &item); err != nil {
 			return nil, fmt.Errorf("decode diagnosis message metadata: %w", err)
@@ -380,14 +399,14 @@ func (s *store) Messages(ctx context.Context, sessionID string, limit int) ([]Me
 	return items, rows.Err()
 }
 
-// Scheduler backlog and guidance for the currently streaming answer are distinct.
+// Only the first unfinished question belongs in the conversation, including
+// the gap between Finish and the next claim. Other guidance stays editable.
 func (s *store) QueuedMessages(ctx context.Context, sessionID string) ([]Message, error) {
 	rows, err := s.pool.Query(ctx, `SELECT m.id,m.session_id,m.role,m.content,m.metadata,m.created_at
 FROM diagnosis_runs r
 JOIN diagnosis_messages m ON m.id=r.question_message_id
-JOIN diagnosis_runs active ON active.id=m.metadata->>'guidance_for'
- AND active.session_id=r.session_id AND active.status='running'
-WHERE r.session_id=$1 AND r.status='queued'
+WHERE r.session_id=$1 AND r.status='queued' AND ((SELECT status FROM diagnosis_sessions WHERE id=$1)='cancelled' OR r.sequence > (SELECT min(sequence) FROM diagnosis_runs
+                   WHERE session_id=$1 AND status IN ('running','queued')))
 ORDER BY r.sequence`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("list queued diagnosis messages: %w", err)
@@ -408,7 +427,7 @@ ORDER BY r.sequence`, sessionID)
 	return items, rows.Err()
 }
 
-func (s *store) UpdateQueuedMessage(ctx context.Context, sessionID, messageID, content string) (Message, error) {
+func (s *store) UpdateQueuedMessage(ctx context.Context, sessionID, messageID, content string, guide bool) (Message, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Message{}, err
@@ -429,6 +448,11 @@ RETURNING m.id,m.session_id,m.role,m.content,m.metadata,m.created_at`, sessionID
 	}
 	if err = json.Unmarshal(metadata, &item); err != nil {
 		return Message{}, fmt.Errorf("decode queued diagnosis message metadata: %w", err)
+	}
+	if guide {
+		if err = guideInTx(ctx, tx, sessionID, messageID); err != nil {
+			return Message{}, err
+		}
 	}
 	if _, err = insertEvent(ctx, tx, sessionID, "", CreateEventInput{Type: "message.updated", Payload: map[string]any{"message_id": messageID}}); err != nil {
 		return Message{}, err
@@ -465,6 +489,7 @@ WHERE r.session_id=$1 AND r.question_message_id=$2 AND r.status='queued' FOR UPD
 	}
 	if _, err = tx.Exec(ctx, `UPDATE diagnosis_sessions SET
  status=CASE
+   WHEN status='cancelled' THEN status
    WHEN EXISTS(SELECT 1 FROM diagnosis_runs WHERE session_id=$1 AND status='running') THEN status
    WHEN EXISTS(SELECT 1 FROM diagnosis_runs WHERE session_id=$1 AND status='queued') THEN 'queued'
    ELSE coalesce((SELECT status FROM diagnosis_runs WHERE session_id=$1 ORDER BY sequence DESC LIMIT 1),'succeeded')
@@ -489,14 +514,20 @@ func (s *store) GuideQueuedMessage(ctx context.Context, sessionID, messageID str
 	if _, err = tx.Exec(ctx, `SELECT id FROM diagnosis_sessions WHERE id=$1 FOR UPDATE`, sessionID); err != nil {
 		return mapStoreError(err)
 	}
+	if err = guideInTx(ctx, tx, sessionID, messageID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func guideInTx(ctx context.Context, tx pgx.Tx, sessionID, messageID string) error {
 	var targetRun string
-	err = tx.QueryRow(ctx, `SELECT r.id FROM diagnosis_runs r
+	err := tx.QueryRow(ctx, `SELECT r.id FROM diagnosis_runs r
 WHERE r.session_id=$1 AND r.question_message_id=$2 AND r.status='queued' FOR UPDATE`, sessionID, messageID).Scan(&targetRun)
 	if err != nil {
 		return mapStoreError(err)
 	}
-	if _, err = tx.Exec(ctx, `UPDATE diagnosis_runs SET status='cancelled',completed_at=now()
-WHERE session_id=$1 AND status='running'`, sessionID); err != nil {
+	if err = interruptTurn(ctx, tx, sessionID, false); err != nil {
 		return mapStoreError(err)
 	}
 	var base int
@@ -532,7 +563,7 @@ WHERE session_id=$1 AND status='queued' ORDER BY CASE WHEN id=$2 THEN 0 ELSE 1 E
 	if _, err = insertEvent(ctx, tx, sessionID, targetRun, CreateEventInput{Type: "diagnosis.guided", Payload: map[string]any{"message_id": messageID, "guided": true}}); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 // AppendMessage locks the session so a new question becomes visible atomically
@@ -554,16 +585,26 @@ func (s *store) AppendMessage(ctx context.Context, sessionID string, input Appen
 	if err := tx.QueryRow(ctx, `SELECT id FROM diagnosis_sessions WHERE id=$1 FOR UPDATE`, sessionID).Scan(&id); err != nil {
 		return Message{}, mapStoreError(err)
 	}
+	if input.ReplaceMessageID != "" {
+		tag, e := tx.Exec(ctx, `UPDATE diagnosis_runs SET superseded=true,
+        causal_chain_status=CASE WHEN causal_chain_status IN ('queued','running') THEN 'not_started' ELSE causal_chain_status END,
+        causal_chain_lease_owner='',causal_chain_lease_until=NULL WHERE session_id=$1 AND NOT superseded AND sequence >=
+		(SELECT sequence FROM diagnosis_runs WHERE session_id=$1 AND question_message_id=$2 AND NOT superseded)
+		AND NOT EXISTS(SELECT 1 FROM diagnosis_runs WHERE session_id=$1 AND status IN ('running','queued'))`, id, input.ReplaceMessageID)
+		if e != nil {
+			return Message{}, e
+		}
+		if tag.RowsAffected() == 0 {
+			return Message{}, ErrConflict
+		}
+	}
 	var item Message
-	// A tool call can pause an answer without ending it. Finish commits the
-	// terminal events and run status under the same session lock.
+	// Claim and Finish hold the same session lock. During a handoff, new
+	// guidance must also wait behind the already visible question.
 	err = tx.QueryRow(ctx, `WITH answering AS (
  SELECT r.id FROM diagnosis_runs r
- WHERE r.session_id=$1 AND r.status='running' AND EXISTS (
-   SELECT 1 FROM diagnosis_events e
-   WHERE e.run_id=r.id AND e.event_type='assistant.delta'
-     AND e.payload->>'attempt'=r.attempt::text AND e.payload->>'text' ~ '[^[:space:]]'
- )
+ WHERE r.session_id=$1 AND r.status IN ('running','queued')
+ ORDER BY r.sequence LIMIT 1
 )
 INSERT INTO diagnosis_messages(session_id,role,content,metadata)
 SELECT $1,$2,$3,$4::jsonb || COALESCE(
@@ -575,11 +616,16 @@ RETURNING id,session_id,role,content,created_at,metadata`, sessionID, input.Role
 	if err = enqueueQuestion(ctx, tx, id, item.ID); err != nil {
 		return Message{}, err
 	}
-	if _, err = tx.Exec(ctx, `UPDATE diagnosis_sessions SET status='queued',error_code='',error_message='',completed_at=NULL,updated_at=now() WHERE id=$1 AND status IN ('succeeded','failed','cancelled')`, sessionID); err != nil {
-		return Message{}, mapStoreError(err)
-	}
 	if err := json.Unmarshal(metadata, &item); err != nil {
 		return Message{}, err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE diagnosis_sessions SET status='queued',error_code='',error_message='',completed_at=NULL,updated_at=now() WHERE id=$1 AND (status IN ('succeeded','failed') OR (status='cancelled' AND NOT $2))`, sessionID, item.GuidanceFor != ""); err != nil {
+		return Message{}, mapStoreError(err)
+	}
+	if input.Guide && item.GuidanceFor != "" {
+		if err = guideInTx(ctx, tx, id, item.ID); err != nil {
+			return Message{}, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Message{}, err
@@ -599,7 +645,7 @@ func (s *store) PinMessageExecutionVersions(ctx context.Context, sessionID, mess
 	}
 	defer tx.Rollback(context.WithoutCancel(ctx))
 	err = tx.QueryRow(ctx, `UPDATE diagnosis_messages
-SET metadata=metadata || jsonb_strip_nulls(jsonb_build_object(
+SET metadata=(metadata - 'skill_version_default' - 'expert_version_default' - 'expert_group_version_default') || jsonb_strip_nulls(jsonb_build_object(
  'skill_id',nullif($3::text,''),'skill_version_id',nullif($4::text,''),
  'expert_id',nullif($5::text,''),'expert_version_id',nullif($6::text,''),
  'expert_group_id',nullif($7::text,''),'expert_group_version_id',nullif($8::text,'')))
@@ -673,7 +719,7 @@ func (s *store) EventsAfterRun(ctx context.Context, id, runID string, attempt in
 func (s *store) eventsAfter(ctx context.Context, id, runID string, attempt int, after int64, limit int) ([]Event, error) {
 	rows, err := s.pool.Query(ctx, `SELECT s.scope_id,s.actor_user_id,s.scope_shared,e.id,e.event_type,e.payload,e.created_at
  FROM diagnosis_sessions s LEFT JOIN LATERAL (
- SELECT id,event_type,payload,created_at FROM diagnosis_events WHERE session_id=s.id AND id>$2
+ SELECT id,event_type,payload,created_at FROM diagnosis_events WHERE session_id=s.id AND id>$2 AND NOT EXISTS(SELECT 1 FROM diagnosis_runs r WHERE r.id=diagnosis_events.run_id AND r.superseded)
  AND ($4::text='' OR (run_id=$4 AND payload->>'attempt'=$5::text)) ORDER BY id LIMIT $3
  ) e ON true WHERE s.id=$1 ORDER BY e.id`, id, after, limit, runID, strconv.Itoa(attempt))
 	if err != nil {
@@ -715,7 +761,7 @@ func (s *store) RecentEvents(ctx context.Context, sessionID, runID string, limit
 			WHERE session_id=$1 AND run_id=$2 AND payload->>'attempt'=$3 AND event_type='assistant.progress' AND payload->>'kind'='analysis'
 			ORDER BY id DESC LIMIT $4) latest ORDER BY id`, sessionID, runID, strconv.Itoa(currentRun(ctx).Attempt), limit)
 	}
-	return s.readEvents(ctx, `SELECT * FROM (SELECT id,session_id,event_type,payload,created_at FROM diagnosis_events WHERE session_id=$1 AND ($3::text[] IS NULL OR run_id=ANY($3) OR run_id IS NULL) ORDER BY id DESC LIMIT $2) latest ORDER BY id`, sessionID, limit, s.window)
+	return s.readEvents(ctx, `SELECT * FROM (SELECT id,session_id,event_type,payload,created_at FROM diagnosis_events WHERE session_id=$1 AND NOT EXISTS(SELECT 1 FROM diagnosis_runs r WHERE r.id=diagnosis_events.run_id AND r.superseded) AND ($3::text[] IS NULL OR run_id=ANY($3) OR run_id IS NULL) ORDER BY id DESC LIMIT $2) latest ORDER BY id`, sessionID, limit, s.window)
 }
 func (s *store) readEvents(ctx context.Context, query string, args ...any) ([]Event, error) {
 	rows, err := s.pool.Query(ctx, query, args...)
@@ -764,11 +810,15 @@ func (s *store) Evidence(ctx context.Context, sessionID, evidenceID string) ([]E
 	return s.listEvidence(ctx, evidenceID != "", `session_id=$1 AND ($2::text='' OR id=$2) AND ($3::text[] IS NULL OR run_id=ANY($3))`, sessionID, evidenceID, s.window)
 }
 
-func (s *store) RecentEvidence(ctx context.Context, sessionID string, limit int) ([]Evidence, error) {
-	if limit <= 0 || limit > 8 {
-		limit = 8
-	}
-	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, COALESCE(run_id::text, ''), target_resource_id::text, source_resource_id::text, capability, collected_at, window_start, window_end, content_hash, summary, content, partial, untrusted, created_at FROM diagnosis_evidence WHERE session_id = $1::text AND (run_id,attempt) IN (SELECT id,attempt FROM diagnosis_runs WHERE session_id=$1 AND status='succeeded') ORDER BY collected_at DESC, id DESC LIMIT $2`, sessionID, limit)
+func (s *store) RecentEvidence(ctx context.Context, sessionID string, targets []string, question string) ([]Evidence, error) {
+	const limit = 8
+	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, COALESCE(run_id::text, ''), target_resource_id::text, source_resource_id::text, capability, collected_at, window_start, window_end, content_hash, summary, content, partial, untrusted, created_at FROM diagnosis_evidence WHERE session_id=$1
+ AND (target_resource_id IS NULL OR target_resource_id=ANY($3::text[]))
+ AND (source_resource_id IS NULL OR source_resource_id=ANY($3::text[]))
+ AND summary->>'status'='succeeded'
+ AND (run_id,attempt) IN (SELECT id,attempt FROM diagnosis_runs WHERE session_id=$1 AND status='succeeded' AND NOT superseded)
+ ORDER BY EXISTS(SELECT 1 FROM unnest(string_to_array(lower(capability),'_')) word WHERE length(word)>=3 AND strpos(lower($4),word)>0) DESC,
+ partial, collected_at DESC,id DESC LIMIT $2`, sessionID, limit, targets, question)
 	if err != nil {
 		return nil, fmt.Errorf("list recent diagnosis evidence: %w", err)
 	}
@@ -814,7 +864,7 @@ func (s *store) EvidencePage(ctx context.Context, sessionID string, limit int, b
 }
 
 func (s *store) listEvidencePage(ctx context.Context, sessionID string, limit int, beforeAt, beforeID any) ([]Evidence, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, COALESCE(run_id::text, ''), target_resource_id::text, source_resource_id::text, capability, collected_at, window_start, window_end, content_hash, summary, NULL::jsonb, partial, untrusted, created_at FROM diagnosis_evidence e WHERE session_id=$1::text AND EXISTS (SELECT 1 FROM diagnosis_runs r WHERE r.id=e.run_id AND r.attempt=e.attempt) AND ($2::timestamptz IS NULL OR (created_at,id)<($2,$3)) ORDER BY created_at DESC,id DESC LIMIT $4`, sessionID, beforeAt, beforeID, limit)
+	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, COALESCE(run_id::text, ''), target_resource_id::text, source_resource_id::text, capability, collected_at, window_start, window_end, content_hash, summary, NULL::jsonb, partial, untrusted, created_at FROM diagnosis_evidence e WHERE session_id=$1::text AND EXISTS (SELECT 1 FROM diagnosis_runs r WHERE r.id=e.run_id AND r.attempt=e.attempt AND NOT r.superseded) AND ($2::timestamptz IS NULL OR (created_at,id)<($2,$3)) ORDER BY created_at DESC,id DESC LIMIT $4`, sessionID, beforeAt, beforeID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list diagnosis evidence page: %w", err)
 	}
@@ -841,7 +891,7 @@ func (s *store) listEvidence(ctx context.Context, withContent bool, filter strin
 	if withContent {
 		projection = "content"
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, COALESCE(run_id::text, ''), target_resource_id::text, source_resource_id::text, capability, collected_at, window_start, window_end, content_hash, summary, `+projection+`, partial, untrusted, created_at FROM diagnosis_evidence e WHERE `+filter+` AND EXISTS (SELECT 1 FROM diagnosis_runs r WHERE r.id=e.run_id AND r.attempt=e.attempt) ORDER BY created_at, id`, args...)
+	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, COALESCE(run_id::text, ''), target_resource_id::text, source_resource_id::text, capability, collected_at, window_start, window_end, content_hash, summary, `+projection+`, partial, untrusted, created_at FROM diagnosis_evidence e WHERE `+filter+` AND EXISTS (SELECT 1 FROM diagnosis_runs r WHERE r.id=e.run_id AND r.attempt=e.attempt AND NOT r.superseded) ORDER BY created_at, id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list diagnosis evidence: %w", err)
 	}
@@ -862,7 +912,7 @@ func (s *store) SetCollaboration(ctx context.Context, sessionID string, value in
 }
 
 func (s *store) Runs(ctx context.Context, sessionID string) ([]Run, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, sequence, question_message_id::text, status, started_at, completed_at, collaboration, target_states, answer_message_id,attempt,causal_chain_status FROM diagnosis_runs WHERE session_id = $1::text AND ($2::text[] IS NULL OR id=ANY($2)) ORDER BY sequence`, sessionID, s.window)
+	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, sequence, question_message_id::text, status, started_at, completed_at, collaboration, target_states, answer_message_id,attempt,causal_chain_status FROM diagnosis_runs WHERE session_id = $1::text AND NOT superseded AND ($2::text[] IS NULL OR id=ANY($2)) ORDER BY sequence`, sessionID, s.window)
 	if err != nil {
 		return nil, fmt.Errorf("list diagnosis runs: %w", err)
 	}
@@ -876,27 +926,6 @@ func (s *store) Runs(ctx context.Context, sessionID string) ([]Run, error) {
 		items = append(items, item)
 	}
 	return items, rows.Err()
-}
-
-func (s *store) SaveCausalChain(ctx context.Context, input CausalChain) (CausalChain, error) {
-	if err := s.validateCausalChain(ctx, input); err != nil {
-		return CausalChain{}, err
-	}
-	input.normalizeSlices()
-	var item CausalChain
-	if input.RunID != currentRun(ctx).ID {
-		return CausalChain{}, ErrConflict
-	}
-	tx, err := s.executionTx(ctx, input.SessionID, true)
-	if err != nil {
-		return CausalChain{}, err
-	}
-	defer tx.Rollback(context.WithoutCancel(ctx))
-	err = tx.QueryRow(ctx, `WITH retired AS (UPDATE diagnosis_causal_chains SET status = 'superseded' WHERE session_id = $1::text AND status = 'active') INSERT INTO diagnosis_causal_chains (session_id, run_id, version, status, summary, nodes, links) SELECT $1::text, $2::text, COALESCE(MAX(version), 0) + 1, $3, $4, $5, $6 FROM diagnosis_causal_chains WHERE session_id = $1::text RETURNING id::text, session_id::text, run_id::text, version, status, summary, nodes, links, created_at`, input.SessionID, input.RunID, input.Status, input.Summary, input.Nodes, input.Links).Scan(&item.ID, &item.SessionID, &item.RunID, &item.Version, &item.Status, &item.Summary, &item.Nodes, &item.Links, &item.CreatedAt)
-	if err != nil {
-		return CausalChain{}, mapStoreError(err)
-	}
-	return item, tx.Commit(ctx)
 }
 
 func (s *store) saveTargetStates(ctx context.Context, runID string, states json.RawMessage) error {
@@ -916,7 +945,7 @@ func (s *store) saveTargetStates(ctx context.Context, runID string, states json.
 }
 
 func (s *store) CausalChains(ctx context.Context, sessionID string) ([]CausalChain, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, run_id::text, version, status, summary, nodes, links, created_at FROM diagnosis_causal_chains WHERE session_id = $1::text AND ($2::text[] IS NULL OR run_id=ANY($2)) ORDER BY version DESC`, sessionID, s.window)
+	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, run_id::text, version, status, summary, nodes, links, created_at FROM diagnosis_causal_chains WHERE session_id = $1::text AND run_id IN (SELECT id FROM diagnosis_runs WHERE session_id=$1 AND NOT superseded) AND ($2::text[] IS NULL OR run_id=ANY($2)) ORDER BY version DESC`, sessionID, s.window)
 	if err != nil {
 		return nil, fmt.Errorf("list diagnosis causal chains: %w", err)
 	}
@@ -932,50 +961,9 @@ func (s *store) CausalChains(ctx context.Context, sessionID string) ([]CausalCha
 	return items, rows.Err()
 }
 
-func (s *store) validateCausalChain(ctx context.Context, chain CausalChain) error {
-	if chain.SessionID == "" || chain.RunID == "" || (chain.Status != "active" && chain.Status != "partial") {
-		return invalid("causal chain is invalid")
-	}
-	var count int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM diagnosis_runs WHERE id = $1::text AND session_id = $2::text`, chain.RunID, chain.SessionID).Scan(&count); err != nil || count != 1 {
-		return invalid("causal chain run must belong to the diagnosis session")
-	}
-	evidence := map[string]struct{}{}
-	for _, node := range chain.Nodes {
-		for _, id := range node.EvidenceIDs {
-			evidence[id] = struct{}{}
-		}
-	}
-	for _, link := range chain.Links {
-		for _, id := range link.EvidenceIDs {
-			evidence[id] = struct{}{}
-		}
-	}
-	ids := make([]string, 0, len(evidence))
-	for id := range evidence {
-		ids = append(ids, id)
-	}
-	return s.validateEvidenceReferences(ctx, chain.SessionID, chain.RunID, ids)
-}
-
-func (s *store) validateEvidenceReferences(ctx context.Context, sessionID, runID string, evidenceIDs []string) error {
-	if len(evidenceIDs) == 0 {
-		return nil
-	}
-	var count int
-	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM diagnosis_evidence WHERE session_id = $1::text AND id = ANY($2::text[]) AND run_id=$3 AND attempt=$4`, sessionID, evidenceIDs, runID, currentRun(ctx).Attempt).Scan(&count)
-	if err != nil {
-		return mapStoreError(err)
-	}
-	if count != len(evidenceIDs) {
-		return invalid("all referenced evidence must belong to the current diagnosis attempt")
-	}
-	return nil
-}
-
 func (s *store) Report(ctx context.Context, sessionID string) (Report, error) {
 	var item Report
-	err := s.pool.QueryRow(ctx, `SELECT id::text, session_id::text, status, conclusion, recommendations, evidence_ids::text[], created_at,run_id FROM diagnosis_reports WHERE session_id=$1 AND run_id IS NOT NULL AND ($2::text[] IS NULL OR run_id=ANY($2)) ORDER BY created_at DESC LIMIT 1`, sessionID, s.window).Scan(&item.ID, &item.SessionID, &item.Status, &item.Conclusion, &item.Recommendations, &item.EvidenceIDs, &item.CreatedAt, &item.RunID)
+	err := s.pool.QueryRow(ctx, `SELECT id::text, session_id::text, status, conclusion, recommendations, evidence_ids::text[], created_at,run_id FROM diagnosis_reports WHERE session_id=$1 AND run_id IN (SELECT id FROM diagnosis_runs WHERE session_id=$1 AND NOT superseded) AND ($2::text[] IS NULL OR run_id=ANY($2)) ORDER BY created_at DESC LIMIT 1`, sessionID, s.window).Scan(&item.ID, &item.SessionID, &item.Status, &item.Conclusion, &item.Recommendations, &item.EvidenceIDs, &item.CreatedAt, &item.RunID)
 	if err != nil {
 		return Report{}, mapStoreError(err)
 	}

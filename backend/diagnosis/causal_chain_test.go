@@ -3,7 +3,7 @@ package diagnosis
 import "testing"
 
 func TestValidateCausalDraftKeepsOnlySessionEvidence(t *testing.T) {
-	evidence := []Evidence{{ID: "evidence-1", SessionID: "session-1"}}
+	evidence := []Evidence{{ID: "evidence-1", SessionID: "session-1", Summary: []byte(`{"status":"succeeded"}`)}}
 	draft := causalChainDraft{
 		Summary: "连接池限制导致请求等待并最终超时。",
 		Nodes: []CausalNode{
@@ -24,13 +24,13 @@ func TestValidateCausalDraftKeepsOnlySessionEvidence(t *testing.T) {
 	}
 }
 
-func TestValidateCausalDraftRejectsUnsupportedClaimWithoutEvidence(t *testing.T) {
-	_, ok := validateCausalDraft("session-1", "run-1", causalChainDraft{
+func TestValidateCausalDraftKeepsUncitedClaimUnverified(t *testing.T) {
+	chain, ok := validateCausalDraft("session-1", "run-1", causalChainDraft{
 		Summary: "未核验结论",
 		Nodes:   []CausalNode{{ID: "n1", Kind: "cause", Statement: "没有来源却声称确认", Status: "confirmed"}},
 	}, nil, nil)
-	if ok {
-		t.Fatal("validateCausalDraft() accepted a confirmed node without Evidence")
+	if !ok || chain.Nodes[0].Status != "unverified" {
+		t.Fatal("expected uncited node marked unverified")
 	}
 }
 

@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 )
 
-func (r *Runtime) executeAgentAndFinalize(ctx context.Context, request Request, lifecycle *executionLifecycle, sink EventSink, evidenceOnUse bool) (Result, error) {
+func (r *Runtime) executeAgentAndFinalize(ctx context.Context, request Request, lifecycle *executionLifecycle, sink EventSink) (Result, error) {
 	var result Result
 	var runErr error
 	if streaming, ok := r.runner.(StreamingRunner); ok && request.Stream {
@@ -17,9 +18,19 @@ func (r *Runtime) executeAgentAndFinalize(ctx context.Context, request Request, 
 	lifecycle.flushDelta()
 	var persistErr error
 	result.Evidence, persistErr = lifecycle.evidenceSnapshot()
-	request.RequireEvidence = request.RequireEvidence || evidenceOnUse && (len(result.Evidence) > 0 || persistErr != nil)
 	if request.Context.coverage != nil {
 		result.TargetStates = request.Context.coverage.snapshot(ctx.Err() != nil || result.Status == StatusCancelled, request.Context.RequireCoverage)
+	}
+	if (runErr != nil || result.Status == StatusCancelled || result.Status == StatusFailed || ctx.Err() != nil) && request.Purpose == PurposeDiagnosis && request.Stream {
+		// The provider may have timed out. Recheck authorization before publishing partial text.
+		accessCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		if _, accessErr := validateEvidenceOutput(accessCtx, request, &result); accessErr != nil {
+			result.Output, result.ErrorCode, result.ErrorMessage = "", "evidence_access", "当前已无权读取采集结果"
+			result.Status = StatusFailed
+			_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
+			return result, accessErr
+		}
 	}
 	if runErr != nil {
 		return finishAgentFailure(ctx, request, lifecycle, sink, result, runErr)
@@ -28,7 +39,7 @@ func (r *Runtime) executeAgentAndFinalize(ctx context.Context, request Request, 
 }
 
 func finishAgentFailure(ctx context.Context, request Request, lifecycle *executionLifecycle, sink EventSink, result Result, runErr error) (Result, error) {
-	if request.RequireEvidence {
+	if request.RequireEvidenceStorage {
 		result.Output = ""
 	}
 	if eventErr := lifecycle.firstSinkError(); eventErr != nil {
@@ -45,7 +56,7 @@ func finishAgentFailure(ctx context.Context, request Request, lifecycle *executi
 		code = "runtime"
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		status, code = StatusCancelled, "timeout"
+		status, code = StatusFailed, "timeout"
 	} else if errors.Is(ctx.Err(), context.Canceled) {
 		status, code = StatusCancelled, "cancelled"
 	}
@@ -64,10 +75,10 @@ func finishAgentFailure(ctx context.Context, request Request, lifecycle *executi
 }
 
 func finishAgentResult(ctx context.Context, request Request, lifecycle *executionLifecycle, sink EventSink, result Result, persistErr error) (Result, error) {
-	if request.RequireEvidence && (result.Status == StatusFailed || result.Status == StatusCancelled) {
+	if request.RequireEvidenceStorage && (result.Status == StatusFailed || result.Status == StatusCancelled) {
 		result.Output = ""
 	}
-	if persistErr != nil && request.RequireEvidence {
+	if persistErr != nil {
 		result.ExecutionID, result.Status, result.ErrorCode = request.ExecutionID, StatusFailed, "evidence_storage"
 		result.Output, result.ErrorMessage = "", "evidence could not be persisted"
 		_ = sink(Event{Type: "execution.failed", Status: result.Status, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
@@ -81,16 +92,14 @@ func finishAgentResult(ctx context.Context, request Request, lifecycle *executio
 		return result, eventErr
 	}
 	if err := ctx.Err(); err != nil {
-		result.ExecutionID, result.Status, result.ErrorCode, result.ErrorMessage = request.ExecutionID, StatusCancelled, "cancelled", publicError(err)
-		_ = sink(Event{Type: "execution.cancelled", Status: StatusCancelled, Payload: map[string]any{"error": publicError(err)}})
-		return result, err
+		return finishAgentFailure(ctx, request, lifecycle, sink, result, err)
 	}
 	result.ExecutionID = request.ExecutionID
 	if result.Status == "" || result.Status == StatusSucceeded {
 		ids, evidenceErr := validateEvidenceOutput(ctx, request, &result)
 		if evidenceErr != nil {
 			result.Output = ""
-			result.Status, result.ErrorCode, result.ErrorMessage = StatusFailed, "evidence_citation_invalid", publicError(evidenceErr)
+			result.Status, result.ErrorCode, result.ErrorMessage = StatusFailed, "evidence_access", "当前已无权读取采集结果"
 			_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
 			return result, evidenceErr
 		}
@@ -135,7 +144,7 @@ func finishAgentResult(ctx context.Context, request Request, lifecycle *executio
 		}})
 	} else {
 		if request.deferCompletion && request.Stream {
-			payload := map[string]any{"text": result.Output, "evidence_validated": request.RequireEvidence && !result.EvidenceIncomplete, "evidence_incomplete": result.EvidenceIncomplete}
+			payload := map[string]any{"text": result.Output, "evidence_validated": len(result.CitedEvidenceIDs) > 0 && !result.EvidenceIncomplete, "evidence_incomplete": result.EvidenceIncomplete}
 			if err := sink(Event{Type: "assistant.completed", Status: StatusRunning, Payload: payload}); err != nil {
 				result.Status, result.ErrorCode, result.ErrorMessage = StatusFailed, "event_sink", publicError(err)
 				_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})

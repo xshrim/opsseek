@@ -257,6 +257,7 @@ func (s *store) matchNotificationRule(ctx context.Context, tx pgx.Tx, task Task,
 		if !ruleIsActiveAt(item, time.Now()) || !ruleMatches(item, task, level, scopeType) {
 			continue
 		}
+		rows.Close()
 		channelRows, queryErr := tx.Query(ctx, `SELECT route.channel_id::text,route.subject_template,route.body_template,route.body_format FROM inspection_notification_rule_channels route JOIN notification_channels channel ON channel.id=route.channel_id WHERE route.rule_id=$1::text AND channel.status='active' AND channel.deleted_at IS NULL AND (channel.scope_id=$2::text OR (channel.share_with_children AND resource_scope_contains(channel.scope_id,$2::text))) ORDER BY route.channel_id`, item.ID, task.ScopeID)
 		if queryErr != nil {
 			return NotificationRule{}, nil, "", mapError(queryErr)
@@ -420,11 +421,15 @@ func validateNotificationTemplate(name, value string) error {
 }
 
 func renderNotificationTemplate(rule NotificationRule, task Task, run Run, scopeType string, targets []string, events []EventInput) (string, string) {
-	levelLabel := map[string]string{ResultNormal: "正常", ResultNotice: "提示", ResultWarning: "警告", ResultCritical: "严重"}[run.ResultLevel]
-	if levelLabel == "" {
-		levelLabel = run.ResultLevel
+	level := run.NotificationLevel
+	if level == "" {
+		level = run.ResultLevel
 	}
-	data := notificationTemplateData{Task: task, Scope: notificationTemplateScope{ID: task.ScopeID, Type: scopeType}, Run: run, Result: notificationTemplateResult{Level: run.ResultLevel, LevelLabel: levelLabel, NotificationRequested: run.NotificationRequested, Reason: run.NotificationReason, Content: run.ReportMarkdown, Partial: run.Partial, ErrorCode: run.ErrorCode, ErrorMessage: run.ErrorMessage, ToolCallCount: run.ToolCallCount, TotalTokens: run.TotalTokens}, Targets: targets, Events: events}
+	levelLabel := map[string]string{ResultNormal: "正常", ResultNotice: "提示", ResultWarning: "警告", ResultCritical: "严重"}[level]
+	if levelLabel == "" {
+		levelLabel = level
+	}
+	data := notificationTemplateData{Task: task, Scope: notificationTemplateScope{ID: task.ScopeID, Type: scopeType}, Run: run, Result: notificationTemplateResult{Level: level, LevelLabel: levelLabel, NotificationRequested: run.NotificationRequested, Reason: run.NotificationReason, Content: run.ReportMarkdown, Partial: run.Partial, ErrorCode: run.ErrorCode, ErrorMessage: run.ErrorMessage, ToolCallCount: run.ToolCallCount, TotalTokens: run.TotalTokens}, Targets: targets, Events: events}
 	subject, subjectErr := executeNotificationTemplate("subject", rule.SubjectTemplate, data)
 	message, messageErr := executeNotificationTemplate("body", rule.BodyTemplate, data)
 	if subjectErr != nil || strings.TrimSpace(subject) == "" {
@@ -432,6 +437,9 @@ func renderNotificationTemplate(rule NotificationRule, task Task, run Run, scope
 	}
 	if messageErr != nil || strings.TrimSpace(message) == "" {
 		message = notificationMessage(run, task)
+	}
+	if run.NotificationContent != "" {
+		message = run.NotificationContent
 	}
 	return subject, message
 }

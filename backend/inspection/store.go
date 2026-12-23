@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -31,7 +30,7 @@ type Store interface {
 	Heartbeat(context.Context, Job, time.Duration) (bool, error)
 	GetRun(context.Context, string) (Run, Task, []string, error)
 	StartRun(context.Context, Job) error
-	Checkpoint(context.Context, Job, []TargetState) error
+	Checkpoint(context.Context, Job, ExecutionResult) error
 	CompleteRun(context.Context, Job, ExecutionResult, error) error
 
 	ListRunsPage(context.Context, string, string, int, *RunCursor) ([]Run, bool, error)
@@ -529,7 +528,7 @@ func lockJob(ctx context.Context, tx pgx.Tx, job Job) (int, int, error) {
 func (s *store) GetRun(ctx context.Context, id string) (Run, Task, []string, error) {
 	var run Run
 	var taskRaw []byte
-	err := s.pool.QueryRow(ctx, `SELECT id::text,COALESCE(task_id::text,''),scope_id::text,trigger,status,window_start,window_end,report_markdown,result_level,notification_requested,notification_reason,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids,task_snapshot FROM inspection_runs WHERE id=$1::text`, id).Scan(&run.ID, &run.TaskID, &run.ScopeID, &run.Trigger, &run.Status, &run.WindowStart, &run.WindowEnd, &run.ReportMarkdown, &run.ResultLevel, &run.NotificationRequested, &run.NotificationReason, &run.ToolCallCount, &run.TotalTokens, &run.Partial, &run.ErrorCode, &run.ErrorMessage, &run.StartedAt, &run.CompletedAt, &run.ExecutionIDs, &run.EvidenceIDs, &taskRaw)
+	err := s.pool.QueryRow(ctx, `SELECT id::text,COALESCE(task_id::text,''),scope_id::text,trigger,status,window_start,window_end,report_markdown,result_level,notification_requested,notification_reason,notification_level,notification_content,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids,task_snapshot FROM inspection_runs WHERE id=$1::text`, id).Scan(&run.ID, &run.TaskID, &run.ScopeID, &run.Trigger, &run.Status, &run.WindowStart, &run.WindowEnd, &run.ReportMarkdown, &run.ResultLevel, &run.NotificationRequested, &run.NotificationReason, &run.NotificationLevel, &run.NotificationContent, &run.ToolCallCount, &run.TotalTokens, &run.Partial, &run.ErrorCode, &run.ErrorMessage, &run.StartedAt, &run.CompletedAt, &run.ExecutionIDs, &run.EvidenceIDs, &taskRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Run{}, Task{}, nil, ErrNotFound
 	}
@@ -545,6 +544,21 @@ func (s *store) GetRun(ctx context.Context, id string) (Run, Task, []string, err
 		return Run{}, Task{}, nil, err
 	}
 	run.TargetStates = targetStates[id]
+	rows, err := s.pool.Query(ctx, `SELECT result FROM inspection_batch_reports WHERE run_id=$1 ORDER BY execution_id`, id)
+	if err != nil {
+		return Run{}, Task{}, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var batch ExecutionResult
+		if err = rows.Scan(&batch); err != nil {
+			return Run{}, Task{}, nil, err
+		}
+		run.CompletedBatches = append(run.CompletedBatches, batch)
+	}
+	if err = rows.Err(); err != nil {
+		return Run{}, Task{}, nil, err
+	}
 	targets := make([]string, 0, len(run.TargetStates))
 	for _, state := range run.TargetStates {
 		targets = append(targets, state.ResourceID)
@@ -575,7 +589,8 @@ func (s *store) StartRun(ctx context.Context, job Job) error {
 
 // Commit only reusable observations. CompleteRun handles failed targets and
 // skips successes already committed here, including their tool counters.
-func (s *store) Checkpoint(ctx context.Context, job Job, states []TargetState) error {
+func (s *store) Checkpoint(ctx context.Context, job Job, batch ExecutionResult) error {
+	states := batch.TargetStates
 	var completed []TargetState
 	for _, state := range states {
 		if state.Status == "succeeded" && state.ExecutionID != "" && len(state.EvidenceIDs) > 0 {
@@ -593,6 +608,11 @@ func (s *store) Checkpoint(ctx context.Context, job Job, states []TargetState) e
 	if _, _, err = lockJob(ctx, tx, job); err != nil {
 		return err
 	}
+	if len(completed) == len(states) && !batch.Partial && len(batch.ExecutionIDs) == 1 && strings.TrimSpace(batch.ReportMarkdown) != "" {
+		if _, err = tx.Exec(ctx, `INSERT INTO inspection_batch_reports(run_id,execution_id,result) VALUES($1,$2,$3)`, job.RunID, batch.ExecutionIDs[0], batch); err != nil {
+			return err
+		}
+	}
 	if err = persistTargetStates(ctx, tx, job.RunID, completed); err != nil {
 		return err
 	}
@@ -602,7 +622,10 @@ func (s *store) Checkpoint(ctx context.Context, job Job, states []TargetState) e
 func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult, runErr error) error {
 	runID := job.RunID
 	if !validResultLevel(result.ResultLevel) {
-		result.ResultLevel = ResultNormal
+		result.ResultLevel = ResultWarning
+		if runErr == nil {
+			runErr = errors.New("invalid inspection result level")
+		}
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -644,7 +667,7 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 		status = RunCancelled
 	}
 	partial := result.Partial || runErr != nil && (strings.TrimSpace(result.ReportMarkdown) != "" || len(result.EvidenceIDs) > 0)
-	retrying := runErr != nil && attempt < maxAttempts && !taskDeleted && !errors.Is(runErr, context.Canceled)
+	retrying := runErr != nil && !IsInvalid(runErr) && attempt < maxAttempts && !taskDeleted && !errors.Is(runErr, context.Canceled)
 	if retrying {
 		status = RunQueued
 	} else {
@@ -662,7 +685,7 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 	}
 	if runErr != nil && !retrying {
 		result.ResultLevel = MaxResultLevel(result.ResultLevel, ResultWarning)
-		result.NotificationRequested = true
+		result.NotificationRequested = false
 		if strings.TrimSpace(result.NotificationReason) == "" {
 			result.NotificationReason = errorText(runErr)
 		}
@@ -671,12 +694,15 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 		result.NotificationRequested = false
 		result.NotificationReason = "手动试运行不通知"
 	}
+	if result.NotificationRequested && result.NotificationLevel == "" {
+		result.NotificationLevel = result.ResultLevel
+	}
 	completedAtSQL := "now()"
 	if retrying {
 		completedAtSQL = "NULL"
 	}
-	updateRunSQL := `UPDATE inspection_runs SET status=$2,report_markdown=$3,result_level=$4,notification_requested=$5,notification_reason=$6,tool_call_count=$7,total_tokens=$8,partial=$9,error_code=$10,error_message=$11,execution_ids=COALESCE($12::text[], '{}'),evidence_ids=COALESCE($13::text[], '{}'),completed_at=` + completedAtSQL + `,updated_at=now() WHERE id=$1::text`
-	tag, err := tx.Exec(ctx, updateRunSQL, runID, status, result.ReportMarkdown, result.ResultLevel, result.NotificationRequested, result.NotificationReason, result.ToolCallCount, result.TotalTokens, partial, errorCode(runErr), errorText(runErr), result.ExecutionIDs, result.EvidenceIDs)
+	updateRunSQL := `UPDATE inspection_runs SET status=$2,report_markdown=$3,result_level=$4,notification_requested=$5,notification_reason=$6,notification_level=$14,notification_content=$15,tool_call_count=$7,total_tokens=$8,partial=$9,error_code=$10,error_message=$11,execution_ids=COALESCE($12::text[], '{}'),evidence_ids=COALESCE($13::text[], '{}'),completed_at=` + completedAtSQL + `,updated_at=now() WHERE id=$1::text`
+	tag, err := tx.Exec(ctx, updateRunSQL, runID, status, result.ReportMarkdown, result.ResultLevel, result.NotificationRequested, result.NotificationReason, result.ToolCallCount, result.TotalTokens, partial, errorCode(runErr), errorText(runErr), result.ExecutionIDs, result.EvidenceIDs, result.NotificationLevel, result.NotificationContent)
 	if err != nil {
 		return mapError(err)
 	}
@@ -745,7 +771,7 @@ func (s *store) createRunNotifications(ctx context.Context, tx pgx.Tx, runID str
 			return err
 		}
 	}
-	rule, channelTemplates, scopeType, err := s.matchNotificationRule(ctx, tx, task, result.ResultLevel)
+	rule, channelTemplates, scopeType, err := s.matchNotificationRule(ctx, tx, task, result.NotificationLevel)
 	if err != nil || rule.ID == "" {
 		return err
 	}
@@ -753,7 +779,7 @@ func (s *store) createRunNotifications(ctx context.Context, tx pgx.Tx, runID str
 		ID: runID, TaskID: task.ID, ScopeID: task.ScopeID, Trigger: trigger,
 		Status: status, WindowStart: windowStart, WindowEnd: windowEnd,
 		ReportMarkdown: result.ReportMarkdown, ResultLevel: result.ResultLevel,
-		NotificationRequested: true, NotificationReason: result.NotificationReason,
+		NotificationRequested: true, NotificationReason: result.NotificationReason, NotificationLevel: result.NotificationLevel, NotificationContent: result.NotificationContent,
 		ToolCallCount: result.ToolCallCount, TotalTokens: result.TotalTokens,
 		Partial: partial, ErrorCode: errorCode(runErr), ErrorMessage: errorText(runErr),
 		StartedAt: startedAt, CompletedAt: completedAt,
@@ -763,7 +789,9 @@ func (s *store) createRunNotifications(ctx context.Context, tx pgx.Tx, runID str
 		channelRule.SubjectTemplate = channel.SubjectTemplate
 		channelRule.BodyTemplate = channel.BodyTemplate
 		subject, message := renderNotificationTemplate(channelRule, task, run, scopeType, targets, events)
-		message += fmt.Sprintf("\n\n目标覆盖：%d / %d", checked, len(targets))
+		if result.NotificationContent == "" {
+			message += fmt.Sprintf("\n\n目标覆盖：%d / %d", checked, len(targets))
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO inspection_run_notifications(run_id,scope_id,rule_id,channel_id,subject,message,body_format,max_attempts) VALUES($1::text,$2::text,$3::text,$4::text,$5,$6,$7,3) ON CONFLICT(run_id,channel_id) DO NOTHING`, runID, task.ScopeID, rule.ID, channel.ChannelID, subject, message, channel.BodyFormat); err != nil {
 			return mapError(err)
 		}
@@ -804,8 +832,8 @@ func closeUnfinishedTargets(ctx context.Context, tx pgx.Tx, runID string, cancel
 
 func loadPreviousExecutionResult(ctx context.Context, tx pgx.Tx, runID string) (ExecutionResult, error) {
 	var result ExecutionResult
-	err := tx.QueryRow(ctx, `SELECT report_markdown,result_level,notification_requested,notification_reason,tool_call_count,total_tokens,execution_ids,evidence_ids FROM inspection_runs WHERE id=$1`, runID).
-		Scan(&result.ReportMarkdown, &result.ResultLevel, &result.NotificationRequested, &result.NotificationReason, &result.ToolCallCount, &result.TotalTokens, &result.ExecutionIDs, &result.EvidenceIDs)
+	err := tx.QueryRow(ctx, `SELECT report_markdown,result_level,notification_requested,notification_reason,notification_level,notification_content,tool_call_count,total_tokens,execution_ids,evidence_ids FROM inspection_runs WHERE id=$1`, runID).
+		Scan(&result.ReportMarkdown, &result.ResultLevel, &result.NotificationRequested, &result.NotificationReason, &result.NotificationLevel, &result.NotificationContent, &result.ToolCallCount, &result.TotalTokens, &result.ExecutionIDs, &result.EvidenceIDs)
 	return result, err
 }
 
@@ -817,12 +845,12 @@ func mergeExecutionAttempt(previous, current ExecutionResult, successful bool) E
 	if successful {
 		return current
 	}
-	reports := []string{previous.ReportMarkdown, current.ReportMarkdown}
-	current.ReportMarkdown = strings.Join(slices.DeleteFunc(reports, func(report string) bool { return strings.TrimSpace(report) == "" }), "\n\n---\n\n")
-	current.ResultLevel = MaxResultLevel(previous.ResultLevel, current.ResultLevel)
-	if previous.NotificationRequested && !current.NotificationRequested {
-		current.NotificationRequested, current.NotificationReason = true, previous.NotificationReason
+	// A nonempty attempt already includes all reauthorized checkpoints.
+	if current.ReportMarkdown == "" && len(current.TargetStates) == 0 && !current.Partial {
+		current.ReportMarkdown = previous.ReportMarkdown
 	}
+	current.ResultLevel = MaxResultLevel(previous.ResultLevel, current.ResultLevel)
+	current.NotificationRequested = false
 	return current
 }
 
@@ -838,7 +866,7 @@ func (s *store) ListRunsPage(ctx context.Context, scopeID, taskID string, limit 
 		SELECT id FROM scopes WHERE id=$1::text AND status='active' AND deleted_at IS NULL
 		UNION
 		SELECT child.id FROM scopes child JOIN visible_scopes parent ON child.parent_scope_id=parent.id WHERE child.status='active' AND child.deleted_at IS NULL
-	) SELECT id::text,COALESCE(task_id::text,''),COALESCE(task_snapshot->>'name','巡检任务'),scope_id::text,trigger,status,window_start,window_end,report_markdown,result_level,notification_requested,notification_reason,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids FROM inspection_runs WHERE scope_id IN (SELECT id FROM visible_scopes) AND ($2 = '' OR task_id=$2::text) AND ($3::timestamptz IS NULL OR (window_start,id)<($3::timestamptz,$4::text)) ORDER BY window_start DESC,id DESC LIMIT $5`
+	) SELECT id::text,COALESCE(task_id::text,''),COALESCE(task_snapshot->>'name','巡检任务'),scope_id::text,trigger,status,window_start,window_end,report_markdown,result_level,notification_requested,notification_reason,notification_level,notification_content,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids FROM inspection_runs WHERE scope_id IN (SELECT id FROM visible_scopes) AND ($2 = '' OR task_id=$2::text) AND ($3::timestamptz IS NULL OR (window_start,id)<($3::timestamptz,$4::text)) ORDER BY window_start DESC,id DESC LIMIT $5`
 	args := []any{scopeID, taskID, beforeCreatedAt, beforeID, limit + 1}
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
@@ -848,7 +876,7 @@ func (s *store) ListRunsPage(ctx context.Context, scopeID, taskID string, limit 
 	items := []Run{}
 	for rows.Next() {
 		var item Run
-		if err := rows.Scan(&item.ID, &item.TaskID, &item.TaskName, &item.ScopeID, &item.Trigger, &item.Status, &item.WindowStart, &item.WindowEnd, &item.ReportMarkdown, &item.ResultLevel, &item.NotificationRequested, &item.NotificationReason, &item.ToolCallCount, &item.TotalTokens, &item.Partial, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.ExecutionIDs, &item.EvidenceIDs); err != nil {
+		if err := rows.Scan(&item.ID, &item.TaskID, &item.TaskName, &item.ScopeID, &item.Trigger, &item.Status, &item.WindowStart, &item.WindowEnd, &item.ReportMarkdown, &item.ResultLevel, &item.NotificationRequested, &item.NotificationReason, &item.NotificationLevel, &item.NotificationContent, &item.ToolCallCount, &item.TotalTokens, &item.Partial, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.ExecutionIDs, &item.EvidenceIDs); err != nil {
 			return nil, false, err
 		}
 		items = append(items, item)

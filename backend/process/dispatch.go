@@ -41,7 +41,7 @@ type taskSource struct {
 func taskSources() []taskSource {
 	return []taskSource{
 		{kind: "diagnosis", query: `SELECT id,created_at FROM diagnosis_sessions WHERE (created_at,id)>($1::timestamptz,$2) AND status IN ('queued','planning','collecting','analyzing') AND (lease_expires_at IS NULL OR lease_expires_at<=now()) ORDER BY created_at,id LIMIT 200`},
-		{kind: "diagnosis-chain", query: `SELECT id,started_at FROM diagnosis_runs WHERE (started_at,id)>($1::timestamptz,$2) AND (causal_chain_status='queued' OR (causal_chain_status='running' AND causal_chain_lease_until<=now())) ORDER BY started_at,id LIMIT 200`},
+		{kind: "diagnosis-chain", query: `SELECT id,started_at FROM diagnosis_runs WHERE (started_at,id)>($1::timestamptz,$2) AND NOT superseded AND (causal_chain_status='queued' OR (causal_chain_status='running' AND causal_chain_lease_until<=now())) ORDER BY started_at,id LIMIT 200`},
 		{kind: "inspection", query: `SELECT id,created_at FROM inspection_jobs WHERE (created_at,id)>($1::timestamptz,$2) AND ((status='queued' AND available_at<=now()) OR (status='leased' AND lease_expires_at<=now())) ORDER BY created_at,id LIMIT 200`},
 		{kind: "workflow", query: `SELECT id,created_at FROM ai_workflow_runs WHERE (created_at,id)>($1::timestamptz,$2) AND (status='queued' OR (status='running' AND (lease_until IS NULL OR lease_until<=now()))) ORDER BY created_at,id LIMIT 200`},
 		{kind: "notification", query: `SELECT id,created_at FROM inspection_run_notifications WHERE (created_at,id)>($1::timestamptz,$2) AND ((status='queued' AND available_at<=now()) OR (status='leased' AND lease_expires_at<=now())) ORDER BY created_at,id LIMIT 200`},

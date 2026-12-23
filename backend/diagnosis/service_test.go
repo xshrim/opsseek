@@ -169,12 +169,33 @@ func TestServiceReplaceTargetsValidatesAndReplacesAtomically(t *testing.T) {
 		"new-2": {ID: "new-2", ScopeID: "scope-1"},
 	}}, nil)
 	ctx := authorization.WithResourceFilter(context.Background(), authorization.ResourceFilter{SubjectID: "actor-1", ScopeIDs: []string{"scope-1"}})
-	items, err := service.ReplaceTargets(ctx, "session-1", []string{"new-1", "new-1", "new-2"})
+	items, err := service.ReplaceTargets(ctx, "session-1", []string{"new-1", "new-1", "new-2"}, nil)
 	if err != nil || len(items) != 2 || len(store.targets) != 2 {
 		t.Fatalf("ReplaceTargets() = %#v, %v; stored=%#v", items, err, store.targets)
 	}
-	if _, err := service.ReplaceTargets(ctx, "session-1", []string{"hidden"}); !errors.Is(err, authorization.ErrForbidden) {
+	if _, err := service.ReplaceTargets(ctx, "session-1", []string{"hidden"}, nil); !errors.Is(err, authorization.ErrForbidden) {
 		t.Fatalf("unauthorized replacement error = %v, want ErrForbidden", err)
+	}
+}
+
+func TestSessionSelectionRespectsExplicitResourceChanges(t *testing.T) {
+	store := &memoryStore{}
+	service := NewService(store, fakeResources{items: map[string]resource.Resource{"repo": {ID: "repo", ScopeID: "scope-1"}}}, fakeApplications{
+		item:      appdomain.Application{ProjectScopeID: "scope-1", Status: "active"},
+		resources: []string{"repo"},
+	})
+	ctx := authorization.WithResourceFilter(t.Context(), authorization.ResourceFilter{SubjectID: "actor", ScopeIDs: []string{"scope-1"}})
+	if _, err := service.Start(ctx, StartInput{ScopeID: "scope-1", ActorUserID: "actor", ApplicationIDs: []string{"app"}, TargetResourceIDs: []string{}, Question: "hello"}); err != nil || len(store.started.TargetResourceIDs) != 0 {
+		t.Fatalf("explicitly cleared resource returned: %v %v", store.started.TargetResourceIDs, err)
+	}
+	if _, err := service.ReplaceTargets(ctx, "session-1", []string{"repo"}, []string{"other"}); err != nil || !strings.Contains(string(store.session.ApplicationContext), `"id":"other"`) {
+		t.Fatalf("selection=%s %v", store.session.ApplicationContext, err)
+	}
+	if _, err := service.ReplaceTargets(ctx, "session-1", []string{"hidden"}, []string{}); !errors.Is(err, authorization.ErrForbidden) || len(store.session.ApplicationIDs) != 1 || len(store.targets) != 1 {
+		t.Fatalf("rejected update changed selection: %v", err)
+	}
+	if _, err := service.ReplaceTargets(ctx, "session-1", []string{}, []string{}); err != nil || string(store.session.ApplicationContext) != "{}" || len(store.targets) != 0 {
+		t.Fatalf("clearing selection: %v", err)
 	}
 }
 
@@ -281,13 +302,13 @@ func TestServiceStartAddsApplicationContextResources(t *testing.T) {
 	}
 	service := NewService(store, resources, applications)
 	ctx := authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{ScopeIDs: []string{"scope-1"}})
-	if _, err := service.Start(ctx, StartInput{ScopeID: "scope-1", ActorUserID: "actor-1", ApplicationIDs: []string{"app-1", "app-2"}, Question: "inspect", TargetResourceIDs: []string{"explicit-1"}}); err != nil {
+	if _, err := service.Start(ctx, StartInput{ScopeID: "scope-1", ActorUserID: "actor-1", ApplicationIDs: []string{"app-1", "app-2"}, Question: "inspect"}); err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
 	if resources.metadataCalls != 1 {
 		t.Fatalf("application resource metadata queries = %d, want one batch", resources.metadataCalls)
 	}
-	want := []string{"runtime-1", "database-1", "explicit-1"}
+	want := []string{"runtime-1", "database-1"}
 	if len(store.started.TargetResourceIDs) != len(want) {
 		t.Fatalf("context resources = %v, want %v", store.started.TargetResourceIDs, want)
 	}
@@ -307,6 +328,19 @@ func TestServiceStartAddsApplicationContextResources(t *testing.T) {
 	}
 	if len(snapshot.Applications) != 2 || snapshot.Applications[0].Application.Name != "Orders" || snapshot.Applications[1].Application.ID != "app-2" || len(snapshot.Applications[0].Resources) != 1 || snapshot.Applications[0].Resources[0].Type != "数据库" || snapshot.Applications[0].Resources[0].Binding["database"] != "orders" || snapshot.Applications[0].Dependencies[0].Type != "应用" {
 		t.Fatalf("application context snapshot = %#v", snapshot)
+	}
+}
+
+func TestExecutionSelectionChecksLinkedResourcesAfterQueueing(t *testing.T) {
+	service := Service{resources: fakeResources{items: map[string]resource.Resource{"db": {ID: "db", ScopeID: "team"}}}, applications: fakeApplications{item: appdomain.Application{ID: "app", ProjectScopeID: "project"}}}
+	session := Session{ApplicationIDs: []string{"app"}, ApplicationContext: json.RawMessage(`{"applications":[{"application":{"id":"app"},"resources":[{"id":"db"}]}]}`)}
+	allowed := authorization.WithResourceUseFilter(t.Context(), authorization.ResourceFilter{ScopeIDs: []string{"team"}})
+	if err := service.checkExecutionSelection(allowed, session, nil); err != nil {
+		t.Fatal(err)
+	}
+	denied := authorization.WithResourceUseFilter(t.Context(), authorization.ResourceFilter{ScopeIDs: []string{"project"}})
+	if err := service.checkExecutionSelection(denied, session, nil); err != authorization.ErrForbidden {
+		t.Fatalf("revoked resource: %v", err)
 	}
 }
 
@@ -392,7 +426,10 @@ func (*memoryStore) Delete(context.Context, string) error                      {
 func (m *memoryStore) Targets(context.Context, string) ([]Target, error)       { return m.targets, nil }
 func (*memoryStore) AddTarget(context.Context, string, string) (Target, error) { return Target{}, nil }
 func (*memoryStore) RemoveTarget(context.Context, string, string) error        { return nil }
-func (m *memoryStore) ReplaceTargets(_ context.Context, sessionID string, resourceIDs []string) ([]Target, error) {
+func (m *memoryStore) ReplaceTargets(_ context.Context, sessionID string, resourceIDs, applicationIDs []string, snapshot json.RawMessage) ([]Target, error) {
+	if applicationIDs != nil {
+		m.session.ApplicationIDs, m.session.ApplicationContext = applicationIDs, snapshot
+	}
 	m.targets = make([]Target, 0, len(resourceIDs))
 	for _, resourceID := range resourceIDs {
 		m.targets = append(m.targets, Target{SessionID: sessionID, ResourceID: resourceID})
@@ -424,19 +461,17 @@ func (*memoryStore) Evidence(context.Context, string, string) ([]Evidence, error
 func (*memoryStore) EvidencePage(context.Context, string, int, *pagination.Position) ([]Evidence, bool, *pagination.Position, error) {
 	return []Evidence{}, false, nil, nil
 }
-func (*memoryStore) RecentEvidence(context.Context, string, int) ([]Evidence, error) { return nil, nil }
+func (*memoryStore) RecentEvidence(context.Context, string, []string, string) ([]Evidence, error) {
+	return nil, nil
+}
 func (*memoryStore) EvidenceForRun(context.Context, string, string) ([]Evidence, error) {
 	return nil, nil
 }
 func (*memoryStore) RecentEvents(context.Context, string, string, int) ([]Event, error) {
 	return nil, nil
 }
-func (*memoryStore) Runs(context.Context, string) ([]Run, error) { return nil, nil }
-func (*memoryStore) SaveCausalChain(context.Context, CausalChain) (CausalChain, error) {
-	return CausalChain{}, nil
-}
+func (*memoryStore) Runs(context.Context, string) ([]Run, error)                 { return nil, nil }
 func (*memoryStore) CausalChains(context.Context, string) ([]CausalChain, error) { return nil, nil }
-func (*memoryStore) SaveReport(context.Context, Report) (Report, error)          { return Report{}, nil }
 func (*memoryStore) Report(context.Context, string) (Report, error)              { return Report{}, ErrNotFound }
 func (m *memoryStore) SetStatus(context.Context, string, Status) error {
 	return nil
@@ -484,4 +519,8 @@ func (s *memoryStore) EventsAfter(ctx context.Context, id string, after int64, l
 }
 func (s *memoryStore) EventsAfterRun(ctx context.Context, id, _ string, _ int, after int64, limit int) ([]Event, error) {
 	return s.EventsAfter(ctx, id, after, limit)
+}
+
+func (*memoryStore) SetModel(context.Context, string, string, string) (Session, error) {
+	return Session{}, nil
 }

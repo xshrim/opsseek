@@ -115,15 +115,19 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	stale := job
 	stale.Attempt--
 	states := []inspection.TargetState{{ResourceID: resource, Status: "succeeded", ToolCalls: 2, ExecutionID: "execution", EvidenceIDs: []string{"evidence"}}}
-	if err = store.Checkpoint(ctx, stale, states); !errors.Is(err, inspection.ErrConflict) {
+	batch := inspection.ExecutionResult{TargetStates: states, ExecutionIDs: []string{"execution"}, ResultLevel: inspection.ResultCritical, ReportMarkdown: "已完成的批次", TotalTokens: 42}
+	if err = store.Checkpoint(ctx, stale, batch); !errors.Is(err, inspection.ErrConflict) {
 		t.Fatalf("stale checkpoint: %v", err)
 	}
-	if err = store.Checkpoint(ctx, job, states); err != nil {
+	if err = store.Checkpoint(ctx, job, batch); err != nil {
 		t.Fatal(err)
 	}
 	beforeFinish, _, _, err := store.GetRun(ctx, id)
 	if err != nil || len(beforeFinish.TargetStates) != 1 || beforeFinish.TargetStates[0].ExecutionID != "execution" {
 		t.Fatalf("checkpoint missing before completion: %+v %v", beforeFinish, err)
+	}
+	if len(beforeFinish.CompletedBatches) != 1 || beforeFinish.CompletedBatches[0].ReportMarkdown != batch.ReportMarkdown || beforeFinish.CompletedBatches[0].TotalTokens != 42 || len(beforeFinish.CompletedBatches[0].TargetStates) != 1 {
+		t.Fatalf("batch report missing: %+v", beforeFinish.CompletedBatches)
 	}
 	if err = store.CompleteRun(ctx, stale, inspection.ExecutionResult{}, failure); err == nil {
 		t.Fatal("stale lease attempt saved report")
@@ -180,7 +184,7 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	if err = store.StartRun(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	if err = store.Checkpoint(ctx, first, states); err != nil {
+	if err = store.Checkpoint(ctx, first, batch); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = pool.Exec(ctx, `UPDATE inspection_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1`, jobID); err != nil {
@@ -193,7 +197,7 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	if err = store.StartRun(ctx, second); err != nil {
 		t.Fatal(err)
 	}
-	if err = store.Checkpoint(ctx, first, states); !errors.Is(err, inspection.ErrConflict) {
+	if err = store.Checkpoint(ctx, first, batch); !errors.Is(err, inspection.ErrConflict) {
 		t.Fatalf("stale owner: %v", err)
 	}
 	run, _, _, err = store.GetRun(ctx, id)
@@ -203,6 +207,30 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	got := run.TargetStates[0]
 	if got.Status != "succeeded" || got.ToolCalls != 2 || got.ExecutionID != "execution" || len(got.EvidenceIDs) != 1 || got.EvidenceIDs[0] != "evidence" {
 		t.Fatalf("lost checkpoint: %+v", got)
+	}
+	// A scheduled status report can request a delivery level independent of the result.
+	var rule string
+	if err = pool.QueryRow(ctx, `INSERT INTO inspection_notification_rules(scope_id,name,conditions,subject_template,body_template)
+ VALUES($1,'日报','[{"field":"result_level","operator":"equals","values":["notice"]}]','{{result.level}}','{{report}}') RETURNING id`, scope).Scan(&rule); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `INSERT INTO inspection_notification_rule_channels(rule_id,channel_id,subject_template,body_template) VALUES($1,$2,'{{result.level}}','{{report}}')`, rule, channel); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, "UPDATE inspection_runs SET trigger='schedule' WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	daily := inspection.ExecutionResult{ResultLevel: inspection.ResultNormal, ReportMarkdown: "完整状态报告", NotificationRequested: true, NotificationLevel: inspection.ResultNotice, NotificationContent: "在线 3 台"}
+	if err = store.CompleteRun(ctx, second, daily, nil); err != nil {
+		t.Fatal(err)
+	}
+	var subject, body string
+	if err = pool.QueryRow(ctx, `SELECT subject,message FROM inspection_run_notifications WHERE run_id=$1 AND channel_id=$2`, id, channel).Scan(&subject, &body); err != nil || subject != "提示" || body != "在线 3 台" {
+		t.Fatalf("delivery: %q %q %v", subject, body, err)
+	}
+	run, _, _, err = store.GetRun(ctx, id)
+	if err != nil || run.ResultLevel != inspection.ResultNormal || run.NotificationLevel != inspection.ResultNotice || run.ReportMarkdown != daily.ReportMarkdown || run.NotificationContent != body {
+		t.Fatalf("report: %+v %v", run, err)
 	}
 }
 

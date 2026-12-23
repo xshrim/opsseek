@@ -153,10 +153,10 @@ func TestMergeExecutionAttemptPreservesAccumulatedRunState(t *testing.T) {
 		t.Fatal(recovered)
 	}
 	merged := mergeExecutionAttempt(previous, current, false)
-	if merged.ReportMarkdown != "首轮发现数据库连接拥塞。\n\n---\n\n重试检查恢复正常。" {
+	if merged.ReportMarkdown != current.ReportMarkdown {
 		t.Fatalf("merged report = %q", merged.ReportMarkdown)
 	}
-	if merged.ResultLevel != ResultWarning || !merged.NotificationRequested || merged.NotificationReason != "连接池拥塞" {
+	if merged.ResultLevel != ResultWarning || merged.NotificationRequested || merged.NotificationReason != "" {
 		t.Fatalf("merged notification state = %+v", merged)
 	}
 	if merged.ToolCallCount != 5 || merged.TotalTokens != 200 || len(merged.ExecutionIDs) != 2 || len(merged.EvidenceIDs) != 2 {

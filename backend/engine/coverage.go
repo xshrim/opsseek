@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -34,6 +35,9 @@ func RunTargetBatches[T any](targets []string, run func(int, []string) T) []T {
 	return results
 }
 
+// ResourceRef is shared by the main tool registry and delegated investigations.
+func ResourceRef(index int) string { return fmt.Sprintf("target_%d", index+1) }
+
 func (r *Runtime) setupDynamicContext(ctx context.Context, request *Request) (func(), error) {
 	targetRequest := request.Context
 	refs := make(map[string]string, len(targetRequest.ResourceIDs))
@@ -51,10 +55,16 @@ func (r *Runtime) setupDynamicContext(ctx context.Context, request *Request) (fu
 		if byID[id] != "" {
 			continue
 		}
-		ref := fmt.Sprintf("target_%d", len(refs)+1)
+		ref := ResourceRef(len(refs))
 		refs[ref], byID[id] = id, ref
 		orderedRefs = append(orderedRefs, ref)
 		coverage.add(id, ref)
+		if options := targetRequest.BindingOptions[id]; len(options) > 0 {
+			bindings[id] = options[0]
+			if len(options) > 1 {
+				coverage.byID[id].requiredBindings = len(options)
+			}
+		}
 	}
 	const pageSize = 16
 	readSummaries := func(ctx context.Context, page []string) []ContextResource {
@@ -81,6 +91,7 @@ func (r *Runtime) setupDynamicContext(ctx context.Context, request *Request) (fu
 			entry := ContextResource{ID: refsByID[id], Status: "unavailable"}
 			if item, ok := byID[id]; ok {
 				entry.Name, entry.Kind, entry.Status = item.Name, item.Kind, item.Status
+				entry.bindingChoices = targetRequest.BindingOptions[id]
 			}
 			items = append(items, entry)
 		}
@@ -88,7 +99,7 @@ func (r *Runtime) setupDynamicContext(ctx context.Context, request *Request) (fu
 	}
 	active := &ResolvedContext{}
 	lock := &sync.RWMutex{}
-	activeID := ""
+	activeID, activeBinding := "", 0
 	discoveryEnabled := !targetRequest.RequireCoverage && slices.ContainsFunc(request.InternalTools, func(item Tool) bool {
 		return item.Definition().Source == "diagnosis-scope"
 	})
@@ -104,7 +115,7 @@ func (r *Runtime) setupDynamicContext(ctx context.Context, request *Request) (fu
 				ref := byID[item.ID]
 				if ref == "" {
 					// Only server-returned discovery results can extend this set.
-					ref = fmt.Sprintf("target_%d", len(refs)+1)
+					ref = ResourceRef(len(refs))
 					refs[ref], byID[item.ID] = item.ID, ref
 					orderedRefs = append(orderedRefs, ref)
 					if len(item.Binding) > 0 {
@@ -136,9 +147,9 @@ func (r *Runtime) setupDynamicContext(ctx context.Context, request *Request) (fu
 			}
 			end := min(offset+pageSize, len(orderedRefs))
 			items := readSummaries(listCtx, orderedRefs[offset:end])
-			targets := make([]map[string]string, 0, len(items))
+			targets := make([]map[string]any, 0, len(items))
 			for _, item := range items {
-				targets = append(targets, map[string]string{"resource_ref": item.ID, "name": item.Name, "kind": item.Kind, "status": item.Status})
+				targets = append(targets, item.targetSummary())
 			}
 			output := map[string]any{"targets": targets, "total": len(orderedRefs)}
 			if end < len(orderedRefs) {
@@ -154,8 +165,8 @@ func (r *Runtime) setupDynamicContext(ctx context.Context, request *Request) (fu
 	request.ResolvedContext = active
 	request.InternalTools = append(request.InternalTools, ToolFunc{Def: ToolDefinition{
 		Name: "load_resource_context", Source: "engine-context", ReadOnly: true,
-		Description: "按需加载当前范围内一个授权目标的原生只读工具和事实。",
-		InputSchema: []byte(`{"type":"object","properties":{"resource_ref":{"type":"string","maxLength":40}},"required":["resource_ref"],"additionalProperties":false}`),
+		Description: "加载授权目标的只读工具。存在 bindings 时须指定其中的 binding 编号。",
+		InputSchema: []byte(`{"type":"object","properties":{"resource_ref":{"type":"string","maxLength":40},"binding":{"type":"integer","minimum":1}},"required":["resource_ref"],"additionalProperties":false}`),
 	}, Fn: func(loadCtx context.Context, args map[string]any) (ToolResult, error) {
 		ref, _ := args["resource_ref"].(string)
 		lock.Lock()
@@ -164,8 +175,22 @@ func (r *Runtime) setupDynamicContext(ctx context.Context, request *Request) (fu
 		if !ok {
 			return ToolResult{}, ErrToolDenied
 		}
-		if activeID == id {
+		options := targetRequest.BindingOptions[id]
+		choice := 1
+		if raw, exists := args["binding"]; exists {
+			n, err := strconv.Atoi(fmt.Sprint(raw))
+			if err != nil || n < 1 || n > max(1, len(options)) {
+				return ToolResult{}, ErrToolInvalid
+			}
+			choice = n
+		} else if len(options) > 1 {
+			return ToolResult{}, fmt.Errorf("%w: choose binding 1..%d", ErrToolInvalid, len(options))
+		}
+		if activeID == id && activeBinding == choice {
 			return ToolResult{Output: map[string]any{"resource_ref": ref, "already_loaded": true}}, nil
+		}
+		if len(options) > 0 {
+			bindings[id] = options[choice-1]
 		}
 		resolved, err := r.resolver.Resolve(loadCtx, ContextRequest{
 			ResourceIDs: []string{id}, ResourceBindings: bindings,
@@ -185,8 +210,9 @@ func (r *Runtime) setupDynamicContext(ctx context.Context, request *Request) (fu
 		resolved.Tools = slices.DeleteFunc(resolved.Tools, func(def ToolDefinition) bool { return !def.ReadOnly })
 		active.close()
 		*active = resolved
-		activeID = id
-		coverage.markLoaded(id)
+		active.bindingIndex = choice
+		activeID, activeBinding = id, choice
+		coverage.selectBinding(id, choice)
 		item := resolved.Resources[0]
 		return ToolResult{Output: map[string]any{
 			"resource_ref": ref, "resource": map[string]string{"name": item.Name, "kind": item.Kind},
@@ -199,13 +225,27 @@ func (r *Runtime) setupDynamicContext(ctx context.Context, request *Request) (fu
 	return active.close, nil
 }
 
+func (item ContextResource) targetSummary() map[string]any {
+	entry := map[string]any{"resource_ref": item.ID, "name": item.Name, "kind": item.Kind, "status": item.Status}
+	if len(item.bindingChoices) > 1 {
+		options := make([]map[string]any, 0, len(item.bindingChoices))
+		for i, value := range item.bindingChoices {
+			options = append(options, map[string]any{"binding": i + 1, "locator": StripModelInternalIDs(redactValue(value))})
+		}
+		entry["bindings"] = options
+	}
+	return entry
+}
+
 type trackedTarget struct {
+	requiredBindings, activeBinding int
 	TargetExecutionState
 	observations map[string]bool
 	latestCalls  map[checkOperation]checkAcquisition
 }
 
 type checkOperation struct {
+	binding      int
 	tool         string
 	argumentHash [32]byte
 }
@@ -247,10 +287,11 @@ func (c *executionCoverage) loadFailed(id string, err error) {
 	}
 }
 
-func (c *executionCoverage) markLoaded(id string) {
+func (c *executionCoverage) selectBinding(id string, choice int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if target := c.byID[id]; target != nil && target.Status != "cancelled" {
+		target.activeBinding = choice
 		target.Status, target.ErrorCode = "context_loaded", ""
 	}
 }
@@ -267,13 +308,13 @@ func (c *executionCoverage) observe(observation ToolObservation) {
 		target.Status, target.ErrorCode = observation.ErrorCode, observation.ErrorCode
 	}
 	target.ToolCalls++
-	eligible := observation.Status == StatusSucceeded && !observation.Result.Truncated
+	eligible := observation.EvidenceID != "" && observation.Status == StatusSucceeded && !observation.Result.Truncated
 	target.observations[observation.EvidenceID] = eligible
 	// A newer successful retry resolves an earlier acquisition failure of
 	// the same operation. Parallel responses may finish out of order.
 	sequence := observation.CallSequence
 	args, _ := json.Marshal(observation.Arguments)
-	operation := checkOperation{tool: observation.ToolName, argumentHash: sha256.Sum256(args)}
+	operation := checkOperation{binding: target.activeBinding, tool: observation.ToolName, argumentHash: sha256.Sum256(args)}
 	if previous := target.latestCalls[operation]; sequence >= previous.sequence {
 		target.latestCalls[operation] = checkAcquisition{sequence: sequence, eligible: eligible}
 	}
@@ -282,41 +323,35 @@ func (c *executionCoverage) observe(observation ToolObservation) {
 func (c *executionCoverage) finishTool(refs map[string]string) Tool {
 	return ToolFunc{Def: ToolDefinition{
 		Name: "finish_resource_check", Source: "engine-context", ReadOnly: true,
-		Description: "记录已检查目标的结论。提交同一目标的有效证据 ID。若存在未完成、部分或失败的检查，将 status 设为 incomplete。",
-		InputSchema: []byte(`{"type":"object","properties":{"resource_ref":{"type":"string"},"status":{"type":"string","enum":["complete","incomplete"]},"evidence_ids":{"type":"array","items":{"type":"string"},"maxItems":64}},"required":["resource_ref","status","evidence_ids"],"additionalProperties":false}`),
+		Description: "记录已检查目标的结论。系统自动关联该目标的采集记录。若存在未完成、部分或失败的检查，将 status 设为 incomplete。",
+		InputSchema: []byte(`{"type":"object","properties":{"resource_ref":{"type":"string"},"status":{"type":"string","enum":["complete","incomplete"]}},"required":["resource_ref","status"],"additionalProperties":false}`),
 	}, Fn: func(_ context.Context, args map[string]any) (ToolResult, error) {
 		ref, _ := args["resource_ref"].(string)
 		status, _ := args["status"].(string)
-		refsRaw, _ := args["evidence_ids"].([]any)
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		target := c.byID[refs[ref]]
 		if target == nil {
 			return ToolResult{}, ErrToolDenied
 		}
-		var ids []string
-		for _, raw := range refsRaw {
-			id, _ := raw.(string)
-			eligible, ok := target.observations[id]
-			if strings.TrimSpace(id) == "" || !ok || status == "complete" && !eligible {
-				return ToolResult{}, fmt.Errorf("%w: cite evidence for this target and completion status", ErrToolInvalid)
-			}
-			ids = append(ids, id)
-		}
 		if status == "complete" {
-			if len(ids) == 0 || target.Status != "running" {
+			if !hasCompleteObservation(target.observations) || target.Status != "running" {
 				return ToolResult{}, fmt.Errorf("%w: target requires a completed resource observation", ErrToolInvalid)
 			}
-			for _, acquisition := range target.latestCalls {
+			checked := map[int]bool{}
+			for operation, acquisition := range target.latestCalls {
+				checked[operation.binding] = true
 				if !acquisition.eligible {
 					return ToolResult{}, fmt.Errorf("%w: the target still contains incomplete acquisitions", ErrToolInvalid)
 				}
+			}
+			if len(checked) < target.requiredBindings {
+				return ToolResult{}, fmt.Errorf("%w: check all %d bindings before completing the resource", ErrToolInvalid, target.requiredBindings)
 			}
 			target.Status, target.ErrorCode = "succeeded", ""
 		} else {
 			target.Status, target.ErrorCode = "failed", "check_incomplete"
 		}
-		target.EvidenceIDs = ids
 		return ToolResult{Output: map[string]any{"resource_ref": ref, "status": target.Status}}, nil
 	}}
 }
@@ -348,14 +383,12 @@ func (c *executionCoverage) snapshot(cancelled, requireExplicitCompletion bool) 
 				state.Status, state.ErrorCode = "failed", "outcome_not_recorded"
 			}
 		}
-		if len(state.EvidenceIDs) == 0 {
-			for id := range target.observations {
-				if id != "" {
-					state.EvidenceIDs = append(state.EvidenceIDs, id)
-				}
+		for id, complete := range target.observations {
+			if id != "" && (state.Status != "succeeded" || complete) {
+				state.EvidenceIDs = append(state.EvidenceIDs, id)
 			}
-			slices.Sort(state.EvidenceIDs)
 		}
+		slices.Sort(state.EvidenceIDs)
 		states = append(states, state)
 	}
 	return states

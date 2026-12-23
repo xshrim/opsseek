@@ -37,8 +37,13 @@ func TestFollowUpWaitsForCompleteExecutionTree(t *testing.T) {
 		t.Fatalf("first claim %v %v", ok, err)
 	}
 	ownerCtx := claimed.executionContext(ctx, "replica-a")
-	if err := first.Finish(ownerCtx, session.ID, successfulTurn("answer")); err != nil {
+	chat := successfulTurn("answer")
+	chat.SkipCausalChain = true
+	if err := first.Finish(ownerCtx, session.ID, chat); err != nil {
 		t.Fatal(err)
+	}
+	if _, claimed, err := first.(CausalChainStore).ClaimCausalChain(ctx, claimed.activeRun.ID, "chat-check", time.Minute); err != nil || claimed {
+		t.Fatalf("unexpected chat chain claim: %v %v", claimed, err)
 	}
 	if _, err := second.AppendMessage(ctx, session.ID, AppendMessageInput{Role: "user", Content: "follow-up during post-processing"}); err != nil {
 		t.Fatal(err)
@@ -179,12 +184,75 @@ func TestRecoveryFencesExpiredWorkerAndCancellationClosesQueue(t *testing.T) {
 		t.Fatalf("late finish: %v", err)
 	}
 	runs, err := s.Runs(ctx, id)
-	if err != nil || len(runs) != 2 || runs[0].Status != "cancelled" || runs[1].Status != "cancelled" || runs[1].StartedAt != nil {
+	if err != nil || len(runs) != 2 || runs[0].Status != "cancelled" || runs[1].Status != "queued" || runs[1].StartedAt != nil {
 		t.Fatalf("runs: %+v %v", runs, err)
 	}
 }
 
-func TestGuidanceOnlyDuringStreamingAnswer(t *testing.T) {
+func TestGuidanceUsesLatestSessionSelection(t *testing.T) {
+	pool := testdb.Pool(t)
+	ctx := t.Context()
+	var scope string
+	if err := pool.QueryRow(ctx, "SELECT scope_id FROM platforms LIMIT 1").Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO resources(id,scope_id,name,kind) VALUES('repo',$1,'opsseek','Repository')`, scope); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(pool)
+	session, err := s.Start(ctx, StartInput{ScopeID: scope, Question: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := func() context.Context {
+		t.Helper()
+		next, ok, err := s.ClaimRunLease(ctx, session.ID, "worker", time.Minute)
+		if err != nil || !ok {
+			t.Fatalf("claim: %v", err)
+		}
+		return next.executionContext(ctx, "worker")
+	}
+	finish := func(owner context.Context) {
+		t.Helper()
+		if err := s.Finish(owner, session.ID, successfulTurn("answer")); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ReleaseRunLease(ctx, session.ID, "worker"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := claim()
+	for _, q := range []string{"read code", "follow up"} {
+		if _, err := s.AppendMessage(ctx, session.ID, AppendMessageInput{Role: "user", Content: q}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.ReplaceTargets(ctx, session.ID, []string{"repo"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if targets, err := s.Targets(first, session.ID); err != nil || len(targets) != 0 {
+		t.Fatalf("first targets=%v %v", targets, err)
+	}
+	finish(first)
+	second := claim()
+	if _, err := s.ReplaceTargets(ctx, session.ID, nil, []string{}, []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if targets, err := s.Targets(second, session.ID); err != nil || len(targets) != 1 || targets[0].ResourceID != "repo" {
+		t.Fatalf("second targets=%v %v", targets, err)
+	}
+	finish(second)
+	third := claim()
+	if targets, err := s.Targets(third, session.ID); err != nil || len(targets) != 0 {
+		t.Fatalf("third targets=%v %v", targets, err)
+	}
+	if messages, err := s.Messages(third, session.ID, 20); err != nil || len(messages) != 5 || messages[4].Content != "follow up" {
+		t.Fatalf("history=%v %v", messages, err)
+	}
+	finish(third)
+}
+
+func TestGuidanceThroughoutRunningTurn(t *testing.T) {
 	pool := testdb.Pool(t)
 	ctx := t.Context()
 	var scope string
@@ -228,18 +296,29 @@ func TestGuidanceOnlyDuringStreamingAnswer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := s.SetStatus(owner, session.ID, StatusCollecting); err != nil {
+		t.Fatal(err)
+	}
 	emit("model.started", map[string]any{"iteration": 1})
+	early := ask("collecting")
+	if early.GuidanceFor != claimed.activeRun.ID {
+		t.Fatalf("guidance during collection = %q, want %q", early.GuidanceFor, claimed.activeRun.ID)
+	}
+	check(1, "collecting")
 	emit("assistant.delta", map[string]any{"text": " \n\t"})
 	emit("tool.requested", map[string]any{"iteration": 1})
-	ask("collecting")
-	check(2)
+	ask("before first text")
+	check(1, "collecting", "before first text")
+	if err := s.SetStatus(owner, session.ID, StatusAnalyzing); err != nil {
+		t.Fatal(err)
+	}
 	emit("assistant.delta", map[string]any{"text": "answer"})
 	msg := ask("during answer")
 	if msg.GuidanceFor != claimed.activeRun.ID {
 		t.Fatalf("guidance run = %q", msg.GuidanceFor)
 	}
-	check(2, "during answer")
-	if _, err = s.(queuedMessageEditor).UpdateQueuedMessage(ctx, session.ID, msg.ID, "edited"); err != nil {
+	check(1, "collecting", "before first text", "during answer")
+	if _, err = s.(queuedMessageEditor).UpdateQueuedMessage(ctx, session.ID, msg.ID, "edited", false); err != nil {
 		t.Fatal(err)
 	}
 	emit("assistant.progress", map[string]any{"kind": "tool_decision"})
@@ -249,11 +328,32 @@ func TestGuidanceOnlyDuringStreamingAnswer(t *testing.T) {
 	emit("model.resumed", map[string]any{"iteration": 2})
 	emit("assistant.progress", map[string]any{"kind": "tool_decision"})
 	ask("after resume")
-	check(2, "edited", "during tool", "after resume")
+	check(1, "collecting", "before first text", "edited", "during tool", "after resume")
 	if err = s.Finish(owner, session.ID, successfulTurn("answer")); err != nil {
 		t.Fatal(err)
 	}
-	check(6)
+	check(3, "before first text", "edited", "during tool", "after resume")
+	ask("during handoff")
+	waiting := []string{"before first text", "edited", "during tool", "after resume", "during handoff"}
+	check(3, waiting...)
+	for i := 0; i <= len(waiting); i++ {
+		if err := s.ReleaseRunLease(ctx, session.ID, "owner"); err != nil {
+			t.Fatal(err)
+		}
+		next, ok, err := s.ClaimRunLease(ctx, session.ID, "owner", time.Minute)
+		if err != nil || !ok {
+			t.Fatalf("claim follow-up %d: %v", i, err)
+		}
+		check(3+2*i, waiting[i:]...)
+		if err := s.Finish(next.executionContext(ctx, "owner"), session.ID, successfulTurn("follow-up answer")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(14)
+	if msg := ask("after answer"); msg.GuidanceFor != "" {
+		t.Fatalf("completed run still receives guidance: %q", msg.GuidanceFor)
+	}
+	check(15)
 }
 
 func TestSnapshotWindowKeepsRunningQuestionAndAuthorizedStream(t *testing.T) {
@@ -278,8 +378,8 @@ func TestSnapshotWindowKeepsRunningQuestionAndAuthorizedStream(t *testing.T) {
 		}
 	}
 	recent, err := s.Snapshot(ctx, session.ID, 0)
-	if err != nil || len(recent.Runs) != 51 || len(recent.Messages) != 51 || recent.Runs[0].ID != claimed.activeRun.ID || recent.BeforeSequence != recent.Runs[1].Sequence {
-		t.Fatalf("runs=%d messages=%d %v", len(recent.Runs), len(recent.Messages), err)
+	if err != nil || len(recent.Runs) != 51 || len(recent.Messages) != 1 || len(recent.QueuedMessages) != 52 || recent.Runs[0].ID != claimed.activeRun.ID || recent.BeforeSequence != recent.Runs[1].Sequence {
+		t.Fatalf("runs=%d messages=%d queued=%d %v", len(recent.Runs), len(recent.Messages), len(recent.QueuedMessages), err)
 	}
 	older, err := s.Snapshot(ctx, session.ID, recent.BeforeSequence)
 	if err != nil || len(older.Runs) != 3 || older.BeforeSequence != 0 {
@@ -325,12 +425,18 @@ func TestCausalChainJobCanBeReclaimedAfterReportCommit(t *testing.T) {
 	if err != nil || !ok || first.Run.ID != claimed.activeRun.ID || first.Attempt != 1 {
 		t.Fatalf("first chain claim: %+v %v %v", first, ok, err)
 	}
+	if renewed, err := store.HeartbeatCausalChain(ctx, claimed.activeRun.ID, "chain-owner-a", time.Minute); err != nil || !renewed {
+		t.Fatalf("active chain renewal: %v %v", renewed, err)
+	}
 	if _, err = pool.Exec(ctx, `UPDATE diagnosis_runs SET causal_chain_lease_until=now()-interval '1 second' WHERE id=$1`, claimed.activeRun.ID); err != nil {
 		t.Fatal(err)
 	}
 	second, ok, err := store.ClaimCausalChain(ctx, claimed.activeRun.ID, "chain-owner-b", time.Minute)
 	if err != nil || !ok || second.Attempt != 2 {
 		t.Fatalf("chain recovery claim: %+v %v %v", second, ok, err)
+	}
+	if renewed, err := store.HeartbeatCausalChain(ctx, claimed.activeRun.ID, "chain-owner-a", time.Minute); err != nil || renewed {
+		t.Fatalf("stale chain renewal: %v %v", renewed, err)
 	}
 	chain := fallbackCausalChain(session.ID, claimed.activeRun.ID, "answer", second.Evidence)
 	if err = store.FinishCausalChain(ctx, claimed.activeRun.ID, "chain-owner-a", &chain); !errors.Is(err, ErrConflict) {

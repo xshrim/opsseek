@@ -12,7 +12,7 @@ import (
 	"opsseek/backend/observability"
 )
 
-type Checkpoint func(context.Context, []TargetState) error
+type Checkpoint func(context.Context, ExecutionResult) error
 
 // Runner turns a frozen task snapshot into a report. It receives only the
 // authorized targets resolved for this run.
@@ -128,8 +128,8 @@ func (w *Worker) run(ctx context.Context, job Job) (ExecutionResult, error) {
 		}
 	}()
 
-	result, runErr := w.runner.Run(ctx, run, task, remaining, func(ctx context.Context, states []TargetState) error {
-		return w.store.Checkpoint(ctx, job, states)
+	result, runErr := w.runner.Run(ctx, run, task, remaining, func(ctx context.Context, batch ExecutionResult) error {
+		return w.store.Checkpoint(ctx, job, batch)
 	})
 	once.Do(func() { close(stop) })
 	<-heartbeatDone

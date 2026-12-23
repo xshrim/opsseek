@@ -1,3 +1,4 @@
+import { diagnosisActivity } from './diagnosisSession';
 import type {
   DiagnosisMessage,
   DiagnosisSession,
@@ -6,22 +7,17 @@ import type {
 } from '../../lib/api';
 
 type DiagnosisSessionActions = {
-  addDiagnosisTarget: (
-    sessionID: string,
-    resourceID: string
-  ) => Promise<unknown>;
-  removeDiagnosisTarget: (
-    sessionID: string,
-    resourceID: string
-  ) => Promise<void>;
   replaceDiagnosisTargets: (
     sessionID: string,
-    resourceIDs: string[]
+    resourceIDs: string[],
+    applicationIDs: string[]
   ) => Promise<unknown>;
   askDiagnosis: (
     sessionID: string,
     body: {
       content: string;
+      guide?: boolean;
+      replace_message_id?: string;
       skill_id?: string;
       skill_version_id?: string;
       expert_id?: string;
@@ -32,16 +28,17 @@ type DiagnosisSessionActions = {
       attachments?: DiagnosisAttachment[];
     }
   ) => Promise<DiagnosisMessage>;
-  updateDiagnosisQueuedMessage?: (
+  updateDiagnosisQueuedMessage: (
     sessionID: string,
     messageID: string,
-    content: string
+    content: string,
+    guide: boolean
   ) => Promise<DiagnosisMessage>;
-  deleteDiagnosisQueuedMessage?: (
+  deleteDiagnosisQueuedMessage: (
     sessionID: string,
     messageID: string
   ) => Promise<void>;
-  guideDiagnosisQueuedMessage?: (
+  guideDiagnosisQueuedMessage: (
     sessionID: string,
     messageID: string
   ) => Promise<void>;
@@ -102,7 +99,6 @@ export type DiagnosisCommandState = {
   stopRequested: boolean;
   submissionPending: boolean;
   interruptedReason: string;
-  hiddenMessageIDs: string[];
   editingMessageID: string;
   editDraft: string;
   queuedEditMessageID?: string;
@@ -122,54 +118,19 @@ export type DiagnosisCommandOptions = {
   resetStreamState: () => void;
 };
 
-export function diagnosisMessageIDsReplacedByEdit(
-  messages: DiagnosisMessage[],
-  originalID: string
-) {
-  const index = messages.findIndex((message) => message.id === originalID);
-  if (index < 0) return [];
-  const ids = [originalID];
-  for (const message of messages.slice(index + 1)) {
-    if (message.role === 'user') break;
-    if (message.role === 'assistant') ids.push(message.id);
-  }
-  return ids;
-}
-
 export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
-  let targetReplaceQueue: Promise<void> = Promise.resolve();
-  let latestTargetReplace = 0;
+  type Selection = Pick<DiagnosisCommandState, 'applicationIDs' | 'targetIDs'>;
+  const pending = new Map<
+    string,
+    { saved: Selection; done: Promise<boolean> }
+  >();
 
-  async function updateQueuedMessage(
-    sessionID: string,
-    messageID: string,
-    content: string
-  ) {
-    if (!options.session.updateDiagnosisQueuedMessage)
-      throw new Error('queued message editing is unavailable');
-    return options.session.updateDiagnosisQueuedMessage(
-      sessionID,
-      messageID,
-      content
-    );
-  }
-
-  async function guideQueuedMessageRequest(
-    sessionID: string,
-    messageID: string
-  ) {
-    if (!options.session.guideDiagnosisQueuedMessage)
-      throw new Error('queued message guidance is unavailable');
-    return options.session.guideDiagnosisQueuedMessage(sessionID, messageID);
-  }
-
-  async function deleteQueuedMessageRequest(
-    sessionID: string,
-    messageID: string
-  ) {
-    if (!options.session.deleteDiagnosisQueuedMessage)
-      throw new Error('queued message deletion is unavailable');
-    return options.session.deleteDiagnosisQueuedMessage(sessionID, messageID);
+  async function selectionReady(sessionID: string) {
+    while (pending.has(sessionID)) {
+      const ok = await pending.get(sessionID)!.done;
+      if (!ok && !pending.has(sessionID)) return false;
+    }
+    return options.getState().selectedSessionID === sessionID;
   }
 
   async function startDiagnosis(question: string) {
@@ -252,13 +213,14 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
     const state = options.getState();
     const content = question.trim();
     if (!state.selectedSessionID || !content) return;
+    const { active, paused } = diagnosisActivity(state.snapshot);
     const activeExecution =
-      state.generating ||
-      Boolean(state.snapshot?.runs.some((run) => run.status === 'running'));
+      paused || active || (!state.snapshot && state.generating);
     await options.runAction(async () => {
       const ask = () =>
         options.session.askDiagnosis(state.selectedSessionID, {
           content,
+          guide: forceGuide,
           skill_id: state.skillID || undefined,
           expert_id: state.expertID || undefined,
           expert_group_id: state.expertGroupID || undefined,
@@ -286,17 +248,14 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
           created.guidance_for && !guide ? 'queued_messages' : 'messages';
         options.updateState({
           interruptedReason: '',
-          generating: true,
+          generating: !paused || guide || !created.guidance_for,
           snapshot: {
             ...snapshot,
             [field]: [...(snapshot[field] ?? []), created]
           }
         });
       }
-      if (guide) {
-        await guideQueuedMessageRequest(state.selectedSessionID, created.id);
-      }
-      if (activeExecution && !guide) {
+      if (created.guidance_for && !guide) {
         await options.session.refresh(state.selectedSessionID);
       } else {
         await options.session.followQuestion(
@@ -330,14 +289,23 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
         ? '请分析提供的附件和链接。'
         : '');
     if (!content) return;
+    if (
+      state.selectedSessionID &&
+      !(await selectionReady(state.selectedSessionID))
+    )
+      return;
     if (!state.selectedSessionID) {
       await startDiagnosis(content);
     } else if (state.queuedEditMessageID) {
       const messageID = state.queuedEditMessageID;
       await options.runAction(async () => {
-        await updateQueuedMessage(state.selectedSessionID, messageID, content);
+        await options.session.updateDiagnosisQueuedMessage(
+          state.selectedSessionID,
+          messageID,
+          content,
+          forceGuide
+        );
         if (forceGuide) {
-          await guideQueuedMessageRequest(state.selectedSessionID, messageID);
           await options.session.followQuestion(
             state.selectedSessionID,
             messageID
@@ -371,87 +339,97 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
     const state = options.getState();
     if (!state.selectedSessionID) return;
     await options.runAction(async () => {
-      await deleteQueuedMessageRequest(state.selectedSessionID, messageID);
+      await options.session.deleteDiagnosisQueuedMessage(
+        state.selectedSessionID,
+        messageID
+      );
       await options.refreshDiagnosis(state.selectedSessionID);
     });
   }
 
   async function guideQueuedMessage(messageID: string) {
     const state = options.getState();
-    if (!state.selectedSessionID) return;
+    if (
+      !state.selectedSessionID ||
+      !(await selectionReady(state.selectedSessionID))
+    )
+      return;
     await options.runAction(async () => {
-      await guideQueuedMessageRequest(state.selectedSessionID, messageID);
+      await options.session.guideDiagnosisQueuedMessage(
+        state.selectedSessionID,
+        messageID
+      );
       await options.session.followQuestion(state.selectedSessionID, messageID);
     });
   }
 
   function toggleDiagnosisContext(resourceID: string) {
-    const state = options.getState();
-    if (state.targetIDs.includes(resourceID)) {
-      options.updateState({
-        targetIDs: state.targetIDs.filter((id) => id !== resourceID)
-      });
-      if (state.selectedSessionID) {
-        void options.runAction(async () => {
-          await options.session.removeDiagnosisTarget(
-            state.selectedSessionID,
-            resourceID
-          );
-          await options.refreshDiagnosis();
-        });
-      }
-      return;
-    }
-    if (state.targetIDs.length >= 20) {
-      options.onError('一次诊断最多加载 20 个上下文资源。');
-      return;
-    }
-    options.updateState({ targetIDs: [...state.targetIDs, resourceID] });
-    if (state.selectedSessionID) {
-      void options.runAction(async () => {
-        await options.session.addDiagnosisTarget(
-          state.selectedSessionID,
-          resourceID
-        );
-        await options.refreshDiagnosis();
-      });
-    }
+    const { targetIDs } = options.getState();
+    return replaceDiagnosisTargets(
+      targetIDs.includes(resourceID)
+        ? targetIDs.filter((id) => id !== resourceID)
+        : [...targetIDs, resourceID]
+    );
   }
 
-  async function replaceDiagnosisTargets(resourceIDs: string[]) {
+  async function replaceDiagnosisTargets(
+    resourceIDs: string[],
+    applications?: string[]
+  ) {
     const state = options.getState();
-    const nextIDs = [
-      ...new Set(resourceIDs.map((id) => id.trim()).filter(Boolean))
-    ];
-    if (nextIDs.length > 20) {
-      options.onError('一次诊断最多加载 20 个上下文资源。');
+    const selection = {
+      targetIDs: [...new Set(resourceIDs)],
+      applicationIDs: applications ?? state.applicationIDs
+    };
+    if (
+      selection.targetIDs.length > 20 ||
+      selection.applicationIDs.length > 20
+    ) {
+      options.onError('一次诊断最多选择 20 个应用和 20 个资源。');
       return;
     }
-    // Update the local selection before queueing the request. This keeps a
-    // second group click based on the user's latest choice instead of the
-    // previous server snapshot.
-    options.updateState({ targetIDs: nextIDs });
-    if (!state.selectedSessionID) {
-      return;
-    }
-    const sessionID = state.selectedSessionID;
-    const requestID = ++latestTargetReplace;
-    const operation = targetReplaceQueue
-      .catch(() => {})
-      .then(async () => {
-        let committed = false;
-        await options.runAction(async () => {
-          await options.session.replaceDiagnosisTargets(sessionID, nextIDs);
-          committed = true;
-        });
-        // Only the last queued request should refresh the page. Earlier
-        // snapshots can otherwise briefly overwrite a newer optimistic choice.
-        if (requestID !== latestTargetReplace) return;
-        if (committed) options.updateState({ targetIDs: nextIDs });
-        await options.refreshDiagnosis(sessionID);
-      });
-    targetReplaceQueue = operation.catch(() => {});
-    await operation;
+    options.updateState(selection);
+    const id = state.selectedSessionID;
+    if (!id) return;
+    const queue = pending.get(id) ?? {
+      saved: {
+        applicationIDs: state.applicationIDs,
+        targetIDs: state.targetIDs
+      },
+      done: Promise.resolve(true)
+    };
+    const done = queue.done.then(async () => {
+      try {
+        await options.session.replaceDiagnosisTargets(
+          id,
+          selection.targetIDs,
+          selection.applicationIDs
+        );
+        queue.saved = selection;
+        return true;
+      } catch (error) {
+        if (
+          queue.done === done &&
+          options.getState().selectedSessionID === id
+        ) {
+          options.updateState(queue.saved);
+          options.onError(
+            error instanceof Error ? error.message : '诊断上下文保存失败'
+          );
+        }
+        return false;
+      } finally {
+        if (queue.done === done) pending.delete(id);
+      }
+    });
+    queue.done = done;
+    pending.set(id, queue);
+    if (
+      (await done) &&
+      queue.done === done &&
+      options.getState().selectedSessionID === id
+    )
+      await options.refreshDiagnosis(id);
   }
 
   function newDiagnosisSession() {
@@ -469,6 +447,7 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       links: [],
       attachments: [],
       targetIDs: [],
+      applicationIDs: [],
       interruptedReason: '',
       generating: false,
       stopRequested: false,
@@ -538,10 +517,25 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
     const state = options.getState();
     const content = state.editDraft.trim();
     if (!content || !state.selectedSessionID || !state.snapshot) return;
+    if (!(await selectionReady(state.selectedSessionID))) return;
     const originalID = state.editingMessageID;
+    if (!diagnosisActivity(state.snapshot).canEdit || state.submissionPending) {
+      options.onError('请在当前回答和队列完成后编辑历史问题。');
+      return;
+    }
+    if (
+      !options.confirm(
+        '将从这条问题重新回答，后续对话将从当前会话移除。继续吗？'
+      )
+    )
+      return;
     await options.runAction(async () => {
       const { result: created, stopRequested } = await options.session.submit(
-        () => options.session.askDiagnosis(state.selectedSessionID, { content })
+        () =>
+          options.session.askDiagnosis(state.selectedSessionID, {
+            content,
+            replace_message_id: originalID
+          })
       );
       const current = options.getState();
       if (
@@ -549,21 +543,8 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
         !current.snapshot
       )
         return;
-      const replacedMessageIDs = diagnosisMessageIDsReplacedByEdit(
-        current.snapshot.messages,
-        originalID
-      );
-      const visibleMessages = current.snapshot.messages.filter(
-        (message) => !replacedMessageIDs.includes(message.id)
-      );
+      await options.openDiagnosis(state.selectedSessionID);
       options.updateState({
-        hiddenMessageIDs: [
-          ...new Set([...current.hiddenMessageIDs, ...replacedMessageIDs])
-        ],
-        snapshot: {
-          ...current.snapshot,
-          messages: [...visibleMessages, created]
-        },
         editingMessageID: '',
         editDraft: '',
         interruptedReason: '',
@@ -593,7 +574,6 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
     newDiagnosisSession,
     renameDiagnosisSession,
     saveDiagnosisEdit,
-    sendDiagnosisFollowup,
     startDiagnosis,
     setCollaboration,
     submitDiagnosisMessage,

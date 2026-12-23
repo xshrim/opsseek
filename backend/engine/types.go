@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -59,7 +60,20 @@ type Message struct {
 	Content string `json:"content"`
 }
 
+type BindingOptions map[string][]map[string]any
+
+// Add preserves distinct server-owned targets, including an unbound default.
+func (b BindingOptions) Add(id string, binding map[string]any) {
+	for _, current := range b[id] {
+		if len(binding) == 0 && len(current) == 0 || reflect.DeepEqual(current, binding) {
+			return
+		}
+	}
+	b[id] = append(b[id], binding)
+}
+
 type ContextRequest struct {
+	BindingOptions   BindingOptions            `json:"-"`
 	ResourceIDs      []string                  `json:"resource_ids,omitempty"`
 	ResourceBindings map[string]map[string]any `json:"-"`
 	KnowledgeBaseIDs []string                  `json:"knowledge_base_ids,omitempty"`
@@ -284,13 +298,13 @@ type Request struct {
 	ToolGateway     *PolicyGateway   `json:"-"`
 	// LocatorHints are server-owned external object locators derived from the
 	// selected application's bindings. They are never serialized into prompts.
-	LocatorHints        map[string]map[string]any `json:"-"`
-	ResolvedExpert      *Expert                   `json:"-"`
-	ResolvedExpertGroup *ExpertGroup              `json:"-"`
-	InternalTools       []Tool                    `json:"-"`
-	ObservationSink     func(ToolObservation)     `json:"-"`
-	EvidenceSink        EvidenceSink              `json:"-"`
-	RequireEvidence     bool                      `json:"-"`
+	LocatorHints           map[string]map[string]any `json:"-"`
+	ResolvedExpert         *Expert                   `json:"-"`
+	ResolvedExpertGroup    *ExpertGroup              `json:"-"`
+	InternalTools          []Tool                    `json:"-"`
+	ObservationSink        func(ToolObservation)     `json:"-"`
+	EvidenceSink           EvidenceSink              `json:"-"`
+	RequireEvidenceStorage bool                      `json:"-"`
 	// EvidenceReferences are server-supplied evidence from delegated steps of this run.
 	EvidenceReferences []EvidenceReference `json:"-"`
 	EvidenceAccess     EvidenceAccess      `json:"-"`
@@ -329,7 +343,7 @@ type ToolObservation struct {
 // evidence identifier before the next model turn can reference it.
 type EvidenceSink func(context.Context, ToolObservation) (string, error)
 
-// EvidenceAccess rechecks all cited evidence in one authorization operation.
+// EvidenceAccess rechecks all supplied evidence in one authorization operation.
 // Results are keyed by evidence ID so callers must explicitly authorize every citation.
 type EvidenceAccess func(context.Context, []EvidenceReference) map[string]bool
 

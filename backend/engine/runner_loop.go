@@ -18,15 +18,54 @@ import (
 
 type agentLoopState struct {
 	output                                      strings.Builder
+	lastToolEnd                                 int
 	promptTokens, completionTokens, totalTokens int64
 	iterations                                  int
 	turn                                        modelTurnState
 }
 
+func (request Request) conversationText() bool {
+	return request.Purpose == PurposeDiagnosis && request.Profile == ProfileInteractive &&
+		len(request.OutputSchema) == 0 && (request.ResolvedExpert == nil || len(request.ResolvedExpert.OutputSchema) == 0)
+}
+
+func (state *agentLoopState) commitText(request Request, sink EventSink) {
+	if !state.turn.open {
+		return
+	}
+	if !request.conversationText() {
+		if !state.turn.hasFunctionCall {
+			state.output.WriteString(state.turn.output(sink != nil))
+		}
+		return
+	}
+	text := state.turn.publicText()
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	if state.output.Len() > 0 {
+		state.output.WriteString("\n\n")
+	}
+	state.output.WriteString(text)
+	if state.turn.hasFunctionCall {
+		state.lastToolEnd = state.output.Len()
+	}
+	if sink != nil {
+		streamed := state.turn.streamText.String()
+		if suffix, ok := strings.CutPrefix(text, streamed); ok && suffix != "" {
+			_ = sink(Event{ExecutionID: request.ExecutionID, Type: "assistant.delta", Status: StatusRunning, Payload: map[string]any{"text": suffix, "iteration": state.iterations}})
+		}
+	}
+}
+
 func (state *agentLoopState) partialOutput(streaming bool) string {
 	text := state.output.String()
 	if state.turn.open && !state.turn.hasFunctionCall {
-		text += state.turn.output(streaming)
+		next := state.turn.output(streaming)
+		if text != "" && next != "" {
+			text += "\n\n"
+		}
+		text += next
 	}
 	return scrubVisibleText(strings.TrimSpace(text))
 }
@@ -189,6 +228,7 @@ func (execution *agentExecution) run(prompt string) (Result, error) {
 				continue
 			}
 			if !event.Partial {
+				state.commitText(request, sink)
 				if state.turn.hasFunctionCall {
 					decisionText := strings.TrimSpace(state.turn.text.String())
 					if decisionText == "" {
@@ -209,20 +249,10 @@ func (execution *agentExecution) run(prompt string) (Result, error) {
 						}
 					}
 					if sink != nil {
-						_ = sink(Event{ExecutionID: request.ExecutionID, Type: "assistant.progress", Status: StatusRunning, Payload: map[string]any{"text": decisionText, "iteration": state.iterations, "kind": "tool_decision", "tool_count": len(state.turn.toolNames), "parallel": len(state.turn.toolNames) > 1}})
+						_ = sink(Event{ExecutionID: request.ExecutionID, Type: "assistant.progress", Status: StatusRunning, Payload: map[string]any{"text": decisionText, "iteration": state.iterations, "kind": "tool_decision", "tool_count": len(state.turn.toolNames), "parallel": len(state.turn.toolNames) > 1, "in_answer": request.conversationText() && strings.TrimSpace(state.turn.output(true)) != ""}})
 					}
-				} else {
-					// In SSE mode the partial chunks are the exact bytes already
-					// delivered to clients. ADK also exposes a non-partial aggregate
-					// for the same turn; using that aggregate as the durable answer
-					// can produce a different Markdown source (most visibly around
-					// line breaks). Keep one canonical source across live and history.
-					answerText := state.turn.output(sink != nil)
-					if answerText != "" {
-						state.output.WriteString(answerText)
-					} else if sink != nil {
-						_ = sink(Event{ExecutionID: request.ExecutionID, Type: "assistant.progress", Status: StatusRunning, Payload: map[string]any{"text": "正在分析当前目标并评估下一步", "iteration": state.iterations, "kind": "analysis"}})
-					}
+				} else if state.turn.output(sink != nil) == "" && sink != nil {
+					_ = sink(Event{ExecutionID: request.ExecutionID, Type: "assistant.progress", Status: StatusRunning, Payload: map[string]any{"text": "正在分析当前目标并评估下一步", "iteration": state.iterations, "kind": "analysis"}})
 				}
 				state.commitTurn(sharedBudget, callbacks)
 			}
@@ -230,12 +260,7 @@ func (execution *agentExecution) run(prompt string) (Result, error) {
 			// A provider may send a usage-only/turn-complete response after the
 			// streamed text. Close the turn so the next model request receives a
 			// fresh iteration and flush any text accumulated in partial chunks.
-			if !state.turn.hasFunctionCall {
-				answerText := state.turn.output(true)
-				if answerText != "" {
-					state.output.WriteString(answerText)
-				}
-			}
+			state.commitText(request, sink)
 			state.commitTurn(sharedBudget, callbacks)
 		}
 		if state.totalTokens > request.Budget.MaxTokens || sharedBudget != nil && sharedBudget.exceededTokens() {
@@ -254,12 +279,7 @@ func (execution *agentExecution) run(prompt string) (Result, error) {
 		return state.partialResult(request, toolCalls.Load(), sink != nil, StatusFailed, "event_sink", publicError(sinkErr)), sinkErr
 	}
 	if state.turn.open {
-		if !state.turn.hasFunctionCall {
-			answerText := state.turn.output(sink != nil)
-			if answerText != "" {
-				state.output.WriteString(answerText)
-			}
-		}
+		state.commitText(request, sink)
 		state.commitTurn(sharedBudget, callbacks)
 	}
 	if toolBudgetExceeded.Load() {
@@ -276,7 +296,7 @@ func (execution *agentExecution) run(prompt string) (Result, error) {
 	// a business adapter. Apply the same credential redaction used for streamed
 	// and persisted assistant events before exposing it through Result.Output.
 	text := scrubVisibleText(strings.TrimSpace(state.output.String()))
-	if text == "" {
+	if text == "" || state.lastToolEnd == state.output.Len() {
 		if sink != nil {
 			_ = sink(Event{ExecutionID: request.ExecutionID, Type: "phase.changed", Status: StatusFailed, Payload: map[string]any{"phase": "failed", "detail": "模型未返回可展示的最终回答", "reason": "empty_output", "iteration": state.iterations}})
 		}

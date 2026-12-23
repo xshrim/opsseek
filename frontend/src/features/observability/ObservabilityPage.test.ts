@@ -11,6 +11,13 @@ afterEach(async () => {
 });
 
 it('ignores stale detail errors and avoids live subscriptions for finished records', async () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
   const close = vi.fn();
   vi.stubGlobal(
     'EventSource',
@@ -121,7 +128,31 @@ it('ignores stale detail errors and avoids live subscriptions for finished recor
   expect(
     document.querySelector('.trace-node-kind-text-expert')?.textContent
   ).toBe('专家调查');
-  document.querySelector<HTMLElement>('.trace-node-kind-expert')?.click();
+  expect(document.querySelector('.flow-canvas')).not.toBeNull();
+  expect(
+    document.querySelector('.trace-record-title strong + .trace-kind')
+      ?.textContent
+  ).toBe('诊断');
+  expect(
+    document.querySelector('.trace-flow-heading .trace-kind + h4')?.textContent
+  ).toBe('second');
+  expect(
+    document.querySelector('.trace-detail-heading .trace-node-icon svg')
+  ).not.toBeNull();
+  document
+    .querySelector<HTMLButtonElement>('.trace-node-kind-expert .flow-select')!
+    .click();
+  await tick();
+  expect(document.querySelector('.trace-detail-meta')?.textContent).toContain(
+    '1.25 ms'
+  );
+  document
+    .querySelectorAll<HTMLButtonElement>('.flow-switch button')[1]
+    .click();
+  await tick();
+  expect(
+    document.querySelector('.trace-nodes .trace-node-kind-expert.selected')
+  ).not.toBeNull();
   await tick();
   expect(document.querySelector('.trace-detail-meta')?.textContent).toContain(
     '1.25 ms'

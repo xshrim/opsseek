@@ -42,6 +42,17 @@ func (s *modelTurnState) output(includeStream bool) string {
 	return answer
 }
 
+// Some providers end a stream with an aggregate containing an extra suffix.
+// Only extend an exact prefix. Replacing streamed Markdown can lose newlines.
+func (s *modelTurnState) publicText() string {
+	text := s.output(true)
+	full := scrubVisibleText(s.text.String())
+	if len(full) > len(text) && strings.HasPrefix(full, text) {
+		return full
+	}
+	return scrubVisibleText(text)
+}
+
 func (s *modelTurnState) addText(text string, partial, thought bool, sink EventSink) string {
 	if thought || text == "" {
 		return ""

@@ -20,23 +20,10 @@
     diagnosisHasOlderConversation
   } from './diagnosisConversation';
 
-  type DiagnosisLiveTimelineItem = {
-    id: number;
-    kind: 'analysis' | 'action' | 'investigation';
-    text?: string;
-    tool?: string;
-    label?: string;
-    detail?: string;
-    status?: string;
-    duration?: string;
-    elapsed?: string;
-    iteration?: number;
-    input?: string;
-    output?: string;
-    actions?: DiagnosisLiveTimelineItem[];
-    createdAt?: string;
-    updatedAt?: string;
-  };
+  import {
+    diagnosisAnswerView,
+    type DiagnosisLiveTimelineItem
+  } from './diagnosisTimelines';
 
   export let diagnosisSnapshot: DiagnosisSnapshot | null = null;
   export let diagnosisMessageListElement: HTMLDivElement | null = null;
@@ -63,14 +50,6 @@
     }
   ) => string;
   export let onEvidenceClick: (id: string) => void = () => {};
-  export let diagnosisLiveTimeline: (
-    snapshot: DiagnosisSnapshot | null
-  ) => DiagnosisLiveTimelineItem[];
-  export let diagnosisHistoryTimeline: (
-    snapshot: DiagnosisSnapshot | null,
-    answerID: string
-  ) => DiagnosisLiveTimelineItem[] = (snapshot) =>
-    diagnosisLiveTimeline(snapshot);
   export let diagnosisStatusLabel: (status: string) => string;
   export let diagnosisHasRunningActions: (
     snapshot: DiagnosisSnapshot | null
@@ -107,7 +86,6 @@
       loadingHistory = false;
     }
   }
-  let liveTimeline: DiagnosisLiveTimelineItem[] = [];
   let editingMessageSize: { width: number; height: number } | null = null;
   type DisplayMessage = {
     message: DiagnosisMessage;
@@ -122,10 +100,6 @@
   let mermaidLoader: Promise<(typeof import('mermaid'))['default']> | null =
     null;
   let mermaidSequence = 0;
-  // Keep the derived event view stable within one render pass. The reducer is
-  // pure, but rebuilding the same timeline in every branch made streaming
-  // updates needlessly expensive and obscured which view was being rendered.
-  $: liveTimeline = diagnosisLiveTimeline(diagnosisSnapshot);
   $: interruptionReason = diagnosisInterruptionReason(
     diagnosisSnapshot?.session.status,
     diagnosisSnapshot?.session.error_message,
@@ -364,12 +338,18 @@
       {@const showDaySeparator =
         !previousMessage ||
         diagnosisDayKey(previousMessage.created_at) !== dayKey}
-      {@const processTimeline =
+      {@const view =
         message.role === 'assistant'
-          ? isStreaming
-            ? liveTimeline
-            : diagnosisHistoryTimeline(diagnosisSnapshot, message.id)
-          : []}
+          ? diagnosisAnswerView(
+              diagnosisSnapshot,
+              message.content,
+              isStreaming ? undefined : message.id
+            )
+          : { timeline: [], answer: message.content, interruption: '' }}
+      {@const processTimeline = view.timeline}
+      {@const canCollapse =
+        Boolean(view.answer.trim()) &&
+        (isStreaming ? diagnosisAnswerCompleted : !message.partial)}
       {#if showDaySeparators && showDaySeparator}
         <button
           type="button"
@@ -436,15 +416,14 @@
             {:else}
               {#if message.role === 'assistant' && processTimeline.length}
                 <svelte:element
-                  this={isStreaming && !diagnosisAnswerCompleted
-                    ? 'div'
-                    : 'details'}
+                  this={canCollapse ? 'details' : 'div'}
                   class="diagnosis-process"
                   open={isStreaming
                     ? diagnosisAnswerCompleted && diagnosisLiveProcessExpanded
                     : diagnosisProcessExpanded[message.id]}
                   on:toggle={(event: Event) => {
                     const details = event.currentTarget as HTMLDetailsElement;
+                    if (!diagnosisMessageListElement?.contains(details)) return;
                     if (isStreaming)
                       diagnosisLiveProcessExpanded = details.open;
                     else
@@ -454,9 +433,7 @@
                       };
                   }}
                 >
-                  {#if !isStreaming || diagnosisAnswerCompleted}<summary
-                      class="diagnosis-process-summary"
-                    >
+                  {#if canCollapse}<summary class="diagnosis-process-summary">
                       <span class="diagnosis-process-title">执行过程</span>
                       <span class="diagnosis-process-meta"
                         >总耗时 {processDuration(processTimeline)} · {#if processActionCount(processTimeline)}{processActionCount(
@@ -862,8 +839,8 @@
                 </svelte:element>
               {/if}
               <div class="diagnosis-bubble-f">
-                {#if message.content}<div class="diagnosis-markdown">
-                    {@html renderMarkdown(message.content, {
+                {#if view.answer}<div class="diagnosis-markdown">
+                    {@html renderMarkdown(view.answer, {
                       renderMermaid: !isStreaming || diagnosisAnswerCompleted
                     })}
                   </div>{/if}
@@ -902,6 +879,15 @@
                       />{:else}<Copy size={13} />{/if}</button
                   >
                 </div>
+              {/if}
+              {#if message.partial && (index < displayMessages.length - 1 || !interruptionReason)}
+                <span class="diagnosis-interruption"
+                  ><i></i>回答已中断：{diagnosisInterruptionReason(
+                    'failed',
+                    view.interruption,
+                    ''
+                  ) || '未生成最终回答。'}</span
+                >
               {/if}
               {#if message.role === 'assistant' && (!isStreaming || diagnosisAnswerCompleted)}
                 <div class="diagnosis-answer-actions">

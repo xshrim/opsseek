@@ -7,15 +7,15 @@ import (
 
 func TestResponseContractKeepsPlatformDiagnosisRulesFocused(t *testing.T) {
 	instruction := buildResponseInstructionFor("基础诊断指令")
-	for _, term := range []string{"结合历史对话和 prior_evidence 理解当前问题", "本轮上下文和关系", "项目、应用、实例、承载运行时、关联资源和应用依赖", "关联关系只是调查入口，不代表实时调用链", "实际提供、已授权且能力匹配的工具", "按“问题 -> 证据 -> 观察 -> 判断”迭代", "区分配置、用户陈述、工具观察、推断和未知", "平台诊断规则优先于专家与技能的补充策略", "ASCII 图", "mermaid 代码块", "隐藏思维链"} {
+	for _, term := range []string{"结合历史对话和 prior_evidence 理解当前问题", "本轮上下文和关系", "项目、应用、实例、承载运行时、关联资源和应用依赖", "关联关系只是调查入口，不代表实时调用链", "按“问题 -> 证据 -> 观察 -> 判断”迭代", "区分配置、用户陈述、工具观察、推断和未知", "平台诊断规则优先于专家与技能的补充策略", "ASCII 图", "mermaid 代码块", "普通对话", "无需诊断结论或证据引用"} {
 		if !strings.Contains(instruction, term) {
 			t.Fatalf("default diagnosis contract missing %q", term)
 		}
 	}
-	if len(instruction) > 5000 {
+	if len(instruction) > 1450 {
 		t.Fatalf("built-in diagnosis instruction should remain focused, got %d bytes", len(instruction))
 	}
-	for _, term := range []string{"每轮工具返回后", "接下来查什么", "并行调用合并说明一次", "不讨论引用是否齐全"} {
+	for _, term := range []string{"调用前说完当前句子", "实质进展", "不讨论引用是否齐全"} {
 		if !strings.Contains(instruction, term) {
 			t.Errorf("diagnosis presentation rule missing %q", term)
 		}

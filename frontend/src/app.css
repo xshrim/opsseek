@@ -384,6 +384,14 @@ input[type='checkbox'][aria-checked='mixed'] {
   --theme-danger-action: #b84b38;
   --theme-danger-action-hover: #9f3d2d;
   --theme-info: #3979b9;
+  --theme-flow-wire: #8e817b;
+  --theme-evidence: #396693;
+  --theme-trace-diagnosis: #3466a3;
+  --theme-trace-inspection: #247557;
+  --theme-trace-workflow: #754da4;
+  --theme-trace-output: #7a40b6;
+  --theme-trace-tool: #056784;
+  --theme-trace-analysis: #a33867;
   --theme-project-itp1-bg: #fbe8e5;
   --theme-project-itp1-fg: #a63d32;
   --theme-project-itp2-bg: #ffeadc;
@@ -611,6 +619,11 @@ input[type='checkbox'][aria-checked='mixed'] {
   --theme-danger-action: #c95846;
   --theme-danger-action-hover: #a94637;
   --theme-info: #99c6f2;
+  --theme-flow-wire: #a1958f;
+  --theme-evidence: #b1ceed;
+  --theme-trace-output: #d4acff;
+  --theme-trace-tool: #62d5fa;
+  --theme-trace-analysis: #ff9ccd;
   --theme-project-itp1-bg: #4b2925;
   --theme-project-itp1-fg: #ffb4a2;
   --theme-project-itp2-bg: #4b3b20;

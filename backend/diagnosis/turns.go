@@ -20,9 +20,8 @@ func (session Session) executionContext(ctx context.Context, token string) conte
 // Call with the session locked, in the same transaction as the user message.
 func enqueueQuestion(ctx context.Context, tx pgx.Tx, sessionID, questionID string) error {
 	var runID string
-	err := tx.QueryRow(ctx, `INSERT INTO diagnosis_runs(session_id,sequence,question_message_id,collaboration,target_ids,status)
- SELECT id,1+coalesce((SELECT max(sequence) FROM diagnosis_runs WHERE session_id=$1),0),$2,collaboration,
- ARRAY(SELECT resource_id FROM diagnosis_targets WHERE session_id=$1 ORDER BY created_at,resource_id),'queued'
+	err := tx.QueryRow(ctx, `INSERT INTO diagnosis_runs(session_id,sequence,question_message_id,status)
+ SELECT id,1+coalesce((SELECT max(sequence) FROM diagnosis_runs WHERE session_id=$1),0),$2,'queued'
  FROM diagnosis_sessions WHERE id=$1 RETURNING id`, sessionID, questionID).Scan(&runID)
 	if err != nil {
 		return mapStoreError(err)
@@ -51,12 +50,22 @@ func (s *store) ClaimRunLease(ctx context.Context, id, token string, lease time.
 		return Session{}, false, err
 	}
 	r := &item.activeRun
-	err = tx.QueryRow(ctx, `UPDATE diagnosis_runs SET status='running',attempt=attempt+1,started_at=coalesce(started_at,now()),target_states='[]'
+	var config []byte
+	// Read the session selection under the same lock as the application context.
+	err = tx.QueryRow(ctx, `UPDATE diagnosis_runs SET status='running',attempt=attempt+1,started_at=coalesce(started_at,now()),target_states='[]',
+ collaboration=CASE WHEN attempt=0 THEN $2 ELSE collaboration END,
+ execution_config=coalesce(execution_config,(SELECT jsonb_build_object(
+ 'provider_id',provider_id,'model_name',model_name,'application_id',application_id,
+ 'application_ids',application_ids,'context',application_context) FROM diagnosis_sessions WHERE id=$1)),
+ target_ids=CASE WHEN attempt=0 THEN ARRAY(SELECT resource_id FROM diagnosis_targets WHERE session_id=$1 ORDER BY created_at,resource_id) ELSE target_ids END
  WHERE id=(SELECT id FROM diagnosis_runs WHERE session_id=$1 AND status IN ('queued','running') ORDER BY sequence LIMIT 1)
- RETURNING id,session_id,sequence,question_message_id,collaboration,target_ids,status,started_at,attempt`, id).
-		Scan(&r.ID, &r.SessionID, &r.Sequence, &r.QuestionMessageID, &r.Collaboration, &r.TargetIDs, &r.Status, &r.StartedAt, &r.Attempt)
+ RETURNING id,session_id,sequence,question_message_id,collaboration,target_ids,status,started_at,attempt,execution_config`, id, item.Collaboration).
+		Scan(&r.ID, &r.SessionID, &r.Sequence, &r.QuestionMessageID, &r.Collaboration, &r.TargetIDs, &r.Status, &r.StartedAt, &r.Attempt, &config)
 	if err != nil {
 		return Session{}, false, mapStoreError(err)
+	}
+	if err = item.applyExecutionConfig(config); err != nil {
+		return Session{}, false, err
 	}
 	if r.Attempt > 1 {
 		observability.RecordLeaseRecovery(ctx, "diagnosis")
@@ -68,6 +77,22 @@ func (s *store) ClaimRunLease(ctx context.Context, id, token string, lease time.
 	return item, true, nil
 }
 
+func (s *Session) applyExecutionConfig(config []byte) error {
+	var saved struct {
+		ProviderID     string          `json:"provider_id"`
+		ModelName      string          `json:"model_name"`
+		ApplicationID  string          `json:"application_id"`
+		ApplicationIDs []string        `json:"application_ids"`
+		Context        json.RawMessage `json:"context"`
+	}
+	if err := json.Unmarshal(config, &saved); err != nil {
+		return err
+	}
+	s.ProviderID, s.ModelName = saved.ProviderID, saved.ModelName
+	s.ApplicationID, s.ApplicationIDs, s.ApplicationContext = saved.ApplicationID, saved.ApplicationIDs, saved.Context
+	return nil
+}
+
 func (s *store) ClaimCausalChain(ctx context.Context, id, owner string, lease time.Duration) (CausalChainWork, bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -77,7 +102,7 @@ func (s *store) ClaimCausalChain(ctx context.Context, id, owner string, lease ti
 	var sessionID string
 	var attempts, runAttempt int
 	err = tx.QueryRow(ctx, `SELECT session_id,causal_chain_attempt,attempt
-	FROM diagnosis_runs WHERE id=$1 FOR UPDATE`, id).Scan(&sessionID, &attempts, &runAttempt)
+	FROM diagnosis_runs WHERE id=$1 AND NOT superseded FOR UPDATE`, id).Scan(&sessionID, &attempts, &runAttempt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CausalChainWork{}, false, nil
 	}
@@ -103,13 +128,14 @@ func (s *store) ClaimCausalChain(ctx context.Context, id, owner string, lease ti
 		return CausalChainWork{}, false, tx.Commit(ctx)
 	}
 	var work CausalChainWork
+	var config []byte
 	err = tx.QueryRow(ctx, `UPDATE diagnosis_runs SET causal_chain_status='running',causal_chain_attempt=causal_chain_attempt+1,
  causal_chain_lease_owner=$2,causal_chain_lease_until=clock_timestamp()+$3::interval
  WHERE id=$1 RETURNING causal_chain_attempt,id::text,session_id::text,sequence,question_message_id::text,status,
- started_at,completed_at,collaboration,target_states,answer_message_id,attempt`, id, owner, lease.String()).
+ started_at,completed_at,collaboration,target_states,answer_message_id,attempt,execution_config,target_ids`, id, owner, lease.String()).
 		Scan(&work.Attempt, &work.Run.ID, &work.Run.SessionID, &work.Run.Sequence, &work.Run.QuestionMessageID,
 			&work.Run.Status, &work.Run.StartedAt, &work.Run.CompletedAt, &work.Run.Collaboration,
-			&work.Run.TargetStates, &work.Run.AnswerMessageID, &work.Run.Attempt)
+			&work.Run.TargetStates, &work.Run.AnswerMessageID, &work.Run.Attempt, &config, &work.Run.TargetIDs)
 	if err != nil {
 		return CausalChainWork{}, false, mapStoreError(err)
 	}
@@ -118,6 +144,10 @@ func (s *store) ClaimCausalChain(ctx context.Context, id, owner string, lease ti
 	if err != nil {
 		return CausalChainWork{}, false, err
 	}
+	if err = work.Session.applyExecutionConfig(config); err != nil {
+		return CausalChainWork{}, false, err
+	}
+	work.Session.Collaboration = work.Run.Collaboration
 	err = tx.QueryRow(ctx, `SELECT id::text,session_id::text,run_id::text,status,conclusion,recommendations,evidence_ids,created_at
  FROM diagnosis_reports WHERE run_id=$1`, id).Scan(&work.Report.ID, &work.Report.SessionID, &work.Report.RunID,
 		&work.Report.Status, &work.Report.Conclusion, &work.Report.Recommendations, &work.Report.EvidenceIDs, &work.Report.CreatedAt)
@@ -135,6 +165,16 @@ func (s *store) ClaimCausalChain(ctx context.Context, id, owner string, lease ti
 	return work, true, nil
 }
 
+func (s *store) HeartbeatCausalChain(ctx context.Context, id, owner string, lease time.Duration) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE diagnosis_runs SET causal_chain_lease_until=clock_timestamp()+$3::interval
+    WHERE id=$1 AND NOT superseded AND causal_chain_status='running' AND causal_chain_lease_owner=$2
+    AND causal_chain_lease_until>clock_timestamp()`, id, owner, lease.String())
+	if err != nil {
+		return false, mapStoreError(err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 func (s *store) FinishCausalChain(ctx context.Context, id, owner string, chain *CausalChain) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -143,7 +183,7 @@ func (s *store) FinishCausalChain(ctx context.Context, id, owner string, chain *
 	defer tx.Rollback(context.WithoutCancel(ctx))
 	var sessionID string
 	var attempt int
-	err = tx.QueryRow(ctx, `SELECT session_id,attempt FROM diagnosis_runs WHERE id=$1 AND causal_chain_status='running'
+	err = tx.QueryRow(ctx, `SELECT session_id,attempt FROM diagnosis_runs WHERE id=$1 AND NOT superseded AND causal_chain_status='running'
  AND causal_chain_lease_owner=$2 AND causal_chain_lease_until>clock_timestamp() FOR UPDATE`, id, owner).Scan(&sessionID, &attempt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrConflict
@@ -231,18 +271,19 @@ func (s *store) executionTx(ctx context.Context, id string, post bool) (pgx.Tx, 
 }
 
 type Completion struct {
-	Status        Status
-	Code, Message string
-	Answer        string
-	Report        *Report
-	Events        []CreateEventInput
+	Status          Status
+	Code, Message   string
+	Answer          string
+	Report          *Report
+	SkipCausalChain bool
+	Events          []CreateEventInput
 }
 
 func (c Completion) terminalEvent() CreateEventInput {
 	if c.Report != nil {
-		return CreateEventInput{Type: "report.ready", Payload: map[string]any{"report_id": c.Report.ID, "evidence_ids": c.Report.EvidenceIDs, "status": c.Report.Status, "chain_pending": true}}
+		return CreateEventInput{Type: "report.ready", Payload: map[string]any{"report_id": c.Report.ID, "evidence_ids": c.Report.EvidenceIDs, "status": c.Report.Status, "chain_pending": !c.SkipCausalChain}}
 	}
-	return CreateEventInput{Type: "diagnosis." + string(c.Status), Payload: map[string]any{"code": c.Code, "message": c.Message, "answer_unverified": c.Answer == ""}}
+	return CreateEventInput{Type: "diagnosis." + string(c.Status), Payload: map[string]any{"code": c.Code, "message": c.Message, "answer_unverified": c.Code == "evidence_access" || c.Code == "forbidden"}}
 }
 
 func insertEvent(ctx context.Context, tx pgx.Tx, id, runID string, input CreateEventInput) (Event, error) {
@@ -261,8 +302,22 @@ func insertEvent(ctx context.Context, tx pgx.Tx, id, runID string, input CreateE
 	return item, mapStoreError(err)
 }
 
-// Cancellation from the user terminates the entire outstanding queue.
-// An execution failure or timeout only finishes the claimed turn.
+// The session row is locked. Keep only public deltas from the interrupted attempt.
+func interruptTurn(ctx context.Context, tx pgx.Tx, id string, includeHead bool) error {
+	_, err := tx.Exec(ctx, `WITH active AS (
+ SELECT id,attempt FROM diagnosis_runs WHERE session_id=$1 AND (status='running' OR ($2 AND status='queued')) ORDER BY sequence LIMIT 1
+ ), paragraphs AS (
+ SELECT min(e.id) first_id,string_agg(e.payload->>'text','' ORDER BY e.id) body
+ FROM diagnosis_events e JOIN active a ON e.run_id=a.id
+ WHERE e.event_type='assistant.delta' AND (e.payload->>'attempt')::int=a.attempt GROUP BY e.payload->>'iteration'
+ ), answer AS (
+ INSERT INTO diagnosis_messages(session_id,role,content,metadata)
+ SELECT $1,'assistant',string_agg(body,E'\\n\\n' ORDER BY first_id),'{"partial":true}'::jsonb FROM paragraphs HAVING count(*)>0 RETURNING id
+ )
+ UPDATE diagnosis_runs SET status='cancelled',completed_at=now(),answer_message_id=(SELECT id FROM answer) WHERE id=(SELECT id FROM active)`, id, includeHead)
+	return err
+}
+
 func (s *store) Finish(ctx context.Context, id string, c Completion) error {
 	if !terminalDiagnosisStatus(c.Status) || (c.Status == StatusSucceeded) != (c.Report != nil) || (c.Report != nil && c.Answer == "") {
 		return ErrConflict
@@ -293,7 +348,7 @@ func (s *store) Finish(ctx context.Context, id string, c Completion) error {
 		if tag.RowsAffected() != 1 {
 			return ErrConflict
 		}
-		if _, err = tx.Exec(ctx, `UPDATE diagnosis_runs SET status='cancelled',completed_at=now() WHERE session_id=$1 AND status IN ('queued','running')`, id); err != nil {
+		if err = interruptTurn(ctx, tx, id, true); err != nil {
 			return err
 		}
 	} else {
@@ -321,13 +376,13 @@ func (s *store) Finish(ctx context.Context, id string, c Completion) error {
 		if _, err = tx.Exec(ctx, `UPDATE diagnosis_runs SET status=$2,completed_at=now(),answer_message_id=nullif($3,'') WHERE id=$1`, r.ID, c.Status, answerID); err != nil {
 			return err
 		}
-		if c.Report != nil {
+		if c.Report != nil && !c.SkipCausalChain {
 			if _, err = tx.Exec(ctx, `UPDATE diagnosis_runs SET causal_chain_status='queued' WHERE id=$1`, r.ID); err != nil {
 				return err
 			}
 		}
 	}
-	_, err = tx.Exec(ctx, `WITH next AS (SELECT EXISTS(SELECT 1 FROM diagnosis_runs WHERE session_id=$1 AND status='queued') pending)
+	_, err = tx.Exec(ctx, `WITH next AS (SELECT $2<>'cancelled' AND EXISTS(SELECT 1 FROM diagnosis_runs WHERE session_id=$1 AND status='queued') pending)
  UPDATE diagnosis_sessions SET status=CASE WHEN pending THEN 'queued' ELSE $2 END,
  error_code=CASE WHEN pending THEN '' ELSE $3 END,error_message=CASE WHEN pending THEN '' ELSE $4 END,
  completed_at=CASE WHEN NOT pending THEN now() END,updated_at=now() FROM next WHERE id=$1`, id, c.Status, c.Code, c.Message)

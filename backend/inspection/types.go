@@ -67,29 +67,32 @@ type Task struct {
 }
 
 type Run struct {
-	Attempt               int           `json:"-"`
-	ID                    string        `json:"id"`
-	TaskID                string        `json:"task_id"`
-	TaskName              string        `json:"task_name,omitempty"`
-	ScopeID               string        `json:"scope_id"`
-	Trigger               string        `json:"trigger"`
-	Status                string        `json:"status"`
-	WindowStart           time.Time     `json:"window_start"`
-	WindowEnd             time.Time     `json:"window_end"`
-	ReportMarkdown        string        `json:"report_markdown,omitempty"`
-	ResultLevel           string        `json:"result_level"`
-	NotificationRequested bool          `json:"notification_requested"`
-	NotificationReason    string        `json:"notification_reason,omitempty"`
-	ToolCallCount         int           `json:"tool_call_count,omitempty"`
-	TotalTokens           int64         `json:"total_tokens,omitempty"`
-	Partial               bool          `json:"partial,omitempty"`
-	ErrorCode             string        `json:"error_code,omitempty"`
-	ErrorMessage          string        `json:"error_message,omitempty"`
-	StartedAt             *time.Time    `json:"started_at,omitempty"`
-	CompletedAt           *time.Time    `json:"completed_at,omitempty"`
-	TargetStates          []TargetState `json:"target_states,omitempty"`
-	ExecutionIDs          []string      `json:"execution_ids,omitempty"`
-	EvidenceIDs           []string      `json:"evidence_ids,omitempty"`
+	CompletedBatches      []ExecutionResult `json:"-"`
+	Attempt               int               `json:"-"`
+	ID                    string            `json:"id"`
+	TaskID                string            `json:"task_id"`
+	TaskName              string            `json:"task_name,omitempty"`
+	ScopeID               string            `json:"scope_id"`
+	Trigger               string            `json:"trigger"`
+	Status                string            `json:"status"`
+	WindowStart           time.Time         `json:"window_start"`
+	WindowEnd             time.Time         `json:"window_end"`
+	ReportMarkdown        string            `json:"report_markdown,omitempty"`
+	ResultLevel           string            `json:"result_level"`
+	NotificationRequested bool              `json:"notification_requested"`
+	NotificationReason    string            `json:"notification_reason,omitempty"`
+	NotificationLevel     string            `json:"notification_level,omitempty"`
+	NotificationContent   string            `json:"notification_content,omitempty"`
+	ToolCallCount         int               `json:"tool_call_count,omitempty"`
+	TotalTokens           int64             `json:"total_tokens,omitempty"`
+	Partial               bool              `json:"partial,omitempty"`
+	ErrorCode             string            `json:"error_code,omitempty"`
+	ErrorMessage          string            `json:"error_message,omitempty"`
+	StartedAt             *time.Time        `json:"started_at,omitempty"`
+	CompletedAt           *time.Time        `json:"completed_at,omitempty"`
+	TargetStates          []TargetState     `json:"target_states,omitempty"`
+	ExecutionIDs          []string          `json:"execution_ids,omitempty"`
+	EvidenceIDs           []string          `json:"evidence_ids,omitempty"`
 }
 
 type TargetState struct {
@@ -111,6 +114,8 @@ type ExecutionResult struct {
 	ResultLevel           string
 	NotificationRequested bool
 	NotificationReason    string
+	NotificationLevel     string
+	NotificationContent   string
 	ToolCallCount         int
 	TotalTokens           int64
 	Partial               bool
@@ -118,11 +123,16 @@ type ExecutionResult struct {
 	TargetStates          []TargetState
 	ExecutionIDs          []string
 	EvidenceIDs           []string
+	VerifiedEvidenceIDs   []string
+	Recovered             bool
+	Facts                 []string
+	Sources               []string
+	Unchecked             []string
 }
 
 type EventInput struct {
-	Level string
-	Title string
+	Level string `json:"level"`
+	Title string `json:"statement"`
 }
 
 type Event struct {

@@ -106,6 +106,62 @@ func TestObservationStepLifecycle(t *testing.T) {
 	}
 }
 
+func TestDiagnosisShowsOnlyFinalCausalAnalysisPerTurn(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Pool(t)
+	var scope, session string
+	if err := pool.QueryRow(ctx, `INSERT INTO diagnosis_sessions(scope_id,status,scope_shared) SELECT id,'succeeded',true FROM scopes WHERE scope_type='platform' RETURNING scope_id,id`).Scan(&scope, &session); err != nil {
+		t.Fatal(err)
+	}
+	store := engine.NewPostgresStore(pool)
+	q := observability.NewQuery(pool)
+	filter := authorization.ScopeFilter{ScopeIDs: []string{scope}}
+	after := map[string]int64{}
+	read := func(cursor map[string]int64) []observability.TraceStep {
+		t.Helper()
+		_, steps, err := q.Get(ctx, filter, "actor", "diagnosis", "diagnosis:"+session, cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return steps
+	}
+	for i, status := range []string{"failed", "succeeded"} {
+		var run string
+		if err := pool.QueryRow(ctx, `INSERT INTO diagnosis_runs(session_id,sequence,status,attempt,causal_chain_status,causal_chain_attempt) VALUES($1,$2,'succeeded',1,'running',3) RETURNING id`, session, i+1).Scan(&run); err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		for attempt := 1; attempt <= 3; attempt++ {
+			id = engine.AttemptExecutionID("diagnosis", run, 1, "chain", attempt)
+			if err := store.EnsureExecution(ctx, engine.Request{ExecutionID: id, ScopeID: scope, ActorID: "actor", Purpose: engine.PurposeDiagnosis}); err != nil {
+				t.Fatal(err)
+			}
+			end := "execution.failed"
+			if attempt == 3 && status == "succeeded" {
+				end = "execution.completed"
+			}
+			for j, typ := range []string{"execution.started", "model.started", end} {
+				if err := store.AppendEvent(ctx, engine.Event{ExecutionID: id, ScopeID: scope, ActorID: "actor", Sequence: int64(j + 1), Type: typ, Status: engine.StatusRunning, Timestamp: time.Now(), Payload: map[string]any{"iteration": 1}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if steps := read(after); len(steps) != 0 {
+			t.Fatalf("exposed unfinished attempts: %+v", steps)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE diagnosis_runs SET causal_chain_status=$2 WHERE id=$1`, run, status); err != nil {
+			t.Fatal(err)
+		}
+		steps := read(after)
+		if len(steps) != 2 || steps[0].Kind != "causal_chain" || steps[0].Name != "因果分析" || steps[0].ExecutionID != id || steps[0].Status != status || steps[1].ParentID != steps[0].ID {
+			t.Fatalf("unexpected analysis: %+v", steps)
+		}
+	}
+	if steps := read(nil); len(steps) != 4 {
+		t.Fatalf("expected both turns, got %+v", steps)
+	}
+}
+
 func TestHistoricalModelAndIncrementalSteps(t *testing.T) {
 	ctx := t.Context()
 	pool := testdb.Pool(t)

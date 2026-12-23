@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"opsseek/backend/application"
 	"opsseek/backend/authorization"
 )
 
@@ -318,6 +319,9 @@ func (s *store) CreateProject(ctx context.Context, input CreateProjectInput) (Pr
 		return Project{}, mapStoreError(err)
 	}
 	for _, app := range input.Applications {
+		if err := application.ValidateResourceBindings(ctx, tx, projectID, app.Instances, app.Dependencies); err != nil {
+			return Project{}, err
+		}
 		appLabels, err := json.Marshal(app.Labels)
 		if err != nil {
 			return Project{}, fmt.Errorf("encode application labels: %w", err)

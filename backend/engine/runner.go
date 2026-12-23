@@ -283,6 +283,9 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 	if err := validateRunnerCapabilities(request, modelResult); err != nil {
 		return Result{}, err
 	}
+	if request.conversationText() {
+		request.Messages = conversationHistory(request.Messages, historyBudget(request, modelResult.ContextWindowTokens))
+	}
 	instruction, prompt, err := prepareRunnerRequest(request)
 	if err != nil {
 		return Result{}, err
@@ -367,7 +370,7 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 			dynamicRequest := request
 			activeID := ""
 			if request.ResolvedContext != nil && len(request.ResolvedContext.Tools) > 0 {
-				activeID = request.ResolvedContext.Tools[0].ResourceID
+				activeID = fmt.Sprintf("%s:%d", request.ResolvedContext.Tools[0].ResourceID, request.ResolvedContext.bindingIndex)
 			}
 			if activeID == "" {
 				cached, previous = nil, ""
@@ -596,7 +599,7 @@ func executionPrompt(request Request) (string, error) {
 	}
 	if len(request.Messages) > 0 {
 		messages := request.Messages
-		if len(messages) > 1 && messages[len(messages)-1].Role == "user" {
+		if request.conversationText() && messages[len(messages)-1].Role == "user" {
 			payload["current_question"] = messages[len(messages)-1].Content
 			messages = messages[:len(messages)-1]
 		}
@@ -612,9 +615,9 @@ func executionPrompt(request Request) (string, error) {
 		payload["environment_facts"] = StripModelInternalIDs(summarizeObservation(request.ResolvedContext.Facts))
 	}
 	if request.Context.DynamicResources && request.Context.dynamicResourceCount > 0 {
-		selectedResources := make([]map[string]string, 0, len(request.ResolvedContext.Resources))
+		selectedResources := make([]map[string]any, 0, len(request.ResolvedContext.Resources))
 		for _, resource := range request.ResolvedContext.Resources {
-			selectedResources = append(selectedResources, map[string]string{"resource_ref": resource.ID, "name": resource.Name, "kind": resource.Kind, "status": resource.Status})
+			selectedResources = append(selectedResources, resource.targetSummary())
 		}
 		payload["target_count"] = request.Context.dynamicResourceCount
 		if len(selectedResources) > 0 {

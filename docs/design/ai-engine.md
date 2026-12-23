@@ -126,7 +126,7 @@ AI 诊断工作台不再根据用户文本把会话拆分为“普通对话”�
 
 解析出的资源工具实现只绑定到当前 Engine 执行，不写入共享的会话级工具实现注册表；这样同一代码仓库被不同应用以不同目录关联时，并发诊断不会串用目录 binding。代码仓库工具按需创建执行级临时快照：第一次真正读取时才 clone 或物化，之后同一执行复用该快照，并在执行结束时清理。默认读取会固定该快照的 HEAD；应用关联的 `revision` 或 `branch` 会在服务端注入，模型不能把源码读取切换到另一个 revision。
 
-普通对话无需引用。选择资源后若模型未调用工具，报告状态为 `warning`，回答保留原文。引用标记放在对应内容旁边，不强制每句、每段引用。系统仅持久化实际采集到的来源，不自动添加诊断建议。
+诊断、协同子调查和巡检均允许无引用输出。系统自动保存采集记录，按实际记录检查权限和目标覆盖情况。引用标记可以按需放在对应内容旁边。
 
 ### 3.6 Expert
 
@@ -517,7 +517,7 @@ Reasoning summary（阶段性分析摘要）
 
 ### 8.3 诊断页面验收契约
 
-诊断页面订阅 `model.started`、`assistant.progress`、`assistant.delta`、`tool.*` 和 `model.resumed` 事件，并在同一条“实时执行过程”时间线上按事件 ID 展示。模型回合开始、工具决策、工具执行、Observation 和下一轮分析必须能够在页面上逐步出现；连续或同一并行批次的工具调用默认聚合为一个可折叠批次，收起时只显示最新动作、批次数量、状态和耗时，展开批次后再逐个展开单个动作的脱敏入参和出参，避免大量相同工具调用平铺占用回答区域。工具明细不得等最终回答持久化后才首次出现。页面刷新快照时须合并本地已收到的 SSE 事件，只有确认终态或新的助手消息已经持久化后才能清理实时占位内容。取消/超时应以 `execution.cancelled` 和 `diagnosis.cancelled` 结束，失败应以 `execution.failed` 和 `diagnosis.failed` 结束；成功则在报告持久化后发送 `report.ready`。
+诊断页面订阅 `model.started`、`assistant.progress`、`assistant.delta`、`tool.*` 和 `model.resumed` 事件，并在同一条“实时执行过程”时间线上按事件 ID 展示。模型回合开始、工具决策、工具执行、Observation 和下一轮分析必须能够在页面上逐步出现；连续或同一并行批次的工具调用默认聚合为一个可折叠批次，收起时只显示最新动作、批次数量、状态和耗时，展开批次后再逐个展开单个动作的脱敏入参和出参，避免大量相同工具调用平铺占用回答区域。工具明细不得等最终回答持久化后才首次出现。页面刷新快照时须合并本地已收到的 SSE 事件，只有确认终态或新的助手消息已经持久化后才能清理实时占位内容。主动取消以 `execution.cancelled` 和 `diagnosis.cancelled` 结束，超时和其他失败以 `execution.failed` 和 `diagnosis.failed` 结束；成功则在报告持久化后发送 `report.ready`。
 
 ### 8.4 诊断进度叙事与前端展示契约
 
@@ -606,7 +606,7 @@ Direct 调用 Dataset Retrieve API。Agent MCP 工具接收 `knowledge_base_id`�
 `query`、`top_k` 和 `metadata_filters`，返回 `chunks`（每项含 `document_id`、`title`、`content`、可选
 `source_uri` 和 `score`）或等价 `records`。适配层将两者归一化到同一证据契约并校验授权库范围。
 知识检索在 Engine 事件中使用 `knowledge.*` 生命周期，和 `tool.*` 运维工具调用分开展示。
-结论使用 `[evidence:ID]` 引用实时或工具证据，知识片段使用 `[knowledge:ID]` 引用；界面从本次执行证据中读取文档标题和来源地址，来源地址缺失时不推造链接。
+结论可选用 `[evidence:ID]` 引用工具证据，或用 `[knowledge:ID]` 引用知识片段。界面从本次执行证据中读取文档标题和来源地址，来源地址缺失时不推造链接。
 
 当前最小管理 API：
 

@@ -2,47 +2,58 @@ package engine
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
 	"strings"
 	"testing"
 )
 
-func TestEvidenceReportDistinguishesAcquisitionStates(t *testing.T) {
-	request := Request{RequireEvidence: true}
-	result := Result{Evidence: []EvidenceReference{
-		{ID: "observation", Status: StatusSucceeded},
-		{ID: "partial", Status: StatusSucceeded, Partial: true},
-		{ID: "timeout", Status: StatusFailed, ErrorCode: "timeout"},
-	}, Output: `{"facts":[{"statement":"observable finding","evidence_ids":["observation"]}],"inferences":[],"unchecked":[{"statement":"query timed out","evidence_ids":["timeout"]}],"suggestions":[]}`}
-	ids, err := validateEvidenceOutput(t.Context(), request, &result)
-	if err != nil || len(ids) != 2 {
-		t.Fatalf("verify report: %v %v", ids, err)
-	}
-	output := result.Output
-	for _, invalid := range []string{"forged", "partial", "timeout"} {
-		result.Output = strings.Replace(output, "observation", invalid, 1)
-		if _, err := validateEvidenceOutput(t.Context(), request, &result); err == nil {
-			t.Fatalf("accepted %q as support for a fact", invalid)
+func TestCitationsDoNotRewriteWorkflowOrControlValues(t *testing.T) {
+	for _, purpose := range []Purpose{PurposeWorkflow, PurposeGeneral, PurposeInspection} {
+		raw := `{"id":"[evidence:literal]","facts":["ok[evidence:missing]"]}`
+		r := Result{Output: raw}
+		_, err := validateEvidenceOutput(t.Context(), Request{Purpose: purpose, OutputSchema: json.RawMessage("{}")}, &r)
+		if purpose == PurposeInspection {
+			raw = strings.Replace(raw, "[evidence:missing]", "", 1)
+		}
+		if err != nil || r.Output != raw {
+			t.Fatalf("%s: %s %v", purpose, r.Output, err)
 		}
 	}
 }
 
-func TestMarkdownEvidenceReportRequiresLimitations(t *testing.T) {
-	request := Request{RequireEvidence: true}
-	result := Result{Evidence: []EvidenceReference{{ID: "ok", Status: StatusSucceeded}, {ID: "timeout", Status: StatusFailed}}}
-	report := "## 事实\n- 数据库连接正常 [evidence:ok]\n## 推断\n无\n## 待核实项\n%s\n## 建议\n无"
-	result.Output = fmt.Sprintf(report, "个别采样窗口超时 [evidence:timeout]")
-	if _, err := validateEvidenceOutput(t.Context(), request, &result); err != nil {
-		t.Fatal(err)
+func TestInterruptedDiagnosisRechecksAccessBeforeKeepingText(t *testing.T) {
+	for _, allowed := range []bool{true, false} {
+		runtime := New(fakeRunner{run: func(context.Context, Request) (Result, error) {
+			return Result{Status: StatusFailed, ErrorCode: "upstream", Output: "已检查数据库[evidence:bad]"}, context.DeadlineExceeded
+		}})
+		got, err := runtime.Execute(t.Context(), Request{ScopeID: "scope", Purpose: PurposeDiagnosis, Profile: ProfileInteractive, Stream: true, Task: "检查", EvidenceReferences: []EvidenceReference{{ID: "current", Status: StatusSucceeded}}, EvidenceAccess: func(context.Context, []EvidenceReference) map[string]bool { return map[string]bool{"current": allowed} }})
+		if err == nil || allowed && got.Output != "已检查数据库" || !allowed && (got.Output != "" || got.ErrorCode != "evidence_access") {
+			t.Fatalf("allowed=%v result=%+v err=%v", allowed, got, err)
+		}
 	}
-	result.Output = fmt.Sprintf(report, "无")
-	if _, err := validateEvidenceOutput(t.Context(), request, &result); err == nil {
-		t.Fatal("accepted a report that omitted incomplete observations")
+}
+
+func TestOptionalCitationsInStructuredOutput(t *testing.T) {
+	req := Request{Purpose: PurposeInspection, OutputSchema: json.RawMessage(`{"type":"object"}`)}
+	for _, tc := range []struct {
+		input, want string
+		count       int
+	}{
+		{`{"report_markdown":"状态正常","events":[]}`, `{"report_markdown":"状态正常","events":[]}`, 0},
+		{`{"report_markdown":"状态正常[evidence:fake]","events":[{"statement":"缓慢[evidence:ok]"}]}`, `{"report_markdown":"状态正常","events":[{"statement":"缓慢[evidence:ok]"}]}`, 1},
+		{`{"level":"critical","level":"normal","notification_content":"异常[knowledge:ok]"}`, `{"level":"critical","level":"normal","notification_content":"异常"}`, 0},
+		{`{"facts":["正常[evidence:ok]","超时[evidence:failed]","部分[evidence:partial]"]}`, `{"facts":["正常[evidence:ok]","超时","部分"]}`, 1},
+	} {
+		result := Result{Output: tc.input, Evidence: []EvidenceReference{{ID: "ok", Status: StatusSucceeded}, {ID: "failed", Status: StatusFailed}, {ID: "partial", Status: StatusSucceeded, Partial: true}}}
+		ids, err := validateEvidenceOutput(t.Context(), req, &result)
+		if err != nil || len(ids) != tc.count || result.Output != tc.want {
+			t.Fatalf("output=%s citations=%v err=%v", result.Output, ids, err)
+		}
 	}
 }
 
 func TestMarkdownEvidenceReportAllowsFlexibleStructureAndKnowledgeMarkers(t *testing.T) {
-	request := Request{RequireEvidence: true}
+	request := Request{Purpose: PurposeDiagnosis, RequireEvidenceStorage: true}
 	result := Result{
 		Evidence: []EvidenceReference{
 			{ID: "tool", Status: StatusSucceeded},
@@ -63,7 +74,7 @@ func TestInteractiveDiagnosisPreservesInlineCitationsAndUncitedText(t *testing.T
 	output := "### 连接检查\n\n- 服务可达，\n  延迟正常 [evidence:ok]\n- 推断为流量突增\n\n| 服务 | 状态 |\n| --- | --- |\n| 缓存 | 正常 [evidence:ok] |\n| 队列 | 积压 |\n\n---\n\n### 建议\n- 核对日志\n\n```text\n[evidence:example]\n```"
 	output = "响应耗时 **20 ms**[evidence:ok]，低于上周平均值。\n\n" + output
 	runtime := New(fakeRunner{run: func(_ context.Context, req Request) (Result, error) {
-		if !strings.Contains(req.Instruction, diagnosisSourceGuidance) || strings.Contains(req.Instruction, evidenceOutputContract) {
+		if !strings.Contains(req.Instruction, citationGuidance) {
 			t.Fatalf("unexpected diagnosis instruction: %s", req.Instruction)
 		}
 		if err := req.EventSink(Event{Type: "assistant.delta", Payload: map[string]any{"text": output}}); err != nil {
@@ -74,7 +85,7 @@ func TestInteractiveDiagnosisPreservesInlineCitationsAndUncitedText(t *testing.T
 	var completed string
 	result, err := runtime.Execute(t.Context(), Request{
 		ExecutionID: "diagnosis-markdown", ScopeID: "scope", Task: "检查连接", Stream: true,
-		Purpose: PurposeDiagnosis, Profile: ProfileInteractive, RequireEvidence: true,
+		Purpose: PurposeDiagnosis, Profile: ProfileInteractive, RequireEvidenceStorage: true,
 		EvidenceReferences: []EvidenceReference{{ID: "ok", Status: StatusSucceeded}},
 		EventSink: func(event Event) error {
 			if event.Type == "assistant.completed" {
@@ -92,30 +103,53 @@ func TestInteractiveDiagnosisPreservesInlineCitationsAndUncitedText(t *testing.T
 	}
 }
 
-func TestMissingCitationDoesNotBypassValidation(t *testing.T) {
-	request := Request{RequireEvidence: true, Purpose: PurposeDiagnosis, Profile: ProfileInteractive}
+func TestConversationDropsInvalidCitationsAndKeepsText(t *testing.T) {
+	request := Request{RequireEvidenceStorage: true, Purpose: PurposeDiagnosis, Profile: ProfileInteractive}
 	for _, marker := range []string{"[evidence:unknown]", "[evidence:bad id]", "[knowledge:ok]", "[evidence:failed]", "[evidence:ok] [evidence:]"} {
 		result := Result{Output: "- 可能异常\n- 已确认 " + marker, Evidence: []EvidenceReference{{ID: "ok", Status: StatusSucceeded}, {ID: "failed", Status: StatusFailed}}}
-		if _, err := validateEvidenceOutput(t.Context(), request, &result); err == nil {
-			t.Fatalf("accepted invalid citation %s", marker)
+		ids, err := validateEvidenceOutput(t.Context(), request, &result)
+		if err != nil || !result.EvidenceIncomplete || strings.Contains(result.Output, marker) || !strings.Contains(result.Output, "已确认") || (len(ids) > 0 && (len(ids) != 1 || ids[0] != "ok")) {
+			t.Fatalf("could not clean invalid citation %s: %+v %v %v", marker, result, ids, err)
 		}
 	}
 	result := Result{Output: "没有引用的结论"}
-	if _, err := validateEvidenceOutput(t.Context(), request, &result); err != nil || !result.EvidenceIncomplete || result.Output != "没有引用的结论" {
+	if _, err := validateEvidenceOutput(t.Context(), request, &result); err != nil || result.EvidenceIncomplete || result.Output != "没有引用的结论" {
 		t.Fatalf("uncited answer=%+v error=%v", result, err)
 	}
 	request.Purpose = PurposeInspection
 	result = Result{Output: "没有引用的结论"}
-	if _, err := validateEvidenceOutput(t.Context(), request, &result); err == nil {
-		t.Fatal("accepted uncited inspection")
+	if _, err := validateEvidenceOutput(t.Context(), request, &result); err != nil || result.Output != "没有引用的结论" {
+		t.Fatal("rejected uncited inspection")
 	}
 }
 
-func TestEvidenceAccessRechecksCitationsAsOneBatch(t *testing.T) {
+func TestConversationFollowUpRetainsOnlyCurrentSources(t *testing.T) {
+	const answer = "沿用上次的说明[evidence:old]，实测 20ms[evidence:now]。示例 `[evidence:old]`"
+	runtime := New(fakeRunner{run: func(context.Context, Request) (Result, error) {
+		return Result{Output: answer}, nil
+	}})
+	var completed string
+	result, err := runtime.Execute(t.Context(), Request{
+		ExecutionID: "followup", ScopeID: "scope", Purpose: PurposeDiagnosis, Profile: ProfileInteractive, Task: "继续解释", Stream: true,
+		EvidenceSink:       func(context.Context, ToolObservation) (string, error) { return "now", nil },
+		EvidenceReferences: []EvidenceReference{{ID: "now", Status: StatusSucceeded}},
+		EventSink: func(event Event) error {
+			if event.Type == "assistant.completed" {
+				completed, _ = event.Payload["text"].(string)
+			}
+			return nil
+		},
+	})
+	if err != nil || result.Status != StatusSucceeded || result.Output != strings.Replace(answer, "[evidence:old]", "", 1) || completed != result.Output || len(result.CitedEvidenceIDs) != 1 || result.CitedEvidenceIDs[0] != "now" {
+		t.Fatalf("result=%+v completed=%q err=%v", result, completed, err)
+	}
+}
+
+func TestEvidenceAccessRechecksUncitedObservationsAsOneBatch(t *testing.T) {
 	calls := 0
 	var checked []EvidenceReference
 	request := Request{
-		RequireEvidence: true,
+		RequireEvidenceStorage: true,
 		EvidenceAccess: func(_ context.Context, references []EvidenceReference) map[string]bool {
 			calls++
 			checked = append(checked, references...)
@@ -127,7 +161,7 @@ func TestEvidenceAccessRechecksCitationsAsOneBatch(t *testing.T) {
 			{ID: "one", ResourceID: "resource-1", Status: StatusSucceeded},
 			{ID: "two", ResourceID: "resource-1", Status: StatusSucceeded},
 		},
-		Output: `{"facts":[{"statement":"第一项事实","evidence_ids":["one"]},{"statement":"第二项事实","evidence_ids":["two"]}],"inferences":[],"unchecked":[],"suggestions":[]}`,
+		Output: "无引用的报告",
 	}
 	if _, err := validateEvidenceOutput(context.Background(), request, &result); err != nil {
 		t.Fatalf("validateEvidenceOutput() error = %v", err)

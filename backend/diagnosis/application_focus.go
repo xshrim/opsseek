@@ -171,88 +171,22 @@ func buildApplicationLocatorHints(raw json.RawMessage) map[string]map[string]any
 	return hints
 }
 
-// buildApplicationResourceBindings carries application targets into execution-local
-// providers. Conflicting database targets fail closed instead of using a default database.
-func buildApplicationResourceBindings(raw json.RawMessage) map[string]map[string]any {
-	var snapshot rawApplicationResourceContext
-	if len(raw) == 0 || string(raw) == "null" || json.Unmarshal(raw, &snapshot) != nil {
-		return nil
-	}
-	bindings := make(map[string]map[string]any)
-	conflicts := make(map[string]struct{})
-	for _, selected := range snapshot.Applications {
-		for _, resource := range selected.Resources {
-			if resource.Relation != "association" {
-				continue
-			}
-			if engine.IsDatabaseKind(resource.Kind) {
-				binding := make(map[string]any)
-				for _, key := range []string{"database", "schema", "service_name", "service", "sid", "username"} {
-					if value, ok := resource.Binding[key].(string); ok && strings.TrimSpace(value) != "" {
-						binding[key] = strings.TrimSpace(value)
-					}
-				}
-				if current, exists := bindings[resource.ID]; exists {
-					for _, key := range []string{"database", "schema", "service_name", "service", "sid", "username"} {
-						if fmt.Sprint(current[key]) != fmt.Sprint(binding[key]) {
-							binding = map[string]any{"target_conflict": true}
-							break
-						}
-					}
-					if current["target_conflict"] == true {
-						binding = current
-					}
-				}
-				bindings[resource.ID] = binding
-				continue
-			}
-			if !strings.EqualFold(strings.TrimSpace(resource.Kind), "Repository") {
-				continue
-			}
-			directory, _ := resource.Binding["directory"].(string)
-			if strings.TrimSpace(directory) == "" {
-				// Older snapshots stored the same relationship field as path.
-				directory, _ = resource.Binding["path"].(string)
-			}
-			directory = strings.Trim(strings.TrimSpace(strings.ReplaceAll(directory, "\\", "/")), "/")
-			binding := make(map[string]any)
-			if directory != "" {
-				binding["directory"] = directory
-			}
-			for _, key := range []string{"revision", "branch", "commit_id"} {
-				if value, ok := resource.Binding[key].(string); ok && strings.TrimSpace(value) != "" {
-					binding[key] = strings.TrimSpace(value)
+func applicationBindings(raw ...json.RawMessage) engine.BindingOptions {
+	options := engine.BindingOptions{}
+	for _, context := range raw {
+		var snapshot rawApplicationResourceContext
+		if json.Unmarshal(context, &snapshot) != nil {
+			continue
+		}
+		for _, app := range snapshot.Applications {
+			for _, resource := range app.Resources {
+				if resource.ID != "" && resource.Status != "disabled" {
+					options.Add(resource.ID, resource.Binding)
 				}
 			}
-			if len(binding) == 0 {
-				continue
-			}
-			resourceID := strings.TrimSpace(resource.ID)
-			if resourceID == "" {
-				continue
-			}
-			if _, conflicted := conflicts[resourceID]; conflicted {
-				continue
-			}
-			if current, exists := bindings[resourceID]; exists {
-				for _, key := range []string{"directory", "revision", "branch", "commit_id"} {
-					if fmt.Sprint(current[key]) != fmt.Sprint(binding[key]) {
-						delete(bindings, resourceID)
-						conflicts[resourceID] = struct{}{}
-						break
-					}
-				}
-				if _, conflicted := conflicts[resourceID]; conflicted {
-					continue
-				}
-			}
-			bindings[resourceID] = binding
 		}
 	}
-	if len(bindings) == 0 {
-		return nil
-	}
-	return bindings
+	return options
 }
 
 func buildApplicationResourceFocus(raw json.RawMessage) applicationResourceFocusInput {

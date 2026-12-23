@@ -73,10 +73,11 @@ func (o *Orchestrator) Cancel(ctx context.Context, sessionID string) error {
 	if err := ensureSessionOwner(ctx, session); err != nil {
 		return err
 	}
+	cancel, local := o.pending.Load(session.ID)
 	if err := o.store.Finish(ctx, session.ID, Completion{Status: StatusCancelled, Code: "cancelled", Message: "诊断已取消。"}); err != nil {
 		return err
 	}
-	if cancel, ok := o.pending.Load(session.ID); ok {
+	if local {
 		cancel.(context.CancelFunc)()
 	}
 	o.notifyEventSubscribers(session.ID)
@@ -87,13 +88,34 @@ func (o *Orchestrator) Cancel(ctx context.Context, sessionID string) error {
 // worker when this replica currently owns the active execution. The database
 // update remains authoritative for workers on other replicas.
 func (o *Orchestrator) GuideQueuedMessage(ctx context.Context, sessionID, messageID string) error {
+	cancel, local := o.pending.Load(strings.TrimSpace(sessionID))
 	if err := o.Service.GuideQueuedMessage(ctx, sessionID, messageID); err != nil {
 		return err
 	}
-	if cancel, ok := o.pending.Load(strings.TrimSpace(sessionID)); ok {
+	if local {
 		cancel.(context.CancelFunc)()
 	}
 	return nil
+}
+
+func (o *Orchestrator) UpdateQueuedMessage(ctx context.Context, id, messageID, content string, guide bool) (Message, error) {
+	cancel, local := o.pending.Load(strings.TrimSpace(id))
+	item, err := o.Service.UpdateQueuedMessage(ctx, id, messageID, content, guide)
+	if err == nil && guide && local {
+		cancel.(context.CancelFunc)()
+	}
+	return item, err
+}
+
+func (o *Orchestrator) AskMessage(ctx context.Context, id string, input AppendMessageInput) (Message, error) {
+	cancel, local := o.pending.Load(strings.TrimSpace(id))
+	item, err := o.Service.AskMessage(ctx, id, input)
+	if err == nil && input.Guide && item.GuidanceFor != "" {
+		if local {
+			cancel.(context.CancelFunc)()
+		}
+	}
+	return item, err
 }
 
 func effectiveUserSkillSelection(messages []Message) (string, string) {
@@ -106,36 +128,12 @@ func effectiveUserSkillSelection(messages []Message) (string, string) {
 	if latest.SkillVersionDefault {
 		return skillID, ""
 	}
-	if skillID == "" && skillVersionID == "" {
-		for index := len(messages) - 2; index >= 0; index-- {
-			message := messages[index]
-			if message.Role == "user" && strings.TrimSpace(message.SkillID) != "" {
-				if message.SkillVersionDefault {
-					return strings.TrimSpace(message.SkillID), ""
-				}
-				return strings.TrimSpace(message.SkillID), strings.TrimSpace(message.SkillVersionID)
-			}
-		}
-		return "", ""
-	}
-	if skillID == "" || skillVersionID != "" {
-		return skillID, skillVersionID
-	}
-	for index := len(messages) - 2; index >= 0; index-- {
-		message := messages[index]
-		if message.Role == "user" && strings.TrimSpace(message.SkillID) == skillID && strings.TrimSpace(message.SkillVersionID) != "" {
-			return skillID, strings.TrimSpace(message.SkillVersionID)
-		}
-	}
-	return skillID, ""
+	return skillID, skillVersionID
 }
 
 func effectiveExpertSelection(messages []Message) (string, string, string, string) {
-	for index := len(messages) - 1; index >= 0; index-- {
-		message := messages[index]
-		if message.Role != "user" {
-			continue
-		}
+	if len(messages) > 0 {
+		message := messages[len(messages)-1]
 		if message.ExpertID != "" || message.ExpertGroupID != "" {
 			if message.ExpertVersionDefault {
 				message.ExpertVersionID = ""
@@ -218,32 +216,8 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) (runErr error)
 		o.fail(ctx, sessionID, "recovery_exhausted", errors.New("本轮诊断多次恢复失败，已停止重试。"))
 		return
 	}
-	runCtx, runCancel := context.WithCancelCause(ctx)
-	ctx = runCtx
-	leaseStop := make(chan struct{})
-	leaseDone := make(chan struct{})
-	go func() {
-		defer close(leaseDone)
-		ticker := time.NewTicker(5 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-leaseStop:
-				return
-			case <-runCtx.Done():
-				return
-			case <-ticker.C:
-				heartbeatCtx, cancel := context.WithTimeout(context.WithoutCancel(runCtx), 5*time.Second)
-				ok, heartbeatErr := o.store.HeartbeatRun(heartbeatCtx, sessionID, owner, 60*time.Second)
-				cancel()
-				if heartbeatErr != nil || !ok {
-					runCancel(engine.ErrWorkerStopped)
-					return
-				}
-			}
-		}
-	}()
-	defer func() { close(leaseStop); <-leaseDone; runCancel(nil) }()
+	ctx, stopHeartbeat := maintainLease(ctx, sessionID, owner, time.Minute, o.store.HeartbeatRun)
+	defer stopHeartbeat()
 	if o.authorization != nil {
 		if session.ActorUserID == nil || strings.TrimSpace(*session.ActorUserID) == "" {
 			o.fail(ctx, session.ID, "authorization", errors.New("诊断会话缺少执行人，无法恢复授权上下文"))
@@ -275,7 +249,13 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) (runErr error)
 		o.fail(ctx, session.ID, "target", errors.New("session context is unavailable"))
 		return
 	}
-	messages, err := o.store.Messages(ctx, session.ID, 20)
+	if o.authorization != nil {
+		if err = o.checkExecutionSelection(ctx, session, session.activeRun.TargetIDs); err != nil {
+			o.fail(ctx, session.ID, "authorization", errors.New("本轮应用或资源已不可用，请检查上下文和使用权限。"))
+			return
+		}
+	}
+	messages, err := o.store.Messages(ctx, session.ID, 0)
 	if err != nil || len(messages) == 0 {
 		o.fail(ctx, session.ID, "message", errors.New("diagnosis question is unavailable"))
 		return
@@ -289,7 +269,7 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) (runErr error)
 	for _, target := range targets {
 		targetIDs = append(targetIDs, target.ResourceID)
 	}
-	request, requireEvidence, events, requestReady := o.buildDiagnosisRequest(ctx, &session, run, targets, messages)
+	request, events, requestReady := o.buildDiagnosisRequest(ctx, &session, run, targets, messages)
 	if !requestReady {
 		return
 	}
@@ -305,7 +285,7 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) (runErr error)
 	if errors.Is(context.Cause(ctx), engine.ErrWorkerStopped) {
 		return engine.ErrWorkerStopped
 	}
-	if o.finishDiagnosisExecutionFailure(ctx, session.ID, result, err, requireEvidence, events) {
+	if o.finishDiagnosisExecutionFailure(ctx, session.ID, result, err, events) {
 		return
 	}
 	completion := events.result(result.Output, false)
@@ -313,7 +293,7 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) (runErr error)
 		o.fail(ctx, session.ID, "empty_output", errors.New("模型未返回可展示的最终回答，请重试。"))
 		return
 	}
-	o.completeDiagnosisReport(ctx, session, run, result, completion, targetIDs)
+	o.completeDiagnosisReport(ctx, session, run, result, completion)
 	return
 }
 
@@ -339,14 +319,14 @@ func (o *Orchestrator) finishDiagnosisExecutionFailure(
 	sessionID string,
 	result engine.Result,
 	executeErr error,
-	requireEvidence bool,
 	events *executionEventCoordinator,
 ) bool {
 	if executeErr == nil && result.Status != engine.StatusFailed && result.Status != engine.StatusCancelled {
 		return false
 	}
 	completion := events.result(result.Output, true)
-	if requireEvidence || len(result.Evidence) > 0 || result.ErrorCode == "evidence_storage" {
+	if result.ErrorCode == "evidence_access" || result.ErrorCode == "forbidden" || errors.Is(executeErr, authorization.ErrForbidden) {
+		result.ErrorCode = "evidence_access"
 		completion.Answer = ""
 		completion.Events = slices.DeleteFunc(completion.Events, func(event CreateEventInput) bool { return event.Type == "assistant.partial" })
 	}
@@ -369,12 +349,15 @@ func (o *Orchestrator) finishDiagnosisExecutionFailure(
 		code = "engine"
 	}
 
-	cancelled := result.Status == engine.StatusCancelled
-	if executeErr != nil {
-		cancelled = cancelled || errors.Is(ctx.Err(), context.Canceled) || errors.Is(ctx.Err(), context.DeadlineExceeded)
+	timedOut := code == "timeout" || code == "execution_queue_timeout" || errors.Is(ctx.Err(), context.DeadlineExceeded)
+	if timedOut && code != "execution_queue_timeout" {
+		code = "timeout"
 	}
 	completion.Code = code
-	if cancelled {
+	if timedOut {
+		completion.Status = StatusFailed
+		completion.Message = o.cancelMessage(code, cause)
+	} else if result.Status == engine.StatusCancelled || errors.Is(ctx.Err(), context.Canceled) {
 		completion.Status = StatusCancelled
 		completion.Message = o.cancelMessage(code, cause)
 	} else {
@@ -391,7 +374,7 @@ func (o *Orchestrator) buildDiagnosisRequest(
 	run Run,
 	targets []Target,
 	messages []Message,
-) (request engine.Request, requireEvidence bool, events *executionEventCoordinator, ready bool) {
+) (request engine.Request, events *executionEventCoordinator, ready bool) {
 	targetIDs := make([]string, 0, len(targets))
 	for _, target := range targets {
 		targetIDs = append(targetIDs, target.ResourceID)
@@ -399,15 +382,18 @@ func (o *Orchestrator) buildDiagnosisRequest(
 	engineMessages := make([]engine.Message, 0, len(messages))
 	for _, message := range messages {
 		content := diagnosisMessageContent(message)
+		if message.Partial {
+			content = "[回答中断，以下为未完成的公开内容]\n" + content
+		}
 		engineMessages = append(engineMessages, engine.Message{Role: message.Role, Content: content})
 	}
-	instruction := "你是 OpsSeek AI 助手。当前没有选择资源，请按用户意图进行自然、直接的普通对话，不要把问候或一般问题强行解释为故障诊断。"
+	instruction := "当前没有选择资源。"
 	if len(targetIDs) > 0 {
-		instruction = "你是 OpsSeek AI 助手。用户选择了受控资源；仅在问题需要时调用可用的只读工具，并清楚区分工具事实、推断和待验证内容。"
+		instruction = "用户选择了受控资源，仅在本轮问题需要时调用已授权的只读工具。"
 	}
 	hasApplicationContext := session.ApplicationID != "" || len(session.ApplicationIDs) > 0 || len(session.ApplicationContext) > 0 && string(session.ApplicationContext) != "{}" && string(session.ApplicationContext) != "null"
 	if hasApplicationContext {
-		instruction += " 当前选择了应用；按应用诊断规则理解其 application_context 与关联关系，并使用已授权工具。"
+		instruction += " 当前选择了应用，问题涉及该应用时可参考 application_context 和关联关系。"
 	}
 	scopeTools := o.diagnosticScopeTools(ctx, session.ScopeID)
 	if len(scopeTools) > 0 {
@@ -434,7 +420,7 @@ func (o *Orchestrator) buildDiagnosisRequest(
 	// but are deliberately absent from the model-facing input. Exposing them
 	// invites the model to mistake database identities for external locators.
 	input := map[string]any{}
-	priorEvidence, evidenceErr := o.store.RecentEvidence(ctx, session.ID, 8)
+	priorEvidence, evidenceErr := o.store.RecentEvidence(ctx, session.ID, targetIDs, latestMessage.Content)
 	if evidenceErr != nil {
 		_ = o.appendEvent(ctx, session.ID, CreateEventInput{Type: "evidence.history.unavailable", Payload: map[string]any{"code": "evidence_history_unavailable"}})
 	} else {
@@ -475,8 +461,7 @@ func (o *Orchestrator) buildDiagnosisRequest(
 		objectKinds = append(objectKinds, "application")
 	}
 	selection := &engine.SkillSelectionContext{ResourceIDs: targetIDs, ObjectKinds: objectKinds, Purpose: engine.PurposeDiagnosis, Question: diagnosisMessageContent(latestMessage), Versions: automaticSkillSnapshot(session.SkillSnapshot)}
-	requireEvidence = len(targetIDs) > 0 || hasApplicationContext
-	events = newExecutionEventCoordinator(o, session.ID, requireEvidence, func(event engine.Event) error {
+	events = newExecutionEventCoordinator(o, session.ID, func(event engine.Event) error {
 		activation, ok := event.SkillActivation()
 		if !ok {
 			return nil
@@ -506,10 +491,10 @@ func (o *Orchestrator) buildDiagnosisRequest(
 		}
 		return nil
 	})
-	request = engine.Request{ExecutionID: run.executionID("main"), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, ResourceBindings: buildApplicationResourceBindings(session.ApplicationContext), DynamicResources: true, TrackTargetStates: true}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillVersionID: effectiveSkillVersionID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error { return events.Handle(ctx, event) }, EvidenceSink: func(evidenceCtx context.Context, observed engine.ToolObservation) (string, error) {
+	request = engine.Request{ExecutionID: run.executionID("main"), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, BindingOptions: applicationBindings(session.ApplicationContext), DynamicResources: true, TrackTargetStates: true}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillVersionID: effectiveSkillVersionID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error { return events.Handle(ctx, event) }, EvidenceSink: func(evidenceCtx context.Context, observed engine.ToolObservation) (string, error) {
 		return o.captureObservation(evidenceCtx, session.ID, run.ID, observed)
-	}, RequireEvidence: requireEvidence, EvidenceAccess: o.canUseEvidence}
-	return request, requireEvidence, events, true
+	}, EvidenceAccess: o.canUseEvidence}
+	return request, events, true
 }
 
 func (o *Orchestrator) completeDiagnosisReport(
@@ -518,7 +503,6 @@ func (o *Orchestrator) completeDiagnosisReport(
 	run Run,
 	result engine.Result,
 	completion Completion,
-	targetIDs []string,
 ) {
 	if err := o.store.SetStatus(ctx, session.ID, StatusAnalyzing); err != nil {
 		o.fail(ctx, session.ID, "status", err)
@@ -537,16 +521,42 @@ func (o *Orchestrator) completeDiagnosisReport(
 			break
 		}
 	}
-	if result.EvidenceIncomplete || len(targetIDs) > 0 && len(evidenceIDs) == 0 {
+	if result.EvidenceIncomplete {
 		reportStatus = "warning"
 	}
 	completion.Status = StatusSucceeded
+	completion.SkipCausalChain = len(result.Evidence) == 0
 	completion.Report = &Report{SessionID: session.ID, Status: reportStatus, Conclusion: output, Recommendations: json.RawMessage(`[]`), EvidenceIDs: evidenceIDs}
 	if err := o.saveCompletion(ctx, session.ID, completion); err != nil {
 		o.fail(ctx, session.ID, "session_finish", err)
 		return
 	}
 	o.notifyEventSubscribers(session.ID)
+}
+
+func maintainLease(ctx context.Context, id, owner string, lease time.Duration, renew func(context.Context, string, string, time.Duration) (bool, error)) (context.Context, func()) {
+	ctx, stop := context.WithCancelCause(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				heartbeat, cancel := context.WithTimeout(ctx, 5*time.Second)
+				ok, err := renew(heartbeat, id, owner, lease)
+				cancel()
+				if err != nil || !ok {
+					stop(engine.ErrWorkerStopped)
+					return
+				}
+			}
+		}
+	}()
+	return ctx, func() { stop(nil); <-done }
 }
 
 // ProcessCausalChain runs the durable supplement after the answer is committed.
@@ -556,10 +566,13 @@ func (o *Orchestrator) ProcessCausalChain(ctx context.Context, runID string) err
 		return errors.New("diagnosis causal chain store is unavailable")
 	}
 	owner := rand.Text()
-	work, claimed, err := store.ClaimCausalChain(ctx, runID, owner, 90*time.Second)
+	const lease = 90 * time.Second
+	work, claimed, err := store.ClaimCausalChain(ctx, runID, owner, lease)
 	if err != nil || !claimed {
 		return err
 	}
+	ctx, stopHeartbeat := maintainLease(ctx, runID, owner, lease, store.HeartbeatCausalChain)
+	defer stopHeartbeat()
 	if o.authorization != nil {
 		if work.Session.ActorUserID == nil || strings.TrimSpace(*work.Session.ActorUserID) == "" {
 			return store.FinishCausalChain(ctx, runID, owner, nil)
@@ -572,6 +585,19 @@ func (o *Orchestrator) ProcessCausalChain(ctx context.Context, runID string) err
 			return authErr
 		}
 		ctx = authorized
+		if err = o.checkExecutionSelection(ctx, work.Session, work.Run.TargetIDs); err != nil {
+			return store.FinishCausalChain(ctx, runID, owner, nil)
+		}
+	}
+	refs := make([]engine.EvidenceReference, 0, len(work.Evidence))
+	for _, item := range work.Evidence {
+		refs = append(refs, engine.EvidenceReference{ID: item.ID, ResourceID: dereference(item.SourceResourceID)})
+	}
+	allowed := o.canUseEvidence(ctx, refs)
+	for _, item := range refs {
+		if !allowed[item.ID] {
+			return store.FinishCausalChain(ctx, runID, owner, nil)
+		}
 	}
 	chain, err := o.compileCausalChain(ctx, work.Session, work.Run, work.Report.Conclusion, work.Evidence, work.Attempt)
 	if errors.Is(context.Cause(ctx), engine.ErrWorkerStopped) {

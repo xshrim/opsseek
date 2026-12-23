@@ -76,8 +76,8 @@
   export let diagnosisTargetIds: string[] = [];
   export let diagnosisContextTab: 'context' | 'evidence' = 'context';
   export let toggleDiagnosisContext: (resourceID: string) => void;
-  export let replaceDiagnosisTargets:
-    ((resourceIDs: string[]) => void | Promise<void>) | undefined = undefined;
+  export let replaceDiagnosisTargets: (resourceIDs: string[]) => void;
+  export let replaceDiagnosisApplications: (applicationIDs: string[]) => void;
   export let toggleDiagnosisApplication: (application: Application) => void;
   export let contextUsage = { used: 0, total: 0 };
   export let resourceIcon: (kind: string) => string;
@@ -456,11 +456,7 @@
     const nextIDs = allSelected
       ? diagnosisApplicationIds.filter((id) => !ids.has(id))
       : [...new Set([...diagnosisApplicationIds, ...ids])];
-    for (const application of applications) {
-      const isSelected = diagnosisApplicationIds.includes(application.id);
-      if (isSelected === allSelected) toggleDiagnosisApplication(application);
-    }
-    diagnosisApplicationIds = nextIDs;
+    replaceDiagnosisApplications(nextIDs);
   }
 
   function toggleResourceGroup(resources: Resource[]) {
@@ -471,15 +467,7 @@
     const nextIDs = allSelected
       ? diagnosisTargetIds.filter((id) => !ids.has(id))
       : [...new Set([...diagnosisTargetIds, ...ids])];
-    if (replaceDiagnosisTargets) {
-      void replaceDiagnosisTargets(nextIDs);
-    } else {
-      for (const resource of resources) {
-        const isSelected = diagnosisTargetIds.includes(resource.id);
-        if (isSelected === allSelected) toggleDiagnosisContext(resource.id);
-      }
-      diagnosisTargetIds = nextIDs;
-    }
+    replaceDiagnosisTargets(nextIDs);
   }
 </script>
 
