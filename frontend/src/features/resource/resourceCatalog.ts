@@ -100,6 +100,12 @@ export const resourceCatalogDomainOrder = [
   '微服务',
   '可观测'
 ];
+export const resourceCatalogGroups = resourceCatalogDomainOrder.map(
+  (domain) => ({
+    domain,
+    categories: entries.filter(([, item]) => item.domain === domain)
+  })
+);
 
 function categoryDefinition(resource: ResourceShape | string) {
   const key = resourceCategoryFor(

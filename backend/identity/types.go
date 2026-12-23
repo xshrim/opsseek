@@ -59,11 +59,11 @@ type Preferences struct {
 }
 
 type UpdatePreferencesInput struct {
-	Theme            string
-	SidebarMode      string
-	SidebarCollapsed bool
-	PageSize         int
-	AutoLoadMore     bool
+	Theme            *string
+	SidebarMode      *string
+	SidebarCollapsed *bool
+	PageSize         *int
+	AutoLoadMore     *bool
 }
 
 type CreateUserInput struct {

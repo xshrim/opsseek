@@ -7,7 +7,7 @@ import (
 
 func TestResponseContractKeepsPlatformDiagnosisRulesFocused(t *testing.T) {
 	instruction := buildResponseInstructionFor("基础诊断指令")
-	for _, term := range []string{"结合历史对话和 prior_evidence 理解当前问题", "本轮上下文和关系", "项目、应用、实例、承载运行时、关联资源和应用依赖", "关联关系只是调查入口，不代表实时调用链", "按“问题 -> 证据 -> 观察 -> 判断”迭代", "区分配置、用户陈述、工具观察、推断和未知", "平台诊断规则优先于专家与技能的补充策略", "ASCII 图", "mermaid 代码块", "普通对话", "无需诊断结论或证据引用"} {
+	for _, term := range []string{"结合历史对话和 prior_evidence 理解当前问题", "本轮上下文和关系", "项目、应用、实例、承载运行时、关联资源和应用依赖", "按“问题 -> 证据 -> 观察 -> 判断”迭代", "区分配置、用户陈述、工具观察、推断和未知", "平台诊断规则优先于专家与技能的补充策略", "ASCII 图", "mermaid 代码块", "普通对话", "无需诊断结论或证据引用"} {
 		if !strings.Contains(instruction, term) {
 			t.Fatalf("default diagnosis contract missing %q", term)
 		}
@@ -22,6 +22,22 @@ func TestResponseContractKeepsPlatformDiagnosisRulesFocused(t *testing.T) {
 	}
 	if strings.Contains(instruction, "scope_context") {
 		t.Fatal("diagnosis prompt references the legacy scope_context field, which is not sent to the model")
+	}
+}
+
+func TestApplicationDiagnosisInvestigatesRelatedResourcesWithoutSelectedSkill(t *testing.T) {
+	instruction := buildResponseInstructionFor("")
+	for _, rule := range []string{
+		"诊断应用时",
+		"主动调用授权工具",
+		"按症状排查其关联的运行时及代码库、数据库、中间件和可观测等资源",
+		"交叉核实",
+		"提供现场式源码级诊断",
+		"关联关系及相关数据不直接推定实时调用链或故障原因，但可作为重要的参考线索",
+	} {
+		if !strings.Contains(instruction, rule) {
+			t.Errorf("application diagnosis rule missing %q", rule)
+		}
 	}
 }
 

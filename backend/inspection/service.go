@@ -111,6 +111,7 @@ type notificationChannelStore interface {
 }
 
 type notificationRuleStore interface {
+	GetNotificationRule(context.Context, string, string) (NotificationRule, error)
 	CreateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
 	UpdateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
 	ListNotificationRules(context.Context, string) ([]NotificationRule, error)
@@ -264,24 +265,19 @@ func (s *Service) prepareTask(ctx context.Context, input Task) (Task, error) {
 	return task, nil
 }
 
-func (s *Service) UpdateTask(ctx context.Context, input Task, actorID string) (Task, error) {
-	existing, err := s.store.GetTask(ctx, input.ScopeID, input.ID)
+func (s *Service) UpdateTask(ctx context.Context, id string, patch TaskPatch, actorID string) (Task, error) {
+	existing, err := s.store.GetTask(ctx, patch.ScopeID, id)
 	if err != nil {
 		return Task{}, err
 	}
-	if input.SkillID == existing.SkillID {
-		input.SkillVersionID = existing.SkillVersionID
-	} else {
+	input := patch.apply(existing)
+	if input.SkillID != existing.SkillID && patch.SkillVersionID == nil {
 		input.SkillVersionID = ""
 	}
-	if input.ExpertID == existing.ExpertID {
-		input.ExpertVersionID = existing.ExpertVersionID
-	} else {
+	if input.ExpertID != existing.ExpertID && patch.ExpertVersionID == nil {
 		input.ExpertVersionID = ""
 	}
-	if input.ExpertGroupID == existing.ExpertGroupID {
-		input.ExpertGroupVersionID = existing.ExpertGroupVersionID
-	} else {
+	if input.ExpertGroupID != existing.ExpertGroupID && patch.ExpertGroupVersionID == nil {
 		input.ExpertGroupVersionID = ""
 	}
 	task, err := s.prepareTask(ctx, input)
@@ -483,14 +479,21 @@ func (s *Service) CreateNotificationRule(ctx context.Context, input Notification
 	return store.CreateNotificationRule(ctx, rule)
 }
 
-func (s *Service) UpdateNotificationRule(ctx context.Context, input NotificationRule) (NotificationRule, error) {
-	rule, err := s.prepareNotificationRule(ctx, input)
-	if err != nil {
+func (s *Service) UpdateNotificationRule(ctx context.Context, id string, patch NotificationRulePatch) (NotificationRule, error) {
+	if err := validateNotificationScope(ctx, patch.ScopeID); err != nil {
 		return NotificationRule{}, err
 	}
 	store, ok := s.store.(notificationRuleStore)
 	if !ok {
 		return NotificationRule{}, invalid("notification rule store is unavailable")
+	}
+	current, err := store.GetNotificationRule(ctx, patch.ScopeID, id)
+	if err != nil {
+		return NotificationRule{}, err
+	}
+	rule, err := s.prepareNotificationRule(ctx, patch.apply(current))
+	if err != nil {
+		return NotificationRule{}, err
 	}
 	return store.UpdateNotificationRule(ctx, rule)
 }
@@ -605,7 +608,8 @@ func (s *Service) CreateConfiguredChannel(ctx context.Context, item Notification
 	return created, err
 }
 
-func (s *Service) UpdateConfiguredChannel(ctx context.Context, scopeID, id string, patch NotificationChannel, config map[string]string) (NotificationChannel, error) {
+func (s *Service) UpdateConfiguredChannel(ctx context.Context, id string, patch NotificationChannelPatch) (NotificationChannel, error) {
+	scopeID := patch.ScopeID
 	if err := validateNotificationScope(ctx, scopeID); err != nil {
 		return NotificationChannel{}, err
 	}
@@ -624,33 +628,33 @@ func (s *Service) UpdateConfiguredChannel(ctx context.Context, scopeID, id strin
 	if err != nil {
 		return NotificationChannel{}, fmt.Errorf("decrypt notification channel configuration")
 	}
-	merged := s.providers.MergeConfig(current.Channel.Kind, currentConfig, config)
+	merged := s.providers.MergeConfig(current.Channel.Kind, currentConfig, patch.Config)
 	if err := s.providers.Validate(current.Channel.Kind, merged); err != nil {
 		return NotificationChannel{}, invalid(err.Error())
 	}
-	if patch.Name != "" {
-		patch.Name = strings.TrimSpace(patch.Name)
-		if patch.Name == "" || len(patch.Name) > 120 {
+	if patch.Name != nil {
+		name := strings.TrimSpace(*patch.Name)
+		if name == "" || len(name) > 120 {
 			return NotificationChannel{}, invalid("channel name must contain 1 to 120 characters")
 		}
-		current.Channel.Name = patch.Name
+		current.Channel.Name = name
 	}
-	if patch.Status != "" {
-		if patch.Status != "active" && patch.Status != "disabled" {
+	if patch.Status != nil {
+		if *patch.Status != "active" && *patch.Status != "disabled" {
 			return NotificationChannel{}, invalid("invalid channel status")
 		}
-		current.Channel.Status = patch.Status
+		current.Channel.Status = *patch.Status
 	}
-	if patch.RateLimitPerMinute != 0 {
-		if patch.RateLimitPerMinute < 1 || patch.RateLimitPerMinute > 600 {
+	if patch.RateLimitPerMinute != nil {
+		if *patch.RateLimitPerMinute < 1 || *patch.RateLimitPerMinute > 600 {
 			return NotificationChannel{}, invalid("channel rate limit must be between 1 and 600 per minute")
 		}
-		current.Channel.RateLimitPerMinute = patch.RateLimitPerMinute
+		current.Channel.RateLimitPerMinute = *patch.RateLimitPerMinute
 	}
-	if patch.ShareWithChildrenSet {
-		current.Channel.ShareWithChildren = patch.ShareWithChildren
+	if patch.ShareWithChildren != nil {
+		current.Channel.ShareWithChildren = *patch.ShareWithChildren
 	}
-	current.Channel.ShareWithChildrenSet = patch.ShareWithChildrenSet
+
 	ciphertext, keyVersion, hash, err := s.encryptConfig(merged)
 	if err != nil {
 		return NotificationChannel{}, err

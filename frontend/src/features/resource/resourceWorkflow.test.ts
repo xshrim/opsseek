@@ -17,8 +17,7 @@ import {
   mcpConfigurationValid,
   parseMCPHeaders,
   parseRocketMQNameServers,
-  resourceAddStepDescription,
-  resourceAddStepTitle
+  resourceConfigTitle
 } from './resourceWorkflow';
 
 describe('resource workflow helpers', () => {
@@ -240,18 +239,13 @@ describe('resource workflow helpers', () => {
     expect(hostAccessSummary('Agent', {})).toBe('Agent');
   });
 
-  it('uses the repository form for workflow step labels', () => {
-    expect(resourceAddStepTitle(2, 'Repository', 'Git')).toBe('Git 配置');
-    expect(resourceAddStepTitle(2, 'Repository', 'Bundle')).toBe('Bundle 上传');
-    expect(resourceAddStepTitle(3, 'Repository', 'Git')).toBe('总结核验');
-    expect(resourceAddStepDescription(2, 'Repository', 'Bundle')).toContain(
-      '上传 Git Bundle'
-    );
+  it('uses the repository form for configuration headings', () => {
+    expect(resourceConfigTitle('Repository', 'Git')).toBe('Git 配置');
+    expect(resourceConfigTitle('Repository', 'Bundle')).toBe('Bundle 上传');
   });
 
   it('uses the Redis-compatible workflow for TongRDS', () => {
-    expect(resourceAddStepTitle(2, 'TongRDS')).toBe('TongRDS 配置');
-    expect(resourceAddStepDescription(3, 'TongRDS')).toContain('TongRDS');
+    expect(resourceConfigTitle('TongRDS')).toBe('TongRDS 配置');
   });
 
   it('separates Kubernetes API connection modes and stores kubeconfig as Base64', () => {

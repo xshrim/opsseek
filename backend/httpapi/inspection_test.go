@@ -175,7 +175,8 @@ func TestInspectionRunsUseWindowStartCursor(t *testing.T) {
 	}
 }
 
-func (s *stubInspectionHTTPService) UpdateTask(_ context.Context, task inspection.Task, _ string) (inspection.Task, error) {
+func (s *stubInspectionHTTPService) UpdateTask(_ context.Context, id string, p inspection.TaskPatch, _ string) (inspection.Task, error) {
+	task := inspection.Task{ID: id, ScopeID: p.ScopeID, Name: *p.Name}
 	s.created = task
 	return task, nil
 }
@@ -184,8 +185,8 @@ func TestInspectionUpdateReturnsOK(t *testing.T) {
 	service := &stubInspectionHTTPService{}
 	handler := inspectionHandler{service: service}
 	router := chi.NewRouter()
-	router.Put("/inspection-tasks/{taskID}", handler.updateTask)
-	r := httptest.NewRequest(http.MethodPut, "/inspection-tasks/task-1", strings.NewReader(`{"scope_id":"scope-1","name":"updated"}`))
+	router.Patch("/inspection-tasks/{taskID}", handler.updateTask)
+	r := httptest.NewRequest(http.MethodPatch, "/inspection-tasks/task-1", strings.NewReader(`{"scope_id":"scope-1","name":"updated"}`))
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), authenticatedUserContextKey{}, testDiagnosisHTTPUser)))
 	if w.Code != http.StatusOK || service.created.ID != "task-1" || service.createCalls != 0 {

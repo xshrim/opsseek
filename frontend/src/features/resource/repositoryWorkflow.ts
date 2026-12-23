@@ -1,15 +1,11 @@
-import { uploadWithProgressEvents, type Resource } from '../../lib/api';
+import {
+  request,
+  uploadWithProgressEvents,
+  type Resource
+} from '../../lib/api';
 import { repositoryRevisionFromEndpoint } from './repositoryPreview';
 import { createRepositoryState, type RepositoryState } from './resourceDrafts';
 import type { RepositoryPreviewPayload } from './repositoryPreviewController';
-type BundleUploadPayload = {
-  commit_id?: string;
-  default_branch?: string;
-  storage_key?: string;
-  storage_backend?: string;
-  preview?: RepositoryPreviewPayload;
-};
-
 export function repositoryBody(
   state: RepositoryState,
   form: string,
@@ -60,59 +56,81 @@ export function repositoryBody(
   };
 }
 
-export function bundleUploadResult(data: {
-  commit_id?: string;
-  default_branch?: string;
-  storage_key?: string;
-  storage_backend?: string;
-}) {
-  const commitID = String(data.commit_id ?? '');
-  if (!commitID) throw new Error('Bundle 上传成功，但未返回 commit ID。');
-  const branch = String(data.default_branch ?? '');
-  if (!branch) throw new Error('Bundle 上传成功，但未返回默认分支。');
-  const storageKey = String(data.storage_key ?? '');
-  const storageBackend = String(data.storage_backend ?? '');
-  if (!storageKey || !storageBackend)
-    throw new Error('Bundle 上传成功，但未返回存储元数据。');
-  return { branch, commitID, storageKey, storageBackend };
+export function draftsPath(id: string) {
+  return id ? `api/v1/resources/${id}/drafts` : 'api/v1/repository/drafts';
 }
 
 export async function uploadBundle(
   file: File,
-  target: { id: string } | { create: Record<string, unknown> },
+  id: string,
   onProgress: (value: number) => void,
-  onPhase: (phase: string) => void,
   signal: AbortSignal
 ) {
   const body = new FormData();
-  if ('id' in target) {
-    body.append('bundle', file);
-    const data = await uploadWithProgressEvents<BundleUploadPayload>(
-      `api/v1/resources/${target.id}/bundle`,
-      body,
-      onProgress,
-      onPhase,
-      signal
-    );
-    return {
-      resource: undefined,
-      ...bundleUploadResult(data),
-      preview: data.preview
-    };
-  }
-  body.append('resource', JSON.stringify(target.create));
   body.append('bundle', file);
-  const data = await uploadWithProgressEvents<{
-    resource?: Resource;
-    upload?: BundleUploadPayload;
-  }>('api/v1/repository/bundles', body, onProgress, onPhase, signal);
-  if (!data.resource?.id || !data.upload)
-    throw new Error('Bundle 上传成功，但未返回资源信息。');
-  return {
-    resource: data.resource,
-    ...bundleUploadResult(data.upload),
-    preview: data.upload.preview
+  return uploadWithProgressEvents<{
+    id: string;
+    preview: RepositoryPreviewPayload;
+  }>(draftsPath(id) + '/bundle', body, onProgress, () => {}, signal);
+}
+export function discardBundle(state: RepositoryState) {
+  if (!state.draftId) return;
+  const path = draftsPath(state.editingResourceId) + '/' + state.draftId;
+  state.draftId = '';
+  void request(path, { method: 'DELETE' }).catch(() => {}); // Server expiry also covers closed tabs.
+}
+
+export async function publishBundle(
+  state: RepositoryState,
+  fields: Record<string, unknown>
+) {
+  const body = new FormData();
+  const id = state.editingResourceId;
+  if (!id)
+    body.append(
+      'resource',
+      JSON.stringify({
+        ...fields,
+        kind: 'Repository',
+        form: 'Bundle',
+        config: {}
+      })
+    );
+  body.append('draft_id', state.draftId);
+  const options = { method: 'POST', body };
+  type Upload = {
+    storage_key: string;
+    storage_backend: string;
+    default_branch: string;
+    commit_id: string;
   };
+  const { resource, upload } = id
+    ? {
+        resource: state.existingResource!,
+        upload: await request<Upload>(`api/v1/resources/${id}/bundle`, options)
+      }
+    : await request<{ resource: Resource; upload: Upload }>(
+        'api/v1/repository/bundles',
+        options
+      );
+  state.draftId = '';
+  state.bundleFile = null;
+  state.editingResourceId = resource.id;
+  state.existingResource = {
+    ...resource,
+    config: {
+      ...resource.config,
+      storage_key: upload.storage_key,
+      storage_backend: upload.storage_backend,
+      ...(!resource.config.endpoint
+        ? {
+            default_branch: upload.default_branch,
+            endpoint: `${resource.id} [${upload.default_branch}·${upload.commit_id}]`
+          }
+        : {})
+    }
+  };
+  return state.existingResource;
 }
 
 export function repositoryDraft(resource?: Resource) {
@@ -142,8 +160,8 @@ export function repositoryConfigurationError(
     if (!state.url.trim() || !state.selectedBranch || !state.selectedCommit)
       return '请填写仓库地址并选择分支和 Commit ID。';
   } else if (
-    !state.existingResource?.config.storage_key ||
-    (state.bundleFile && !state.bundleUploaded)
+    !state.draftId &&
+    (!state.existingResource?.config.storage_key || state.bundleFile)
   ) {
     return '请先上传 Bundle 文件。';
   }

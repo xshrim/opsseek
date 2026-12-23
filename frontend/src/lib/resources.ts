@@ -83,7 +83,9 @@ export function resourceHasConnector(resource: Resource) {
     'NATS',
     'MinIO',
     'MySQL',
+    'MongoDB',
     'Redis',
+    'TongRDS',
     'Kafka'
   ].includes(resource.kind);
 }

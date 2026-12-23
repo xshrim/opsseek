@@ -74,7 +74,7 @@ func (h aiHandler) registerLifecycleRoutes(router chi.Router, guard func(authori
 		}
 		router.With(guard(route.permission)).Delete(prefix, remove)
 		router.With(guard(route.permission)).Delete(prefix+"/versions/{versionID}", remove)
-		router.With(guard(route.permission)).Put(prefix+"/versions/{versionID}", func(w http.ResponseWriter, r *http.Request) {
+		router.With(guard(route.permission)).Patch(prefix+"/versions/{versionID}", func(w http.ResponseWriter, r *http.Request) {
 			var body createExpertGroupVersionRequest
 			if !decodeRequest(w, r, &body) {
 				return

@@ -180,6 +180,22 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 	}
 	repositoryCache := repositorytool.NewBundleCache(cfg.RepositoryCacheRoot, cfg.RepositoryCacheMaxBytes)
 	repositoryService := repositorysvc.NewServiceWithStorage(repositorysvc.StorageConfig{Backend: cfg.StorageBackend, Root: cfg.RepositoryLocalRoot, Endpoint: cfg.StorageS3Endpoint, Bucket: cfg.StorageS3Bucket, Prefix: cfg.StorageS3Prefix, AccessKey: cfg.StorageS3AccessKey, SecretKey: cfg.StorageS3SecretKey, UseSSL: cfg.StorageS3UseSSL, Postgres: pool, Cache: repositoryCache, Timeout: cfg.RepositoryTimeout}, cfg.RepositoryMaxBundleBytes, resourceService)
+	if cfg.HasRole("server") {
+		go func() {
+			ticker := time.NewTicker(10 * time.Minute)
+			defer ticker.Stop()
+			for {
+				if err := repositoryService.CleanExpiredDrafts(ctx); err != nil && ctx.Err() == nil {
+					logger.Warn("clean expired bundle drafts", "error", err)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+	}
 	connectorLimits := connector.DefaultLimits()
 	connectorLimits.Timeout = cfg.ConnectorTimeout
 	connectorLimits.MaxConcurrent = cfg.ConnectorMaxConcurrency

@@ -7,7 +7,6 @@
   import ResourceCatalogRail from './ResourceCatalogRail.svelte';
   import ResourceCatalogList from './ResourceCatalogList.svelte';
   import ResourceCatalogDetails from './ResourceCatalogDetails.svelte';
-  import ResourceDetailPanel from './ResourceDetailPanel.svelte';
   import ResourceWorkflowDialog from './ResourceWorkflowDialog.svelte';
   import Pagination from '../../components/Pagination.svelte';
   import { pageSizePreference } from '../../lib/paginationPreferences';
@@ -26,7 +25,6 @@
     resourceEndpointFor,
     resourceFormFor
   } from './resourceCatalog';
-  import { resourceEditorFor } from './resourceEditorRegistry';
   import {
     api,
     type ConnectionCheck,
@@ -89,19 +87,12 @@
     scopeId: string;
     resource?: Resource;
   } | null = null;
-  let detailId = '';
   let detailRequest: AbortController | undefined;
   $: selectedResource =
     serverResourceItems.find((item) => item.id === selectedResourceId) ??
     resources.find((item) => item.id === selectedResourceId);
-  $: selectedResourceHasConnector = Boolean(
-    selectedResource &&
-    hasResourcePermission(selectedResource, 'resource:use') &&
-    resourceHasConnector(selectedResource)
-  );
   $: connectionCheck = resourceConnectionChecks[selectedResourceId] ?? null;
-  $: childSurfaceActive = Boolean(session || detailId);
-  $: if (detailId && selectedResourceId !== detailId) detailId = '';
+  $: childSurfaceActive = Boolean(session);
   $: if (workflowRequest && workflowRequest.id !== handledWorkflowRequestId) {
     handledWorkflowRequestId = workflowRequest.id;
     onSelectResourceScope(workflowRequest.scopeId);
@@ -121,7 +112,6 @@
   });
 
   function openCreate() {
-    detailId = '';
     session = {
       category: resourceCategory === '全部' ? '' : resourceCategory,
       form: resourceForm === '全部' ? '' : resourceForm,
@@ -140,12 +130,6 @@
   function openResourceEditor(resource: Resource) {
     if (!hasResourcePermission(resource, 'resource:update')) return;
     selectedResourceId = resource.id;
-    if (!resourceEditorFor(resource.kind)) {
-      detailId = resource.id;
-      void loadResourceDetails(resource.id);
-      return;
-    }
-    detailId = '';
     session = {
       category: resourceCategoryFor(resource),
       form: resourceFormFor(resource),
@@ -173,14 +157,18 @@
       item.id === saved.id ? saved : item
     );
   }
-  function workflowSaved(saved: Resource, nested: boolean) {
+  function workflowSaved(
+    saved: Resource,
+    nested: boolean,
+    checkConnection: boolean
+  ) {
     upsertResource(saved);
     if (!nested) {
       selectedResourceId = saved.id;
       closeWorkflow(saved);
     }
     if (!workflowOnly && !nested) void loadResourceCatalogPage();
-    void testResourceConnection(saved, false);
+    if (checkConnection) void testResourceConnection(saved, false);
   }
   async function loadResourceDetails(id: string) {
     selectedResourceId = id;
@@ -299,11 +287,6 @@
       );
       connectionBusy = connectionBusyResourceIds.length > 0;
     }
-  }
-
-  async function testSelectedResourceConnection() {
-    if (selectedResource && selectedResourceHasConnector)
-      await testResourceConnection(selectedResource);
   }
 
   async function testResourceRowConnection(resource: Resource) {
@@ -472,8 +455,8 @@
       resourceCatalogTotal = result.total ?? result.items.length;
     } catch (error) {
       if (generation === resourceRequestGeneration) {
-        resourcePageError = describeError(error, '资源列表加载失败');
-        onError(describeError(error, '资源列表加载失败'));
+        resourcePageError = describeError(error, '资源清单加载失败');
+        onError(resourcePageError);
       }
     } finally {
       if (generation === resourceRequestGeneration) resourcePageLoading = false;
@@ -527,7 +510,7 @@
       <section class="panel resource-catalog-panel">
         <div class="resource-catalog-toolbar">
           <div class="resource-catalog-title">
-            <h2>资源列表 <small>RESOURCES</small></h2>
+            <h2>资源清单 <small>RESOURCES</small></h2>
             <small>
               {resourceCategory === '全部'
                 ? `${resourceCatalogTotal} 个资源`
@@ -550,8 +533,8 @@
               class="secondary"
               type="button"
               disabled={busy || resourceRefreshBusy}
-              data-tooltip="刷新资源列表"
-              aria-label="刷新资源列表"
+              data-tooltip="刷新资源清单"
+              aria-label="刷新资源清单"
               on:click={() => void refreshResources()}
               ><RefreshCw size={15} aria-hidden="true" />刷新</button
             >
@@ -645,55 +628,12 @@
             session.resource,
             resourceUpdateScopeOptions
           )}
-          {scopeName}
-          {scopeType}
           {activeMessage}
           {activeMessageTone}
           {onError}
           {onNotice}
           onCancel={() => closeWorkflow()}
-          onUploaded={upsertResource}
           onSaved={workflowSaved}
-        />
-      {/key}
-    {/if}
-    {#if selectedResource && detailId === selectedResource.id}
-      {#key detailId}
-        <ResourceDetailPanel
-          {selectedResource}
-          selectedSchema={schemas.find(
-            (schema) => schema.kind === selectedResource?.kind
-          ) ?? null}
-          selectedResourceCanDelete={hasResourcePermission(
-            selectedResource,
-            'resource:delete'
-          )}
-          {selectedResourceHasConnector}
-          selectedResourceCanUpdate={hasResourcePermission(
-            selectedResource,
-            'resource:update'
-          )}
-          {busy}
-          {resourceActionBusy}
-          {connectionBusy}
-          {connectionCheck}
-          {resources}
-          scopeOptions={editScopeOptions(
-            selectedResource,
-            resourceUpdateScopeOptions
-          )}
-          {formatDate}
-          {scopeName}
-          {onError}
-          {onNotice}
-          onSaved={(saved) => {
-            upsertResource(saved);
-            void loadResourceCatalogPage();
-          }}
-          onClose={() => (detailId = '')}
-          onDelete={() =>
-            selectedResource && requestResourceDelete(selectedResource)}
-          onTestConnection={testSelectedResourceConnection}
         />
       {/key}
     {/if}

@@ -35,11 +35,11 @@ type inspectionApplicationService interface {
 type notificationAdminService interface {
 	ListNotificationProviders(context.Context, string) ([]inspection.NotificationProvider, error)
 	CreateConfiguredChannel(context.Context, inspection.NotificationChannel, map[string]string) (inspection.NotificationChannel, error)
-	UpdateConfiguredChannel(context.Context, string, string, inspection.NotificationChannel, map[string]string) (inspection.NotificationChannel, error)
+	UpdateConfiguredChannel(context.Context, string, inspection.NotificationChannelPatch) (inspection.NotificationChannel, error)
 	DeleteConfiguredChannel(context.Context, string, string) error
 	TestConfiguredChannel(context.Context, string, string) error
 	CreateNotificationRule(context.Context, inspection.NotificationRule) (inspection.NotificationRule, error)
-	UpdateNotificationRule(context.Context, inspection.NotificationRule) (inspection.NotificationRule, error)
+	UpdateNotificationRule(context.Context, string, inspection.NotificationRulePatch) (inspection.NotificationRule, error)
 	ListNotificationRulesPage(context.Context, string, string, int, int) (inspection.Page[inspection.NotificationRule], error)
 
 	ListNotificationRecordsPage(context.Context, string, string, int, *pagination.Position) ([]inspection.NotificationRecord, bool, error)
@@ -131,7 +131,7 @@ func registerInspectionRoutes(router chi.Router, service inspectionService, audi
 		})
 	}
 	router.With(guard(authorization.InspectionManage)).Post("/inspection-tasks", h.createTask)
-	router.With(guard(authorization.InspectionManage)).Put("/inspection-tasks/{taskID}", h.updateTask)
+	router.With(guard(authorization.InspectionManage)).Patch("/inspection-tasks/{taskID}", h.updateTask)
 	router.With(guard(authorization.InspectionManage), guard(authorization.InspectionExecute)).Post("/inspection-tasks/debug", h.debugTask)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-tasks", h.listTasks)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-summary", h.summary)
@@ -152,7 +152,7 @@ func registerInspectionRoutes(router chi.Router, service inspectionService, audi
 		router.With(guard(authorization.NotificationRead)).Get("/inspection-notification-rules", h.listNotificationRules)
 		router.With(guard(authorization.NotificationRead)).Get("/inspection-notification-rules/{ruleID}/notifications", h.listNotificationRecords)
 		router.With(guard(authorization.NotificationManage)).Post("/inspection-notification-rules", h.createNotificationRule)
-		router.With(guard(authorization.NotificationManage)).Put("/inspection-notification-rules/{ruleID}", h.updateNotificationRule)
+		router.With(guard(authorization.NotificationManage)).Patch("/inspection-notification-rules/{ruleID}", h.updateNotificationRule)
 		router.With(guard(authorization.NotificationManage)).Delete("/inspection-notification-rules/{ruleID}", h.deleteNotificationRule)
 	}
 }
@@ -171,17 +171,22 @@ func (h inspectionHandler) createTask(w http.ResponseWriter, r *http.Request) {
 
 func (h inspectionHandler) updateTask(w http.ResponseWriter, r *http.Request) {
 	service, ok := h.service.(interface {
-		UpdateTask(context.Context, inspection.Task, string) (inspection.Task, error)
+		UpdateTask(context.Context, string, inspection.TaskPatch, string) (inspection.Task, error)
 	})
 	if !ok {
 		writeInspectionError(w, r, inspection.ErrNotFound)
 		return
 	}
-	input, ok := h.decodeTaskInput(w, r)
-	if !ok {
+	var input inspection.TaskPatch
+	if !decodeRequest(w, r, &input) {
 		return
 	}
-	item, err := service.UpdateTask(r.Context(), input, currentUser(r).ID)
+	if (input.SkillID != nil && *input.SkillID != "" && !requireScopedUse(w, r, h.authorization, input.ScopeID, authorization.SkillExecute)) ||
+		(input.ExpertID != nil && *input.ExpertID != "" && !requireScopedUse(w, r, h.authorization, input.ScopeID, authorization.ExpertUse)) ||
+		(input.ExpertGroupID != nil && *input.ExpertGroupID != "" && !requireScopedUse(w, r, h.authorization, input.ScopeID, authorization.ExpertGroupUse)) {
+		return
+	}
+	item, err := service.UpdateTask(r.Context(), chi.URLParam(r, "taskID"), input, currentUser(r).ID)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
@@ -361,12 +366,11 @@ func (h inspectionHandler) createConfiguredChannel(w http.ResponseWriter, r *htt
 }
 
 func (h inspectionHandler) updateConfiguredChannel(w http.ResponseWriter, r *http.Request) {
-	var body channelRequest
+	var body inspection.NotificationChannelPatch
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	share := body.ShareWithChildren != nil && *body.ShareWithChildren
-	item, err := h.service.(notificationAdminService).UpdateConfiguredChannel(r.Context(), body.ScopeID, chi.URLParam(r, "channelID"), inspection.NotificationChannel{Name: body.Name, Status: body.Status, RateLimitPerMinute: body.RateLimitPerMinute, ShareWithChildren: share, ShareWithChildrenSet: body.ShareWithChildren != nil}, body.Config)
+	item, err := h.service.(notificationAdminService).UpdateConfiguredChannel(r.Context(), chi.URLParam(r, "channelID"), body)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
@@ -441,11 +445,11 @@ func (h inspectionHandler) createNotificationRule(w http.ResponseWriter, r *http
 }
 
 func (h inspectionHandler) updateNotificationRule(w http.ResponseWriter, r *http.Request) {
-	var body notificationRuleRequest
+	var body inspection.NotificationRulePatch
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.service.(notificationAdminService).UpdateNotificationRule(r.Context(), inspection.NotificationRule{ID: chi.URLParam(r, "ruleID"), ScopeID: body.ScopeID, Name: body.Name, Status: body.Status, Conditions: body.Conditions, ConditionMatch: body.ConditionMatch, ActiveDays: body.ActiveDays, ActiveDates: body.ActiveDates, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd, Priority: body.Priority, SubjectTemplate: body.SubjectTemplate, BodyTemplate: body.BodyTemplate, ChannelIDs: body.ChannelIDs, ChannelTemplates: body.ChannelTemplates})
+	item, err := h.service.(notificationAdminService).UpdateNotificationRule(r.Context(), chi.URLParam(r, "ruleID"), body)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"opsseek/backend/internal/patch"
 	"strings"
 
 	"opsseek/backend/authorization"
@@ -286,6 +287,7 @@ func (s *Service) prepareUpdate(ctx context.Context, id string, input UpdateInpu
 		}
 		input.Name = &value
 	}
+
 	if input.Form != nil {
 		value := strings.TrimSpace(*input.Form)
 		if err := validateResourceForm(current.Kind, value); err != nil {
@@ -303,10 +305,8 @@ func (s *Service) prepareUpdate(ctx context.Context, id string, input UpdateInpu
 		}
 	}
 	if input.Config != nil {
-		if *input.Config == nil {
-			value := map[string]any{}
-			input.Config = &value
-		}
+		merged := patch.Config(current.Config, *input.Config)
+		input.Config = &merged
 		schema, err := s.store.GetSchema(ctx, current.Kind, current.SchemaVersion)
 		if err != nil {
 			return Resource{}, UpdateInput{}, err
@@ -347,6 +347,9 @@ func (s *Service) prepareUpdate(ctx context.Context, id string, input UpdateInpu
 	}
 	if requiresDifyCredential(current.Kind, accessMode, effectiveConfig) && !credentialAvailable {
 		return Resource{}, UpdateInput{}, invalid("Direct Dify KnowledgeBase requires a Dataset API key")
+	}
+	if current.Kind == "KnowledgeBase" && !requiresDifyCredential(current.Kind, accessMode, effectiveConfig) && current.CredentialConfigured {
+		input.ClearCredential = true
 	}
 	if current.Kind == "Docker" && accessMode == AccessModeAgent {
 		// Agent resources use the linked MCP transport and must never

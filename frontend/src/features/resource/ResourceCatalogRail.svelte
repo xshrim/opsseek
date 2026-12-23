@@ -18,13 +18,11 @@
   import {
     resourceCategoryFor,
     resourceCategoryIcon,
-    resourceCategoryOptions,
-    resourceCatalogDomainOrder,
+    resourceCatalogGroups,
     resourceFormFor,
     resourceCatalogTagOptions,
     resourceCatalogTagsFor,
-    resourceCatalogTagClass,
-    resourceDomainFor
+    resourceCatalogTagClass
   } from './resourceCatalog';
 
   export let resources: Resource[] = [];
@@ -38,7 +36,7 @@
 
   let expandedCategory = '';
   let expandedDomains: Record<string, boolean> = Object.fromEntries(
-    resourceCatalogDomainOrder.map((domain) => [domain, true])
+    resourceCatalogGroups.map(({ domain }) => [domain, true])
   );
   let filterOpen = false;
   let filterRoot: HTMLDivElement;
@@ -64,31 +62,16 @@
       window.removeEventListener('pointerdown', closeFilterOnOutside);
   });
 
-  $: filteredCategories = Object.entries(resourceCategoryOptions).filter(
-    ([categoryName]) => {
-      if (categoryName === '全部') return false;
-      const tags = resourceCatalogTagsFor(categoryName);
-      const query = catalogQuery.trim().toLowerCase();
-      const hasQuery = Boolean(query);
-      const hasTags = selectedCatalogTags.length > 0;
-      const matchesQuery = [
-        categoryName,
-        resourceDomainFor(categoryName),
-        ...tags
-      ]
-        .join(' ')
-        .toLowerCase()
-        .includes(query);
-      const matchesTags = selectedCatalogTags.some((tag) => tags.includes(tag));
-      if (!hasQuery && !hasTags) return true;
-      return (hasQuery && matchesQuery) || (hasTags && matchesTags);
-    }
-  );
-  $: groupedCategories = resourceCatalogDomainOrder
-    .map((domain) => ({
+  $: query = catalogQuery.trim().toLowerCase();
+  $: groupedCategories = resourceCatalogGroups
+    .map(({ domain, categories }) => ({
       domain,
-      categories: filteredCategories.filter(
-        ([categoryName]) => resourceDomainFor(categoryName) === domain
+      categories: categories.filter(
+        ([name, { tag }]) =>
+          (!query && !selectedCatalogTags.length) ||
+          (query &&
+            [name, domain, tag].join(' ').toLowerCase().includes(query)) ||
+          selectedCatalogTags.includes(tag)
       )
     }))
     .filter((group) => group.categories.length > 0);
@@ -168,93 +151,95 @@
         </div>
       {/if}
     </div>
-    {#each groupedCategories as group}
-      <section class="catalog-domain-group" aria-label={group.domain}>
-        <button
-          class="catalog-domain-heading"
-          class:expanded={expandedDomains[group.domain]}
-          type="button"
-          aria-expanded={expandedDomains[group.domain]}
-          on:click={() =>
-            (expandedDomains = {
-              ...expandedDomains,
-              [group.domain]: !expandedDomains[group.domain]
-            })}
-        >
-          <svelte:component
-            this={domainIcons[group.domain as keyof typeof domainIcons]}
-            size={13}
-            aria-hidden="true"
-          />
-          <strong>{group.domain}</strong>
-        </button>
-        {#if expandedDomains[group.domain]}
-          {#each group.categories as [categoryName, forms]}
-            <div class="catalog-category">
-              <button
-                class:active={category === categoryName && form === '全部'}
-                class="catalog-category-button"
-                type="button"
-                on:click={() => select(categoryName)}
-              >
-                <span class="catalog-name"
-                  ><span class="catalog-icon"
-                    ><ResourceBrandIcon
-                      resource={{ kind: categoryName }}
-                      fallback={resourceCategoryIcon(categoryName)}
-                      size={20}
-                      brandOnly
-                      monochrome
-                    /></span
-                  >{categoryName}{#each resourceCatalogTagsFor(categoryName) as tag}<em
-                      class={`resource-catalog-tag resource-catalog-tag-${resourceCatalogTagClass(tag)}`}
-                      >{tag}</em
-                    >{/each}</span
+    <div class="resource-catalog-groups compact-scrollbar">
+      {#each groupedCategories as group}
+        <section class="catalog-domain-group" aria-label={group.domain}>
+          <button
+            class="catalog-domain-heading"
+            class:expanded={expandedDomains[group.domain]}
+            type="button"
+            aria-expanded={expandedDomains[group.domain]}
+            on:click={() =>
+              (expandedDomains = {
+                ...expandedDomains,
+                [group.domain]: !expandedDomains[group.domain]
+              })}
+          >
+            <svelte:component
+              this={domainIcons[group.domain as keyof typeof domainIcons]}
+              size={13}
+              aria-hidden="true"
+            />
+            <strong>{group.domain}</strong>
+          </button>
+          {#if expandedDomains[group.domain]}
+            {#each group.categories as [categoryName, { forms }]}
+              <div class="catalog-category">
+                <button
+                  class:active={category === categoryName && form === '全部'}
+                  class="catalog-category-button"
+                  type="button"
+                  on:click={() => select(categoryName)}
                 >
-                <span
-                  >{resources.filter(
-                    (item) => resourceCategoryFor(item) === categoryName
-                  ).length}</span
-                >
-              </button>
-              {#if expandedCategory === categoryName}
-                <div class="catalog-forms">
-                  {#each forms as formName}
-                    <button
-                      class:active={category === categoryName &&
-                        form === formName}
-                      type="button"
-                      on:click={() => select(categoryName, formName)}
-                    >
-                      <span class="catalog-name"
-                        ><span class="catalog-icon form-icon"
-                          ><ResourceBrandIcon
-                            resource={{
-                              kind: categoryName,
-                              form: formName
-                            }}
-                            fallback={resourceCategoryIcon(categoryName)}
-                            size={15}
-                            brandOnly
-                            monochrome
-                          /></span
-                        >{formName}</span
+                  <span class="catalog-name"
+                    ><span class="catalog-icon"
+                      ><ResourceBrandIcon
+                        resource={{ kind: categoryName }}
+                        fallback={resourceCategoryIcon(categoryName)}
+                        size={20}
+                        brandOnly
+                        monochrome
+                      /></span
+                    >{categoryName}{#each resourceCatalogTagsFor(categoryName) as tag}<em
+                        class={`resource-catalog-tag resource-catalog-tag-${resourceCatalogTagClass(tag)}`}
+                        >{tag}</em
+                      >{/each}</span
+                  >
+                  <span
+                    >{resources.filter(
+                      (item) => resourceCategoryFor(item) === categoryName
+                    ).length}</span
+                  >
+                </button>
+                {#if expandedCategory === categoryName}
+                  <div class="catalog-forms">
+                    {#each forms as formName}
+                      <button
+                        class:active={category === categoryName &&
+                          form === formName}
+                        type="button"
+                        on:click={() => select(categoryName, formName)}
                       >
-                      <span
-                        >{resources.filter(
-                          (item) =>
-                            resourceCategoryFor(item) === categoryName &&
-                            resourceFormFor(item) === formName
-                        ).length}</span
-                      >
-                    </button>
-                  {/each}
-                </div>
-              {/if}
-            </div>
-          {/each}
-        {/if}
-      </section>
-    {/each}
+                        <span class="catalog-name"
+                          ><span class="catalog-icon form-icon"
+                            ><ResourceBrandIcon
+                              resource={{
+                                kind: categoryName,
+                                form: formName
+                              }}
+                              fallback={resourceCategoryIcon(categoryName)}
+                              size={15}
+                              brandOnly
+                              monochrome
+                            /></span
+                          >{formName}</span
+                        >
+                        <span
+                          >{resources.filter(
+                            (item) =>
+                              resourceCategoryFor(item) === categoryName &&
+                              resourceFormFor(item) === formName
+                          ).length}</span
+                        >
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            {/each}
+          {/if}
+        </section>
+      {/each}
+    </div>
   </div>
 </section>

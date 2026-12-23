@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { changedFields } from '../../lib/changes';
   import { freeSearchQuery } from '../../components/searchInput';
   import { onDestroy } from 'svelte';
   import MarkdownEditor from '../../components/MarkdownEditor.svelte';
@@ -675,7 +676,10 @@
       })
     );
   }
-  async function createTask(status = 'active', debug = false) {
+  async function createTask(
+    status = editingTask?.status ?? 'active',
+    debug = false
+  ) {
     busy = true;
     onError('');
     const submittedScope = scopeId;
@@ -715,7 +719,18 @@
         await api.debugInspectionTask(body);
         onNotice('已忽略定时计划并立即启动调试，不保存任务、不发送通知。');
       } else {
-        if (editingId) await api.updateInspectionTask(editingId, body);
+        if (editingId)
+          await api.updateInspectionTask(editingId, {
+            ...changedFields(editingTask ?? {}, {
+              ...body,
+              description,
+              skill_id: skillId,
+              expert_id: expertId,
+              expert_group_id: expertGroupId,
+              target_labels: editingTask?.target_labels ?? {}
+            }),
+            scope_id: scopeId
+          });
         else await api.createInspectionTask(body);
         if (submittedScope !== scopeId) return;
         await loadTaskPage();

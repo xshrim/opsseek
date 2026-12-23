@@ -423,6 +423,9 @@
 .sidebar-toggle-collapsed svg {
   transform: translateX(2.25px);
 }
+.sidebar.sidebar-compact .sidebar-toggle {
+  right: -38px;
+}
 .sidebar-toggle:focus-visible {
   outline: 2px solid var(--theme-border-focus);
   outline-offset: -2px;

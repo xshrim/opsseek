@@ -72,6 +72,12 @@ type Version struct {
 	PublishedAt     *time.Time     `json:"published_at,omitempty"`
 }
 
+type VersionPatch struct {
+	SkillID, VersionID, SourceVersionID string
+	ReleaseNote                         *string
+	Files                               []FileInput
+}
+
 type CreateVersionInput struct {
 	SkillID         string
 	VersionID       string

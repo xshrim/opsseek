@@ -7,43 +7,12 @@ export function parseRocketMQNameServers(input: string): string[] {
     .filter(Boolean);
 }
 
-export function resourceAddStepTitle(step: number, kind: string, form = '') {
-  if (step === 1) return '基础配置';
-  if (step === 3) return '总结核验';
+export function resourceConfigTitle(kind: string, form = '') {
+  if (kind === 'KnowledgeBase') return '知识库配置';
   if (kind === 'Repository')
     return form === 'Bundle' ? 'Bundle 上传' : 'Git 配置';
   return kind ? `${kind} 配置` : '配置资源';
 }
-export function resourceAddStepDescription(
-  step: number,
-  kind: string,
-  form = ''
-) {
-  if (step === 1) return '配置资源类型、名称、归属和标签。';
-  if (kind === 'Repository') {
-    if (step === 3) return '确认代码仓库配置和连接核验结果。';
-    return form === 'Bundle'
-      ? '上传 Git Bundle 并在预览中选择分支与 commit。'
-      : '配置远程仓库并预览所选分支与 commit。';
-  }
-  if (step === 3)
-    return `确认配置并核验 ${kind === 'MCP' ? 'MCP Server' : kind} 连接。`;
-  return connectionDescriptions[kind] ?? '配置资源连接参数并确认设置。';
-}
-const connectionDescriptions: Record<string, string> = {
-  MCP: '配置 MCP Server 的连接参数和工具范围。',
-  Docker: '配置容器引擎的连接方式和 TLS 凭据。',
-  Kubernetes: '配置 Kubernetes API 的连接方式和访问凭据。',
-  Host: '配置 Linux 主机的本机或 SSH 接入方式。',
-  PostgreSQL: '配置 PostgreSQL 数据库连接方式和凭据。',
-  Oracle: '配置 Oracle 数据库连接方式和凭据。',
-  OceanBase: '配置 OceanBase MySQL 或 Oracle 模式的连接方式和凭据。',
-  Redis: '配置 Redis 的连接方式和凭据。',
-  TongRDS: '配置 TongRDS 的连接方式和凭据。',
-  RabbitMQ: '配置 RabbitMQ Management API 连接方式和凭据。',
-  RocketMQ: '配置 RocketMQ NameServer、可选 Broker 与访问凭据。',
-  MinIO: '配置 MinIO S3 API 连接方式和凭据。'
-};
 
 export type DockerAccessMode = 'direct' | 'agent';
 export type HostAccessMode = 'direct' | 'agent';
@@ -446,6 +415,32 @@ export function normalizeResourceFieldValue(
   return value;
 }
 
+export function visibleSchemaFields(
+  schema: ResourceSchema | null | undefined,
+  values: Record<string, string>
+) {
+  return Object.entries(schema?.schema.properties ?? {}).filter(([key]) => {
+    if (schema?.kind !== 'KnowledgeBase') return true;
+    const source = values.source_type || 'local';
+    return (
+      key === 'source_type' ||
+      (source === 'local' &&
+        ['embedding_provider_id', 'embedding_model', 'documents'].includes(
+          key
+        )) ||
+      (source === 'dify' &&
+        [
+          'base_url',
+          'dataset_id',
+          'api_key',
+          'search_method',
+          'top_k',
+          'score_threshold_enabled',
+          'score_threshold'
+        ].includes(key))
+    );
+  });
+}
 export function buildResourceSchemaConfig(
   schema: ResourceSchema | null | undefined,
   values: Record<string, string>,
@@ -454,7 +449,7 @@ export function buildResourceSchemaConfig(
   if (!schema?.schema.properties)
     return JSON.parse(raw) as Record<string, unknown>;
   return Object.fromEntries(
-    Object.entries(schema.schema.properties)
+    visibleSchemaFields(schema, values)
       .filter(
         ([key, field]) => !field.sensitive && (values[key] ?? '').trim() !== ''
       )

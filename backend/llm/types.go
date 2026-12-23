@@ -68,11 +68,54 @@ type ProviderInput struct {
 	APIKey  *string
 }
 
+type ProviderConfigPatch struct {
+	ProviderType       *string          `json:"provider_type"`
+	Protocol           *string          `json:"protocol,omitempty"`
+	BaseURL            *string          `json:"base_url"`
+	TimeoutSeconds     *int             `json:"timeout_seconds,omitempty"`
+	MaxConcurrency     *int             `json:"max_concurrency,omitempty"`
+	RateLimitPerMinute *int             `json:"rate_limit_per_minute,omitempty"`
+	DefaultModel       *string          `json:"default_model,omitempty"`
+	Icon               *string          `json:"icon,omitempty"`
+	Models             *[]ProviderModel `json:"models"`
+}
+
+func (p ProviderConfigPatch) apply(c ProviderConfig) ProviderConfig {
+	if p.ProviderType != nil {
+		c.ProviderType = *p.ProviderType
+	}
+	if p.Protocol != nil {
+		c.Protocol = *p.Protocol
+	}
+	if p.BaseURL != nil {
+		c.BaseURL = *p.BaseURL
+	}
+	if p.TimeoutSeconds != nil {
+		c.TimeoutSeconds = *p.TimeoutSeconds
+	}
+	if p.MaxConcurrency != nil {
+		c.MaxConcurrency = *p.MaxConcurrency
+	}
+	if p.RateLimitPerMinute != nil {
+		c.RateLimitPerMinute = *p.RateLimitPerMinute
+	}
+	if p.DefaultModel != nil {
+		c.DefaultModel = *p.DefaultModel
+	}
+	if p.Icon != nil {
+		c.Icon = *p.Icon
+	}
+	if p.Models != nil {
+		c.Models = *p.Models
+	}
+	return c
+}
+
 type ProviderPatch struct {
 	ScopeID *string
 	Name    *string
 	Status  *string
-	Config  *ProviderConfig
+	Config  *ProviderConfigPatch
 	APIKey  *string
 }
 

@@ -200,7 +200,6 @@
     savePageSize: async (pageSize) => {
       try {
         preferences = await api.updatePreferences({
-          ...preferences,
           page_size: pageSize as UserPreferences['page_size']
         });
         return true;
@@ -212,7 +211,6 @@
     saveAutoLoadMore: async (enabled) => {
       try {
         preferences = await api.updatePreferences({
-          ...preferences,
           auto_load_more: enabled
         });
         return true;
@@ -791,11 +789,8 @@
     }
     try {
       preferences = await api.updatePreferences({
-        theme: preferences.theme,
         sidebar_mode: preferences.sidebar_mode,
-        sidebar_collapsed: preferences.sidebar_collapsed,
-        page_size: preferences.page_size,
-        auto_load_more: preferences.auto_load_more
+        sidebar_collapsed: preferences.sidebar_collapsed
       });
     } catch (error) {
       errorMessage = describeError(error, '侧边导航设置保存失败');

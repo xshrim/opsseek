@@ -345,8 +345,12 @@
   align-items: center;
   gap: 5px;
 }
+.dialog.modal-dialog.expert-editor-dialog {
+  width: min(850px, calc(100vw - 40px));
+}
 .expert-editor-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 13px;
   padding: 0 !important;
 }
@@ -374,7 +378,7 @@
 }
 .expert-editor-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 @media (max-width: 1000px) {

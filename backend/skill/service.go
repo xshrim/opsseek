@@ -286,26 +286,13 @@ func (s *Service) CreateVersion(ctx context.Context, actorID string, input Creat
 	}
 	return versions[0], nil
 }
-func (s *Service) UpdateVersion(ctx context.Context, actorID string, input CreateVersionInput) (Version, error) {
+func (s *Service) UpdateVersion(ctx context.Context, actorID string, input VersionPatch) (Version, error) {
 	item, err := s.mutableSkill(ctx, input.SkillID)
 	if err != nil {
 		return Version{}, err
 	}
 	if strings.TrimSpace(input.VersionID) == "" {
 		return Version{}, invalid("version_id is required")
-	}
-	p, err := packageFromInput(input.Files)
-	if err != nil {
-		return Version{}, err
-	}
-	if p.Document.FrontMatter.Name != item.ID {
-		return Version{}, invalid("skill name is immutable; copy the skill to create a new name")
-	}
-	if err = validateUserSkillName(p.Document.FrontMatter.Name); err != nil {
-		return Version{}, err
-	}
-	if _, err = packageSkillVersion(p); err != nil {
-		return Version{}, err
 	}
 	input.SourceVersionID = strings.TrimSpace(input.SourceVersionID)
 	if input.SourceVersionID == strings.TrimSpace(input.VersionID) {
@@ -325,7 +312,30 @@ func (s *Service) UpdateVersion(ctx context.Context, actorID string, input Creat
 		return Version{}, invalid("draft skill version source cannot change")
 	}
 	input.SourceVersionID = current.SourceVersionID
-	return s.store.UpdateVersion(ctx, item.ID, strings.TrimSpace(input.VersionID), input.SourceVersionID, strings.TrimSpace(input.ReleaseNote), p)
+	if input.ReleaseNote != nil {
+		v := strings.TrimSpace(*input.ReleaseNote)
+		input.ReleaseNote = &v
+	}
+	if input.Files == nil {
+		if input.ReleaseNote == nil {
+			return Version{}, invalid("no changes supplied")
+		}
+		return s.store.UpdateVersion(ctx, item.ID, input.VersionID, input.SourceVersionID, input.ReleaseNote, nil)
+	}
+	p, err := packageFromInput(input.Files)
+	if err != nil {
+		return Version{}, err
+	}
+	if p.Document.FrontMatter.Name != item.ID {
+		return Version{}, invalid("skill name is immutable; copy the skill to create a new name")
+	}
+	if err = validateUserSkillName(p.Document.FrontMatter.Name); err != nil {
+		return Version{}, err
+	}
+	if _, err = packageSkillVersion(p); err != nil {
+		return Version{}, err
+	}
+	return s.store.UpdateVersion(ctx, item.ID, strings.TrimSpace(input.VersionID), input.SourceVersionID, input.ReleaseNote, &p)
 }
 func packageFromInput(input []FileInput) (Package, error) {
 	if len(input) == 0 || len(input) > MaxPackageEntries {

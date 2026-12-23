@@ -28,7 +28,7 @@ type packageAPIStub struct {
 
 type draftVersionAPIStub struct {
 	skillService
-	updated skill.CreateVersionInput
+	updated skill.VersionPatch
 }
 
 type patchSkillAPIStub struct {
@@ -66,7 +66,7 @@ func (s *patchSkillAPIStub) Update(_ context.Context, id string, patch skill.Ski
 	return skill.Skill{ID: id, ScopeID: "scope", Name: "demo-skill", Status: *patch.Status}, nil
 }
 
-func (s *draftVersionAPIStub) UpdateVersion(_ context.Context, _ string, input skill.CreateVersionInput) (skill.Version, error) {
+func (s *draftVersionAPIStub) UpdateVersion(_ context.Context, _ string, input skill.VersionPatch) (skill.Version, error) {
 	s.updated = input
 	return skill.Version{ID: input.VersionID, SkillID: input.SkillID, Status: "draft"}, nil
 }
@@ -233,10 +233,10 @@ func TestUpdateDraftSkillVersionPassesFilesAndMetadata(t *testing.T) {
 	route := chi.NewRouteContext()
 	route.URLParams.Add("skillID", "skill")
 	route.URLParams.Add("versionID", "version")
-	request := httptest.NewRequest(http.MethodPut, "/skills/skill/versions/version", bytes.NewReader(body)).WithContext(context.WithValue(context.Background(), chi.RouteCtxKey, route))
+	request := httptest.NewRequest(http.MethodPatch, "/skills/skill/versions/version", bytes.NewReader(body)).WithContext(context.WithValue(context.Background(), chi.RouteCtxKey, route))
 	response := httptest.NewRecorder()
 	aiHandler{skills: stub}.updateVersion(response, request)
-	if response.Code != http.StatusOK || stub.updated.SkillID != "skill" || stub.updated.VersionID != "version" || stub.updated.SourceVersionID != "source" || stub.updated.ReleaseNote != "补充边界" || len(stub.updated.Files) != 1 {
+	if response.Code != http.StatusOK || stub.updated.SkillID != "skill" || stub.updated.VersionID != "version" || stub.updated.SourceVersionID != "source" || *stub.updated.ReleaseNote != "补充边界" || len(stub.updated.Files) != 1 {
 		t.Fatalf("status=%d updated=%#v body=%s", response.Code, stub.updated, response.Body)
 	}
 }

@@ -22,7 +22,7 @@ type Store interface {
 	GetVersions(context.Context, []string) ([]Version, error)
 	ListVersions(context.Context, string) ([]Version, error)
 	ReadFile(context.Context, string, string) (PackageFile, error)
-	UpdateVersion(context.Context, string, string, string, string, Package) (Version, error)
+	UpdateVersion(context.Context, string, string, string, *string, *Package) (Version, error)
 	PublishVersion(context.Context, string, string, string, string) (Version, error)
 	DisableVersion(context.Context, string, string) (Version, error)
 	DeleteSkill(context.Context, string) error
@@ -510,7 +510,7 @@ func (s *store) ReadFile(ctx context.Context, id, name string) (PackageFile, err
 	}
 	return f, nil
 }
-func (s *store) UpdateVersion(ctx context.Context, id, versionID, sourceVersionID, releaseNote string, p Package) (Version, error) {
+func (s *store) UpdateVersion(ctx context.Context, id, versionID, sourceVersionID string, releaseNote *string, p *Package) (Version, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Version{}, err
@@ -541,6 +541,13 @@ WHERE s.id=$1::text AND s.deleted_at IS NULL FOR UPDATE`, id).Scan(&source)
 	if _, err = tx.Exec(ctx, `SELECT assert_capability_mutable('skill',$1::text,$2::text)`, id, versionID); err != nil {
 		return Version{}, capability.Error(err)
 	}
+	if p == nil {
+		if _, err = tx.Exec(ctx, `UPDATE skill_versions SET release_note=$2,updated_by=NULLIF($3,'')::text WHERE id=$1`, versionID, releaseNote, authorization.ActorID(ctx)); err != nil {
+			return Version{}, mapStoreError(err)
+		}
+		current.ReleaseNote = *releaseNote
+		return current, tx.Commit(ctx)
+	}
 	document, err := json.Marshal(p.Document)
 	if err != nil {
 		return Version{}, err
@@ -550,7 +557,7 @@ WHERE s.id=$1::text AND s.deleted_at IS NULL FOR UPDATE`, id).Scan(&source)
 		return Version{}, err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE skill_versions
-SET source_version_id=NULLIF($3,'')::text, document=$4::jsonb, content_sha256=$5, release_note=$6, issues=$7::jsonb,updated_by=NULLIF($8,'')::text
+SET source_version_id=NULLIF($3,'')::text, document=$4::jsonb, content_sha256=$5, release_note=COALESCE($6,release_note), issues=$7::jsonb,updated_by=NULLIF($8,'')::text
 WHERE id=$2::text AND skill_id=$1::text`, id, versionID, sourceVersionID, document, p.SHA256, releaseNote, issues, authorization.ActorID(ctx)); err != nil {
 		return Version{}, mapStoreError(err)
 	}

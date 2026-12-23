@@ -169,12 +169,13 @@
     align-items: center;
     gap: 7px;
   }
-  .modal-dialog-actions :global(button:not(.icon-button)) {
+  .modal-dialog-actions :global(button:not(.icon-button)),
+  .modal-dialog-content :global(button.modal-action) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    min-height: 37px;
+    min-height: var(--modal-action-height, 37px);
     padding: 0 14px;
     border: 1px solid var(--theme-border);
     border-radius: 5px;
@@ -182,7 +183,8 @@
     font-weight: 700;
     cursor: pointer;
   }
-  .modal-dialog-actions :global(button.primary) {
+  .modal-dialog-actions :global(button.primary),
+  .modal-dialog-content :global(button.modal-action.primary) {
     color: var(--theme-accent-contrast);
     background: var(--color-primary);
     border-color: var(--color-primary);
@@ -244,14 +246,8 @@
   :global(.dialog.modal-dialog-fullscreen) > .modal-dialog-content {
     overflow: hidden;
   }
-  :global(.dialog.modal-dialog.application-wizard-dialog) {
+  :global(.dialog.modal-dialog.application-editor-dialog) {
     width: min(902px, calc(100vw - 40px));
-    max-height: none;
-    overflow: visible;
-  }
-  :global(.dialog.modal-dialog.application-wizard-dialog)
-    > .modal-dialog-content {
-    overflow: visible;
   }
   :global(.dialog.modal-dialog.wide-dialog) {
     width: min(720px, calc(100vw - 40px));

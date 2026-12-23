@@ -679,7 +679,7 @@
   <section class="skill-list-panel panel">
     <div class="skill-list-toolbar">
       <div class="skill-list-title">
-        <h2>技能清单 <small>SKILLS</small></h2>
+        <h2>技能工坊 <small>SKILLS</small></h2>
         <small>{filteredSkills.length} 个可见技能</small>
       </div>
       <div class="skill-list-toolbar-actions">

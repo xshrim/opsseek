@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { changedFields } from '../../lib/changes';
   import EmptyState from '../../components/EmptyState.svelte';
   import { tick } from 'svelte';
   import { Cpu, Plus, Pencil, X, RefreshCw, Save, Trash2 } from 'lucide-svelte';
@@ -736,9 +737,21 @@
           ? { api_key: providerDraft.apiKey.trim() }
           : {})
       };
-      const saved = providerDraft.id
-        ? await api.updateProvider(providerDraft.id, body)
-        : await api.createProvider(body);
+      const changes = changedFields(selectedProvider ?? {}, body);
+      if (changes.config) {
+        const config = changedFields(
+          selectedProvider?.config ?? {},
+          body.config
+        );
+        if (Object.keys(config).length) Object.assign(changes, { config });
+        else delete changes.config;
+      }
+      const saved =
+        providerDraft.id && selectedProvider
+          ? Object.keys(changes).length
+            ? await api.updateProvider(providerDraft.id, changes)
+            : selectedProvider
+          : await api.createProvider(body);
       await syncProviderBindings(
         saved.id,
         providerDraft.status === 'active' ? selectedTags : [],
@@ -855,9 +868,13 @@
         status: engineDraft.status,
         config: { capabilities }
       };
-      const saved = selectedEngineId
-        ? await api.updateEngine(selectedEngineId, body)
-        : await api.createEngine({ scope_id: scopeId, ...body });
+      const changes = changedFields(selectedEngine ?? {}, body);
+      const saved =
+        selectedEngineId && selectedEngine
+          ? Object.keys(changes).length
+            ? await api.updateEngine(selectedEngineId, changes)
+            : selectedEngine
+          : await api.createEngine({ scope_id: scopeId, ...body });
       await syncEngineBindings(saved.id, engineDraft.tags);
       await reloadEngineCatalog();
       selectedEngineId = saved.id;

@@ -101,11 +101,21 @@ func (s *stubIdentityService) Preferences(context.Context, string) (identity.Pre
 }
 
 func (s *stubIdentityService) UpdatePreferences(_ context.Context, _ string, input identity.UpdatePreferencesInput) (identity.Preferences, error) {
-	s.preferences.Theme = input.Theme
-	s.preferences.SidebarMode = input.SidebarMode
-	s.preferences.SidebarCollapsed = input.SidebarCollapsed
-	s.preferences.PageSize = input.PageSize
-	s.preferences.AutoLoadMore = input.AutoLoadMore
+	if input.Theme != nil {
+		s.preferences.Theme = *input.Theme
+	}
+	if input.SidebarMode != nil {
+		s.preferences.SidebarMode = *input.SidebarMode
+	}
+	if input.SidebarCollapsed != nil {
+		s.preferences.SidebarCollapsed = *input.SidebarCollapsed
+	}
+	if input.PageSize != nil {
+		s.preferences.PageSize = *input.PageSize
+	}
+	if input.AutoLoadMore != nil {
+		s.preferences.AutoLoadMore = *input.AutoLoadMore
+	}
 	return s.preferences, nil
 }
 
@@ -346,7 +356,7 @@ func TestProfileUpdateUsesAuthenticatedUser(t *testing.T) {
 
 func TestPreferencesUpdateUsesAuthenticatedUser(t *testing.T) {
 	service := &stubIdentityService{user: identity.User{ID: handlerTestUUID}}
-	request := httptest.NewRequest(http.MethodPut, "/test/api/v1/auth/me/preferences", strings.NewReader(`{"theme":"dark","sidebar_mode":"hover","sidebar_collapsed":true,"page_size":50,"auto_load_more":true}`))
+	request := httptest.NewRequest(http.MethodPatch, "/test/api/v1/auth/me/preferences", strings.NewReader(`{"theme":"dark","sidebar_mode":"hover","sidebar_collapsed":true,"page_size":50,"auto_load_more":true}`))
 	request.AddCookie(&http.Cookie{Name: accessCookieName, Value: "access-token"})
 	response := httptest.NewRecorder()
 

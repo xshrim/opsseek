@@ -113,7 +113,7 @@ function docker({ resource, form }: EditorInput) {
     state.skipTLSVerify =
       String(config.skip_tls_verify).toLowerCase() === 'true';
     state.mcpResourceId = resource.agent_ref ?? '';
-    state.agentConnectionOverride = Boolean(config.host);
+    state.connectionOverride = Boolean(config.host);
   }
   function draft() {
     const tls = dockerHostSupportsTLS(state.host);
@@ -123,8 +123,7 @@ function docker({ resource, form }: EditorInput) {
       certBase64: tls ? state.certBase64 : '',
       keyBase64: tls ? state.keyBase64 : '',
       skipTLSVerify: tls && state.skipTLSVerify,
-      mcpServerResourceId: state.mcpResourceId,
-      connectionOverride: state.agentConnectionOverride
+      mcpServerResourceId: state.mcpResourceId
     };
   }
   return managed(
@@ -134,7 +133,7 @@ function docker({ resource, form }: EditorInput) {
     (servers) =>
       dockerConnectionConfigurationValid(draft()) &&
       (!agent ||
-        state.agentConnectionOverride ||
+        state.connectionOverride ||
         servers.some((s) => s.id === state.mcpResourceId)),
     () => testDockerDraft(draft(), agentCheck(state.editingResourceId)),
     () => ({

@@ -129,15 +129,11 @@
   let contextTableSort: ContextSortColumn = 'name';
   let contextTableSortDirection: 'ascending' | 'descending' = 'ascending';
   let selectedFirst = false;
-  let contextScrollHasOverflow = false;
   let contextTableScrollHasOverflow = false;
 
-  function trackOverflow(
-    node: HTMLDivElement,
-    onChange: (hasOverflow: boolean) => void
-  ) {
+  function trackContextTableScroll(node: HTMLDivElement) {
     const updateOverflow = () => {
-      onChange(node.scrollHeight > node.clientHeight + 1);
+      contextTableScrollHasOverflow = node.scrollHeight > node.clientHeight + 1;
     };
     const mutationObserver = new MutationObserver(updateOverflow);
     mutationObserver.observe(node, { childList: true, subtree: true });
@@ -154,18 +150,6 @@
         resizeObserver?.disconnect();
       }
     };
-  }
-
-  function trackContextScroll(node: HTMLDivElement) {
-    return trackOverflow(node, (hasOverflow) => {
-      contextScrollHasOverflow = hasOverflow;
-    });
-  }
-
-  function trackContextTableScroll(node: HTMLDivElement) {
-    return trackOverflow(node, (hasOverflow) => {
-      contextTableScrollHasOverflow = hasOverflow;
-    });
   }
 
   const contextLayoutOptions: ContextLayout[] = [
@@ -558,14 +542,10 @@
         >
       </div>
     </div>
-    <div
-      class="diagnosis-context-scroll"
-      class:has-overflow={contextScrollHasOverflow}
-      use:trackContextScroll
-    >
+    <div class="diagnosis-context-content">
       {#if contextLayout === 'grouped'}
         <section
-          class="diagnosis-context-section diagnosis-context-layout-enter"
+          class="diagnosis-context-section diagnosis-context-layout-enter compact-scrollbar"
         >
           <div class="diagnosis-context-section-title">
             <strong>应用</strong><small
@@ -667,7 +647,7 @@
           {/if}
         </section>
         <section
-          class="diagnosis-context-section diagnosis-context-layout-enter"
+          class="diagnosis-context-section diagnosis-context-layout-enter compact-scrollbar"
         >
           <div class="diagnosis-context-section-title">
             <strong>资源</strong><small
@@ -755,7 +735,7 @@
         </section>
       {:else if contextLayout === 'navigation'}
         <section
-          class="diagnosis-context-section diagnosis-context-layout-enter"
+          class="diagnosis-context-section diagnosis-context-layout-enter compact-scrollbar"
         >
           <div class="diagnosis-context-section-title">
             <strong>应用</strong><small
@@ -892,7 +872,7 @@
           {/if}
         </section>
         <section
-          class="diagnosis-context-section diagnosis-context-layout-enter"
+          class="diagnosis-context-section diagnosis-context-layout-enter compact-scrollbar"
         >
           <div class="diagnosis-context-section-title">
             <strong>资源</strong><small
@@ -1044,7 +1024,7 @@
             >
           </div>
           <div
-            class="diagnosis-context-table-scroll"
+            class="diagnosis-context-table-scroll compact-scrollbar"
             class:has-overflow={contextTableScrollHasOverflow}
             use:trackContextTableScroll
           >

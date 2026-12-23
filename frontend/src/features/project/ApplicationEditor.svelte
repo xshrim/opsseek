@@ -1,6 +1,5 @@
 <script lang="ts">
   import {
-    ArrowRight,
     ChevronDown,
     ListChecks,
     ListX,
@@ -172,8 +171,7 @@
     }
   ];
 
-  let step = 0;
-  let runtimeKind: ApplicationRuntimeKind = 'virtual_machine';
+  let runtimeKind: ApplicationRuntimeKind = 'cloud_native';
   let runtimeChosen = false;
   let runtimeResourceIds: string[] = [];
   let processKeyword = '';
@@ -182,9 +180,9 @@
   let namespaceOptions: Array<{ value: string; label: string }> = [];
   let namespaceLoading = false;
   let labelSelector = '';
-  let discoveredWorkloads: Candidate[] = [];
   let selectedCandidateKeys: string[] = [];
   let candidates: Candidate[] = [];
+  let manualCandidate: Candidate | undefined;
   let candidateDrafts: Record<string, CandidateDraft> = {};
   let activeCandidateKey = '';
   let loading = false;
@@ -198,8 +196,6 @@
   let bindingsCleared = false;
   let namespaceRequestId = 0;
   let discoveryRequestId = 0;
-  let workloadRequestId = 0;
-  let workloadTimer: ReturnType<typeof setTimeout> | undefined;
   let candidateSearch = '';
   let applicationTab: 'basic' | 'bindings' | 'applications' = initialTab;
   let collapsedBindingKeys = new Set<string>();
@@ -262,9 +258,10 @@
         parseExternalWorkloadIdentity(initialApplication.external_uid)
       );
   }
-  $: activeCandidate = candidates.find(
-    (candidate) => candidate.key === activeCandidateKey
-  );
+  $: activeCandidate =
+    !initialApplication && !candidates.length
+      ? manualCandidate
+      : candidates.find((candidate) => candidate.key === activeCandidateKey);
   $: activeDraft = activeCandidate
     ? candidateDrafts[activeCandidate.key]
     : undefined;
@@ -287,14 +284,20 @@
     candidates.every((candidate) =>
       selectedCandidateKeys.includes(candidate.key)
     );
+  $: selectedCandidates =
+    initialApplication || !candidates.length
+      ? activeCandidate
+        ? [activeCandidate]
+        : []
+      : candidates.filter((candidate) =>
+          selectedCandidateKeys.includes(candidate.key)
+        );
   $: conflictCandidateKeys = findApplicationCodeConflicts(
-    candidates,
-    selectedCandidateKeys,
+    selectedCandidates,
     candidateDrafts,
     applicationCatalog,
     projectId,
-    initialApplication,
-    activeCandidateKey
+    initialApplication
   );
   $: runtimeLocked =
     Boolean(initialApplication?.instances.length) && !bindingsCleared;
@@ -308,16 +311,16 @@
   }
 
   onDestroy(() => {
-    clearTimeout(workloadTimer);
     namespaceRequestId++;
     discoveryRequestId++;
-    workloadRequestId++;
   });
 
   onMount(() => {
     void loadApplicationCatalog();
-    if (initialRuntimeKind && !initialApplication)
-      selectRuntime(initialRuntimeKind as ApplicationRuntimeKind);
+    if (!initialApplication)
+      selectRuntime(
+        (initialRuntimeKind || runtimeKind) as ApplicationRuntimeKind
+      );
   });
 
   async function loadApplicationCatalog() {
@@ -356,19 +359,12 @@
   }
 
   function findApplicationCodeConflicts(
-    candidates: Candidate[],
-    selectedCandidateKeys: string[],
+    selected: Candidate[],
     candidateDrafts: Record<string, CandidateDraft>,
     applicationCatalog: Array<Application & { project_name?: string }>,
     projectId: string,
-    initialApplication: Application | null,
-    activeCandidateKey: string
+    initialApplication: Application | null
   ) {
-    const selected = initialApplication
-      ? candidates.filter((candidate) => candidate.key === activeCandidateKey)
-      : candidates.filter((candidate) =>
-          selectedCandidateKeys.includes(candidate.key)
-        );
     const counts = new Map<string, string[]>();
     for (const candidate of selected) {
       const id = candidateDrafts[candidate.key]?.id.trim().toLowerCase();
@@ -402,8 +398,7 @@
       runtimeKind === 'cloud_native'
         ? parseExternalWorkloadIdentity(application.external_uid)
         : null;
-    runtimeChosen = application.instances.length > 0;
-    step = runtimeChosen ? 1 : 0;
+    runtimeChosen = true;
     const first = application.instances[0];
     runtimeResourceIds = [
       ...new Set(
@@ -570,41 +565,8 @@
     );
   }
 
-  function setNewUnboundCandidate() {
-    const key = 'unbound-new-application';
-    candidates = [
-      {
-        key,
-        identity: key,
-        runtime_kind: runtimeKind,
-        name: '未命名应用',
-        replicas: 0,
-        instances: []
-      }
-    ];
-    selectedCandidateKeys = [key];
-    activeCandidateKey = key;
-    candidateDrafts = {
-      ...candidateDrafts,
-      [key]: candidateDrafts[key] ?? {
-        name: '',
-        id: '',
-        description: '',
-        labels: '',
-        critical: false,
-        technicalOwnerIds: [],
-        operationsOwnerIds: [],
-        logPath: runtimeKind === 'virtual_machine' ? '' : 'stdout',
-        resourceBindings: [emptyResourceBinding()],
-        applicationRelations: []
-      }
-    };
-  }
-
   function clearExistingBindings() {
     if (!initialApplication) return;
-    clearTimeout(workloadTimer);
-    workloadRequestId++;
     namespaceRequestId++;
     discoveryRequestId++;
     loading = false;
@@ -614,22 +576,16 @@
     runtimeResourceIds = [];
     namespace = '';
     namespaceOptions = [];
-    discoveredWorkloads = [];
     selectedCandidateKeys = [];
     candidates = [];
     activeCandidateKey = '';
     error = '';
-    step = 0;
   }
 
   function toggleAllCandidates() {
     selectedCandidateKeys = allCandidatesSelected
       ? []
       : candidates.map((candidate) => candidate.key);
-  }
-
-  function refreshCandidates() {
-    void discoverRuntimeCandidates();
   }
 
   function selectRuntime(kind: ApplicationRuntimeKind) {
@@ -639,19 +595,18 @@
     runtimeChosen = true;
     error = '';
     if (!changed) return;
-    clearTimeout(workloadTimer);
-    workloadRequestId++;
+    discoveryRequestId++;
     namespaceRequestId++;
     loading = false;
     namespaceLoading = false;
     runtimeResourceIds = [];
-    const first = resourcesForRuntime(availableResources, kind)[0];
-    if (first) runtimeResourceIds = [first.id];
+
     processKeyword = '';
     containerKeyword = '';
     namespace = '';
     labelSelector = '';
     namespaceOptions = [];
+    candidateSearch = '';
     selectedCandidateKeys = [];
     candidates = [];
     activeCandidateKey = '';
@@ -659,8 +614,17 @@
       setUnboundCandidate(initialApplication);
     } else {
       candidateDrafts = {};
+      manualCandidate = {
+        key: 'manual',
+        identity: '',
+        runtime_kind: kind,
+        name: '',
+        replicas: 0,
+        instances: []
+      };
+      ensureDrafts([manualCandidate]);
+      activeCandidateKey = manualCandidate.key;
     }
-    if (kind === 'cloud_native' && first) void loadNamespaces(first.id);
   }
 
   function changeRuntimeResources(value: string | string[]) {
@@ -669,7 +633,8 @@
       onRequestResourceCreate(runtimeLabel(runtimeKind) as RuntimeResourceKind);
       return;
     }
-    if (runtimeKind !== 'cloud_native' && selected.length === 0) return;
+    discoveryRequestId++;
+    loading = false;
     if (initialApplication && selected.length === 0) bindingsCleared = true;
     runtimeResourceIds = selected;
     if (runtimeKind === 'cloud_native') {
@@ -677,8 +642,6 @@
       namespace = '';
       if (id) void loadNamespaces(id);
       else {
-        clearTimeout(workloadTimer);
-        workloadRequestId++;
         namespaceRequestId++;
         loading = false;
         namespaceLoading = false;
@@ -720,70 +683,10 @@
       const names = namespaceOptions.map((item) => item.value);
       if (!namespace.trim())
         namespace = names.includes('default') ? 'default' : (names[0] ?? '');
-      if (namespace) queueWorkloadDiscovery();
     } catch {
       // Namespace choices are suggestions; permission failures must not block manual input.
     } finally {
       if (requestId === namespaceRequestId) namespaceLoading = false;
-    }
-  }
-
-  function queueWorkloadDiscovery() {
-    clearTimeout(workloadTimer);
-    const requestId = ++workloadRequestId;
-    const resourceId = runtimeResourceIds[0] ?? '';
-    const selectedNamespace = namespace.trim();
-    discoveredWorkloads = [];
-    selectedCandidateKeys = [];
-    if (!resourceId || !selectedNamespace) return;
-    loading = true;
-    error = '';
-    workloadTimer = setTimeout(() => {
-      void discoverKubernetesWorkloads(
-        resourceId,
-        selectedNamespace,
-        labelSelector.trim(),
-        requestId
-      );
-    }, 250);
-  }
-
-  async function discoverKubernetesWorkloads(
-    resourceId: string,
-    selectedNamespace: string,
-    filters: string,
-    requestId: number
-  ) {
-    try {
-      const result = await api.applicationCandidates({
-        runtime_kind: 'cloud_native',
-        resource_ids: [resourceId],
-        namespace: selectedNamespace,
-        filters,
-        ...(initialApplication && runtimeLocked
-          ? { exact_identity: existingIdentity(initialApplication) }
-          : {})
-      });
-      if (requestId !== workloadRequestId) return;
-      if (result.truncated) {
-        error = '工作负载数量超过读取上限，请缩小筛选范围。';
-        return;
-      }
-      discoveredWorkloads = result.items;
-      if (initialApplication && runtimeLocked) {
-        const identity = existingIdentity(initialApplication);
-        selectedCandidateKeys = result.items
-          .filter((item) => item.identity === identity)
-          .map((item) => item.key);
-      } else {
-        selectedCandidateKeys = result.items.map((item) => item.key);
-      }
-      ensureDrafts(result.items);
-    } catch (cause) {
-      if (requestId === workloadRequestId)
-        error = cause instanceof Error ? cause.message : '工作负载读取失败。';
-    } finally {
-      if (requestId === workloadRequestId) loading = false;
     }
   }
 
@@ -837,7 +740,7 @@
       } else {
         next[candidate.key] = {
           name: candidate.name,
-          id: slugify(candidate.name),
+          id: candidate.name ? slugify(candidate.name) : '',
           description: '',
           labels: '',
           critical: false,
@@ -1167,7 +1070,7 @@
     candidates = candidates.filter((candidate) => !removed.has(candidate.key));
     selectedCandidateKeys = [];
     if (!candidates.some((candidate) => candidate.key === activeCandidateKey)) {
-      activeCandidateKey = candidates[0]?.key ?? '';
+      activeCandidateKey = candidates[0]?.key ?? manualCandidate?.key ?? '';
     }
   }
 
@@ -1233,17 +1136,11 @@
       : '';
   }
 
-  async function continueFromRuntimeStep() {
-    submitAttempted = true;
+  async function discoverRuntimeCandidates() {
+    if (loading || saving) return;
     error = '';
-    if (!runtimeChosen) {
-      error = '请先选择运行时类型。';
-      return;
-    }
-    if (runtimeResourceIds.length === 0) {
-      if (initialApplication) setUnboundCandidate(initialApplication);
-      else setNewUnboundCandidate();
-      step = 1;
+    if (!runtimeResourceIds.length) {
+      error = '请先选择运行资源。';
       return;
     }
     if (
@@ -1254,53 +1151,12 @@
       error = '请填写 Host 进程初筛关键字。';
       return;
     }
-    if (runtimeKind === 'cloud_native') {
-      if (!namespace.trim()) {
-        error = '请选择 Kubernetes 命名空间。';
-        return;
-      }
-      if (loading) {
-        error = '正在读取 Kubernetes 工作负载，请稍候。';
-        return;
-      }
-    }
-
-    // Kubernetes workload discovery already applied the namespace and label
-    // filters. Keep only the workloads the user selected instead of querying
-    // the full list again and silently replacing that selection.
-    if (runtimeKind === 'cloud_native') {
-      const selected = discoveredWorkloads.filter(
-        (candidate) =>
-          selectedCandidateKeys.includes(candidate.key) ||
-          (runtimeLocked &&
-            candidate.identity === existingIdentity(initialApplication!))
-      );
-      candidates = selected;
-      ensureDrafts(candidates);
-      if (candidates.length === 0) {
-        if (initialApplication && runtimeLocked) {
-          error = '当前筛选条件没有找到已绑定的工作负载。';
-          return;
-        }
-        if (initialApplication) setUnboundCandidate(initialApplication);
-        else setNewUnboundCandidate();
-      }
-      activeCandidateKey = chooseActiveCandidate(candidates);
-      step = 1;
+    if (runtimeKind === 'cloud_native' && !namespace.trim()) {
+      error = '请选择 Kubernetes 命名空间。';
       return;
     }
-
-    await discoverRuntimeCandidates();
-    if (error) return;
-    activeCandidateKey = chooseActiveCandidate(candidates);
-    step = 1;
-  }
-
-  async function discoverRuntimeCandidates() {
     const requestId = ++discoveryRequestId;
     loading = true;
-    candidates = [];
-    activeCandidateKey = '';
     try {
       const body = {
         runtime_kind: runtimeKind,
@@ -1322,15 +1178,18 @@
         error = '匹配结果过多，无法保证完整筛选；请缩小初筛条件后重试。';
         return;
       }
-      candidates = result.items;
-      selectedCandidateKeys = candidates.map((candidate) => candidate.key);
-      ensureDrafts(candidates);
-      if (candidates.length === 0) {
-        if (initialApplication && runtimeLocked)
-          error = '当前筛选条件没有找到已绑定的运行目标。';
-        else if (initialApplication) setUnboundCandidate(initialApplication);
-        else setNewUnboundCandidate();
+      if (!result.items.length && initialApplication) {
+        error = '没有找到匹配的运行目标，请调整筛选条件。';
+        return;
       }
+      candidateSearch = '';
+      candidates = result.items;
+      ensureDrafts(candidates);
+      activeCandidateKey =
+        chooseActiveCandidate(candidates) || manualCandidate?.key || '';
+      selectedCandidateKeys = candidates.length ? [activeCandidateKey] : [];
+      if (!candidates.length)
+        error = '没有找到匹配的运行目标，请调整筛选条件。';
     } catch (cause) {
       if (requestId === discoveryRequestId)
         error = cause instanceof Error ? cause.message : '应用候选读取失败。';
@@ -1345,7 +1204,6 @@
         (item) => item.identity === existingIdentity(initialApplication!)
       );
       if (match) return match.key;
-      if (items.length === 1) return items[0].key;
     }
     return items[0]?.key ?? '';
   }
@@ -1392,9 +1250,14 @@
       labels: parseLabels(draft.labels),
       runtimeKind,
       externalUid:
-        runtimeKind === 'cloud_native' && candidate.kind
-          ? `${runtimeResourceIds[0]}:${candidate.identity}`
-          : '',
+        initialApplication &&
+        !bindingsCleared &&
+        initialApplication.runtime_kind === runtimeKind &&
+        runtimeLocked
+          ? (initialApplication.external_uid ?? '')
+          : runtimeKind === 'cloud_native' && candidate.kind
+            ? `${runtimeResourceIds[0]}:${candidate.identity}`
+            : '',
       critical: draft.critical,
       technicalOwnerIds: draft.technicalOwnerIds,
       operationsOwnerIds: draft.operationsOwnerIds,
@@ -1436,22 +1299,19 @@
   }
 
   function validateDrafts() {
-    const selected = initialApplication
-      ? candidates.filter((candidate) => candidate.key === activeCandidateKey)
-      : candidates.filter((candidate) =>
-          selectedCandidateKeys.includes(candidate.key)
-        );
-    if (selected.length === 0) return '没有可保存的应用候选。';
+    if (!selectedCandidates.length) return '没有可保存的应用候选。';
     if (
-      selected.some(
+      selectedCandidates.some(
         (candidate) =>
           !candidateDrafts[candidate.key]?.name.trim() ||
           !candidateDrafts[candidate.key]?.id.trim()
       )
     )
       return '请填写应用名称和应用 ID。';
-    if (selected.some((candidate) => conflictCandidateKeys.has(candidate.key)))
-      return '请处理左侧标记为“标识冲突”的应用。';
+    if (conflictCandidateKeys.size)
+      return candidates.length
+        ? '请处理左侧标记为“标识冲突”的应用。'
+        : '应用 ID 已存在，请更换。';
     return '';
   }
 
@@ -1462,16 +1322,12 @@
     saving = true;
     try {
       if (initialApplication) {
-        const candidate = candidates.find(
-          (item) => item.key === activeCandidateKey
+        await onUpdate(
+          initialApplication,
+          runtimeCandidateDraft(selectedCandidates[0])
         );
-        if (!candidate) throw new Error('没有找到可编辑的应用候选。');
-        await onUpdate(initialApplication, runtimeCandidateDraft(candidate));
       } else {
-        const selected = candidates.filter((candidate) =>
-          selectedCandidateKeys.includes(candidate.key)
-        );
-        await onSave(selected.map(runtimeCandidateDraft));
+        await onSave(selectedCandidates.map(runtimeCandidateDraft));
       }
     } catch (cause) {
       if (
@@ -1497,175 +1353,151 @@
 </script>
 
 <ModalDialog
-  dialogClass="project-dialog application-wizard-dialog"
+  dialogClass="project-dialog application-editor-dialog"
   size="wide"
   coverage="page"
-  overflowMode="expand"
   title={initialApplication ? '编辑应用' : '新增应用'}
   description={initialApplication
     ? '调整应用配置与运行实例。'
-    : '选择运行时并批量配置匹配到的应用。'}
-  confirmLabel={step === 0 ? '下一步' : initialApplication ? '保存' : '创建'}
+    : '填写应用信息或发现运行实例。'}
+  confirmLabel={initialApplication ? '保存' : '创建'}
   busyLabel={initialApplication ? '保存中…' : '创建中…'}
   busy={saving || loading}
   message={error}
   {onCancel}
-  onConfirm={step === 0 ? continueFromRuntimeStep : save}
+  onConfirm={save}
+  confirmDisabled={!runtimeChosen}
 >
-  <nav class="application-steps" aria-label="新增应用步骤">
-    <button
-      class:active={step === 0}
-      class:done={step > 0}
-      type="button"
-      on:click={() => (step = 0)}><span>1</span>运行时类型</button
-    >
-    <button
-      class:active={step === 1}
-      type="button"
-      disabled={!runtimeChosen}
-      on:click={() => runtimeChosen && (step = 1)}
-      ><span>2</span>应用与实例</button
-    >
-  </nav>
-
   <div class="project-dialog-content">
-    {#if step === 0}
-      <div class="runtime-choice-grid">
-        {#each runtimeChoices as option}
-          <button
-            class:selected={runtimeChosen && runtimeKind === option.kind}
-            class:locked={runtimeLocked}
-            type="button"
-            disabled={runtimeLocked}
-            on:click={() => selectRuntime(option.kind)}
-          >
-            <span class="project-runtime-icon"
-              ><ResourceBrandIcon
-                resource={{ kind: option.label }}
-                size={26}
-              /></span
-            >
-            <strong
-              >{option.label}<small class="runtime-choice-kind"
-                >{option.subtitle}</small
-              ></strong
-            >
-            <small>{option.description}</small>
-          </button>
-        {/each}
-      </div>
-
-      {#if runtimeChosen}
-        <div
-          class:cloud-native-runtime-fields={runtimeKind === 'cloud_native'}
-          class="runtime-binding-fields"
+    <div class="runtime-choice-grid">
+      {#each runtimeChoices as option}
+        <button
+          class:selected={runtimeChosen && runtimeKind === option.kind}
+          aria-pressed={runtimeChosen && runtimeKind === option.kind}
+          class:locked={runtimeLocked}
+          type="button"
+          disabled={runtimeLocked}
+          on:click={() => selectRuntime(option.kind)}
         >
-          <div class="runtime-binding-fields-grid">
-            {#if runtimeKind !== 'cloud_native'}
-              <FormField label="运行资源" required>
-                <DropdownSelect
-                  value={runtimeResourceIds}
-                  options={runtimeResourceOptions}
-                  multiple
-                  taggedSelection
-                  searchable
-                  placeholder={`选择 ${runtimeLabel(runtimeKind)} 资源`}
-                  ariaLabel="运行资源"
-                  invalid={submitAttempted && runtimeResourceIds.length === 0}
+          <span class="project-runtime-icon"
+            ><ResourceBrandIcon
+              resource={{ kind: option.label }}
+              size={26}
+            /></span
+          >
+          <strong
+            >{option.label}<small class="runtime-choice-kind"
+              >{option.subtitle}</small
+            ></strong
+          >
+          <small>{option.description}</small>
+        </button>
+      {/each}
+    </div>
+
+    {#if runtimeChosen}
+      <div
+        class:cloud-native-runtime-fields={runtimeKind === 'cloud_native'}
+        class="runtime-binding-fields"
+      >
+        <div class="runtime-binding-fields-grid">
+          {#if runtimeKind !== 'cloud_native'}
+            <FormField label="运行资源">
+              <DropdownSelect
+                value={runtimeResourceIds}
+                options={runtimeResourceOptions}
+                multiple
+                taggedSelection
+                searchable
+                placeholder={`选择 ${runtimeLabel(runtimeKind)} 资源`}
+                ariaLabel="运行资源"
+                disabled={runtimeLocked}
+                invalidMode="bubble"
+                invalidMessage="请至少选择一个运行资源"
+                on:change={(event) => changeRuntimeResources(event.detail)}
+              />
+            </FormField>
+            {#if runtimeKind === 'virtual_machine'}
+              <FormField label="初筛关键字">
+                <TextInput
+                  bind:value={processKeyword}
+                  placeholder="多个关键字以逗号分隔，如：java,pay.jar"
+                  disabled={runtimeLocked}
                   invalidMode="bubble"
-                  invalidMessage="请至少选择一个运行资源"
-                  on:change={(event) => changeRuntimeResources(event.detail)}
+                  invalidMessage="请填写 Host 进程初筛关键字"
                 />
               </FormField>
-              {#if runtimeKind === 'virtual_machine'}
-                <FormField label="初筛关键字" required>
-                  <TextInput
-                    bind:value={processKeyword}
-                    placeholder="多个关键字以逗号分隔，如：java,pay.jar"
-                    invalid={submitAttempted && !processKeyword.trim()}
-                    invalidMode="bubble"
-                    invalidMessage="请填写 Host 进程初筛关键字"
-                  />
-                </FormField>
-              {:else}
-                <FormField label="初筛关键字"
-                  ><TextInput
-                    bind:value={containerKeyword}
-                    placeholder="可选，如：payments-api"
-                  /></FormField
-                >
-              {/if}
             {:else}
-              <div class="kubernetes-runtime-half">
-                <FormField label="运行资源" required>
-                  <DropdownSelect
-                    value={runtimeResourceIds[0] ?? ''}
-                    options={runtimeResourceOptions}
-                    searchable
-                    disabled={runtimeLocked}
-                    placeholder="选择 Kubernetes 资源"
-                    ariaLabel="Kubernetes 运行资源"
-                    invalid={submitAttempted && runtimeResourceIds.length !== 1}
-                    invalidMode="bubble"
-                    invalidMessage="请选择一个 Kubernetes 运行资源"
-                    on:change={(event) =>
-                      changeRuntimeResources(String(event.detail))}
-                  />
-                </FormField>
-                <FormField
-                  label="命名空间"
-                  required
-                  invalid={submitAttempted && !namespace}
-                  invalidMessage="请选择 Kubernetes 命名空间"
-                >
-                  <Combobox
-                    value={namespace}
-                    options={namespaceOptions}
-                    disabled={!runtimeResourceIds[0] || runtimeLocked}
-                    placeholder={namespaceLoading
-                      ? '读取选项中，也可手动输入'
-                      : '输入或选择命名空间'}
-                    ariaLabel="Kubernetes 命名空间"
-                    on:change={(event) => {
-                      namespace = String(event.detail);
-                      queueWorkloadDiscovery();
-                    }}
-                  />
-                </FormField>
-              </div>
-              <div
-                class="kubernetes-runtime-half kubernetes-runtime-filter-half"
+              <FormField label="初筛关键字"
+                ><TextInput
+                  bind:value={containerKeyword}
+                  placeholder="可选，如：payments-api"
+                /></FormField
               >
-                <FormField label="标签选择器">
-                  <TextInput
-                    bind:value={labelSelector}
-                    disabled={runtimeLocked}
-                    placeholder="可选，如：app.kubernetes.io/part-of=payments"
-                    on:value={queueWorkloadDiscovery}
-                  />
-                </FormField>
-                <button
-                  class="runtime-continue-button"
-                  type="button"
-                  aria-label="进入应用与实例配置"
-                  data-tooltip="进入应用与实例配置"
-                  on:click={continueFromRuntimeStep}
-                  ><ArrowRight size={18} /></button
-                >
-              </div>
             {/if}
-          </div>
-          {#if runtimeKind !== 'cloud_native'}<button
-              class="runtime-continue-button"
-              type="button"
-              aria-label="进入应用与实例配置"
-              data-tooltip="进入应用与实例配置"
-              on:click={continueFromRuntimeStep}
-              ><ArrowRight size={18} /></button
-            >{/if}
+          {:else}
+            <div class="kubernetes-runtime-half">
+              <FormField label="运行资源">
+                <DropdownSelect
+                  value={runtimeResourceIds[0] ?? ''}
+                  options={runtimeResourceOptions}
+                  searchable
+                  disabled={runtimeLocked}
+                  placeholder="选择 Kubernetes 资源"
+                  ariaLabel="Kubernetes 运行资源"
+                  invalidMode="bubble"
+                  invalidMessage="请选择一个 Kubernetes 运行资源"
+                  on:change={(event) =>
+                    changeRuntimeResources(String(event.detail))}
+                />
+              </FormField>
+              <FormField
+                label="命名空间"
+                invalidMessage="请选择 Kubernetes 命名空间"
+              >
+                <Combobox
+                  value={namespace}
+                  options={namespaceOptions}
+                  disabled={!runtimeResourceIds[0] || runtimeLocked}
+                  placeholder={namespaceLoading
+                    ? '读取选项中，也可手动输入'
+                    : '输入或选择命名空间'}
+                  ariaLabel="Kubernetes 命名空间"
+                  on:change={(event) => {
+                    namespace = String(event.detail);
+                  }}
+                />
+              </FormField>
+            </div>
+            <div class="kubernetes-runtime-half kubernetes-runtime-filter-half">
+              <FormField label="标签选择器">
+                <TextInput
+                  bind:value={labelSelector}
+                  disabled={runtimeLocked}
+                  placeholder="可选，如：app.kubernetes.io/part-of=payments"
+                />
+              </FormField>
+              <button
+                class="runtime-continue-button"
+                type="button"
+                aria-label="发现应用"
+                data-tooltip="发现应用"
+                on:click={discoverRuntimeCandidates}
+                ><Search size={18} /></button
+              >
+            </div>
+          {/if}
         </div>
-      {/if}
-    {:else if step === 1}
+        {#if runtimeKind !== 'cloud_native'}<button
+            class="runtime-continue-button"
+            type="button"
+            aria-label="发现应用"
+            data-tooltip="发现应用"
+            on:click={discoverRuntimeCandidates}><Search size={18} /></button
+          >{/if}
+      </div>
+    {/if}
+    {#if runtimeChosen}
       {#if loading}<div
           class="kubernetes-discovery-status application-discovery-status"
         >
@@ -1691,6 +1523,7 @@
                 type="button"
                 data-tooltip={allCandidatesSelected ? '清空选择' : '全选应用'}
                 aria-label={allCandidatesSelected ? '清空选择' : '全选应用'}
+                disabled={!candidates.length || Boolean(initialApplication)}
                 on:click={toggleAllCandidates}
                 ><svelte:component
                   this={allCandidatesSelected ? ListX : ListChecks}
@@ -1712,13 +1545,13 @@
                 data-tooltip="刷新应用列表"
                 aria-label="刷新应用列表"
                 disabled={loading}
-                on:click={refreshCandidates}
+                on:click={discoverRuntimeCandidates}
                 ><RefreshCw size={15} class={loading ? 'spin' : ''} /></button
               >
             </div>
           </div>
           <div class="application-candidate-list">
-            {#each normalizedCandidateSearch ? visibleCandidates : candidates as candidate}
+            {#each visibleCandidates as candidate}
               <button
                 class="application-candidate"
                 class:active={activeCandidateKey === candidate.key}
@@ -1762,7 +1595,7 @@
                 >
               </button>
             {/each}
-            {#if (normalizedCandidateSearch ? visibleCandidates : candidates).length === 0}<div
+            {#if !visibleCandidates.length}<div
                 class="application-candidate-empty"
               >
                 <Search size={15} />没有匹配的应用
@@ -1781,7 +1614,9 @@
             <div class="kubernetes-application-heading">
               <ApplicationRuntimeIcon {runtimeKind} size={20} />
               <div>
-                <h3>{activeDraft.name || activeCandidate.name}</h3>
+                <h3>
+                  {activeDraft.name || activeCandidate.name || '应用配置'}
+                </h3>
                 <p>
                   <span class="application-runtime-icon"
                     ><ResourceBrandIcon
@@ -1789,11 +1624,13 @@
                       size={12}
                     /></span
                   >{runtimeLabel(runtimeKind)} · {activeCandidate.replicas} 个实例
-                  <span
-                    class="application-candidate-locator"
-                    data-tooltip={candidateLocator(activeCandidate)}
-                    >{candidateLocator(activeCandidate)}</span
-                  >
+                  {#if activeCandidate.instances.length}
+                    <span
+                      class="application-candidate-locator"
+                      data-tooltip={candidateLocator(activeCandidate)}
+                      >{candidateLocator(activeCandidate)}</span
+                    >
+                  {/if}
                 </p>
               </div>
               <span class="kubernetes-inclusion-state included"

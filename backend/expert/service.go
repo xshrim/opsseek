@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"opsseek/backend/internal/patch"
 	"regexp"
 	"strings"
 
@@ -283,6 +284,20 @@ func (s *ExpertService) saveVersion(ctx context.Context, actorID, expertID, vers
 	}
 	if item.Source == "built-in" {
 		return ExpertVersion{}, authorization.ErrForbidden
+	}
+	if versionID != "" {
+		reader, ok := s.Versions.(interface {
+			GetExpertVersion(context.Context, string, string) (ExpertVersion, error)
+		})
+		if !ok {
+			return ExpertVersion{}, invalid("version lookup unavailable")
+		}
+		current, err := reader.GetExpertVersion(ctx, item.ID, versionID)
+		if err != nil {
+			return ExpertVersion{}, err
+		}
+		config = patch.Config(current.Config, config)
+
 	}
 	encoded, err := json.Marshal(config)
 	if err != nil {

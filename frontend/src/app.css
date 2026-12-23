@@ -202,6 +202,26 @@ input[type='checkbox'][aria-checked='mixed'] {
 :root:not([data-theme='dark']) ::-webkit-scrollbar-thumb:hover {
   background: var(--theme-scrollbar-thumb-hover);
 }
+:root .compact-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--theme-scrollbar-thumb) transparent;
+}
+:root .compact-scrollbar::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+:root .compact-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+:root .compact-scrollbar::-webkit-scrollbar-thumb {
+  background: var(--theme-scrollbar-thumb);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+:root .compact-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: var(--theme-scrollbar-thumb-hover);
+}
 
 /* Global theme contract. Component rules consume these semantic tokens so the
    same surfaces and states stay consistent across every page. */

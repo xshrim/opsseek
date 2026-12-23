@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"opsseek/backend/internal/patch"
 	"strings"
 	"time"
 
@@ -287,6 +288,22 @@ func (s *ExpertService) saveGroupVersion(ctx context.Context, actorID, groupID, 
 	}
 	if item.Source == "built-in" {
 		return ExpertGroupVersion{}, authorization.ErrForbidden
+	}
+	if versionID != "" {
+		reader, ok := groups.(interface {
+			GetGroupVersion(context.Context, string, string) (ExpertGroupVersion, error)
+		})
+		if !ok {
+			return ExpertGroupVersion{}, invalid("version lookup unavailable")
+		}
+		current, err := reader.GetGroupVersion(ctx, item.ID, versionID)
+		if err != nil {
+			return ExpertGroupVersion{}, err
+		}
+		config = patch.Config(current.Config, config)
+		if members == nil {
+			members = current.Members
+		}
 	}
 	configValue, err := parseExpertGroupConfig(config)
 	if err != nil {

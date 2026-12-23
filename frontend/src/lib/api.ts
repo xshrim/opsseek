@@ -1612,16 +1612,15 @@ export const api = {
     request<void>('api/v1/auth/bootstrap', json({ password }), false),
   me: () => request<User>('api/v1/auth/me'),
   sessionContext: () => request<SessionContext>('api/v1/auth/me/context'),
-  updateProfile: (body: { name: string; email: string; phone: string }) =>
-    request<User>('api/v1/auth/me', patch(body)),
+  updateProfile: (
+    body: Partial<{ name: string; email: string; phone: string }>
+  ) => request<User>('api/v1/auth/me', patch(body)),
   changePassword: (body: { current_password?: string; new_password: string }) =>
     request<User>('api/v1/auth/me/password', json(body)),
   preferences: () => request<UserPreferences>('api/v1/auth/me/preferences'),
-  updatePreferences: (body: Omit<UserPreferences, 'avatar_updated_at'>) =>
-    request<UserPreferences>('api/v1/auth/me/preferences', {
-      method: 'PUT',
-      body: JSON.stringify(body)
-    }),
+  updatePreferences: (
+    body: Partial<Omit<UserPreferences, 'avatar_updated_at'>>
+  ) => request<UserPreferences>('api/v1/auth/me/preferences', patch(body)),
   updateAvatar: (file: File) =>
     request<UserPreferences>('api/v1/auth/me/avatar', {
       method: 'PUT',
@@ -2027,10 +2026,10 @@ export const api = {
     versionId: string,
     body: Record<string, unknown>
   ) =>
-    request<SkillVersion>(`api/v1/skills/${skillId}/versions/${versionId}`, {
-      ...json(body),
-      method: 'PUT'
-    }),
+    request<SkillVersion>(
+      `api/v1/skills/${skillId}/versions/${versionId}`,
+      patch(body)
+    ),
   publishSkillVersion: (skillId: string, versionId: string, releaseNote = '') =>
     request<SkillVersion>(
       `api/v1/skills/${skillId}/versions/${versionId}/publish`,
@@ -2057,7 +2056,7 @@ export const api = {
       scope_id?: string;
       name?: string;
       status?: string;
-      config?: ProviderConfig;
+      config?: Partial<ProviderConfig>;
       api_key?: string;
     }
   ) =>
@@ -2589,7 +2588,7 @@ export const api = {
   ) =>
     request<InspectionNotificationRule>(
       `api/v1/inspection-notification-rules/${encodeURIComponent(id)}`,
-      { ...json(body), method: 'PUT' }
+      patch(body)
     ),
   deleteInspectionNotificationRule: (id: string, scopeId: string) =>
     request<void>(
@@ -2601,7 +2600,7 @@ export const api = {
   updateInspectionTask: (id: string, body: Record<string, unknown>) =>
     request<InspectionTask>(
       `api/v1/inspection-tasks/${encodeURIComponent(id)}`,
-      { ...json(body), method: 'PUT' }
+      patch(body)
     ),
   debugInspectionTask: (body: Record<string, unknown>) =>
     request<{ run_id: string }>('api/v1/inspection-tasks/debug', json(body)),

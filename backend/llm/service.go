@@ -287,10 +287,13 @@ func (s *Service) UpdateProvider(ctx context.Context, id string, patch ProviderP
 		}
 	}
 	if patch.Config != nil {
-		if patch.Config.Icon == "" {
-			patch.Config.Icon = "lucide:Bot"
+		config := patch.Config.apply(current.Config)
+		if config.Icon == "" {
+			icon := "lucide:Bot"
+			patch.Config.Icon = &icon
+			config.Icon = icon
 		}
-		if err := validateProviderConfig(*patch.Config); err != nil {
+		if err := validateProviderConfig(config); err != nil {
 			return Provider{}, err
 		}
 	}

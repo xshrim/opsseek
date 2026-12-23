@@ -74,7 +74,7 @@
   }
 </script>
 
-<fieldset class="docker-tls-fieldset" {disabled}>
+<fieldset class="docker-tls-fieldset tls-credentials" {disabled}>
   <legend>{legend}</legend>
   {#if help}<p class="docker-field-help">{help}</p>{/if}
   {#if credentialConfigured}<p class="docker-field-help">
@@ -92,26 +92,24 @@
           invalid={invalid(value)}
           error={fileErrors[field]}
         >
-          <span class="docker-credential-label">
-            {#if field === 'ca' && showSkipVerify}<Switch
-                bind:checked={skipVerify}
-                ariaLabel={skipVerify ? '跳过TLS校验' : '开启TLS校验'}
-                tooltip={skipVerify ? '跳过TLS校验' : '开启TLS校验'}
-                on:change={onChange}
-              />{/if}
-            <FilePicker
-              className="docker-file-picker"
-              inputClass="docker-file-input"
-              buttonClass="docker-file-import"
-              fileName={selectedFileNames[field]}
-              accept={fileAccept(field)}
-              label={`选择${fileLabel(field)}文件`}
-              ariaLabel={`导入${fileLabel(field)}文件`}
-              inputAriaLabel={`选择${fileLabel(field)}文件`}
-              buttonLabel="导入"
-              onFileChange={(event) => void importFile(event, field)}
-            />
-          </span>
+          {#if field === 'ca' && showSkipVerify}<Switch
+              bind:checked={skipVerify}
+              ariaLabel={skipVerify ? '跳过TLS校验' : '开启TLS校验'}
+              tooltip={skipVerify ? '跳过TLS校验' : '开启TLS校验'}
+              on:change={onChange}
+            />{/if}
+          <FilePicker
+            className="docker-file-picker"
+            inputClass="docker-file-input"
+            buttonClass="docker-file-import"
+            fileName={selectedFileNames[field]}
+            accept={fileAccept(field)}
+            label={`选择${fileLabel(field)}文件`}
+            ariaLabel={`导入${fileLabel(field)}文件`}
+            inputAriaLabel={`选择${fileLabel(field)}文件`}
+            buttonLabel="导入"
+            onFileChange={(event) => void importFile(event, field)}
+          />
           <TextArea
             {value}
             rows={6}

@@ -61,16 +61,16 @@ type createResourceRequest struct {
 }
 
 type updateResourceRequest struct {
-	ScopeID          *string                 `json:"scope_id"`
-	Form             *string                 `json:"form"`
-	AgentRef         **string                `json:"agent_ref"`
-	Name             *string                 `json:"name"`
-	Status           *string                 `json:"status"`
-	ExternalUID      *string                 `json:"external_uid"`
-	SourceResourceID *string                 `json:"source_resource_id"`
-	Labels           *map[string]string      `json:"labels"`
-	Config           *map[string]any         `json:"config"`
-	Credential       nullableCredentialPatch `json:"credential"`
+	ScopeID          *string                                  `json:"scope_id"`
+	Form             *string                                  `json:"form"`
+	AgentRef         nullablePatch[string]                    `json:"agent_ref"`
+	Name             *string                                  `json:"name"`
+	Status           *string                                  `json:"status"`
+	ExternalUID      *string                                  `json:"external_uid"`
+	SourceResourceID *string                                  `json:"source_resource_id"`
+	Labels           *map[string]string                       `json:"labels"`
+	Config           *map[string]any                          `json:"config"`
+	Credential       nullablePatch[resourceCredentialRequest] `json:"credential"`
 }
 
 type deleteResourcesRequest struct {
@@ -82,17 +82,17 @@ type resourceCredentialRequest struct {
 	Secret  string  `json:"secret"`
 }
 
-type nullableCredentialPatch struct {
+type nullablePatch[T any] struct {
 	Set   bool
-	Value *resourceCredentialRequest
+	Value *T
 }
 
-func (patch *nullableCredentialPatch) UnmarshalJSON(data []byte) error {
+func (patch *nullablePatch[T]) UnmarshalJSON(data []byte) error {
 	patch.Set = true
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
 		return nil
 	}
-	var value resourceCredentialRequest
+	var value T
 	if err := json.Unmarshal(data, &value); err != nil {
 		return err
 	}
@@ -261,7 +261,10 @@ func (h resourceHandler) updateResource(writer http.ResponseWriter, request *htt
 	if !decodeRequest(writer, request, &body) {
 		return
 	}
-	input := resource.UpdateInput{ScopeID: body.ScopeID, Form: body.Form, AgentRef: body.AgentRef, Name: body.Name, Status: body.Status, ExternalUID: body.ExternalUID, SourceResourceID: body.SourceResourceID, Labels: body.Labels, Config: body.Config}
+	input := resource.UpdateInput{ScopeID: body.ScopeID, Form: body.Form, Name: body.Name, Status: body.Status, ExternalUID: body.ExternalUID, SourceResourceID: body.SourceResourceID, Labels: body.Labels, Config: body.Config}
+	if body.AgentRef.Set {
+		input.AgentRef = &body.AgentRef.Value
+	}
 	if body.Credential.Set {
 		if body.Credential.Value == nil {
 			input.ClearCredential = true

@@ -40,7 +40,7 @@ func TestCapabilityLifecycleRoutesRequireManagement(t *testing.T) {
 		for _, route := range []struct {
 			method, path string
 			permission   authorization.Permission
-		}{{"GET", "/experts/id/references", authorization.ExpertManage}, {"DELETE", "/experts/id", authorization.ExpertManage}, {"DELETE", "/experts/id/versions/v1", authorization.ExpertManage}, {"PUT", "/experts/id/versions/v1", authorization.ExpertManage}, {"GET", "/expert-groups/id/references", authorization.ExpertGroupManage}, {"DELETE", "/expert-groups/id", authorization.ExpertGroupManage}, {"DELETE", "/expert-groups/id/versions/v1", authorization.ExpertGroupManage}, {"PUT", "/expert-groups/id/versions/v1", authorization.ExpertGroupManage}} {
+		}{{"GET", "/experts/id/references", authorization.ExpertManage}, {"DELETE", "/experts/id", authorization.ExpertManage}, {"DELETE", "/experts/id/versions/v1", authorization.ExpertManage}, {"PATCH", "/experts/id/versions/v1", authorization.ExpertManage}, {"GET", "/expert-groups/id/references", authorization.ExpertGroupManage}, {"DELETE", "/expert-groups/id", authorization.ExpertGroupManage}, {"DELETE", "/expert-groups/id/versions/v1", authorization.ExpertGroupManage}, {"PATCH", "/expert-groups/id/versions/v1", authorization.ExpertGroupManage}} {
 			stub := &lifecycleAPIStub{}
 			router := chi.NewRouter()
 			guard := func(p authorization.Permission) func(http.Handler) http.Handler {

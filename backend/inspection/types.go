@@ -39,6 +39,93 @@ func MaxResultLevel(left, right string) string {
 
 // Task defines a scheduled AI inspection. Description is optional, but when
 // present it is the highest-priority business instruction for the execution.
+type TaskPatch struct {
+	Status               *string            `json:"status"`
+	ScopeID              string             `json:"scope_id"`
+	Name                 *string            `json:"name"`
+	Description          *string            `json:"description"`
+	Cron                 *string            `json:"cron"`
+	TargetScopeIDs       *[]string          `json:"target_scope_ids"`
+	TargetResourceIDs    *[]string          `json:"target_resource_ids"`
+	TargetApplicationIDs *[]string          `json:"target_application_ids"`
+	ExpertID             *string            `json:"expert_id"`
+	ExpertVersionID      *string            `json:"expert_version_id"`
+	ExpertGroupID        *string            `json:"expert_group_id"`
+	ExpertGroupVersionID *string            `json:"expert_group_version_id"`
+	SkillID              *string            `json:"skill_id"`
+	SkillVersionID       *string            `json:"skill_version_id"`
+	TargetLabels         *map[string]string `json:"target_labels"`
+	Labels               *map[string]string `json:"labels"`
+	TimeoutSeconds       *int               `json:"timeout_seconds"`
+	Retries              *int               `json:"retries"`
+	MaxToolCalls         *int               `json:"max_tool_calls"`
+	MaxTokens            *int64             `json:"max_tokens"`
+}
+
+func (p TaskPatch) apply(v Task) Task {
+	if p.Status != nil {
+		v.Status = *p.Status
+	}
+	if p.Name != nil {
+		v.Name = *p.Name
+	}
+	if p.Description != nil {
+		v.Description = *p.Description
+	}
+	if p.Cron != nil {
+		v.Cron = *p.Cron
+	}
+	if p.TargetScopeIDs != nil {
+		v.TargetScopeIDs = *p.TargetScopeIDs
+	}
+	if p.TargetResourceIDs != nil {
+		v.TargetResourceIDs = *p.TargetResourceIDs
+	}
+	if p.TargetApplicationIDs != nil {
+		v.TargetApplicationIDs = *p.TargetApplicationIDs
+	}
+	if p.ExpertID != nil {
+		v.ExpertID = *p.ExpertID
+	}
+	if p.ExpertVersionID != nil {
+		v.ExpertVersionID = *p.ExpertVersionID
+	}
+	if p.ExpertGroupID != nil {
+		v.ExpertGroupID = *p.ExpertGroupID
+	}
+	if p.ExpertGroupVersionID != nil {
+		v.ExpertGroupVersionID = *p.ExpertGroupVersionID
+	}
+	if p.SkillID != nil {
+		v.SkillID = *p.SkillID
+	}
+	if p.SkillVersionID != nil {
+		v.SkillVersionID = *p.SkillVersionID
+	}
+	if p.TargetLabels != nil {
+		v.TargetLabels = *p.TargetLabels
+	}
+	if p.Labels != nil {
+		v.Labels = *p.Labels
+	}
+	if p.TimeoutSeconds != nil {
+		v.TimeoutSeconds = *p.TimeoutSeconds
+	}
+	if p.Retries != nil {
+		v.Retries = *p.Retries
+	}
+	if p.MaxToolCalls != nil {
+		v.MaxToolCalls = *p.MaxToolCalls
+	}
+	if p.MaxTokens != nil {
+		v.MaxTokens = *p.MaxTokens
+	}
+	if p.TimeoutSeconds != nil {
+		v.Timeout = time.Duration(*p.TimeoutSeconds) * time.Second
+	}
+	return v
+}
+
 type Task struct {
 	ID                   string            `json:"id"`
 	ScopeID              string            `json:"scope_id"`
@@ -161,27 +248,98 @@ type Summary struct {
 	TodayEventCount    int `json:"today_event_count"`
 }
 
+type NotificationChannelPatch struct {
+	ScopeID            string            `json:"scope_id"`
+	Name               *string           `json:"name"`
+	Status             *string           `json:"status"`
+	RateLimitPerMinute *int              `json:"rate_limit_per_minute"`
+	ShareWithChildren  *bool             `json:"share_with_children"`
+	Config             map[string]string `json:"config"`
+}
 type NotificationChannel struct {
-	ID                   string            `json:"id"`
-	ScopeID              string            `json:"scope_id"`
-	Name                 string            `json:"name"`
-	Kind                 string            `json:"kind"`
-	Config               map[string]string `json:"config"`
-	ConfigVersion        int               `json:"config_version"`
-	Status               string            `json:"status"`
-	RateLimitPerMinute   int               `json:"rate_limit_per_minute"`
-	ShareWithChildren    bool              `json:"share_with_children"`
-	Inherited            bool              `json:"inherited,omitempty"`
-	ShareWithChildrenSet bool              `json:"-"`
-	WebhookURL           string            `json:"-"`
-	CreatedBy            string            `json:"created_by,omitempty"`
-	UpdatedBy            string            `json:"updated_by,omitempty"`
+	ID                 string            `json:"id"`
+	ScopeID            string            `json:"scope_id"`
+	Name               string            `json:"name"`
+	Kind               string            `json:"kind"`
+	Config             map[string]string `json:"config"`
+	ConfigVersion      int               `json:"config_version"`
+	Status             string            `json:"status"`
+	RateLimitPerMinute int               `json:"rate_limit_per_minute"`
+	ShareWithChildren  bool              `json:"share_with_children"`
+	Inherited          bool              `json:"inherited,omitempty"`
+
+	WebhookURL string `json:"-"`
+	CreatedBy  string `json:"created_by,omitempty"`
+	UpdatedBy  string `json:"updated_by,omitempty"`
 }
 
 type NotificationProvider = notification.ProviderDescriptor
 
 // NotificationRule routes requested inspection notifications. The most specific
 // matching rule wins, preventing one run from being sent by several scopes.
+type NotificationRulePatch struct {
+	ScopeID          string                 `json:"scope_id"`
+	Name             *string                `json:"name"`
+	Status           *string                `json:"status"`
+	Conditions       *[]RuleCondition       `json:"conditions"`
+	ConditionMatch   *string                `json:"condition_match"`
+	ActiveDays       *[]string              `json:"active_days"`
+	ActiveDates      *[]string              `json:"active_dates"`
+	ActiveStart      *string                `json:"active_start"`
+	ActiveEnd        *string                `json:"active_end"`
+	Priority         *int                   `json:"priority"`
+	SubjectTemplate  *string                `json:"subject_template"`
+	BodyTemplate     *string                `json:"body_template"`
+	ChannelIDs       *[]string              `json:"channel_ids"`
+	ChannelTemplates *[]RuleChannelTemplate `json:"channel_templates"`
+}
+
+func (p NotificationRulePatch) apply(v NotificationRule) NotificationRule {
+	if p.Name != nil {
+		v.Name = *p.Name
+	}
+	if p.Status != nil {
+		v.Status = *p.Status
+	}
+	if p.Conditions != nil {
+		v.Conditions = *p.Conditions
+	}
+	if p.ConditionMatch != nil {
+		v.ConditionMatch = *p.ConditionMatch
+	}
+	if p.ActiveDays != nil {
+		v.ActiveDays = *p.ActiveDays
+	}
+	if p.ActiveDates != nil {
+		v.ActiveDates = *p.ActiveDates
+	}
+	if p.ActiveStart != nil {
+		v.ActiveStart = *p.ActiveStart
+	}
+	if p.ActiveEnd != nil {
+		v.ActiveEnd = *p.ActiveEnd
+	}
+	if p.Priority != nil {
+		v.Priority = *p.Priority
+	}
+	if p.SubjectTemplate != nil {
+		v.SubjectTemplate = *p.SubjectTemplate
+	}
+	if p.BodyTemplate != nil {
+		v.BodyTemplate = *p.BodyTemplate
+	}
+	if p.ChannelIDs != nil {
+		v.ChannelIDs = *p.ChannelIDs
+	}
+	if p.ChannelTemplates != nil {
+		v.ChannelTemplates = *p.ChannelTemplates
+	}
+	if p.ChannelIDs != nil && p.ChannelTemplates == nil {
+		v.ChannelTemplates = slices.DeleteFunc(slices.Clone(v.ChannelTemplates), func(c RuleChannelTemplate) bool { return !slices.Contains(v.ChannelIDs, c.ChannelID) })
+	}
+	return v
+}
+
 type NotificationRule struct {
 	ID               string                `json:"id"`
 	ScopeID          string                `json:"scope_id"`

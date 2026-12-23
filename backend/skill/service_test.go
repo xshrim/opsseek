@@ -171,8 +171,15 @@ func TestImportWritesNormalizedSkillTagsToPackage(t *testing.T) {
 	}
 }
 
-func (s *draftStore) UpdateVersion(_ context.Context, skillID, versionID, sourceVersionID, releaseNote string, pkg Package) (Version, error) {
+func (s *draftStore) UpdateVersion(_ context.Context, skillID, versionID, sourceVersionID string, note *string, pkg *Package) (Version, error) {
 	s.called = true
+	releaseNote := ""
+	if note != nil {
+		releaseNote = *note
+	}
+	if pkg == nil {
+		return Version{ReleaseNote: releaseNote}, nil
+	}
 	s.input = CreateVersionInput{SkillID: skillID, VersionID: versionID, SourceVersionID: sourceVersionID, ReleaseNote: releaseNote, Files: []FileInput{{Path: "SKILL.md", Content: pkg.Files[0].Content}}}
 	return Version{ID: versionID, SkillID: skillID, Status: "draft", ReleaseNote: releaseNote}, nil
 }
@@ -245,7 +252,7 @@ func TestUpdateVersionReplacesTheExistingDraft(t *testing.T) {
 	store := &draftStore{version: Version{ID: "draft", SkillID: "demo-skill", Status: "draft"}}
 	catalog := planCatalog{item: Skill{ID: "demo-skill", ScopeID: "scope", Name: "示例技能", Source: "user", Status: "active"}}
 	service := NewService(store, catalog, nil)
-	updated, err := service.UpdateVersion(context.Background(), "actor", CreateVersionInput{SkillID: "demo-skill", VersionID: "draft", ReleaseNote: "补充边界", Files: []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}}})
+	updated, err := service.UpdateVersion(context.Background(), "actor", VersionPatch{SkillID: "demo-skill", VersionID: "draft", ReleaseNote: new("补充边界"), Files: []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}}})
 	if err != nil || !store.called || updated.ID != "draft" || store.input.ReleaseNote != "补充边界" || len(store.input.Files) != 1 {
 		t.Fatalf("UpdateVersion() = %#v, %v; store=%#v", updated, err, store)
 	}
@@ -315,7 +322,7 @@ func TestUpdateVersionRejectsPublishedVersion(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			store := &draftStore{version: current}
 			service := NewService(store, planCatalog{item: Skill{ID: "skill", ScopeID: "scope", Name: "demo-skill", Source: "user", Status: "active"}}, nil)
-			_, err := service.UpdateVersion(context.Background(), "actor", CreateVersionInput{SkillID: "skill", VersionID: "version", Files: []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}}})
+			_, err := service.UpdateVersion(context.Background(), "actor", VersionPatch{SkillID: "skill", VersionID: "version", Files: []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}}})
 			if err == nil || store.called {
 				t.Fatalf("UpdateVersion() accepted %s version", name)
 			}

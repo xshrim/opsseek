@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { changedFields } from '../../lib/changes';
   import EmptyState from '../../components/EmptyState.svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import FormField from '../../components/FormField.svelte';
@@ -202,11 +203,7 @@
         channel.id,
         {
           scope_id: scopeId,
-          name: channel.name,
-          status,
-          rate_limit_per_minute: channel.rate_limit_per_minute,
-          share_with_children: channel.share_with_children,
-          config: {}
+          status
         }
       );
       channels = channels.map((item) =>
@@ -532,7 +529,9 @@
       if (generation === rulePageGeneration) rulePageLoading = false;
     }
   }
-  async function saveRule(status: 'active' | 'disabled' = 'active') {
+  async function saveRule(
+    status = rules.find((r) => r.id === editingRuleId)?.status ?? 'active'
+  ) {
     busyAction = 'rule';
     try {
       const body = {
@@ -555,7 +554,13 @@
         channel_templates: ruleChannelTemplates
       };
       const saved = editingRuleId
-        ? await api.updateInspectionNotificationRule(editingRuleId, body)
+        ? await api.updateInspectionNotificationRule(editingRuleId, {
+            ...changedFields(
+              rules.find((r) => r.id === editingRuleId) ?? {},
+              body
+            ),
+            scope_id: scopeId
+          })
         : await api.createInspectionNotificationRule(body);
       rules = [saved, ...rules.filter((rule) => rule.id !== saved.id)];
       void loadRulePage();
@@ -576,7 +581,6 @@
     busyAction = `rule-status-${rule.id}`;
     try {
       const updated = await api.updateInspectionNotificationRule(rule.id, {
-        ...rule,
         scope_id: scopeId,
         status
       });

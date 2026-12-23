@@ -1,27 +1,21 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
-  import { request, type Resource } from '../../lib/api';
+  import { request } from '../../lib/api';
   import RepositoryConnectionStep from './RepositoryConnectionStep.svelte';
   import RepositoryPreviewContent from './RepositoryPreviewContent.svelte';
   import RepositoryBundleUpload from './RepositoryBundleUpload.svelte';
-  import RepositoryReviewStep from './RepositoryReviewStep.svelte';
   import {
     createRepositoryPreviewController,
     type RepositoryPreviewPayload
   } from './repositoryPreviewController';
   import type { RepositoryBranchRevision } from './repositoryPreview';
-  import { applyRepositoryPreview } from './repositoryWorkflow';
+  import { applyRepositoryPreview, draftsPath } from './repositoryWorkflow';
   import { describeResourceError } from './resourceActions';
-  import { reviewStatus } from './draftConnection';
   import type { RepositoryState } from './resourceDrafts';
   import type { EditorMetadata } from './resourceEditorRegistry';
 
   export let state: RepositoryState;
   export let metadata: EditorMetadata;
-  export let scopeSummary: string;
-  export let review: boolean;
-  export let onUploaded: (resource: Resource) => void;
-  export let onNotice: (message: string) => void;
   const controller = createRepositoryPreviewController();
   let disposed = false;
   $: form = metadata.form;
@@ -115,7 +109,7 @@
     )
       return;
     const id = savedId();
-    if (form === 'Bundle' && !id) return;
+    if (form === 'Bundle' && !id && !state.draftId) return;
     const query = {
       branch: state.selectedBranch || state.defaultBranch,
       commit_id: state.selectedCommit,
@@ -124,16 +118,25 @@
     if (!directory) invalidate();
     return controller.preview(
       (signal) =>
-        id
+        state.draftId
           ? request<RepositoryPreviewPayload>(
-              `api/v1/resources/${id}/repository/tree?${new URLSearchParams(query)}`,
+              draftsPath(id) +
+                '/' +
+                state.draftId +
+                '?' +
+                new URLSearchParams(query),
               { signal }
             )
-          : request<RepositoryPreviewPayload>('api/v1/repository/preview', {
-              method: 'POST',
-              body: JSON.stringify({ ...gitInput(), ...query }),
-              signal
-            }),
+          : id
+            ? request<RepositoryPreviewPayload>(
+                `api/v1/resources/${id}/repository/tree?${new URLSearchParams(query)}`,
+                { signal }
+              )
+            : request<RepositoryPreviewPayload>('api/v1/repository/preview', {
+                method: 'POST',
+                body: JSON.stringify({ ...gitInput(), ...query }),
+                signal
+              }),
       directory,
       {
         onStart: () => {
@@ -159,103 +162,67 @@
     state.selectedCommit = event.detail.commitID;
     if (form === 'Bundle') void preview();
   }
-  async function bundleSaved(
-    resource: Resource,
-    result?: RepositoryPreviewPayload
-  ) {
-    state.existingResource = resource;
-    state.editingResourceId = resource.id;
-    state.bundleUploaded = true;
-    onUploaded(resource);
-    if (result) {
-      applyRepositoryPreview(state, result);
-      state = state;
-    } else await preview();
-    if (!disposed && state.previewVisible)
-      onNotice(`Repository“${resource.name}”Bundle 上传并预览完成`);
+  function staged(result: RepositoryPreviewPayload) {
+    applyRepositoryPreview(state, result);
+    state = state;
   }
 </script>
 
-{#if review}
-  <RepositoryReviewStep
-    resourceName={metadata.name}
-    {form}
-    url={state.url}
-    defaultBranch={state.defaultBranch}
-    commitID={state.selectedCommit}
+{#if form === 'Git'}
+  <RepositoryConnectionStep
+    bind:url={state.url}
+    bind:username={state.username}
+    bind:password={state.password}
     credentialConfigured={Boolean(
-      state.username.trim() ||
-      state.password ||
       state.existingResource?.credential_configured
     )}
-    {scopeSummary}
-    labelsConfigured={Object.keys(metadata.labels).length > 0}
-    bundleConfigured={Boolean(state.existingResource?.config.storage_key)}
-    storageBackend={String(
-      state.existingResource?.config.storage_backend ?? ''
-    )}
-    {...reviewStatus(state.draftTest)}
-  />
-{:else}
-  {#if form === 'Git'}
-    <RepositoryConnectionStep
-      bind:url={state.url}
-      bind:username={state.username}
-      bind:password={state.password}
-      credentialConfigured={Boolean(
-        state.existingResource?.credential_configured
-      )}
-      editing={Boolean(state.editingResourceId)}
-      defaultBranch={state.defaultBranch}
-      branches={state.previewBranches}
-      selectedBranch={state.selectedBranch}
-      selectedCommit={state.selectedCommit}
-      loadingRevisions={state.revisionLoading}
-      previewBusy={state.previewBusy}
-      configurationAttempted={state.configurationAttempted}
-      on:revisionsneeded={queueRevisions}
-      on:revisionchange={changeRevision}
-      on:preview={() => void preview()}
-      on:input={changeConnection}
-    />
-  {:else}
-    <RepositoryBundleUpload
-      bind:state
-      {metadata}
-      onPreview={() => void preview()}
-      onReset={invalidate}
-      onSaved={bundleSaved}
-    />
-  {/if}
-  <RepositoryPreviewContent
-    title="仓库预览"
-    subtitle={form === 'Bundle'
-      ? '可在右侧选择分支和 commit'
-      : '选择分支和 commit 后点击预览'}
-    entries={state.previewEntries}
-    loadedDirectories={state.previewDirectories}
+    editing={Boolean(state.editingResourceId)}
+    defaultBranch={state.defaultBranch}
     branches={state.previewBranches}
     selectedBranch={state.selectedBranch}
     selectedCommit={state.selectedCommit}
-    revisionEditable={state.previewVisible}
-    showRefresh={form === 'Git'
-      ? Boolean(state.selectedCommit)
-      : Boolean(
-          state.editingResourceId && (!state.bundleFile || state.bundleUploaded)
-        )}
-    refreshLabel="刷新"
-    showRevisionSelector={form !== 'Git'}
-    showPreviewArea={state.previewVisible ||
-      state.previewBusy ||
-      state.bundleUploading ||
-      Boolean(state.previewMessage)}
-    busy={state.previewBusy || state.bundleUploading}
-    busyMessage={state.bundleUploading
-      ? state.bundleUploadStatus || '正在处理 Bundle…'
-      : '正在预览仓库内容…'}
-    failed={Boolean(state.previewMessage)}
-    on:refresh={() => void preview()}
+    loadingRevisions={state.revisionLoading}
+    previewBusy={state.previewBusy}
+    configurationAttempted={state.configurationAttempted}
+    on:revisionsneeded={queueRevisions}
     on:revisionchange={changeRevision}
-    on:directoryopen={(event) => void preview(event.detail.path)}
+    on:preview={() => void preview()}
+    on:input={changeConnection}
+  />
+{:else}
+  <RepositoryBundleUpload
+    bind:state
+    onPreview={() => void preview()}
+    onReset={invalidate}
+    onStaged={staged}
   />
 {/if}
+<RepositoryPreviewContent
+  title="仓库预览"
+  subtitle={form === 'Bundle'
+    ? '可在右侧选择分支和 commit'
+    : '选择分支和 commit 后点击预览'}
+  entries={state.previewEntries}
+  loadedDirectories={state.previewDirectories}
+  branches={state.previewBranches}
+  selectedBranch={state.selectedBranch}
+  selectedCommit={state.selectedCommit}
+  revisionEditable={state.previewVisible}
+  showRefresh={form === 'Git'
+    ? Boolean(state.selectedCommit)
+    : Boolean(state.draftId || (state.editingResourceId && !state.bundleFile))}
+  refreshLabel="刷新"
+  showRevisionSelector={form !== 'Git'}
+  showPreviewArea={state.previewVisible ||
+    state.previewBusy ||
+    state.bundleUploading ||
+    Boolean(state.previewMessage)}
+  busy={state.previewBusy || state.bundleUploading}
+  busyMessage={state.bundleUploading
+    ? state.bundleUploadStatus || '正在处理 Bundle…'
+    : '正在预览仓库内容…'}
+  failed={Boolean(state.previewMessage)}
+  on:refresh={() => void preview()}
+  on:revisionchange={changeRevision}
+  on:directoryopen={(event) => void preview(event.detail.path)}
+/>

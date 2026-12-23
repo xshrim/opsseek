@@ -1834,6 +1834,17 @@ CREATE TABLE providers (
     CONSTRAINT providers_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text, 'unknown'::text])))
 );
 
+CREATE TABLE repository_bundle_drafts (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_id text NOT NULL CHECK (owner_id <> ''),
+    resource_id text,
+    bundle bytea NOT NULL,
+    claimed boolean NOT NULL DEFAULT false,
+    expires_at timestamptz NOT NULL DEFAULT now() + interval '1 hour'
+);
+
+CREATE INDEX repository_bundle_drafts_expiry_idx ON repository_bundle_drafts (expires_at);
+
 CREATE TABLE repository_bundles (
     resource_id text NOT NULL,
     bundle bytea NOT NULL,

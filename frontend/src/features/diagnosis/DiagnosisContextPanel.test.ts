@@ -136,7 +136,7 @@ function mountPanel(props: {
   flushSync();
 }
 
-it('renders the context list inside a scroll container so long lists stay reachable', () => {
+it('keeps application and resource lists in separate sections under the fixed toolbar', () => {
   mountPanel({
     targets: [resource('r1', 'Host', '主机一')],
     applications: [application('a1', '应用一')],
@@ -144,20 +144,12 @@ it('renders the context list inside a scroll container so long lists stay reacha
     applicationIds: ['a1']
   });
 
-  const scroll = document.querySelector<HTMLElement>(
-    '.diagnosis-context-scroll'
+  const sections = document.querySelectorAll(
+    '.diagnosis-context-content > .diagnosis-context-section'
   );
-  expect(scroll).not.toBeNull();
-  // 应用与资源列表都应位于滚动容器内
-  const applicationList = document.querySelector('[aria-label*="可选应用"]');
-  const resourceList = document.querySelector('[aria-label*="可选资源"]');
-  expect(applicationList).not.toBeNull();
-  expect(resourceList).not.toBeNull();
-  expect(scroll!.contains(applicationList!)).toBe(true);
-  expect(scroll!.contains(resourceList!)).toBe(true);
-  expect(
-    document.querySelector('.diagnosis-context-fixed')?.contains(scroll!)
-  ).toBe(false);
+  expect(sections).toHaveLength(2);
+  expect(sections[0].querySelector('[aria-label*="可选应用"]')).not.toBeNull();
+  expect(sections[1].querySelector('[aria-label*="可选资源"]')).not.toBeNull();
   expect(
     document.querySelector('.diagnosis-context-fixed .diagnosis-context-budget')
   ).not.toBeNull();

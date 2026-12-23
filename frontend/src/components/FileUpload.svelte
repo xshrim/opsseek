@@ -97,6 +97,19 @@
       box-shadow 120ms ease,
       background 120ms ease;
   }
+  .bundle-file-control.with-upload {
+    min-height: 36px;
+    padding: 3px 4px 3px 11px;
+  }
+  .with-upload .file-copy {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .with-upload .file-copy small {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
   .bundle-file-control:hover {
     background: var(--theme-bg-raised);
     border-color: var(--theme-border-focus);
@@ -144,7 +157,7 @@
   .upload-button {
     z-index: 2;
     display: inline-flex;
-    min-height: 32px;
+    min-height: 28px;
     flex: 0 0 auto;
     align-items: center;
     justify-content: center;

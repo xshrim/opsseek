@@ -119,7 +119,7 @@ func TestUpdateTaskReadsOnlyTheTaskBeingUpdated(t *testing.T) {
 	task.Name = "更新后的任务"
 	service := NewService(store, draftResources{})
 
-	updated, err := service.UpdateTask(context.Background(), task, "actor")
+	updated, err := service.UpdateTask(context.Background(), task.ID, TaskPatch{ScopeID: task.ScopeID, Name: &task.Name}, "actor")
 	if err != nil {
 		t.Fatal(err)
 	}

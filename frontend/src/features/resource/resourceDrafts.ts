@@ -1,4 +1,4 @@
-import type { MCPSnapshot, Resource } from '../../lib/api';
+import type { Resource } from '../../lib/api';
 import type {
   DockerAccessMode,
   KubernetesConnectionMode,
@@ -12,7 +12,6 @@ export type ResourceDraftTestState = {
   message?: string;
   latency?: number;
   error?: string;
-  result?: MCPSnapshot;
 };
 
 export type McpState = {
@@ -59,7 +58,7 @@ export type DockerState = {
   keyBase64: string;
   skipTLSVerify: boolean;
   mcpResourceId: string;
-  agentConnectionOverride: boolean;
+  connectionOverride: boolean;
   configurationAttempted: boolean;
   draftTest: ResourceDraftTestState | null;
   editingResourceId: string;
@@ -76,7 +75,7 @@ export function createDockerState(): DockerState {
     keyBase64: '',
     skipTLSVerify: false,
     mcpResourceId: '',
-    agentConnectionOverride: false,
+    connectionOverride: false,
     configurationAttempted: false,
     draftTest: null,
     editingResourceId: ''
@@ -522,7 +521,7 @@ export type RepositoryState = {
   bundleUploading: boolean;
   bundleUploadProgress: number | null;
   bundleUploadStatus: string;
-  bundleUploaded: boolean;
+  draftId: string;
   configurationAttempted: boolean;
   previewEntries: Array<{
     path: string;
@@ -552,7 +551,7 @@ export function createRepositoryState(): RepositoryState {
     bundleUploading: false,
     bundleUploadProgress: null,
     bundleUploadStatus: '',
-    bundleUploaded: false,
+    draftId: '',
     configurationAttempted: false,
     previewEntries: [],
     previewBranches: [],

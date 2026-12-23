@@ -88,11 +88,11 @@ type preferencesService interface {
 }
 
 type updatePreferencesRequest struct {
-	Theme            string `json:"theme"`
-	SidebarMode      string `json:"sidebar_mode"`
-	SidebarCollapsed bool   `json:"sidebar_collapsed"`
-	PageSize         int    `json:"page_size"`
-	AutoLoadMore     bool   `json:"auto_load_more"`
+	Theme            *string `json:"theme"`
+	SidebarMode      *string `json:"sidebar_mode"`
+	SidebarCollapsed *bool   `json:"sidebar_collapsed"`
+	PageSize         *int    `json:"page_size"`
+	AutoLoadMore     *bool   `json:"auto_load_more"`
 }
 
 type authenticatedUserContextKey struct{}
@@ -110,7 +110,7 @@ func registerAuthRoutes(router chi.Router, service identityService, basePath str
 		router.With(handler.requireAuth).Patch("/me", handler.updateProfile)
 		router.With(handler.requireAuth).Post("/me/password", handler.changePassword)
 		router.With(handler.requireAuth).Get("/me/preferences", handler.preferences)
-		router.With(handler.requireAuth).Put("/me/preferences", handler.updatePreferences)
+		router.With(handler.requireAuth).Patch("/me/preferences", handler.updatePreferences)
 		router.With(handler.requireAuth).Get("/me/avatar", handler.avatar)
 		router.With(handler.requireAuth).Put("/me/avatar", handler.updateAvatar)
 		router.With(handler.requireAuth).Post("/logout-all", handler.logoutAll)

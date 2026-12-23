@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { changedFields } from '../../lib/changes';
   import { hasResourcePermission } from '../access/accessUtils';
   import { freeSearchQuery } from '../../components/searchInput';
   import {
@@ -58,7 +59,7 @@
     resourceDomainFor
   } from '../resource/resourceCatalog';
   import TagList from '../../components/TagList.svelte';
-  import ApplicationWizard from './ApplicationWizard.svelte';
+  import ApplicationEditor from './ApplicationEditor.svelte';
   import ApplicationEndpoints from './ApplicationEndpoints.svelte';
   import ProjectNodeStatus from './ProjectNodeStatus.svelte';
   import TopologyApplicationCreate from './TopologyApplicationCreate.svelte';
@@ -174,10 +175,10 @@
   let workspaceSearchFields: Record<string, string> = {};
   let relationTab: 'resources' | 'applications' = 'resources';
   let eventPanelTab: 'events' | 'inspections' = 'events';
-  let applicationWizardTab: 'basic' | 'bindings' | 'applications' = 'basic';
+  let applicationEditorTab: 'basic' | 'bindings' | 'applications' = 'basic';
   let projectCreateOpen = false;
   let editingProject: Project | null = null;
-  let applicationWizardOpen = false;
+  let applicationEditorOpen = false;
   let topologyApplicationCreateOpen = false;
   let topologyEditApplication: Application | null = null;
   let topologyResourceBinding: {
@@ -1121,7 +1122,7 @@
     applications: ApplicationDraft[];
   }) {
     if (editingProject) {
-      const project = await api.updateProject(editingProject.id, {
+      const editingProjectChanges = changedFields(editingProject, {
         name: input.name,
         description: input.description,
         icon: input.icon,
@@ -1130,6 +1131,9 @@
         technical_owner_ids: input.technicalOwnerIds,
         operations_owner_ids: input.operationsOwnerIds
       });
+      const project = Object.keys(editingProjectChanges).length
+        ? await api.updateProject(editingProject.id, editingProjectChanges)
+        : editingProject;
       editingProject = null;
       onProjectUpdated(project);
       onNotice(`项目“${project.name}”已更新`);
@@ -1167,7 +1171,7 @@
         )
       )
     );
-    applicationWizardOpen = false;
+    applicationEditorOpen = false;
     await loadWorkspace(selectedProjectId);
     if (addedFromTopology) {
       if (dropPosition)
@@ -1216,19 +1220,49 @@
   }
   async function updateApplication(app: Application, draft: ApplicationDraft) {
     try {
-      await api.updateApplication(selectedProjectId, app.id, {
-        name: draft.name,
-        description: draft.description,
-        runtime_kind: draft.runtimeKind,
-        external_uid: draft.externalUid,
-        labels: draft.labels,
-        critical: draft.critical,
-        technical_owner_ids: draft.technicalOwnerIds,
-        operations_owner_ids: draft.operationsOwnerIds,
-        dependencies: draft.dependencies ?? [],
-        relations: draft.relations ?? [],
-        instances: applicationPayload(draft).instances
-      });
+      const { id, ...payload } = applicationPayload(draft);
+      const changes = changedFields(
+        {
+          ...app,
+          external_uid: app.external_uid ?? '',
+          dependencies: (app.dependencies ?? []).map(
+            ({ target_resource_id, dependency_kind, binding, required }) => ({
+              target_resource_id,
+              dependency_kind,
+              binding,
+              required
+            })
+          ),
+          relations: (app.relations ?? []).map(
+            ({ target_application_id, relation_kind, status }) => ({
+              target_application_id,
+              relation_kind,
+              status
+            })
+          ),
+          instances: app.instances.map(
+            ({
+              name,
+              runtime_kind,
+              target_resource_id,
+              selector,
+              log_binding,
+              status
+            }) => ({
+              name,
+              runtime_kind,
+              target_resource_id,
+              selector,
+              log_binding,
+              status
+            })
+          )
+        },
+        payload
+      );
+      if (changes.runtime_kind) changes.instances = payload.instances;
+      if (Object.keys(changes).length)
+        await api.updateApplication(selectedProjectId, app.id, changes);
       await syncApplicationExternalDependencies(
         app.id,
         draft.externalDependencies ?? []
@@ -1369,10 +1403,10 @@
     tab: 'basic' | 'bindings' | 'applications' = 'basic'
   ) {
     const projectId = selectedProjectId || application.project_id;
-    applicationWizardTab = tab;
+    applicationEditorTab = tab;
     try {
       editingApplication = await api.application(projectId, application.id);
-      applicationWizardTab = tab;
+      applicationEditorTab = tab;
     } catch (error) {
       onError(describeError(error, '读取应用详情失败'));
       // Keep the row data available as a fallback so the editor can still open.
@@ -1812,7 +1846,7 @@
                 >{/if}{#if canUpdateSelectedProject}<button
                   class="primary workspace-action"
                   type="button"
-                  on:click={() => (applicationWizardOpen = true)}
+                  on:click={() => (applicationEditorOpen = true)}
                   ><Plus size={15} />新增</button
                 >{/if}
             {:else}
@@ -2003,11 +2037,11 @@
             {:else}<div class="map-empty">
                 <Network size={28} />
                 <h3>还没有应用</h3>
-                <p>使用应用向导新增 Host、Docker 或 Kubernetes 应用。</p>
+                <p>使用应用配置新增 Host、Docker 或 Kubernetes 应用。</p>
                 {#if canUpdateSelectedProject}<button
                     class="primary"
                     type="button"
-                    on:click={() => (applicationWizardOpen = true)}
+                    on:click={() => (applicationEditorOpen = true)}
                     ><Plus size={15} />新增应用</button
                   >{/if}
               </div>{/if}
@@ -2381,7 +2415,7 @@
               {/each}
             {/if}
           </section>
-          {#if projectAreaTab === 'topology' && topologyMode === 'edit' && topologyComponentIntent && topologyComponentIntent.kind !== 'application' && !applicationWizardOpen && !topologyApplicationCreateOpen && !topologyResourceRequestId}
+          {#if projectAreaTab === 'topology' && topologyMode === 'edit' && topologyComponentIntent && topologyComponentIntent.kind !== 'application' && !applicationEditorOpen && !topologyApplicationCreateOpen && !topologyResourceRequestId}
             <div class="topology-config-overlay">
               <section class="topology-config-window" aria-label="配置拓扑组件">
                 <header>
@@ -2497,7 +2531,7 @@
       editingProject = null;
     }}
   />{/if}
-{#if applicationWizardOpen || editingApplication}<ApplicationWizard
+{#if applicationEditorOpen || editingApplication}<ApplicationEditor
     resources={bindableResources}
     resourceScopeTypes={applicationResourceScopeTypes}
     {users}
@@ -2509,7 +2543,7 @@
       icon: project.icon
     }))}
     topology={projectTopology}
-    initialTab={applicationWizardTab}
+    initialTab={applicationEditorTab}
     initialApplication={editingApplication}
     initialRuntimeKind={topologyComponentIntent?.kind === 'application'
       ? topologyComponentIntent.runtimeKind
@@ -2526,7 +2560,7 @@
       })}
     {resourceCreationResult}
     onCancel={() => {
-      applicationWizardOpen = false;
+      applicationEditorOpen = false;
       editingApplication = null;
       topologyComponentIntent = null;
     }}

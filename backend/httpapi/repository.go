@@ -144,6 +144,13 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 			return
 		}
 		var bundle io.ReadCloser
+		var finish func(bool)
+		saved := false
+		defer func() {
+			if finish != nil {
+				finish(saved)
+			}
+		}()
 		for {
 			part, partErr := reader.NextPart()
 			if errors.Is(partErr, io.EOF) {
@@ -152,6 +159,14 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 			if partErr != nil {
 				writeError(w, r, 400, "invalid_upload", partErr.Error())
 				return
+			}
+			if part.FormName() == "draft_id" {
+				bundle, finish, err = claimDraft(r, service, part)
+				if err != nil {
+					writeError(w, r, 400, "invalid_draft", err.Error())
+					return
+				}
+				break
 			}
 			if part.FormName() == "bundle" && part.FileName() != "" {
 				bundle = part
@@ -167,6 +182,7 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 		out, err, stream := uploadBundleResponse(w, r, service, chi.URLParam(r, "resourceID"), bundle, func(out repositorysvc.UploadResult) any {
 			return out
 		})
+		saved = err == nil
 		if stream != nil {
 			if err != nil {
 				stream.fail("bundle_upload_failed", err)
@@ -189,6 +205,13 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 		var body createResourceRequest
 		var hasResource bool
 		var bundle io.ReadCloser
+		var finish func(bool)
+		saved := false
+		defer func() {
+			if finish != nil {
+				finish(saved)
+			}
+		}()
 		for {
 			part, partErr := reader.NextPart()
 			if errors.Is(partErr, io.EOF) {
@@ -212,6 +235,13 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 					return
 				}
 				hasResource = true
+			case part.FormName() == "draft_id" && hasResource:
+				bundle, finish, err = claimDraft(r, service, part)
+				if err != nil {
+					writeError(w, r, 400, "invalid_draft", err.Error())
+					return
+				}
+				break
 			case part.FormName() == "bundle" && part.FileName() != "":
 				if !hasResource {
 					_ = part.Close()
@@ -247,6 +277,7 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 				Upload   repositorysvc.UploadResult `json:"upload"`
 			}{Resource: created, Upload: out}
 		})
+		saved = err == nil
 		if stream != nil {
 			if err != nil {
 				rollbackCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -285,99 +316,117 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 			Upload   repositorysvc.UploadResult `json:"upload"`
 		}{Resource: created, Upload: out})
 	}
-	if require != nil {
-		if resources != nil {
-			router.With(require(authorization.ResourceCreate)).Post("/repository/bundles", createAndUpload)
+	if require == nil {
+		require = func(authorization.Permission) func(http.Handler) http.Handler {
+			return func(next http.Handler) http.Handler { return next }
 		}
-		router.With(require(authorization.ResourceCreate)).Post("/repository/revisions", func(w http.ResponseWriter, r *http.Request) {
-			var body repositoryPreviewRequest
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
-				writeError(w, r, 400, "invalid_repository_preview", err.Error())
-				return
-			}
-			out, err := service.RevisionsDraft(r.Context(), body.Form, body.URL, body.Username, body.Password)
-			if err != nil {
-				writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
-				return
-			}
-			writeJSON(w, http.StatusOK, out)
-		})
-		router.With(require(authorization.ResourceCreate)).Post("/repository/preview", func(w http.ResponseWriter, r *http.Request) {
-			var body repositoryPreviewRequest
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
-				writeError(w, r, 400, "invalid_repository_preview", err.Error())
-				return
-			}
-			out, err := service.PreviewDraft(r.Context(), body.Form, body.URL, body.Branch, body.CommitID, body.Username, body.Password, body.Directory)
-			if err != nil {
-				writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
-				return
-			}
-			writeJSON(w, http.StatusOK, out)
-		})
-		router.With(require(authorization.ResourceUpdate)).Post("/resources/{resourceID}/bundle", h)
-		router.With(require(authorization.ResourceRead)).Get("/resources/{resourceID}/repository/tree", func(w http.ResponseWriter, r *http.Request) {
-			out, err := service.PreviewRevision(r.Context(), chi.URLParam(r, "resourceID"), r.URL.Query().Get("branch"), r.URL.Query().Get("commit_id"), r.URL.Query().Get("directory"))
-			if err != nil {
-				writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
-				return
-			}
-			writeJSON(w, http.StatusOK, out)
-		})
-		router.With(require(authorization.ResourceRead)).Get("/resources/{resourceID}/repository/revisions", func(w http.ResponseWriter, r *http.Request) {
-			out, err := service.Revisions(r.Context(), chi.URLParam(r, "resourceID"))
-			if err != nil {
-				writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
-				return
-			}
-			writeJSON(w, http.StatusOK, out)
-		})
-	} else {
-		if resources != nil {
-			router.Post("/repository/bundles", createAndUpload)
-		}
-		router.Post("/repository/revisions", func(w http.ResponseWriter, r *http.Request) {
-			var body repositoryPreviewRequest
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
-				writeError(w, r, 400, "invalid_repository_preview", err.Error())
-				return
-			}
-			out, err := service.RevisionsDraft(r.Context(), body.Form, body.URL, body.Username, body.Password)
-			if err != nil {
-				writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
-				return
-			}
-			writeJSON(w, http.StatusOK, out)
-		})
-		router.Post("/repository/preview", func(w http.ResponseWriter, r *http.Request) {
-			var body repositoryPreviewRequest
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
-				writeError(w, r, 400, "invalid_repository_preview", err.Error())
-				return
-			}
-			out, err := service.PreviewDraft(r.Context(), body.Form, body.URL, body.Branch, body.CommitID, body.Username, body.Password, body.Directory)
-			if err != nil {
-				writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
-				return
-			}
-			writeJSON(w, http.StatusOK, out)
-		})
-		router.Post("/resources/{resourceID}/bundle", h)
-		router.Get("/resources/{resourceID}/repository/tree", func(w http.ResponseWriter, r *http.Request) {
-			out, err := service.PreviewRevision(r.Context(), chi.URLParam(r, "resourceID"), r.URL.Query().Get("branch"), r.URL.Query().Get("commit_id"), r.URL.Query().Get("directory"))
-			if err != nil {
-				writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
-				return
-			}
-			writeJSON(w, http.StatusOK, out)
-		})
-		router.Get("/resources/{resourceID}/repository/revisions", func(w http.ResponseWriter, r *http.Request) {
-			out, err := service.Revisions(r.Context(), chi.URLParam(r, "resourceID"))
-			if err != nil {
-				writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
-				return
-			}
-			writeJSON(w, http.StatusOK, out)
-		})
 	}
+	if drafts, ok := service.(bundleDraftService); ok {
+		registerBundleDrafts(router.With(require(authorization.ResourceCreate)), "/repository/drafts", drafts, maxBundleBytes)
+		registerBundleDrafts(router.With(require(authorization.ResourceUpdate)), "/resources/{resourceID}/drafts", drafts, maxBundleBytes)
+	}
+
+	if resources != nil {
+		router.With(require(authorization.ResourceCreate)).Post("/repository/bundles", createAndUpload)
+	}
+	router.With(require(authorization.ResourceCreate)).Post("/repository/revisions", func(w http.ResponseWriter, r *http.Request) {
+		var body repositoryPreviewRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
+			writeError(w, r, 400, "invalid_repository_preview", err.Error())
+			return
+		}
+		out, err := service.RevisionsDraft(r.Context(), body.Form, body.URL, body.Username, body.Password)
+		if err != nil {
+			writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+	router.With(require(authorization.ResourceCreate)).Post("/repository/preview", func(w http.ResponseWriter, r *http.Request) {
+		var body repositoryPreviewRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
+			writeError(w, r, 400, "invalid_repository_preview", err.Error())
+			return
+		}
+		out, err := service.PreviewDraft(r.Context(), body.Form, body.URL, body.Branch, body.CommitID, body.Username, body.Password, body.Directory)
+		if err != nil {
+			writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+	router.With(require(authorization.ResourceUpdate)).Post("/resources/{resourceID}/bundle", h)
+	router.With(require(authorization.ResourceRead)).Get("/resources/{resourceID}/repository/tree", func(w http.ResponseWriter, r *http.Request) {
+		out, err := service.PreviewRevision(r.Context(), chi.URLParam(r, "resourceID"), r.URL.Query().Get("branch"), r.URL.Query().Get("commit_id"), r.URL.Query().Get("directory"))
+		if err != nil {
+			writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+	router.With(require(authorization.ResourceRead)).Get("/resources/{resourceID}/repository/revisions", func(w http.ResponseWriter, r *http.Request) {
+		out, err := service.Revisions(r.Context(), chi.URLParam(r, "resourceID"))
+		if err != nil {
+			writeError(w, r, 400, "repository_preview_failed", fmt.Sprint(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+}
+
+type bundleDraftService interface {
+	StageBundle(context.Context, string, io.Reader) (repositorysvc.BundleDraft, error)
+	PreviewBundleDraft(context.Context, string, string, string, string, string) (repositorysvc.PreviewResult, error)
+	ClaimBundle(context.Context, string, string) (io.ReadCloser, func(bool), error)
+	DiscardBundle(context.Context, string, string) error
+}
+
+func claimDraft(r *http.Request, service repositoryBundleService, part io.Reader) (io.ReadCloser, func(bool), error) {
+	drafts, ok := service.(bundleDraftService)
+	if !ok {
+		return nil, nil, errors.New("bundle drafts unavailable")
+	}
+	data, err := io.ReadAll(io.LimitReader(part, 64))
+	if err != nil {
+		return nil, nil, err
+	}
+	return drafts.ClaimBundle(r.Context(), chi.URLParam(r, "resourceID"), string(data))
+}
+func registerBundleDrafts(router chi.Router, path string, drafts bundleDraftService, maxBytes int64) {
+	router.Post(path+"/bundle", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxBytes+repositoryBundleMultipartOverhead)
+		reader, err := r.MultipartReader()
+		if err != nil {
+			writeError(w, r, 400, "invalid_upload", "multipart upload required")
+			return
+		}
+		part, err := reader.NextPart()
+		if err != nil || part.FormName() != "bundle" || part.FileName() == "" {
+			writeError(w, r, 400, "invalid_upload", "bundle required")
+			return
+		}
+		defer part.Close()
+		draft, err := drafts.StageBundle(r.Context(), chi.URLParam(r, "resourceID"), part)
+		if err != nil {
+			writeError(w, r, 400, "invalid_bundle", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, draft)
+	})
+	router.Get(path+"/{draftID}", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		preview, err := drafts.PreviewBundleDraft(r.Context(), chi.URLParam(r, "resourceID"), chi.URLParam(r, "draftID"), q.Get("branch"), q.Get("commit_id"), q.Get("directory"))
+		if err != nil {
+			writeError(w, r, 400, "invalid_draft", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, preview)
+	})
+	router.Delete(path+"/{draftID}", func(w http.ResponseWriter, r *http.Request) {
+		if err := drafts.DiscardBundle(r.Context(), chi.URLParam(r, "resourceID"), chi.URLParam(r, "draftID")); err != nil {
+			writeError(w, r, 400, "invalid_draft", "cannot discard draft")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 }

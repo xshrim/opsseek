@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	merge "opsseek/backend/internal/patch"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -168,7 +169,7 @@ func (s *CatalogStore) Update(ctx context.Context, id string, patch EnginePatch)
 		current.Icon = strings.TrimSpace(*patch.Icon)
 	}
 	if patch.Config != nil {
-		current.Config = *patch.Config
+		current.Config = merge.Config(current.Config, *patch.Config)
 	}
 	if patch.Status != nil {
 		current.Status = strings.TrimSpace(*patch.Status)

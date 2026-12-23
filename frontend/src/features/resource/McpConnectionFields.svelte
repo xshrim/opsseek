@@ -34,55 +34,56 @@
 </script>
 
 <div class="mcp-resource-form">
-  <FormField
-    label="Server 地址"
-    required
-    invalid={configurationAttempted && !validServerURL(url)}
-    className="mcp-url-field"
-    invalidMessage={url.trim()
-      ? '请输入有效的 HTTP 或 HTTPS 地址，且地址中不要包含凭据。'
-      : '请填写 Server 地址。'}
-  >
-    <TextInput
-      bind:value={url}
-      type="url"
+  <div class="mcp-connection-row">
+    <FormField
+      label="Server 地址"
       required
-      placeholder="https://mcp.example.com/mcp"
-      autocomplete="off"
-      ariaLabel="Server 地址"
-    />
-  </FormField>
-
-  <FormField label="Token">
-    <PasswordInput
-      bind:value={token}
-      placeholder={tokenPlaceholder}
-      autocomplete="new-password"
-      ariaLabel="Token"
-      secretLabel="Token"
-    />
-  </FormField>
-
-  <div class="mcp-number-grid">
-    <FormField label="超时时间（秒）">
+      invalid={configurationAttempted && !validServerURL(url)}
+      invalidMessage={url.trim()
+        ? '请输入有效的 HTTP 或 HTTPS 地址，且地址中不要包含凭据。'
+        : '请填写 Server 地址。'}
+    >
       <TextInput
-        bind:value={timeoutSeconds}
-        type="number"
-        min="1"
-        max="600"
-        ariaLabel="超时时间（秒）"
+        bind:value={url}
+        type="url"
+        required
+        placeholder="https://mcp.example.com/mcp"
+        autocomplete="off"
+        ariaLabel="Server 地址"
       />
     </FormField>
-    <FormField label="响应体大小限制（字节）">
-      <TextInput
-        bind:value={maxResponseBytes}
-        type="number"
-        min="1"
-        max="16777216"
-        step={1024}
-        ariaLabel="响应体大小限制（字节）"
+
+    <FormField label="连接凭据">
+      <PasswordInput
+        bind:value={token}
+        placeholder={tokenPlaceholder}
+        autocomplete="new-password"
+        ariaLabel="连接凭据"
+        secretLabel="连接凭据"
       />
     </FormField>
+
+    <div class="mcp-number-grid">
+      <FormField label="超时时间（秒）">
+        <TextInput
+          bind:value={timeoutSeconds}
+          type="number"
+          min="1"
+          max="600"
+          ariaLabel="超时时间（秒）"
+        />
+      </FormField>
+      <FormField label="响应体上限（字节）">
+        <TextInput
+          bind:value={maxResponseBytes}
+          type="number"
+          min="1"
+          max="16777216"
+          step={1024}
+          ariaLabel="响应体上限（字节）"
+        />
+      </FormField>
+    </div>
   </div>
 
   <FormField
@@ -97,10 +98,10 @@
     />
   </FormField>
 
-  <FormField label="工具白名单" className="mcp-tools-field">
+  <FormField label="工具白名单">
     <TextArea
       bind:value={toolAllowlist}
-      rows={4}
+      rows={3}
       placeholder="支持通配符，例如 docker:*&#10;为空表示允许全部工具"
       spellcheck={false}
     />

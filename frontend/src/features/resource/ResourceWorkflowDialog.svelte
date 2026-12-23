@@ -1,32 +1,41 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import type { ResourceDraftTestState } from './resourceDrafts';
+  import { onDestroy, tick } from 'svelte';
   import ModalDialog from '../../components/ModalDialog.svelte';
-  import FormField from '../../components/FormField.svelte';
-  import DropdownSelect from '../../components/DropdownSelect.svelte';
+  import McpServerSelect from './McpServerSelect.svelte';
   import ResourceBasicConfigStep from './ResourceBasicConfigStep.svelte';
-  import ResourceWorkflowPanel from './ResourceWorkflowPanel.svelte';
+  import KnowledgeBaseFields from './KnowledgeBaseFields.svelte';
+  import KnowledgeIndexStatus from './KnowledgeIndexStatus.svelte';
+  import ResourceRelationsSection from './ResourceRelationsSection.svelte';
+  import ResourceConfigPreview from './ResourceConfigPreview.svelte';
+  import { changedFields, configChanges } from '../../lib/changes';
   import ResourceSchemaFields from './ResourceSchemaFields.svelte';
-  import DatabaseSteps from './DatabaseSteps.svelte';
-  import ConnectorSteps from './ConnectorSteps.svelte';
-  import ManagedSteps from './ManagedSteps.svelte';
+  import DatabaseFields from './DatabaseFields.svelte';
+  import ConnectorFields from './ConnectorFields.svelte';
+  import ManagedFields from './ManagedFields.svelte';
   import RepositoryWorkflowEditor from './RepositoryWorkflowEditor.svelte';
   import McpConnectionFields from './McpConnectionFields.svelte';
-  import McpReviewStep from './McpReviewStep.svelte';
   import type { Resource, ResourceSchema } from '../../lib/api';
   import { formatLabels, parseLabels } from '../../lib/labels';
   import { resourceSupportsEndpointTimeout } from '../../lib/resources';
   import {
     resourceEditorFor,
-    type ResourceEditor,
-    type EditorGroup
+    type ResourceEditor
   } from './resourceEditorRegistry';
   import {
     resourceCategoryOptions,
     resourceSchemaForSelection
   } from './resourceCatalog';
-  import { buildResourceSchemaConfig } from './resourceWorkflow';
-  import { repositoryConfigurationError } from './repositoryWorkflow';
-  import { mcpHeadersError, mcpHeaderCount } from './mcpWorkflow';
+  import {
+    visibleSchemaFields,
+    buildResourceSchemaConfig,
+    resourceConfigTitle
+  } from './resourceWorkflow';
+  import {
+    publishBundle,
+    repositoryConfigurationError
+  } from './repositoryWorkflow';
+  import { mcpHeadersError } from './mcpWorkflow';
   import {
     createResourceRecord,
     updateResourceRecord,
@@ -51,15 +60,16 @@
     name: string;
   }>;
   export let resourceUpdateScopeOptions: typeof resourceCreateScopeOptions;
-  export let scopeName: (id: string) => string;
-  export let scopeType: (id: string) => string;
   export let activeMessage = '';
   export let activeMessageTone: 'error' | 'success' = 'success';
   export let onNotice: (message: string) => void;
   export let onError: (message: string) => void;
   export let onCancel: () => void;
-  export let onUploaded: (resource: Resource) => void;
-  export let onSaved: (resource: Resource, nested: boolean) => void;
+  export let onSaved: (
+    resource: Resource,
+    nested: boolean,
+    checkConnection: boolean
+  ) => void;
 
   let category = initial.category;
   let form =
@@ -67,7 +77,6 @@
   let scopeId = initial.scopeId;
   let resourceName = initial.resource?.name ?? '';
   let labels = formatLabels(initial.resource?.labels);
-  let resourceAddStep = 1;
   let resourceTypeSelectionAttempted = false;
   let resourceBasicConfigurationAttempted = false;
   let editor: ResourceEditor | undefined = resourceEditorFor(category)?.({
@@ -75,18 +84,26 @@
     form
   });
   let parent: {
-    editor: EditorGroup<'managed'>;
+    editor: ResourceEditor | undefined;
+    attempted: boolean;
     scopeId: string;
     category: string;
     form: string;
     resourceName: string;
     labels: string;
   } | null = null;
-  let resourceConfigValues: Record<string, string> = {};
+  const original = initial.resource;
+  let resourceConfigValues: Record<string, string> = Object.fromEntries(
+    Object.entries(original?.config ?? {}).map(([key, value]) => [
+      key,
+      typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value)
+    ])
+  );
   let resourceSensitiveValues: Record<string, string> = {};
-  let resourceConfig = '{}';
-  let genericTimeoutSeconds = 60;
-  let knowledgeMCPResourceID = '';
+  let resourceConfig = JSON.stringify(original?.config ?? {}, null, 2);
+  let genericTimeoutSeconds = Number(original?.config.timeout_seconds ?? 60);
+  let schemaMcpId = original?.agent_ref ?? '';
+  let advanced = false;
   let generation = 0;
   let disposed = false;
   onDestroy(() => {
@@ -94,19 +111,20 @@
     disposed = true;
   });
 
-  $: editing = Boolean(editor?.state.editingResourceId);
+  $: editing = Boolean(original && !parent);
   $: createSchema = resourceSchemaForSelection(schemas, category, form);
   $: resourceKind = editor?.kind ?? createSchema?.kind ?? category;
-  $: if (resourceKind === 'KnowledgeBase' && !resourceConfigValues.source_type)
+  $: isKnowledgeBase = resourceKind === 'KnowledgeBase';
+  $: if (isKnowledgeBase && !resourceConfigValues.source_type)
     resourceConfigValues = { ...resourceConfigValues, source_type: 'local' };
   $: mcpServers = resources
     .filter((r) => r.kind === 'MCP')
     .sort((a, b) => a.name.localeCompare(b.name));
+  $: isAgent = form === 'Agent';
+  $: expanded =
+    editor?.group === 'managed' ? editor.state.connectionOverride : advanced;
   $: basicComplete = Boolean(
     category && form && resourceName.trim() && scopeId
-  );
-  $: configurationComplete = Boolean(
-    resourceAddStep > 1 && editor?.valid(mcpServers)
   );
   $: metadata = {
     name: resourceName.trim(),
@@ -119,13 +137,7 @@
       ? editor.state.workflowError || editor.state.previewMessage
       : '';
   $: uploading = editor?.group === 'repository' && editor.state.bundleUploading;
-  const scopeLabels: Record<string, string> = {
-    platform: '平台',
-    team: '团队',
-    project: '项目'
-  };
-  $: scopeSummary = `${scopeLabels[scopeType(scopeId)] ?? '当前级别'} · ${scopeName(scopeId) || '平台'}`;
-  $: savedCredential = Boolean(initial.resource?.credential_configured);
+  $: savedCredential = Boolean(editing && original?.credential_configured);
   $: scopeOptions = editing
     ? resourceUpdateScopeOptions
     : resourceCreateScopeOptions;
@@ -140,88 +152,215 @@
     category = nextCategory;
     form = nextForm || resourceCategoryOptions[nextCategory]?.[0] || '';
     editor = resourceEditorFor(category)?.({ form });
+    if (parent) return;
+    advanced = false;
     resourceConfigValues = {};
     resourceSensitiveValues = {};
     resourceConfig = '{}';
     genericTimeoutSeconds = 60;
-    knowledgeMCPResourceID = '';
-    if (editor?.group !== 'mcp') parent = null;
+    schemaMcpId = '';
+  }
+  function toggleAdvanced() {
+    if (editor?.group === 'managed')
+      editor.state.connectionOverride = !editor.state.connectionOverride;
+    else advanced = !advanced;
   }
   function addMCP() {
-    if (editor?.group !== 'managed') return;
-    parent = { editor, scopeId, category, form, resourceName, labels };
+    parent = {
+      editor,
+      scopeId,
+      category,
+      form,
+      resourceName,
+      labels,
+      attempted: resourceBasicConfigurationAttempted
+    };
+    resourceBasicConfigurationAttempted = false;
     selectType('MCP', resourceCategoryOptions.MCP[0]);
     resourceName = labels = '';
-    selectStep(1);
+    generation++;
   }
   function restoreParent(id?: string) {
     if (!parent) return;
-    const previous = parent;
+    ({
+      scopeId,
+      category,
+      form,
+      resourceName,
+      labels,
+      editor,
+      attempted: resourceBasicConfigurationAttempted
+    } = parent);
     parent = null;
-    ({ scopeId, category, form, resourceName, labels } = previous);
-    if (id) previous.editor.state.mcpResourceId = id;
-    previous.editor.state.draftTest = null;
-    editor = previous.editor;
-    selectStep(2);
+    if (editor && 'mcpResourceId' in editor.state) {
+      if (id) editor.state.mcpResourceId = id;
+      editor.state.draftTest = null;
+    } else if (id) schemaMcpId = id;
+    generation++;
   }
   function cancel() {
     if (busy) return;
     if (parent) restoreParent();
     else onCancel();
   }
-  function selectStep(step: number) {
-    if (busy || uploading) return;
-    if (step === 3) {
-      if (resourceAddStep === 2) confirmResourceWorkflow();
+  let formRoot: HTMLDivElement;
+  async function showInvalid() {
+    await tick();
+    const field = formRoot.querySelector<HTMLElement>(
+      '[aria-invalid=true],.invalid input,.invalid button'
+    );
+    field?.scrollIntoView?.({ block: 'nearest' });
+    field?.focus();
+  }
+  $: check = editor?.check ? editor.state.draftTest : null;
+  $: checkUnavailable = editor?.check
+    ? undefined
+    : editor?.group === 'repository'
+      ? '请通过仓库预览检查内容是否可读'
+      : '此资源暂不支持保存前测试连接';
+  $: checkMessage = connectionMessage(check);
+  function connectionMessage(result: ResourceDraftTestState | null) {
+    if (!result || result.busy) return '';
+    if (result.status !== 'succeeded')
+      return (
+        result.error?.trim() ||
+        result.message?.trim() ||
+        '连接失败，服务未返回异常原因'
+      );
+    const ms = result.latency;
+    return `连接正常 · ${ms !== undefined && ms >= 1000 ? ms / 1000 + 's' : ms + 'ms'}`;
+  }
+  async function testConnection(current: ResourceEditor) {
+    if (!current.check || current.state.draftTest?.busy || busy) return;
+    if (!current.valid(mcpServers)) {
+      current.state.configurationAttempted = true;
+      current.state.draftTest = { error: '请补全必填项并检查连接配置' };
+      editor = current;
+      void showInvalid();
       return;
     }
-    generation++;
-    resourceTypeSelectionAttempted =
-      resourceBasicConfigurationAttempted = false;
-    resourceAddStep = step;
-  }
-  async function review(current: ResourceEditor) {
     const token = ++generation;
-    resourceAddStep = 3;
-    if (!current.check) return;
     current.state.draftTest = { busy: true };
     editor = current;
+    const started = performance.now();
+    let result: ResourceDraftTestState;
     try {
-      const result = await current.check();
-      if (token === generation && editor === current)
-        editor.state.draftTest = result;
+      result = await current.check();
+      if (result.status === 'succeeded' && result.latency == null)
+        result.latency = Math.round(performance.now() - started);
     } catch (error) {
-      if (token === generation && editor === current)
-        editor.state.draftTest = {
-          error: describeResourceError(error, current.kind + ' 连接测试失败')
-        };
+      result = {
+        error: describeResourceError(error, current.kind + ' 连接测试失败')
+      };
+    }
+    if (
+      token === generation &&
+      editor === current &&
+      current.state.draftTest?.busy
+    )
+      editor.state.draftTest = result;
+  }
+  function connectionDraft(current: ResourceEditor | undefined) {
+    if (!current) return {};
+    const { configurationAttempted, draftTest, ...fields } = current.state;
+    if (current.group === 'repository') {
+      const {
+        url,
+        username,
+        password,
+        selectedBranch,
+        selectedCommit,
+        bundleFile
+      } = current.state;
+      return {
+        url,
+        username,
+        password,
+        selectedBranch,
+        selectedCommit,
+        bundleFile
+      };
+    }
+    return fields;
+  }
+  const initialConnection = structuredClone(connectionDraft(editor));
+  let lastConnection = initialConnection;
+  $: if (editor && editor.check) {
+    const current = connectionDraft(editor);
+    if (Object.keys(changedFields(lastConnection, current)).length) {
+      lastConnection = structuredClone(current);
+      if (editor.state.draftTest) editor.state.draftTest = null;
     }
   }
+  const initialSchema = JSON.stringify([
+    resourceConfigValues,
+    resourceSensitiveValues,
+    resourceConfig,
+    genericTimeoutSeconds,
+    schemaMcpId
+  ]);
+  $: connectionChanged =
+    !editing ||
+    (editor
+      ? Object.keys(changedFields(initialConnection, connectionDraft(editor)))
+          .length > 0
+      : initialSchema !==
+        JSON.stringify([
+          resourceConfigValues,
+          resourceSensitiveValues,
+          resourceConfig,
+          genericTimeoutSeconds,
+          schemaMcpId
+        ]));
+  $: metadataChanges = changedFields(original ?? {}, {
+    name: metadata.name,
+    scope_id: scopeId,
+    labels: metadata.labels
+  });
+  $: unchanged =
+    editing && !connectionChanged && !Object.keys(metadataChanges).length;
   function confirmResourceWorkflow(status: 'active' | 'disabled' = 'active') {
-    if (busy || uploading) return;
-    if (resourceAddStep === 1) {
-      resourceTypeSelectionAttempted =
-        resourceBasicConfigurationAttempted = true;
-      if (basicComplete) selectStep(2);
+    if (busy || uploading || unchanged) return;
+    resourceTypeSelectionAttempted = resourceBasicConfigurationAttempted = true;
+    if (editor && connectionChanged) editor.state.configurationAttempted = true;
+    if (
+      !basicComplete ||
+      (editor && connectionChanged && !editor.valid(mcpServers))
+    ) {
+      if (editor?.group === 'repository')
+        editor.state.workflowError = repositoryConfigurationError(
+          editor.state,
+          form
+        );
+      void showInvalid();
       return;
     }
-    if (editor) {
-      if (!editor.valid(mcpServers)) {
-        editor.state.configurationAttempted = true;
-        if (editor.group === 'repository')
-          editor.state.workflowError = repositoryConfigurationError(
-            editor.state,
-            form
-          );
-        resourceAddStep = 2;
-        return;
-      }
-      if (resourceAddStep === 2) {
-        void review(editor);
-        return;
-      }
-    }
     void save(status);
+  }
+  async function update(id: string, body: Record<string, unknown>) {
+    const baseline =
+      editor?.group === 'repository' ? editor.state.existingResource : original;
+    if (!baseline) return updateResourceRecord(id, body);
+    const { config, ...fields } = body;
+    const patch = changedFields(baseline, fields);
+    if (!patch.agent_ref && !baseline.agent_ref) delete patch.agent_ref;
+    if (config) {
+      const next = { ...baseline.config };
+      if (!editor) {
+        const keys = createSchema?.schema.properties
+          ? Object.keys(createSchema.schema.properties)
+          : Object.keys(next);
+        for (const key of keys) delete next[key];
+      }
+      const changes = configChanges(baseline.config, {
+        ...next,
+        ...(config as Record<string, unknown>)
+      });
+      if (Object.keys(changes).length) patch.config = changes;
+    }
+    return Object.keys(patch).length
+      ? updateResourceRecord(id, patch)
+      : baseline;
   }
   async function save(status: 'active' | 'disabled') {
     busy = true;
@@ -231,13 +370,27 @@
     const create = (body: Record<string, unknown>) =>
       createResourceRecord({ ...body, status });
     try {
-      if (editor?.group === 'repository') editor.state.workflowError = '';
-      const saved = editor
-        ? await editor.save(metadata, { create, update: updateResourceRecord })
-        : await create(schemaBody());
+      if (editor?.group === 'repository') {
+        editor.state.workflowError = '';
+        if (editor.state.draftId)
+          await publishBundle(editor.state, {
+            name: metadata.name,
+            scope_id: scopeId,
+            labels: metadata.labels,
+            status
+          });
+      }
+      const saved =
+        updating && original && !connectionChanged
+          ? await updateResourceRecord(original.id, metadataChanges)
+          : editor
+            ? await editor.save(metadata, { create, update })
+            : updating && original
+              ? await update(original.id, schemaBody())
+              : await create(schemaBody());
       if (disposed) return;
       busy = false;
-      onSaved(saved, nested);
+      onSaved(saved, nested, status === 'active');
       if (nested) restoreParent(saved.id);
       onNotice(
         nested
@@ -264,7 +417,15 @@
     );
     if (resourceSupportsEndpointTimeout(resourceKind))
       config.timeout_seconds = genericTimeoutSeconds;
-    const credential = schemaSecret(createSchema, resourceSensitiveValues);
+    const credential = schemaSecret(
+      createSchema,
+      Object.fromEntries(
+        visibleSchemaFields(createSchema, resourceConfigValues).map(([key]) => [
+          key,
+          resourceSensitiveValues[key] ?? ''
+        ])
+      )
+    );
     return {
       kind: resourceKind,
       scope_id: scopeId,
@@ -273,15 +434,13 @@
       labels: metadata.labels,
       config,
       ...(credential ? { credential } : {}),
-      ...(resourceKind === 'KnowledgeBase'
-        ? { agent_ref: form === 'Agent' ? knowledgeMCPResourceID : null }
-        : {})
+      ...(isAgent ? { agent_ref: schemaMcpId } : {})
     };
   }
   function resourceSchemaConfigurationComplete() {
+    if (isAgent && !schemaMcpId) return false;
     if (resourceKind === 'KnowledgeBase') {
       const sourceType = resourceConfigValues.source_type || 'local';
-      if (form === 'Agent' && !knowledgeMCPResourceID) return false;
       if (sourceType === 'local')
         return Boolean(
           resourceConfigValues.embedding_provider_id?.trim() &&
@@ -292,7 +451,9 @@
         return Boolean(
           resourceConfigValues.base_url?.trim() &&
           resourceConfigValues.dataset_id?.trim() &&
-          (form === 'Agent' || resourceSensitiveValues.api_key?.trim())
+          (form === 'Agent' ||
+            savedCredential ||
+            resourceSensitiveValues.api_key?.trim())
         );
     }
     if (!createSchema?.schema.required?.length) return true;
@@ -301,7 +462,9 @@
       const value = field?.sensitive
         ? resourceSensitiveValues[key]
         : resourceConfigValues[key];
-      return Boolean(String(value ?? '').trim());
+      return Boolean(
+        (field?.sensitive && savedCredential) || String(value ?? '').trim()
+      );
     });
   }
 </script>
@@ -329,42 +492,28 @@
   dialogClass="resource-workflow-dialog"
   contentInset={false}
   autoHeight
-  backLabel={resourceAddStep > 1 ? '上一步' : ''}
-  confirmLabel={resourceAddStep === 1 || (resourceAddStep === 2 && editor)
-    ? '下一步'
-    : editing
-      ? '保存'
-      : '创建'}
+  confirmLabel={editing ? '保存' : '创建'}
   busyLabel={editing ? '保存中…' : '创建中…'}
-  confirmDisabled={uploading || (resourceAddStep === 3 && !scopeId)}
+  confirmDisabled={uploading || unchanged}
   {busy}
-  backDisabled={uploading}
   message={repositoryError || activeMessage}
   messageTone={repositoryError ? 'error' : activeMessageTone}
   onCancel={cancel}
-  onBack={() => selectStep(resourceAddStep - 1)}
   onConfirm={() => confirmResourceWorkflow()}
 >
   <svelte:fragment slot="actions">
-    {#if !editing && resourceAddStep === 3}
+    {#if !editing && !parent && editor}
       <button
         class="secondary"
         type="button"
-        disabled={busy}
+        disabled={busy || uploading}
         on:click={() => confirmResourceWorkflow('disabled')}>暂存</button
       >
     {/if}
   </svelte:fragment>
-  <ResourceWorkflowPanel
-    step={resourceAddStep}
-    kind={resourceKind}
-    {form}
-    hasReviewStep={Boolean(editor)}
-    {configurationComplete}
-    basicConfigurationComplete={basicComplete}
-    onSelectStep={selectStep}
-  >
-    {#if resourceAddStep === 1}
+  <div class="resource-add-workflow" bind:this={formRoot}>
+    <section class="resource-add-content type-selection-content">
+      <div class="resource-section-heading"><h3>基础配置</h3></div>
       <ResourceBasicConfigStep
         bind:category
         bind:form
@@ -372,124 +521,163 @@
         bind:labels
         {scopeId}
         {scopeOptions}
-        categoryOptions={resourceCategoryOptions}
         formOptions={resourceCategoryOptions[category] ?? []}
         bind:typeSelectionAttempted={resourceTypeSelectionAttempted}
         basicConfigurationAttempted={resourceBasicConfigurationAttempted}
         {editing}
+        lockCategory={Boolean(parent)}
         onSelectCategory={(value) => selectType(value, '')}
         onSelectForm={(value) => selectType(category, value)}
         onSelectScope={(value) => (scopeId = value)}
       />
-    {:else if editor?.group === 'database'}
-      <DatabaseSteps
-        bind:editor
-        {resourceAddStep}
-        {resourceName}
-        {mcpServers}
-        {savedCredential}
-        confirmResourceWorkflow={() => confirmResourceWorkflow()}
-      />
-    {:else if editor?.group === 'connector'}
-      <ConnectorSteps
-        bind:editor
-        {resourceAddStep}
-        {resourceName}
-        {mcpServers}
-        {savedCredential}
-        confirmResourceWorkflow={() => confirmResourceWorkflow()}
-      />
-    {:else if editor?.group === 'managed'}
-      <ManagedSteps
-        bind:editor
-        {resourceAddStep}
-        {resourceName}
-        {mcpServers}
-        {savedCredential}
-        confirmResourceWorkflow={() => confirmResourceWorkflow()}
-        {form}
-        {scopeSummary}
-        labelsConfigured={Boolean(labels.trim())}
-        onAddMCP={addMCP}
-      />
-    {:else if editor?.group === 'repository'}
-      <RepositoryWorkflowEditor
-        bind:state={editor.state}
-        {metadata}
-        {scopeSummary}
-        review={resourceAddStep === 3}
-        {onUploaded}
-        {onNotice}
-      />
-    {:else if editor?.group === 'mcp' && resourceAddStep === 2}
-      <form
-        id="resource-create-form"
-        class="stack-form resource-create-form"
-        on:submit|preventDefault={() => confirmResourceWorkflow()}
-      >
-        <McpConnectionFields
-          bind:url={editor.state.url}
-          bind:token={editor.state.token}
-          bind:requestHeaders={editor.state.requestHeaders}
-          bind:toolAllowlist={editor.state.toolAllowlist}
-          bind:timeoutSeconds={editor.state.timeoutSeconds}
-          bind:maxResponseBytes={editor.state.maxResponseBytes}
-          bind:tlsCA={editor.state.tlsCA}
-          bind:tlsCert={editor.state.tlsCert}
-          bind:tlsKey={editor.state.tlsKey}
-          bind:skipTLSVerify={editor.state.tlsSkipVerify}
-          configurationAttempted={editor.state.configurationAttempted}
-          headersError={editor.state.configurationAttempted
-            ? mcpHeadersError(editor.state)
-            : ''}
-        />
-      </form>
-    {:else if editor?.group === 'mcp' && resourceAddStep === 3}
-      <McpReviewStep
-        transport={editor.state.transport}
-        url={editor.state.url}
-        tokenConfigured={Boolean(editor.state.token.trim())}
-        headerCount={mcpHeaderCount(editor.state)}
-        toolAllowlist={editor.state.toolAllowlist}
-        timeoutSeconds={editor.state.timeoutSeconds}
-        maxResponseBytes={editor.state.maxResponseBytes}
-        testStatus={editor.state.draftTest?.result?.status ?? ''}
-        testError={editor.state.draftTest?.error ?? ''}
-        toolCount={editor.state.draftTest?.result?.tools.length ?? 0}
-        latency={editor.state.draftTest?.result?.latency_ms}
-      />
-    {:else}
-      <form
-        id="resource-create-form"
-        class="stack-form resource-create-form"
-        on:submit|preventDefault={() => confirmResourceWorkflow()}
-      >
-        <ResourceSchemaFields
-          schema={createSchema}
-          showTimeout={resourceSupportsEndpointTimeout(resourceKind)}
-          bind:timeoutSeconds={genericTimeoutSeconds}
-          bind:values={resourceConfigValues}
-          bind:sensitiveValues={resourceSensitiveValues}
-          bind:rawConfig={resourceConfig}
-          isRequired={(key) =>
-            createSchema?.schema.required?.includes(key) ?? false}
-          configurationAttempted={resourceBasicConfigurationAttempted}
-        />
-        {#if resourceKind === 'KnowledgeBase' && form === 'Agent'}
-          <FormField label="知识检索 MCP 服务" required>
-            <DropdownSelect
-              bind:value={knowledgeMCPResourceID}
-              options={mcpServers.map((item) => ({
-                value: item.id,
-                label: item.name,
-                icon: 'lucide:Waypoints'
-              }))}
-              placeholder="选择 MCP 服务"
-              ariaLabel="知识检索 MCP 服务"
-            />
-          </FormField>
+    </section>
+    {#if category && form}
+      <section class="resource-add-content resource-configuration">
+        <div class="resource-section-heading">
+          <h3>{resourceConfigTitle(resourceKind, form)}</h3>
+          <output
+            class="resource-check-result"
+            class:failed={check?.status !== 'succeeded'}
+            data-tooltip={checkMessage || undefined}
+            aria-live="polite">{checkMessage}</output
+          >
+          <button
+            class="primary modal-action"
+            type="button"
+            disabled={busy || !editor?.check || check?.busy}
+            data-tooltip={checkUnavailable}
+            on:click={() => editor && testConnection(editor)}
+            >{check?.busy ? '测试中…' : '连接测试'}</button
+          >
+        </div>
+        {#if isKnowledgeBase}
+          <div class="resource-config-mode" role="group" aria-label="知识来源">
+            {#each [['local', 'Local 知识库', '由平台托管文档并建立向量索引。'], ['dify', 'Dify 知识库', '连接 Dify 数据集，检索已有文档。']] as [source, title, description]}
+              <button
+                type="button"
+                class:active={resourceConfigValues.source_type === source}
+                aria-pressed={resourceConfigValues.source_type === source}
+                on:click={() => (resourceConfigValues.source_type = source)}
+              >
+                <strong>{title}</strong><small>{description}</small>
+              </button>
+            {/each}
+          </div>
         {/if}
-      </form>
+        {#if isAgent}
+          {@const onAdd = resourceCreateScopeOptions.length
+            ? addMCP
+            : undefined}
+          {#if editor && 'mcpResourceId' in editor.state}
+            <McpServerSelect
+              bind:value={editor.state.mcpResourceId}
+              resources={mcpServers}
+              invalid={editor.state.configurationAttempted &&
+                !editor.state.mcpResourceId}
+              {onAdd}
+              {expanded}
+              onToggle={toggleAdvanced}
+            />
+            {#if editor.kind === 'Host'}
+              <p class="docker-field-help">
+                未指定目标时，MCP Agent 使用 HOST_MCP_* 环境变量，未配置时采集
+                Agent 所在主机。
+              </p>
+            {/if}
+          {:else}
+            <McpServerSelect
+              bind:value={schemaMcpId}
+              resources={mcpServers}
+              invalid={resourceBasicConfigurationAttempted && !schemaMcpId}
+              {onAdd}
+            />
+          {/if}
+        {/if}
+        {#if editor?.group === 'database' || editor?.group === 'connector' || editor?.group === 'managed'}
+          {#if !isAgent || expanded}
+            {#if editor.group === 'database'}
+              <DatabaseFields bind:editor {savedCredential} />
+            {:else if editor.group === 'connector'}
+              <ConnectorFields bind:editor />
+            {:else}
+              <ManagedFields bind:editor {savedCredential} />
+            {/if}
+          {/if}
+        {:else if editor?.group === 'repository'}
+          <RepositoryWorkflowEditor bind:state={editor.state} {metadata} />
+        {:else if editor?.group === 'mcp'}
+          <form
+            id="resource-create-form"
+            class="stack-form resource-create-form"
+            on:submit|preventDefault={() => confirmResourceWorkflow()}
+          >
+            <McpConnectionFields
+              bind:url={editor.state.url}
+              bind:token={editor.state.token}
+              bind:requestHeaders={editor.state.requestHeaders}
+              bind:toolAllowlist={editor.state.toolAllowlist}
+              bind:timeoutSeconds={editor.state.timeoutSeconds}
+              bind:maxResponseBytes={editor.state.maxResponseBytes}
+              bind:tlsCA={editor.state.tlsCA}
+              bind:tlsCert={editor.state.tlsCert}
+              bind:tlsKey={editor.state.tlsKey}
+              bind:skipTLSVerify={editor.state.tlsSkipVerify}
+              configurationAttempted={editor.state.configurationAttempted}
+              headersError={editor.state.configurationAttempted
+                ? mcpHeadersError(editor.state)
+                : ''}
+            />
+          </form>
+        {:else}
+          <form
+            id="resource-create-form"
+            class="stack-form resource-create-form"
+            on:submit|preventDefault={() => confirmResourceWorkflow()}
+          >
+            {#if isKnowledgeBase}
+              <KnowledgeBaseFields
+                bind:values={resourceConfigValues}
+                bind:apiKey={resourceSensitiveValues.api_key}
+                credentialConfigured={savedCredential}
+                {isAgent}
+                attempted={resourceBasicConfigurationAttempted}
+                methods={createSchema?.schema.properties?.search_method?.enum ??
+                  []}
+              />
+            {:else}
+              <ResourceSchemaFields
+                schema={createSchema}
+                editMode={editing}
+                credentialConfigured={savedCredential}
+                showTimeout={resourceSupportsEndpointTimeout(resourceKind)}
+                bind:timeoutSeconds={genericTimeoutSeconds}
+                bind:values={resourceConfigValues}
+                bind:sensitiveValues={resourceSensitiveValues}
+                bind:rawConfig={resourceConfig}
+                isRequired={(key) =>
+                  createSchema?.schema.required?.includes(key) ?? false}
+                configurationAttempted={resourceBasicConfigurationAttempted}
+              />
+            {/if}
+          </form>
+        {/if}
+        {#if editing && original && !editor}
+          {#if isKnowledgeBase}
+            {#if resourceConfigValues.source_type === 'local' && original.config.source_type !== 'dify'}
+              <KnowledgeIndexStatus selectedResource={original} {busy} />
+            {/if}
+          {:else}
+            <ResourceConfigPreview resource={original} schema={createSchema} />
+          {/if}
+          <ResourceRelationsSection
+            resource={original}
+            {resources}
+            {busy}
+            {onNotice}
+            {onError}
+          />
+        {/if}
+      </section>
     {/if}
-  </ResourceWorkflowPanel>
+  </div>
 </ModalDialog>

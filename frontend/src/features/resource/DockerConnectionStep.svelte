@@ -1,17 +1,13 @@
 <script lang="ts">
   import FormField from '../../components/FormField.svelte';
-  import McpServerSelect from './McpServerSelect.svelte';
   import TextInput from '../../components/TextInput.svelte';
   import TlsCredentialFields from './TlsCredentialFields.svelte';
-  import type { Resource } from '../../lib/api';
   import {
     dockerHostSupportsTLS,
     dockerHostValid,
-    dockerTLSValueValid,
-    type DockerAccessMode
+    dockerTLSValueValid
   } from './resourceWorkflow';
 
-  export let accessMode: DockerAccessMode = 'direct';
   export let daemonType: 'dockerd' | 'containerd' = 'dockerd';
   export let namespace = 'k8s.io';
   export let host = '';
@@ -20,19 +16,18 @@
   export let certBase64 = '';
   export let keyBase64 = '';
   export let skipTLSVerify = false;
-  export let mcpServerResourceId = '';
-  export let connectionOverride = false;
-  export let mcpServers: Resource[] = [];
-  export let allowAddMCP = true;
   export let configurationAttempted = false;
   export let credentialConfigured = false;
   export let onConfigurationChange: () => void = () => {};
-  export let onAddMCP: () => void = () => {};
 
   $: tlsSupported = dockerHostSupportsTLS(host);
 </script>
 
-{#if accessMode === 'direct' || connectionOverride}
+<form
+  id="docker-create-form"
+  class="docker-connection-form"
+  on:submit|preventDefault
+>
   <div
     class="docker-daemon-fields"
     class:containerd-daemon={daemonType === 'containerd'}
@@ -51,26 +46,25 @@
         <option value="containerd">containerd</option>
       </select>
     </FormField>
-    {#if accessMode === 'direct' || connectionOverride}
-      <FormField
-        label="Daemon 地址"
+
+    <FormField
+      label="Daemon 地址"
+      required
+      invalid={configurationAttempted &&
+        (!host.trim() || !dockerHostValid(host))}
+      className="docker-daemon-address-field"
+    >
+      <TextInput
+        bind:value={host}
+        on:input={onConfigurationChange}
         required
-        invalid={configurationAttempted &&
-          (!host.trim() || !dockerHostValid(host))}
-        className="docker-daemon-address-field"
-      >
-        <TextInput
-          bind:value={host}
-          on:input={onConfigurationChange}
-          required
-          placeholder={daemonType === 'containerd'
-            ? '例如 unix:///run/containerd/containerd.sock 或 tcp://host:2376'
-            : '例如 unix:///var/run/docker.sock 或 https://docker.example.com:2376'}
-          autocomplete="off"
-          ariaLabel="Daemon 地址"
-        />
-      </FormField>
-    {/if}
+        placeholder={daemonType === 'containerd'
+          ? '例如 unix:///run/containerd/containerd.sock 或 tcp://host:2376'
+          : '例如 unix:///var/run/docker.sock 或 https://docker.example.com:2376'}
+        autocomplete="off"
+        ariaLabel="Daemon 地址"
+      />
+    </FormField>
     {#if daemonType === 'containerd'}
       <FormField
         label="命名空间"
@@ -87,90 +81,47 @@
         />
       </FormField>
     {/if}
-    {#if accessMode === 'direct' || connectionOverride}
-      <FormField label="超时时间（秒）" className="docker-daemon-timeout-field">
-        <TextInput
-          bind:value={timeoutSeconds}
-          on:input={onConfigurationChange}
-          min="1"
-          max="300"
-          type="number"
-          ariaLabel="超时时间（秒）"
-        />
-      </FormField>
-    {/if}
-    {#if accessMode === 'direct' || connectionOverride}
-      <p
-        id="docker-host-help"
-        class="docker-field-help docker-daemon-address-help"
-      >
-        {#if daemonType === 'containerd'}
-          <code>unix:///run/containerd/containerd.sock</code>、
-          <code>tcp://host:端口</code>、<code>grpc://host:端口</code>、
-          <code>grpcs://host:端口</code>、<code>https://host:端口</code>
-        {:else}
-          <code>unix:///var/run/docker.sock</code>、
-          <code>tcp://host:端口</code>、<code>http://host:端口</code>、
-          <code>https://host:端口</code>
-        {/if}
-      </p>
-    {/if}
-  </div>
-{/if}
 
-{#if accessMode === 'agent'}
-  <div class="docker-agent-form">
-    <div class="docker-agent-connection-row">
-      <McpServerSelect
-        bind:value={mcpServerResourceId}
-        resources={mcpServers}
-        allowAdd={allowAddMCP}
-        invalid={configurationAttempted && !mcpServerResourceId}
-        ariaLabel="关联 MCP"
-        on:change={onConfigurationChange}
-        on:add={onAddMCP}
+    <FormField label="超时时间（秒）" className="docker-daemon-timeout-field">
+      <TextInput
+        bind:value={timeoutSeconds}
+        on:input={onConfigurationChange}
+        min="1"
+        max="300"
+        type="number"
+        ariaLabel="超时时间（秒）"
       />
-      <button
-        class="agent-advanced-link"
-        type="button"
-        on:click={() => {
-          connectionOverride = !connectionOverride;
-          onConfigurationChange();
-        }}>{connectionOverride ? '收起高级选项' : '高级选项'}</button
-      >
-    </div>
-    <p id="docker-agent-help" class="docker-field-help">
-      逻辑 Docker 资源仍是权限和审计主体；MCP 只提供传输路径。
-    </p>
-    {#if !mcpServers.length}
-      <div class="docker-agent-empty" role="status">
-        <strong>没有可用的 MCP</strong>
-        <span>请先创建并启用一个 MCP，再选择 Agent 接入。</span>
-      </div>
-    {/if}
-  </div>
-{/if}
+    </FormField>
 
-{#if accessMode === 'direct' || connectionOverride}
-  <form
-    id="docker-create-form"
-    class="docker-connection-form"
-    on:submit|preventDefault
-  >
-    <TlsCredentialFields
-      bind:ca={caBase64}
-      bind:cert={certBase64}
-      bind:key={keyBase64}
-      bind:skipVerify={skipTLSVerify}
-      {configurationAttempted}
-      {credentialConfigured}
-      disabled={!tlsSupported}
-      help={tlsSupported
-        ? 'CA 证书、客户端证书和私钥支持粘贴 PEM 文本或 Base64 编码，也支持导入 PEM 文件。数据库和工具参数统一使用 Base64；客户端证书和私钥必须成对。'
-        : '当前 Docker Host URL 不支持 TLS 配置。请选择 tcp:// 或 https:// 后再配置。'}
-      validate={dockerTLSValueValid}
-      legend="TLS 客户端配置（可选）"
-      onChange={onConfigurationChange}
-    />
-  </form>
-{/if}
+    <p
+      id="docker-host-help"
+      class="docker-field-help docker-daemon-address-help"
+    >
+      {#if daemonType === 'containerd'}
+        <code>unix:///run/containerd/containerd.sock</code>、
+        <code>tcp://host:端口</code>、<code>grpc://host:端口</code>、
+        <code>grpcs://host:端口</code>、<code>https://host:端口</code>
+      {:else}
+        <code>unix:///var/run/docker.sock</code>、
+        <code>tcp://host:端口</code>、<code>http://host:端口</code>、
+        <code>https://host:端口</code>
+      {/if}
+    </p>
+  </div>
+
+  <TlsCredentialFields
+    bind:ca={caBase64}
+    bind:cert={certBase64}
+    bind:key={keyBase64}
+    bind:skipVerify={skipTLSVerify}
+    {configurationAttempted}
+    {credentialConfigured}
+    disabled={!tlsSupported}
+    help={tlsSupported
+      ? 'CA 证书、客户端证书和私钥支持粘贴 PEM 文本或 Base64 编码，也支持导入 PEM 文件。数据库和工具参数统一使用 Base64；客户端证书和私钥必须成对。'
+      : '当前 Docker Host URL 不支持 TLS 配置。请选择 tcp:// 或 https:// 后再配置。'}
+    validate={dockerTLSValueValid}
+    legend="TLS 客户端配置（可选）"
+    onChange={onConfigurationChange}
+  />
+</form>

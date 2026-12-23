@@ -2,18 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as apiModule from '../../lib/api';
 import { api } from '../../lib/api';
 import * as edit from './resourceEdit';
-import {
-  checkMySQL,
-  checkRedis,
-  runDraftCheck,
-  reviewStatus
-} from './draftConnection';
+import { checkMySQL, checkRedis, runDraftCheck } from './draftConnection';
 import { createRepositoryState } from './resourceDrafts';
-import {
-  bundleUploadResult,
-  repositoryBody,
-  uploadBundle
-} from './repositoryWorkflow';
+import { repositoryBody, uploadBundle } from './repositoryWorkflow';
 
 const source = {
   id: 'r1',
@@ -30,30 +21,19 @@ const ok = { status: 'succeeded', message: 'ok', latency_ms: 23 };
 
 afterEach(() => vi.restoreAllMocks());
 describe('resource edit', () => {
-  it('sends Bundle resource metadata before the file when creating a resource', async () => {
+  it('stages only the Bundle file before save', async () => {
     const upload = vi
       .spyOn(apiModule, 'uploadWithProgressEvents')
       .mockResolvedValue({
-        resource: { id: 'resource-1' } as never,
-        upload: {
-          commit_id: 'commit-1',
-          default_branch: 'main',
-          storage_key: 'storage-1',
-          storage_backend: 'postgres'
-        }
+        id: 'draft',
+        preview: { entries: [] }
       });
     const file = new File(['bundle'], 'opsseek.bundle');
 
-    await uploadBundle(
-      file,
-      { create: { name: 'repository', form: 'Bundle' } },
-      () => {},
-      () => {},
-      new AbortController().signal
-    );
+    await uploadBundle(file, '', () => {}, new AbortController().signal);
 
     const form = upload.mock.calls[0][1];
-    expect([...form.keys()]).toEqual(['resource', 'bundle']);
+    expect([...form.keys()]).toEqual(['bundle']);
     expect(form.get('bundle')).toBe(file);
   });
 
@@ -109,13 +89,11 @@ describe('resource edit', () => {
   });
   it('presents check results and transport failures consistently', async () => {
     expect(
-      reviewStatus(
-        await runDraftCheck(
-          async () => ok,
-          () => ''
-        )
+      await runDraftCheck(
+        async () => ok,
+        () => ''
       )
-    ).toMatchObject({ testBusy: false, testLatency: 23, testError: '' });
+    ).toMatchObject({ latency: 23, error: '' });
     expect(
       await runDraftCheck(
         async () => {
@@ -142,18 +120,5 @@ describe('repository workflow', () => {
     const body = repositoryBody(state, 'Git', undefined);
     expect(body).not.toHaveProperty('credential');
     expect(body.config.endpoint).toBe('https://example.org/team [work·abcd]');
-  });
-  it('requires storage metadata before reporting an uploaded revision', () => {
-    expect(() =>
-      bundleUploadResult({ commit_id: 'abc', default_branch: 'main' })
-    ).toThrow('存储元数据');
-    expect(
-      bundleUploadResult({
-        commit_id: 'abc',
-        default_branch: 'main',
-        storage_backend: 'local',
-        storage_key: 'key'
-      })
-    ).toMatchObject({ storageKey: 'key', commitID: 'abc' });
   });
 });

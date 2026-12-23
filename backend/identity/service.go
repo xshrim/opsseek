@@ -454,13 +454,13 @@ func (s *Service) Preferences(ctx context.Context, userID string) (Preferences, 
 }
 
 func (s *Service) UpdatePreferences(ctx context.Context, userID string, input UpdatePreferencesInput) (Preferences, error) {
-	if input.Theme != "auto" && input.Theme != "light" && input.Theme != "dark" {
+	if input.Theme != nil && *input.Theme != "auto" && *input.Theme != "light" && *input.Theme != "dark" {
 		return Preferences{}, invalid("theme must be auto, light, or dark")
 	}
-	if input.SidebarMode != "fixed" && input.SidebarMode != "hover" {
+	if input.SidebarMode != nil && *input.SidebarMode != "fixed" && *input.SidebarMode != "hover" {
 		return Preferences{}, invalid("sidebar_mode must be fixed or hover")
 	}
-	if input.PageSize != 10 && input.PageSize != 20 && input.PageSize != 50 && input.PageSize != 100 {
+	if input.PageSize != nil && *input.PageSize != 10 && *input.PageSize != 20 && *input.PageSize != 50 && *input.PageSize != 100 {
 		return Preferences{}, invalid("page_size must be 10, 20, 50, or 100")
 	}
 	store, ok := s.store.(PreferencesStore)

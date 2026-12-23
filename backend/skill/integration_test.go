@@ -234,7 +234,7 @@ func TestSkillPackageLifecycle(t *testing.T) {
 		t.Fatalf("draft changed published catalog tags: %+v %v", items, err)
 	}
 	editedDocument := []byte(strings.NewReplacer("Inspect application evidence.", "Inspect updated evidence.", "1.0.0", "1.1.0", "metadata:\n", "license: MIT\nmetadata:\n  tags: draft\n").Replace(testSkillDocument))
-	edited, err := service.UpdateVersion(ctx, "", CreateVersionInput{SkillID: v.SkillID, VersionID: updated[0].ID, SourceVersionID: v.ID, ReleaseNote: "补充调查边界", Files: []FileInput{{Path: "SKILL.md", Content: editedDocument}}})
+	edited, err := service.UpdateVersion(ctx, "", VersionPatch{SkillID: v.SkillID, VersionID: updated[0].ID, SourceVersionID: v.ID, ReleaseNote: new("补充调查边界"), Files: []FileInput{{Path: "SKILL.md", Content: editedDocument}}})
 	if err != nil || edited.ID != updated[0].ID || edited.ReleaseNote != "补充调查边界" {
 		t.Fatalf("edit draft: %+v %v", edited, err)
 	}

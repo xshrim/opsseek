@@ -38,7 +38,7 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 	if _, err = skills.Publish(ctx, "", v.SkillID, v.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = skills.UpdateVersion(ctx, "", skill.CreateVersionInput{SkillID: v.SkillID, VersionID: v.ID, Files: doc("已发布版本不可编辑")}); err == nil {
+	if _, err = skills.UpdateVersion(ctx, "", skill.VersionPatch{SkillID: v.SkillID, VersionID: v.ID, Files: doc("已发布版本不可编辑")}); err == nil {
 		t.Fatal("edited a published version")
 	}
 	copy, err := skills.Copy(ctx, "", v.ID, scope, "independent-copy")
@@ -83,7 +83,7 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 	if err = skills.DeleteVersion(ctx, v.SkillID, v2.ID); err == nil {
 		t.Fatal("deleted configured version")
 	}
-	if _, err = skills.UpdateVersion(ctx, "", skill.CreateVersionInput{SkillID: v.SkillID, VersionID: v2.ID, Files: doc("不能覆盖")}); err == nil {
+	if _, err = skills.UpdateVersion(ctx, "", skill.VersionPatch{SkillID: v.SkillID, VersionID: v2.ID, Files: doc("不能覆盖")}); err == nil {
 		t.Fatal("edited configured version")
 	}
 	if _, err = pool.Exec(ctx, `DELETE FROM diagnosis_sessions WHERE id=$1::text`, session); err != nil {
@@ -125,7 +125,7 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 		t.Fatal("deleting source lost independent copy", err)
 	}
 	copiedFiles := []skill.FileInput{{Path: "SKILL.md", Content: []byte(strings.Replace(string(doc("独立副本仍可修改")[0].Content), "name: sample", "name: independent-copy", 1))}}
-	if _, err = skills.UpdateVersion(ctx, "", skill.CreateVersionInput{SkillID: copy.SkillID, VersionID: copy.ID, SourceVersionID: copy.SourceVersionID, Files: copiedFiles}); err != nil {
+	if _, err = skills.UpdateVersion(ctx, "", skill.VersionPatch{SkillID: copy.SkillID, VersionID: copy.ID, SourceVersionID: copy.SourceVersionID, Files: copiedFiles}); err != nil {
 		t.Fatal("source deletion locked copy", err)
 	}
 	list, err := skills.ListSkills(ctx, scope)

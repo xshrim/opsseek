@@ -9,7 +9,7 @@
   import ModalDialog from '../../components/ModalDialog.svelte';
   import { formatLabels, parseLabels } from '../../lib/labels';
   import type { Project, Resource, Team, User } from '../../lib/api';
-  import ApplicationWizard from './ApplicationWizard.svelte';
+  import ApplicationEditor from './ApplicationEditor.svelte';
   import { runtimeLabel, type ApplicationDraft } from './projectTypes';
 
   export let teams: Team[] = [];
@@ -44,7 +44,7 @@
   let technicalOwnerIds: string[] = initialProject?.technical_owner_ids || [];
   let operationsOwnerIds: string[] = initialProject?.operations_owner_ids || [];
   let applications: ApplicationDraft[] = [];
-  let applicationWizardOpen = false;
+  let applicationEditorOpen = false;
   let saving = false;
   let error = '';
 
@@ -78,7 +78,7 @@
 
   function addApplications(next: ApplicationDraft[]) {
     applications = [...applications, ...next];
-    applicationWizardOpen = false;
+    applicationEditorOpen = false;
   }
 
   async function save() {
@@ -239,7 +239,7 @@
           <button
             class="secondary"
             type="button"
-            on:click={() => (applicationWizardOpen = true)}
+            on:click={() => (applicationEditorOpen = true)}
             ><Plus size={14} />新增应用</button
           >
         </div>
@@ -273,17 +273,16 @@
             <Plus size={18} /><span>尚未添加应用</span><button
               class="text-button"
               type="button"
-              on:click={() => (applicationWizardOpen = true)}
-              >从应用向导新增</button
+              on:click={() => (applicationEditorOpen = true)}>新增应用</button
             >
           </div>{/if}
       </section>{/if}
   </div>
 </ModalDialog>
-{#if applicationWizardOpen}<ApplicationWizard
+{#if applicationEditorOpen}<ApplicationEditor
     resources={teamResources}
     {resourceScopeTypes}
     {users}
     onSave={addApplications}
-    onCancel={() => (applicationWizardOpen = false)}
+    onCancel={() => (applicationEditorOpen = false)}
   />{/if}

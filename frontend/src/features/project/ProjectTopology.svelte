@@ -1116,7 +1116,7 @@
           throw new Error('无权使用该资源，无法建立应用关联');
         if (isRuntime(target))
           throw new Error(
-            '运行时绑定请通过应用向导配置，以保留实例唯一定位校验'
+            '运行时绑定请通过应用配置配置，以保留实例唯一定位校验'
           );
         const app = await api.application(project.id, source.id);
         if (
@@ -1771,7 +1771,7 @@
                 >
               {:else if sourceNode?.kind === 'application' && targetNode?.kind === 'resource'}{#if isRuntime(targetNode)}<small
                     class="topology-inline-warning"
-                    >运行时绑定需要唯一定位实例，请通过应用向导完成预览校验。</small
+                    >运行时绑定需要唯一定位实例，请通过应用配置完成预览校验。</small
                   >{:else}<small
                     >关联类型：{dependencyKindForResourceKind(
                       targetNode.resource_kind

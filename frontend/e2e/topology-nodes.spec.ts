@@ -290,3 +290,33 @@ test('application status column and entity configuration on a narrow viewport', 
     description: '外部支付接入'
   });
 });
+
+test('single-page application editor keeps runtime controls visible while creating an application', async ({
+  page
+}) => {
+  await page.route('**/application-editor.html', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body:
+        '<html><body><main id="fixture"></main><script type="module">' +
+        imports +
+        "import '/opsseek/e2e/fixtures/application-editor.ts';</script></body></html>"
+    })
+  );
+  await page.goto('/opsseek/application-editor.html');
+  const dialog = page.locator('.application-editor-dialog');
+  await dialog.getByRole('button', { name: /Host/ }).first().click();
+  await expect(dialog.getByPlaceholder('支付 API')).toBeVisible();
+  await dialog
+    .locator('.runtime-choice-grid button')
+    .filter({ hasText: 'Docker' })
+    .click();
+  await dialog.getByRole('textbox', { name: '应用 ID' }).fill('orders');
+  await dialog.getByPlaceholder('支付 API').fill('订单服务');
+  await expect(dialog.getByText('下一步')).toHaveCount(0);
+  await dialog.locator('.modal-dialog-actions .primary').click();
+  await expect(page.locator('body')).toHaveAttribute(
+    'data-saved',
+    /containerized/
+  );
+});

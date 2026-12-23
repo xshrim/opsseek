@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { changedFields } from '../../lib/changes';
   import { Monitor, Moon, Sun, Upload } from 'lucide-svelte';
   import ModalDialog from '../../components/ModalDialog.svelte';
   import FormField from '../../components/FormField.svelte';
@@ -71,21 +72,28 @@
   }
 
   async function saveProfile() {
+    if (!currentUser) return;
     busy = true;
     onError('');
     try {
-      currentUser = await api.updateProfile({
+      const currentUserChanges = changedFields(currentUser, {
         name: profileDisplayName,
         email: profileEmail,
         phone: profilePhone
       });
-      preferences = await api.updatePreferences({
+      currentUser = Object.keys(currentUserChanges).length
+        ? await api.updateProfile(currentUserChanges)
+        : currentUser;
+      const savedPreferencesChanges = changedFields(savedPreferences, {
         theme: preferences.theme,
         sidebar_mode: preferences.sidebar_mode,
         sidebar_collapsed: preferences.sidebar_collapsed,
         page_size: Number(pageSizeSelection) as UserPreferences['page_size'],
         auto_load_more: autoLoadMoreSelection
       });
+      preferences = Object.keys(savedPreferencesChanges).length
+        ? await api.updatePreferences(savedPreferencesChanges)
+        : savedPreferences;
       savedPreferences = { ...preferences };
       onApplyTheme();
       onNotice('个人中心配置已保存');

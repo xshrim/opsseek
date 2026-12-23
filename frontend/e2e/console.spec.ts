@@ -76,8 +76,8 @@ async function pageData(
     }
     if (path.endsWith('/auth/logout')) return json({}, 204);
     if (path.endsWith('/auth/me/preferences')) {
-      if (request.method() === 'PUT') {
-        preferences = JSON.parse(request.postData() || '{}');
+      if (request.method() === 'PATCH') {
+        preferences = { ...preferences, ...request.postDataJSON() };
       }
       return json(preferences);
     }
@@ -608,6 +608,14 @@ test.describe('T07 console', () => {
     const expand = page.getByRole('button', { name: '展开导航栏' });
     await expect(expand).toHaveAttribute('aria-expanded', 'false');
     await expect(sidebar).toHaveClass(/sidebar-compact/);
+    await page.evaluate(async () => {
+      await Promise.all(
+        document
+          .getAnimations()
+          .filter((animation) => animation instanceof CSSTransition)
+          .map((animation) => animation.finished.catch(() => {}))
+      );
+    });
     const collapsed = await page.evaluate(() => {
       const edge = document
         .querySelector('.sidebar')!
@@ -795,12 +803,71 @@ test.describe('T07 console', () => {
     await page.getByRole('button', { name: '新建诊断会话' }).first().click();
     const expand = page.getByRole('button', { name: '展开诊断上下文' });
     if (await expand.isVisible()) await expand.click();
-    await expect(page.getByText('0 已选 · 125 个可见')).toBeVisible();
-    await page.getByText('fixture-host-125', { exact: true }).first().click();
-    await expect(page.getByText('1 已选 · 125 个可见')).toBeVisible();
+    await expect(page.getByText('0 / 125')).toBeVisible();
+    await page
+      .locator('.diagnosis-resource-list-f div:has(> .diagnosis-resource-copy)')
+      .filter({ hasText: 'fixture-host-125' })
+      .getByRole('checkbox')
+      .check();
+    await expect(page.getByText('1 / 125', { exact: true })).toBeVisible();
     expect(matching(/\/resources\/context$/).map((url) => url.search)).toEqual([
       ''
     ]);
+  });
+
+  test('lists resource types in catalog order in the resource dialog', async ({
+    page
+  }) => {
+    await pageData(page);
+    await page.goto('/');
+    await page.getByRole('button', { name: '资源', exact: true }).click();
+    const catalog = page.locator('.catalog-category-button .catalog-name');
+    await expect(catalog.first()).toBeVisible();
+    const types = await catalog.evaluateAll((nodes) =>
+      nodes.map((node) =>
+        Array.from(node.childNodes)
+          .filter((child) => child.nodeType === Node.TEXT_NODE)
+          .map((child) => child.textContent)
+          .join('')
+          .trim()
+      )
+    );
+    expect(types).toContain('PostgreSQL');
+    await page.getByRole('button', { name: '新增资源', exact: true }).click();
+    await page.getByLabel('资源类型', { exact: true }).click();
+    await expect(page.locator('.dropdown-select-option-copy')).toHaveText(
+      types
+    );
+  });
+
+  test('sizes the resource type list to the viewport and scrolls only its groups', async ({
+    page
+  }) => {
+    await pageData(page);
+    await page.setViewportSize({ width: 1440, height: 640 });
+    await page.goto('/');
+    await page.getByRole('button', { name: '资源', exact: true }).click();
+    const groups = page.locator('.resource-catalog-groups');
+    const search = page.getByLabel('搜索资源类型或标签');
+    const last = groups.locator('.catalog-category-button').last();
+    await expect(groups).toBeInViewport({ ratio: 1 });
+    const height = await groups.evaluate((el) => el.clientHeight);
+    const initialSearch = await search.boundingBox();
+    await expect(last).not.toBeInViewport();
+    await groups.hover();
+    await page.mouse.wheel(0, 4000);
+    await expect(last).toBeInViewport();
+    expect(await search.boundingBox()).toEqual(initialSearch);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(groups).toBeInViewport({ ratio: 1 });
+    expect(await groups.evaluate((el) => el.clientHeight)).toBe(height + 260);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(groups).toBeInViewport({ ratio: 1 });
+    await search.fill('Redis');
+    await expect(groups.locator('.catalog-category-button')).toHaveCount(1);
+    expect(
+      await groups.evaluate((el) => el.scrollHeight === el.clientHeight)
+    ).toBe(true);
   });
 
   test('keeps shared resources manageable when switching from team to project', async ({
@@ -939,24 +1006,35 @@ test.describe('T07 console', () => {
     await expect(dialog.getByRole('textbox', { name: '资源名称' })).toHaveValue(
       'redis-example'
     );
-    const next = dialog.getByRole('button', { name: '下一步', exact: true });
-    await next.click();
+    await expect(dialog.getByText('下一步')).toHaveCount(0);
     await expect(dialog.getByPlaceholder('例如 cache.example.com')).toHaveValue(
       'cache.example.test'
     );
-    await next.click();
+    const headings = dialog.locator('.resource-section-heading');
+    const testButton = headings.getByRole('button', { name: '连接测试' });
+    await testButton.click();
+    await expect(headings.locator('output')).toHaveText('连接正常 · 3ms');
+    const heights = await dialog
+      .locator('.resource-section-heading, .resource-section-heading button')
+      .evaluateAll((nodes) =>
+        nodes.map((node) => node.getBoundingClientRect().height)
+      );
+    expect(heights).toEqual([30, 30, 30]);
+    await dialog.getByRole('textbox', { name: '资源名称' }).fill('renamed');
     await expect.poll(() => checks.length).toBe(1);
     const patch = page.waitForRequest(
       (req) =>
         req.method() === 'PATCH' && req.url().endsWith('/resources/redis-edit/')
     );
+    const savedCheck = page.waitForRequest(
+      (req) =>
+        req.method() === 'POST' &&
+        req.url().endsWith('/resources/redis-edit/connection-tests')
+    );
     await dialog.getByRole('button', { name: '保存', exact: true }).click();
     const input = (await patch).postDataJSON();
-    expect(input).toMatchObject({
-      name: resource.name,
-      labels: resource.labels,
-      config: resource.config
-    });
+    await savedCheck;
+    expect(input).toEqual({ name: 'renamed' });
     expect(input).not.toHaveProperty('credential');
     await expect(dialog).toBeHidden();
     expect(checks).toHaveLength(1);
@@ -1127,7 +1205,7 @@ test.describe('T07 console', () => {
     await expect(page.getByRole('heading', { name: '个人中心' })).toBeVisible();
     await page.getByLabel('显示名').fill('值守管理员');
     await page.getByRole('radio', { name: '深色' }).click();
-    await page.getByRole('radio', { name: '窄栏悬浮展开' }).click();
+    await page.getByRole('radio', { name: '窄栏悬浮' }).click();
     await page.getByRole('button', { name: '保存配置' }).click();
     await expect(page.getByText('个人中心配置已保存')).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
@@ -1141,8 +1219,11 @@ test.describe('T07 console', () => {
       )
       .toBe('#18a27d');
 
-    await page.getByLabel('展开导航栏').hover();
-    await expect(page.getByRole('button', { name: '总览' })).toBeVisible();
+    await expect(page.locator('.app-shell')).toHaveClass(/sidebar-hover-mode/);
+    await page.locator('.sidebar').hover();
+    await expect(
+      page.getByRole('button', { name: '总览', exact: true })
+    ).toBeVisible();
   });
 
   test('uses the selected dark theme for navigation and management surfaces', async ({
@@ -1155,10 +1236,11 @@ test.describe('T07 console', () => {
     const preferenceUpdate = page.waitForRequest(
       (request) =>
         request.url().includes('/auth/me/preferences') &&
-        request.method() === 'PUT'
+        request.method() === 'PATCH'
     );
     await page.getByRole('radio', { name: '深色' }).click();
-    await preferenceUpdate;
+    await page.getByRole('button', { name: '保存配置' }).click();
+    expect((await preferenceUpdate).postDataJSON()).toEqual({ theme: 'dark' });
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
     await page.reload();
@@ -1171,7 +1253,7 @@ test.describe('T07 console', () => {
       'background-color',
       'rgb(23, 62, 53)'
     );
-    await expect(page.locator('.profile-panel').first()).toHaveCSS(
+    await expect(page.locator('.profile-dialog')).toHaveCSS(
       'background-color',
       'rgb(42, 38, 35)'
     );

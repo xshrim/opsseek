@@ -2326,56 +2326,30 @@
   flex: 0 0 auto;
   min-width: 0;
 }
-.diagnosis-context-scroll {
+.diagnosis-context-content {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1;
   flex-direction: column;
+  gap: 9px;
+  min-height: 0;
+}
+.diagnosis-context-section {
+  flex: 1;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--theme-scrollbar-thumb) transparent;
+  scroll-padding-top: 37px;
 }
-.diagnosis-context-scroll.has-overflow {
-  padding-right: 0;
-}
-.diagnosis-context-table-scroll.has-overflow {
-  padding-right: 0;
-}
-.diagnosis-context-scroll.has-overflow > * {
-  margin-inline: 3px;
+.diagnosis-context-section > .diagnosis-context-section-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--diagnosis-surface-2);
 }
 .diagnosis-context-table-scroll.has-overflow > .diagnosis-context-table {
   width: calc(100% - 6px);
   margin-inline: 3px;
-}
-.diagnosis-context-scroll::-webkit-scrollbar,
-.diagnosis-context-table-scroll::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
-}
-.diagnosis-context-scroll::-webkit-scrollbar-track,
-.diagnosis-context-table-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-.diagnosis-context-scroll::-webkit-scrollbar-thumb,
-.diagnosis-context-table-scroll::-webkit-scrollbar-thumb {
-  background: var(--theme-scrollbar-thumb);
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background-clip: padding-box;
-}
-.diagnosis-context-scroll::-webkit-scrollbar-thumb:hover,
-.diagnosis-context-table-scroll::-webkit-scrollbar-thumb:hover {
-  background: var(--theme-scrollbar-thumb-hover);
-}
-.diagnosis-context-section {
-  margin-bottom: 14px;
-}
-.diagnosis-context-scroll > .diagnosis-context-section:first-child {
-  margin-bottom: 9px;
 }
 .diagnosis-target-state-list {
   display: grid;
@@ -2621,8 +2595,6 @@
   font-size: 10px;
 }
 .diagnosis-context-table-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: var(--theme-scrollbar-thumb) transparent;
   width: 100%;
   min-width: 0;
   min-height: 0;

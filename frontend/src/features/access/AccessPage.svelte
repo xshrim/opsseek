@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { changedFields } from '../../lib/changes';
   import ModalDialog from '../../components/ModalDialog.svelte';
   import DeleteConfirmationDialog from '../../components/DeleteConfirmationDialog.svelte';
   import { onDestroy, onMount } from 'svelte';
@@ -1052,13 +1053,16 @@
     editTeamNameError = editTeamName.trim() ? '' : '请填写团队名称。';
     if (editTeamNameError) return;
     await action(async () => {
-      const updated = await api.updateTeam(editingTeam!.id, {
+      const editingTeamChanges = changedFields(editingTeam!, {
         name: editTeamName,
         description: editTeamDescription,
         icon: editTeamIcon,
         labels: parseLabels(editTeamLabels),
         owner_ids: editTeamOwnerIds
       });
+      const updated = Object.keys(editingTeamChanges).length
+        ? await api.updateTeam(editingTeam!.id, editingTeamChanges)
+        : editingTeam!;
       teams = teams.map((team) => (team.id === updated.id ? updated : team));
       editingTeam = null;
       onNotice(`团队“${updated.name}”已更新`);
@@ -1079,11 +1083,14 @@
     if (!editingUser || editUserDisplayNameError || !grantsValid) return;
     await action(async () => {
       const userID = editingUser!.id;
-      const updatedUser = await api.updateUser(userID, {
+      const editingUserChanges = changedFields(editingUser!, {
         name: newUserDisplayName,
         email: newUserEmail,
         phone: newUserPhone
       });
+      const updatedUser = Object.keys(editingUserChanges).length
+        ? await api.updateUser(userID, editingUserChanges)
+        : editingUser!;
       const manageableIDs = new Set(
         manageableScopeChoices.map((scope) => scope.id)
       );

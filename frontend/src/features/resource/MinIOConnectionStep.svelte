@@ -1,12 +1,9 @@
 <script lang="ts">
-  import type { Resource } from '../../lib/api';
-  import DropdownSelect from '../../components/DropdownSelect.svelte';
   import FormField from '../../components/FormField.svelte';
   import PasswordInput from '../../components/PasswordInput.svelte';
   import Switch from '../../components/Switch.svelte';
   import TextInput from '../../components/TextInput.svelte';
 
-  export let accessMode: 'direct' | 'agent' = 'direct';
   export let endpoint = '';
   export let accessKey = '';
   export let secretKey = '';
@@ -14,97 +11,63 @@
   export let region = '';
   export let secure = false;
   export let timeoutSeconds = 10;
-  export let mcpServerResourceId = '';
-  export let mcpServers: Resource[] = [];
   export let configurationAttempted = false;
   export let onConfigurationChange: () => void = () => {};
-
-  $: mcpServerOptions = mcpServers.map((server) => ({
-    value: server.id,
-    label: server.name
-  }));
-  let showTargetConfiguration = false;
 </script>
 
-{#if accessMode === 'agent'}
-  <div class="docker-agent-connection-row">
-    <FormField
-      label="关联 MCP"
-      required
-      invalid={configurationAttempted && !mcpServerResourceId}
-      ><DropdownSelect
-        bind:value={mcpServerResourceId}
-        options={mcpServerOptions}
-        placeholder="请选择活动的 MCP"
-        ariaLabel="关联 MCP"
-        invalid={configurationAttempted && !mcpServerResourceId}
-        on:change={onConfigurationChange}
-      /></FormField
-    >
-    <button
-      class="agent-advanced-link"
-      type="button"
-      on:click={() => (showTargetConfiguration = !showTargetConfiguration)}
-      >{showTargetConfiguration ? '收起高级选项' : '高级选项'}</button
-    >
-  </div>
-  <p class="docker-field-help">MinIO Agent 通过关联 MCP 提供统一只读工具。</p>
-{/if}
-{#if accessMode !== 'agent' || showTargetConfiguration}
-  <div class="docker-form-grid">
-    <FormField
-      label="Endpoint"
+<div class="docker-form-grid">
+  <FormField
+    label="Endpoint"
+    required
+    invalid={configurationAttempted && !endpoint.trim()}
+    ><TextInput
+      bind:value={endpoint}
       required
       invalid={configurationAttempted && !endpoint.trim()}
-      ><TextInput
-        bind:value={endpoint}
-        required
-        invalid={configurationAttempted && !endpoint.trim()}
-        on:input={onConfigurationChange}
-        placeholder="例如 minio.example.com:9000"
-      /></FormField
-    >
-    <FormField label="Access Key"
-      ><TextInput
-        bind:value={accessKey}
-        on:input={onConfigurationChange}
-      /></FormField
-    >
-    <FormField label="Secret Key"
-      ><PasswordInput
-        bind:value={secretKey}
-        on:input={onConfigurationChange}
-        ariaLabel="Secret Key"
-      /></FormField
-    >
-    <FormField label="Session Token"
-      ><PasswordInput
-        bind:value={sessionToken}
-        on:input={onConfigurationChange}
-        ariaLabel="Session Token"
-      /></FormField
-    >
-    <FormField label="Region"
-      ><TextInput
-        bind:value={region}
-        on:input={onConfigurationChange}
-      /></FormField
-    >
-    <FormField label="超时时间（秒）"
-      ><TextInput
-        type="number"
-        min="1"
-        max="300"
-        bind:value={timeoutSeconds}
-        on:input={onConfigurationChange}
-      /></FormField
-    >
-    <label class="docker-agent-override-toggle"
-      ><span>启用 HTTPS</span><Switch
-        bind:checked={secure}
-        ariaLabel="启用 HTTPS"
-        on:change={onConfigurationChange}
-      /></label
-    >
-  </div>
-{/if}
+      on:input={onConfigurationChange}
+      placeholder="例如 minio.example.com:9000"
+    /></FormField
+  >
+  <FormField label="Access Key"
+    ><TextInput
+      bind:value={accessKey}
+      on:input={onConfigurationChange}
+    /></FormField
+  >
+  <FormField label="Secret Key"
+    ><PasswordInput
+      bind:value={secretKey}
+      on:input={onConfigurationChange}
+      ariaLabel="Secret Key"
+    /></FormField
+  >
+  <FormField label="Session Token"
+    ><PasswordInput
+      bind:value={sessionToken}
+      on:input={onConfigurationChange}
+      ariaLabel="Session Token"
+    /></FormField
+  >
+  <FormField label="Region"
+    ><TextInput
+      bind:value={region}
+      on:input={onConfigurationChange}
+    /></FormField
+  >
+  <FormField label="超时时间（秒）"
+    ><TextInput
+      type="number"
+      min="1"
+      max="300"
+      bind:value={timeoutSeconds}
+      on:input={onConfigurationChange}
+    /></FormField
+  >
+  <label class="docker-agent-override-toggle"
+    ><span>启用 HTTPS</span><Switch
+      bind:checked={secure}
+      ariaLabel="启用 HTTPS"
+      on:change={onConfigurationChange}
+    /></label
+  >
+</div>

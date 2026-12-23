@@ -50,6 +50,7 @@
   export let menuClass = '';
   export let tooltip = '';
   export let placement: 'top' | 'bottom' = 'bottom';
+  export let floating = false;
   export let menuWidth = '';
   export let groups: {
     value: string;
@@ -197,14 +198,39 @@
     const rect = (trigger ?? root).getBoundingClientRect();
     const padding = 8;
     const gap = 5;
-    const availableHeight = Math.max(
-      0,
-      placement === 'top'
-        ? rect.top - gap - padding
-        : window.innerHeight - rect.bottom - gap - padding
-    );
-    const optionsHeight = Math.max(0, availableHeight - (searchable ? 48 : 0));
+    const above = rect.top - gap - padding;
+    const below = window.innerHeight - rect.bottom - gap - padding;
+    const overhead = 12 + (searchable ? 35 : 0);
+    const preferred = placement === 'top' ? above : below;
+    const upward =
+      floating && preferred < 240 + overhead
+        ? above > below
+        : placement === 'top';
+    const availableHeight = Math.max(0, upward ? above : below);
+    const optionsHeight = Math.max(0, availableHeight - overhead);
     menuStyle = `max-height: ${Math.round(availableHeight)}px; --dropdown-select-options-height: ${Math.round(optionsHeight)}px;${menuWidth ? ` --dropdown-select-menu-width: ${menuWidth};` : ''}`;
+    if (floating) {
+      const edge = upward
+        ? `bottom:${window.innerHeight - rect.top + gap}px`
+        : `top:${rect.bottom + gap}px`;
+      menuStyle += `position:fixed;inset:auto;margin:0;left:${rect.left}px;width:${rect.width}px;${edge};`;
+    }
+  }
+
+  function mountMenu(menu: HTMLElement) {
+    if (!floating) return;
+    menu.showPopover?.();
+    function dismissOnMove(event: Event) {
+      if (!root.contains(event.target as Node)) open = false;
+    }
+    document.addEventListener('scroll', dismissOnMove, true);
+    document.addEventListener('pointerdown', dismissOnMove, true);
+    return {
+      destroy() {
+        document.removeEventListener('scroll', dismissOnMove, true);
+        document.removeEventListener('pointerdown', dismissOnMove, true);
+      }
+    };
   }
 
   function handleViewportChange() {
@@ -444,11 +470,14 @@
   {#if open}
     <div
       class={`dropdown-select-menu ${menuClass}`.trim()}
+      popover={floating ? 'manual' : undefined}
+      use:mountMenu
+      class:has-footer={Boolean($$slots.footer)}
       class:grouped-select-menu={groups.length > 0}
       class:above={placement === 'top'}
       class:field-searchable={fieldSearchable}
       style={menuStyle}
-      role="listbox"
+      role={$$slots.footer ? 'group' : 'listbox'}
       tabindex="-1"
       aria-label={ariaLabel}
     >
@@ -462,7 +491,11 @@
           {fieldOptions}
           on:fields={(event) => (queryFields = event.detail)}
         />{/if}
-      <div class="dropdown-select-options">
+      <div
+        class="dropdown-select-options"
+        role={$$slots.footer ? 'listbox' : undefined}
+        aria-label={$$slots.footer ? ariaLabel : undefined}
+      >
         {#if allowAll}<button
             class="dropdown-select-option all-option"
             type="button"
@@ -545,9 +578,12 @@
                   >{/if}</span
               >
             </button>
-          {:else}<span class="dropdown-select-empty">没有匹配项</span>{/each}
+          {:else}{#if !$$slots.footer || freeQuery}<span
+                class="dropdown-select-empty">没有匹配项</span
+              >{/if}{/each}
         {/if}
       </div>
+      <slot name="footer" />
     </div>
   {/if}
 </div>
@@ -764,6 +800,10 @@
     border: 1px solid var(--theme-border-strong);
     border-radius: 5px;
     box-shadow: var(--theme-shadow);
+  }
+  .dropdown-select-menu.has-footer {
+    display: flex;
+    flex-direction: column;
   }
   .dropdown-select-menu.above {
     top: auto;

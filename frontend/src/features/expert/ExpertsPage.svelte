@@ -70,7 +70,7 @@
   let selectedGroupVersionId = '';
   let busy = false;
   let editor: 'expert' | 'group' | null = null;
-  let editorMode: 'create' | 'version' | 'edit' = 'create';
+  let editorMode: 'create' | 'version' = 'create';
   let deletion: { kind: 'expert' | 'group'; version: boolean } | null = null;
   let lifecycleError = '';
   let memberVersionIds: Record<string, string> = {};
@@ -297,10 +297,10 @@
     resetEditor();
     editor = kind;
     editorMode = 'version';
-    tags =
-      kind === 'expert'
-        ? [...(selectedProfile?.tags ?? [])]
-        : [...(selectedGroup?.tags ?? [])];
+    const current = kind === 'expert' ? selectedProfile : selectedGroup;
+    id = current?.id ?? '';
+    name = current?.name ?? '';
+    tags = [...(current?.tags ?? [])];
     const config =
       kind === 'expert'
         ? latestExpertVersion?.config
@@ -971,8 +971,11 @@
         >{/if}
     </aside>{/if}
   {#if editor}<ModalDialog
+      dialogClass="expert-editor-dialog"
       title={editorMode === 'create'
-        ? '新增专家'
+        ? editor === 'expert'
+          ? '新增专家'
+          : '新增专家组'
         : `发布${editor === 'expert' ? '专家' : '专家组'}新版本`}
       description="发布后生成不可分叉的版本快照。"
       confirmLabel="发布"
@@ -987,64 +990,64 @@
         class="expert-editor-form"
         on:submit|preventDefault={() => saveEditor()}
       >
-        {#if editorMode === 'create'}{#if canManageExperts && canManageGroups}<div
-              class="expert-create-kind"
-              role="group"
-              aria-label="类型"
+        {#if editorMode === 'create' && canManageExperts && canManageGroups}<div
+            class="expert-create-kind"
+            role="group"
+            aria-label="类型"
+          >
+            <button
+              class:active={editor === 'expert'}
+              type="button"
+              on:click={() => setCreateKind('expert')}>专家</button
             >
-              <button
-                class:active={editor === 'expert'}
-                type="button"
-                on:click={() => setCreateKind('expert')}>专家</button
-              >
-              <button
-                class:active={editor === 'group'}
-                type="button"
-                on:click={() => setCreateKind('group')}>专家组</button
-              >
-            </div>{/if}
-          <div class="expert-editor-grid">
-            <FormField label="专家标识" required
-              ><TextInput
-                bind:value={id}
-                required
-                placeholder="如 project-diagnosis"
-              /></FormField
-            ><FormField label="专家名称" required
-              ><TextInput
-                bind:value={name}
-                required
-                placeholder={editor === 'expert'
-                  ? '如项目诊断专家'
-                  : '如项目诊断专家组'}
-              /></FormField
+            <button
+              class:active={editor === 'group'}
+              type="button"
+              on:click={() => setCreateKind('group')}>专家组</button
             >
-          </div>
-        {/if}
+          </div>{/if}
         <div class="expert-editor-grid">
-          <FormField label="专家标签"
-            ><DropdownSelect
-              value={tags}
-              options={expertTagOptions}
-              multiple
-              allowCustom
-              searchable
-              taggedSelection
-              compactTags
-              placeholder="搜索资源类型、领域标签，或输入自定义标签"
-              ariaLabel="专家标签"
-              on:change={(event) => (tags = event.detail as string[])}
-            /></FormField
-          ><FormField label="版本号" required
+          <FormField label="专家标识" required
             ><TextInput
+              bind:value={id}
+              readonly={editorMode === 'version'}
+              required
+              placeholder="如 project-diagnosis"
+            /></FormField
+          ><FormField label="专家名称" required
+            ><TextInput
+              bind:value={name}
+              readonly={editorMode === 'version'}
+              required
+              placeholder={editor === 'expert'
+                ? '如项目诊断专家'
+                : '如项目诊断专家组'}
+            /></FormField
+          >
+          <FormField label="版本号" required>
+            <TextInput
               type="number"
               bind:value={versionNumber}
               min="1"
               step={1}
               required
-            /></FormField
-          >
+            />
+          </FormField>
         </div>
+        <FormField label="专家标签" asLabel={false}
+          ><DropdownSelect
+            value={tags}
+            options={expertTagOptions}
+            multiple
+            allowCustom
+            searchable
+            taggedSelection
+            compactTags
+            placeholder="搜索资源类型、领域标签，或输入自定义标签"
+            ariaLabel="专家标签"
+            on:change={(event) => (tags = event.detail as string[])}
+          /></FormField
+        >
         <FormField label="专家描述" required asLabel={false}
           ><MarkdownEditor
             bind:value={instruction}

@@ -958,7 +958,14 @@
   .vditor-editor :global(.vditor-wysiwyg > .vditor-reset::after) {
     height: 0 !important;
   }
+  .markdown-editor :global(.markdown-editor-source) {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
   .markdown-editor :global(.markdown-editor-source textarea) {
+    flex: 1 1 auto;
     resize: none;
     padding-top: 8px;
     border-radius: 0 0 4px 4px;

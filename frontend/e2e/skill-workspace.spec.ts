@@ -34,10 +34,13 @@ for (const mode of ['create', 'edit']) {
     const fullscreen = page.getByRole('button', { name: '全页面编辑' });
     await fullscreen.click();
     await expect(dialog).toHaveClass(/skill-editor-fullscreen/);
-    const fullscreenBox = (await dialog.boundingBox())!;
     const viewport = page.viewportSize()!;
-    expect(fullscreenBox.width).toBeCloseTo(viewport.width - 24, 0);
-    expect(fullscreenBox.height).toBeCloseTo(viewport.height - 24, 0);
+    await expect
+      .poll(async () => (await dialog.boundingBox())!.width)
+      .toBeCloseTo(viewport.width - 24, 0);
+    await expect
+      .poll(async () => (await dialog.boundingBox())!.height)
+      .toBeCloseTo(viewport.height - 24, 0);
     await page.getByRole('button', { name: '退出全页面编辑' }).click();
     await expect(dialog).not.toHaveClass(/skill-editor-fullscreen/);
     await page.locator('[data-file-tab="references"]').click();

@@ -326,13 +326,3 @@ export function checkNacos(state: NacosState) {
 
   return api.testDraftConnection('nacos', { ...config, ...credential });
 }
-
-export function reviewStatus(test: ResourceDraftTestState | null) {
-  return {
-    testBusy: Boolean(test?.busy),
-    testStatus: test?.status ?? '',
-    testMessage: test?.message ?? '',
-    testError: test?.error ?? '',
-    testLatency: test?.latency ?? 0
-  };
-}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { visibleSchemaFields } from './resourceWorkflow';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import FormField from '../../components/FormField.svelte';
   import PasswordInput from '../../components/PasswordInput.svelte';
@@ -17,29 +18,7 @@
   export let isRequired: (key: string) => boolean = () => false;
   export let configurationAttempted = false;
 
-  $: visibleProperties = Object.entries(schema?.schema.properties ?? {}).filter(
-    ([key]) => {
-      if (schema?.kind !== 'KnowledgeBase') return true;
-      const source = values.source_type || 'local';
-      return (
-        key === 'source_type' ||
-        (source === 'local' &&
-          ['embedding_provider_id', 'embedding_model', 'documents'].includes(
-            key
-          )) ||
-        (source === 'dify' &&
-          [
-            'base_url',
-            'dataset_id',
-            'api_key',
-            'search_method',
-            'top_k',
-            'score_threshold_enabled',
-            'score_threshold'
-          ].includes(key))
-      );
-    }
-  );
+  $: visibleProperties = visibleSchemaFields(schema, values);
 </script>
 
 {#if schema?.schema.properties && Object.keys(schema.schema.properties).length > 0}

@@ -333,11 +333,11 @@ func (s *store) UpdatePreferences(ctx context.Context, userID string, input Upda
 	preferences := Preferences{}
 	err := s.pool.QueryRow(ctx, `
 		UPDATE users
-		   SET theme = $2,
-		       sidebar_mode = $3,
-		       sidebar_collapsed = $4,
-		       page_size = $5,
-		       auto_load_more = $6,
+		   SET theme = COALESCE($2,theme),
+		       sidebar_mode = COALESCE($3,sidebar_mode),
+		       sidebar_collapsed = COALESCE($4,sidebar_collapsed),
+		       page_size = COALESCE($5,page_size),
+		       auto_load_more = COALESCE($6,auto_load_more),
 		       updated_at = now()
 		 WHERE id = $1::text AND deleted_at IS NULL
 		RETURNING theme, sidebar_mode, sidebar_collapsed, page_size, auto_load_more, avatar_updated_at`,

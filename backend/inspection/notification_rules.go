@@ -73,10 +73,23 @@ func (s *store) saveNotificationRule(ctx context.Context, input NotificationRule
 	return input, nil
 }
 
+func (s *store) GetNotificationRule(ctx context.Context, scopeID, id string) (NotificationRule, error) {
+	items, err := s.notificationRules(ctx, scopeID, id)
+	if err != nil {
+		return NotificationRule{}, err
+	}
+	if len(items) == 0 {
+		return NotificationRule{}, ErrNotFound
+	}
+	return items[0], nil
+}
 func (s *store) ListNotificationRules(ctx context.Context, scopeID string) ([]NotificationRule, error) {
+	return s.notificationRules(ctx, scopeID, "")
+}
+func (s *store) notificationRules(ctx context.Context, scopeID, id string) ([]NotificationRule, error) {
 	rows, err := s.pool.Query(ctx, `SELECT rule.id::text,rule.scope_id::text,rule.name,rule.status,rule.conditions,rule.condition_match,rule.active_start,rule.active_end,rule.active_days,rule.active_dates,rule.priority,rule.subject_template,rule.body_template,COALESCE(rule.created_by,''),COALESCE(rule.updated_by,''),route.channel_id::text,route.subject_template,route.body_template,route.body_format
 	FROM inspection_notification_rules rule LEFT JOIN inspection_notification_rule_channels route ON route.rule_id=rule.id
-	WHERE rule.scope_id=$1::text AND rule.deleted_at IS NULL ORDER BY rule.priority DESC,rule.created_at,rule.id,route.channel_id`, scopeID)
+	WHERE rule.scope_id=$1::text AND ($2::text='' OR rule.id=$2::text) AND rule.deleted_at IS NULL ORDER BY rule.priority DESC,rule.created_at,rule.id,route.channel_id`, scopeID, id)
 	if err != nil {
 		return nil, mapError(err)
 	}

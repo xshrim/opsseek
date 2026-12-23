@@ -268,7 +268,7 @@ func (s *ProviderStore) UpdateProvider(ctx context.Context, id string, patch Pro
 		current.Status = strings.TrimSpace(*patch.Status)
 	}
 	if patch.Config != nil {
-		current.Config = *patch.Config
+		current.Config = patch.Config.apply(current.Config)
 	}
 	encoded, err := json.Marshal(current.Config)
 	if err != nil {

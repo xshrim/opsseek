@@ -3,37 +3,34 @@
   import FileUpload from '../../components/FileUpload.svelte';
   import RepositoryBundleGuide from './RepositoryBundleGuide.svelte';
   import { describeResourceError } from './resourceActions';
-  import { uploadBundle } from './repositoryWorkflow';
-  import type { Resource } from '../../lib/api';
+  import { uploadBundle, discardBundle } from './repositoryWorkflow';
   import type { RepositoryState } from './resourceDrafts';
   import type { RepositoryPreviewPayload } from './repositoryPreviewController';
-  import type { EditorMetadata } from './resourceEditorRegistry';
 
   export let state: RepositoryState;
-  export let metadata: EditorMetadata;
   export let onReset: () => void;
-  export let onSaved: (
-    resource: Resource,
-    preview?: RepositoryPreviewPayload
-  ) => Promise<void>;
+  export let onStaged: (preview: RepositoryPreviewPayload) => void;
   export let onPreview: () => void;
   const controller = new AbortController();
   const { signal } = controller;
-  $: configured = Boolean(state.existingResource?.config.storage_key);
+  $: configured = Boolean(
+    state.draftId || state.existingResource?.config.storage_key
+  );
   $: invalid =
     state.configurationAttempted &&
-    (!configured || Boolean(state.bundleFile && !state.bundleUploaded));
+    (!configured || Boolean(state.bundleFile && !state.draftId));
   onMount(() => {
     if (configured && !state.previewVisible && !state.bundleFile) onPreview();
   });
   onDestroy(() => {
     controller.abort();
+    discardBundle(state);
     state.bundleUploading = false;
     state.bundleUploadProgress = null;
   });
   function changeFile() {
     onReset();
-    state.bundleUploaded = false;
+    discardBundle(state);
     state.bundleUploadStatus = '';
     state.previewBranches = [];
     state.selectedBranch = '';
@@ -47,58 +44,27 @@
     state.bundleUploadProgress = 0;
     state.bundleUploadStatus = '准备上传…';
     state.configurationAttempted = false;
-    let uploaded = false;
     try {
-      const existingId = state.editingResourceId;
-      const { name, labels, form, scopeId: scope_id } = metadata;
-      const fields = { name, labels, form, scope_id };
+      discardBundle(state);
       const result = await uploadBundle(
         state.bundleFile,
-        existingId
-          ? { id: existingId }
-          : { create: { ...fields, kind: 'Repository', config: {} } },
+        state.editingResourceId,
         (progress) => {
           if (signal.aborted) return;
           state.bundleUploadProgress = progress;
-          state.bundleUploadStatus = `上传 ${Math.round(progress)}%`;
-        },
-        (phase) => {
-          if (signal.aborted) return;
           state.bundleUploadStatus =
-            {
-              validating: '正在校验 Bundle…',
-              merging: '正在合并 Bundle…',
-              previewing: '正在生成仓库预览…'
-            }[phase] ?? '正在处理 Bundle…';
+            progress >= 100
+              ? '正在校验并预览…'
+              : `上传 ${Math.round(progress)}%`;
         },
         signal
       );
       if (signal.aborted) return;
-      uploaded = true;
-      const saved = result.resource ?? state.existingResource;
-      if (!saved) throw new Error('找不到上传后的仓库，请刷新列表。');
-      state.selectedBranch = state.defaultBranch = result.branch;
-      state.selectedCommit = result.commitID;
-      state.bundleUploadStatus = '正在预览仓库内容…';
-      await onSaved(
-        {
-          ...saved,
-          config: {
-            ...saved.config,
-            storage_key: result.storageKey,
-            storage_backend: result.storageBackend,
-            default_branch: result.branch,
-            endpoint: `${saved.id} [${result.branch}·${result.commitID}]`
-          }
-        },
-        result.preview
-      );
+      state.draftId = result.id;
+      onStaged(result.preview);
     } catch (error) {
       if (!signal.aborted)
-        state.workflowError = describeResourceError(
-          error,
-          uploaded ? 'Bundle 已上传，但预览失败' : 'Bundle 上传失败'
-        );
+        state.workflowError = describeResourceError(error, 'Bundle 上传失败');
     } finally {
       if (!signal.aborted) {
         state.bundleUploading = false;
@@ -124,9 +90,9 @@
           ? '正在预览仓库内容。'
           : configured && !state.bundleFile
             ? '已有 Bundle，可上传新文件替换。'
-            : state.bundleUploaded
+            : state.draftId
               ? 'Bundle 已上传。'
-              : '选择或拖入 Bundle 文件。'}
+              : ''}
       <RepositoryBundleGuide />
     </span>
   </header>

@@ -214,7 +214,8 @@ function mcp({ form, resource }: EditorInput) {
     async () => {
       const result = await testMcpDraft(state);
       return {
-        result,
+        status: result.status,
+        latency: result.latency_ms,
         error:
           result.status === 'succeeded'
             ? ''

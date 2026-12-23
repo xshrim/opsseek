@@ -371,6 +371,17 @@ func scanExpertGroupVersion(row groupRowScanner) (ExpertGroupVersion, error) {
 	return item, nil
 }
 
+func (s *expertCatalog) GetGroupVersion(ctx context.Context, groupID, id string) (ExpertGroupVersion, error) {
+	v, err := getExpertGroupVersion(ctx, s.pool, id)
+	if err != nil {
+		return ExpertGroupVersion{}, err
+	}
+	if v.GroupID != groupID {
+		return ExpertGroupVersion{}, ErrNotFound
+	}
+	v.Members, err = getExpertGroupMembers(ctx, s.pool, id)
+	return v, err
+}
 func getExpertGroupVersion(ctx context.Context, query interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, id string) (ExpertGroupVersion, error) {

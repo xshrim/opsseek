@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
+import * as client from '../../lib/api';
 import { api, type Resource } from '../../lib/api';
 import ResourceWorkflowDialog from './ResourceWorkflowDialog.svelte';
 import * as repository from './repositoryWorkflow';
@@ -20,21 +21,22 @@ const resource: Resource = {
   updated_at: ''
 };
 const onSaved = vi.fn();
-const onUploaded = vi.fn();
-function open(category: string, form: string, existing?: Resource) {
+function open(
+  category: string,
+  form: string,
+  existing?: Resource,
+  schemas: client.ResourceSchema[] = []
+) {
   component = mount(ResourceWorkflowDialog, {
     target: document.body,
     props: {
       initial: { category, form, scopeId: 'scope', resource: existing },
       resources: existing ? [existing] : [],
-      schemas: [],
+      schemas,
       workflowOnly: true,
       resourceCreateScopeOptions: [scope],
       resourceUpdateScopeOptions: [scope],
-      scopeName: () => scope.name,
-      scopeType: () => scope.type,
       onSaved,
-      onUploaded,
       onCancel: vi.fn(),
       onNotice: vi.fn(),
       onError: vi.fn()
@@ -80,7 +82,122 @@ afterEach(async () => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
-it('previews an existing bundle, preserves it across steps and updates once', async () => {
+const knowledgeSchema: client.ResourceSchema = {
+  id: 'kb',
+  kind: 'KnowledgeBase',
+  name: '知识库',
+  version: 2,
+  status: 'active',
+  icon: '',
+  description: '',
+  schema: {
+    properties: {
+      source_type: { type: 'string' },
+      embedding_model: { type: 'string' },
+      embedding_provider_id: { type: 'string' },
+      documents: { type: 'array', items: { type: 'object' } },
+      base_url: { type: 'string' },
+      dataset_id: { type: 'string' },
+      api_key: { type: 'string', sensitive: true },
+      search_method: { enum: ['hybrid_search', 'semantic_search'] },
+      score_threshold: { type: 'number' },
+      score_threshold_enabled: { type: 'boolean' },
+      top_k: { type: 'integer' }
+    }
+  }
+};
+
+it('submits only the selected knowledge source and separates the Dify key', async () => {
+  const create = vi.spyOn(api, 'createResource').mockResolvedValue(resource);
+  open('KnowledgeBase', 'Direct', undefined, [knowledgeSchema]);
+  expect(document.body.textContent).toContain('知识库配置');
+  expect(document.body.textContent).not.toContain('SCHEMA FIELDS');
+  input('.resource-basic-name input', 'docs');
+  input('.embedding input', 'demo-model');
+  click('.resource-config-mode button:last-child');
+  expect(document.querySelectorAll('.dataset .required-mark')).toHaveLength(3);
+  input('.dataset input[type=url]', 'https://example.org/v1');
+  input('.dataset input[type=text]', 'dataset');
+  input('.dataset input[type=password]', 'secret');
+  input('.retrieval input[min="0"]', '0.75');
+  click('.retrieval [role=switch]');
+  input('.retrieval input[min="1"]', '7');
+  click();
+  await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      config: {
+        source_type: 'dify',
+        base_url: 'https://example.org/v1',
+        dataset_id: 'dataset',
+        score_threshold: 0.75,
+        score_threshold_enabled: true,
+        top_k: 7
+      },
+      credential: expect.objectContaining({
+        secret: JSON.stringify({ api_key: 'secret' })
+      })
+    })
+  );
+});
+
+it('keeps existing Dify credentials when changing only the retrieval count', async () => {
+  const update = vi.spyOn(api, 'updateResource').mockResolvedValue(resource);
+  open(
+    'KnowledgeBase',
+    'Direct',
+    {
+      ...resource,
+      kind: 'KnowledgeBase',
+      form: 'Direct',
+      credential_configured: true,
+      config: {
+        source_type: 'dify',
+        dataset_id: 'dataset',
+        base_url: 'https://example.org/v1',
+        top_k: 6
+      }
+    },
+    [knowledgeSchema]
+  );
+  expect(document.body.textContent).not.toContain('SCHEMA FIELDS');
+  input('.retrieval input[min="1"]', '10');
+  click();
+  await vi.waitFor(() =>
+    expect(update).toHaveBeenCalledWith(resource.id, { config: { top_k: 10 } })
+  );
+});
+
+it('shows draft errors and latency beside the test action and clears stale results', async () => {
+  const reason = 'dial tcp 10.0.0.2:6379: connection refused';
+  vi.spyOn(api, 'testDraftConnection')
+    .mockResolvedValueOnce({ status: 'failed', message: reason, latency_ms: 8 })
+    .mockResolvedValueOnce({
+      status: 'succeeded',
+      message: 'ok',
+      latency_ms: 1500
+    });
+  open('Redis', 'Direct');
+  const host = 'input[placeholder="例如 cache.example.com"]';
+  const action = '.resource-section-heading button.primary';
+  const output = document.querySelector('.resource-section-heading output')!;
+  input(host, 'cache.example.com');
+  click(action);
+  expect(document.querySelector<HTMLButtonElement>(action)?.disabled).toBe(
+    true
+  );
+  await vi.waitFor(() => expect(output.textContent).toBe(reason));
+  expect(output.classList.contains('failed')).toBe(true);
+  expect(output.getAttribute('data-tooltip')).toBe(reason);
+  input(host, 'cache.example.org');
+  expect(output.textContent).toBe('');
+  click(action);
+  await vi.waitFor(() => expect(output.textContent).toBe('连接正常 · 1.5s'));
+  expect(output.classList.contains('failed')).toBe(false);
+  expect(onSaved).not.toHaveBeenCalled();
+});
+
+it('previews an existing bundle, preserves it on the same page and updates once', async () => {
   const fetchMock = vi.fn(async () => ({
     ok: true,
     json: async () => ({
@@ -92,15 +209,16 @@ it('previews an existing bundle, preserves it across steps and updates once', as
   vi.stubGlobal('fetch', fetchMock);
   const update = vi.spyOn(api, 'updateResource').mockResolvedValue(resource);
   open('Repository', 'Bundle', resource);
-  click();
+  expect(
+    document.querySelector<HTMLButtonElement>(
+      '.resource-section-heading button.primary'
+    )?.disabled
+  ).toBe(true);
   await vi.waitFor(() =>
     expect(document.body.textContent).toContain('README.md')
   );
-  click();
-  expect(document.body.textContent).toContain('local');
-  click('.modal-dialog-actions button:nth-child(2)');
+
   expect(document.body.textContent).toContain('README.md');
-  click();
   click();
   await vi.waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
   expect(fetchMock).toHaveBeenCalledOnce();
@@ -108,8 +226,7 @@ it('previews an existing bundle, preserves it across steps and updates once', as
     'repo',
     expect.objectContaining({
       config: expect.objectContaining({
-        endpoint: 'repo [main·pinned]',
-        storage_key: 'key'
+        endpoint: 'repo [main·pinned]'
       })
     })
   );
@@ -123,7 +240,6 @@ it('aborts an outstanding bundle upload and ignores a late response after unmoun
   const pending = vi.spyOn(repository, 'uploadBundle').mockReturnValue(upload);
   open('Repository', 'Bundle');
   input('.resource-basic-name input', 'demo');
-  click();
   const field = document.querySelector('input[type=file]');
   if (!field) throw Error('missing file');
   Object.defineProperty(field, 'files', {
@@ -132,24 +248,16 @@ it('aborts an outstanding bundle upload and ignores a late response after unmoun
   field.dispatchEvent(new Event('change'));
   flushSync();
   click('.upload-button');
-  const signal = pending.mock.calls[0][4];
+  const signal = pending.mock.calls[0][3];
   expect(signal.aborted).toBe(false);
   if (!component) throw new Error('missing dialog');
   await unmount(component);
   component = undefined;
   expect(signal.aborted).toBe(true);
-  finish({
-    resource,
-    branch: 'main',
-    commitID: 'abc',
-    storageKey: 'key',
-    storageBackend: 'local',
-    preview: {}
-  });
+  finish({ id: 'draft', preview: {} });
   await upload;
-  expect(onUploaded).not.toHaveBeenCalled();
+  expect(onSaved).not.toHaveBeenCalled();
 });
-
 it('uses the current Git URL and invalidates the preview after credentials change', async () => {
   const fetchMock = vi.fn(async (url: string, _options: RequestInit) => ({
     ok: true,
@@ -165,7 +273,6 @@ it('uses the current Git URL and invalidates the preview after credentials chang
   vi.stubGlobal('fetch', fetchMock);
   open('Repository', 'Git');
   input('.resource-basic-name input', 'git');
-  click();
   input('.git-url-field input', 'https://example.org/team/repo');
   await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
   expect(JSON.parse(String(fetchMock.mock.calls[0][1].body)).url).toBe(
@@ -175,12 +282,7 @@ it('uses the current Git URL and invalidates the preview after credentials chang
   await vi.waitFor(() =>
     expect(document.body.textContent).toContain('README.md')
   );
-  const review = document.querySelector<HTMLButtonElement>(
-    '.resource-add-steps button:nth-child(3)'
-  );
-  expect(review?.disabled).toBe(false);
   input('input[autocomplete="username"]', 'new');
-  expect(review?.disabled).toBe(true);
   expect(document.body.textContent).not.toContain('README.md');
 });
 it('selects the first form after choosing a resource category', () => {
@@ -196,7 +298,7 @@ it('selects the first form after choosing a resource category', () => {
     document.querySelector('[aria-label="资源形态"]')?.textContent
   ).toContain('Direct');
 });
-it('edits the active database draft and keeps it when going back', () => {
+it('edits the active database draft and keeps it across metadata changes', () => {
   open('MySQL', 'Direct', {
     ...resource,
     kind: 'MySQL',
@@ -204,32 +306,91 @@ it('edits the active database draft and keeps it when going back', () => {
     credential_configured: true,
     config: { host: 'db', database: 'app' }
   });
-  click();
   const db = document.querySelector<HTMLInputElement>(
-    '.resource-add-content input'
+    '.resource-configuration input'
   );
   expect(db?.value).toBe('db');
-  input('.resource-add-content input', 'new-db');
-  click('.resource-add-steps button:first-child');
-  click();
+  input('.resource-configuration input', 'new-db');
+  input('.resource-basic-name input', 'changed');
   expect(
-    document.querySelector<HTMLInputElement>('.resource-add-content input')
+    document.querySelector<HTMLInputElement>('.resource-configuration input')
       ?.value
   ).toBe('new-db');
+});
+
+it.each([
+  ['Docker', '.docker-daemon-fields'],
+  ['Kubernetes', '.resource-config-mode'],
+  ['MySQL', '.sql-connection-fields'],
+  ['PostgreSQL', '.sql-connection-fields'],
+  ['Kafka', '.docker-form-grid']
+])('keeps %s advanced settings below the MCP selector', (kind, selector) => {
+  open(kind, 'Agent');
+  const row = document.querySelector('.agent-connection-row')!;
+  const toggle = row.querySelector('.agent-advanced-link')!;
+  expect(document.querySelector(selector)).toBeNull();
+  expect(document.body.textContent).not.toContain('没有可用的 MCP');
+  click('.agent-advanced-link');
+  expect(toggle.textContent?.trim()).toBe('高级选项');
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(
+    row.compareDocumentPosition(document.querySelector(selector)!) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+  click('.agent-advanced-link');
+  expect(document.querySelector(selector)).toBeNull();
+});
+
+it('links a newly created MCP on return to an existing Agent resource', async () => {
+  const redis = {
+    ...resource,
+    kind: 'Redis',
+    form: 'Agent',
+    config: {},
+    agent_ref: 'previous'
+  };
+  const mcp = {
+    ...resource,
+    id: 'new-mcp',
+    name: 'new server',
+    kind: 'MCP',
+    form: 'StreamHTTP',
+    config: { url: 'https://example.com/mcp' }
+  };
+  const create = vi.spyOn(api, 'createResource').mockResolvedValue(mcp);
+  const update = vi.spyOn(api, 'updateResource').mockResolvedValue(redis);
+  open('Redis', 'Agent', redis);
+  input('.resource-basic-name input', 'updated');
+  click('[aria-label="关联 MCP"]');
+  expect(document.querySelector('.add-mcp svg')).not.toBeNull();
+  click('.add-mcp');
+  input('.resource-basic-name input', mcp.name);
+  input('.mcp-resource-form input[type="url"]', mcp.config.url);
+  click();
+  await vi.waitFor(() => expect(onSaved).toHaveBeenCalledWith(mcp, true, true));
+  expect(create).toHaveBeenCalledOnce();
+  expect(update).not.toHaveBeenCalled();
+  click();
+  await vi.waitFor(() =>
+    expect(update).toHaveBeenCalledWith(
+      redis.id,
+      expect.objectContaining({ name: 'updated', agent_ref: 'new-mcp' })
+    )
+  );
 });
 
 it('returns to the incomplete parent configuration when nested MCP creation is cancelled', async () => {
   open('Host', 'Agent');
   input('.resource-basic-name input', 'host');
-  click();
   click('.agent-advanced-link');
   input('input[aria-label="目标主机"]', 'demo.local');
   click('[aria-label="关联 MCP"]');
   await vi.waitFor(() =>
     expect(document.body.textContent).toContain('新增 MCP')
   );
-  click('.dropdown-select-option:last-child');
-  expect(document.body.textContent).toContain('基础配置');
+  expect(document.querySelector('.dropdown-select-option')).toBeNull();
+  click('.add-mcp');
+  expect(document.querySelector('.mcp-resource-form')).not.toBeNull();
   click('.modal-dialog-actions button:first-child');
   expect(
     document.querySelector<HTMLInputElement>('input[aria-label="目标主机"]')
@@ -308,80 +469,98 @@ it('allows actions and bulk selection only on authorized inherited resources', a
   ).toEqual(['true', 'false']);
 });
 
-it('completes an application workflow once without mounting or querying the resource catalog', async () => {
-  const ResourcePage = (await import('./ResourcePage.svelte')).default;
-  const list = vi.spyOn(api, 'resources');
-  const check = vi.spyOn(api, 'testResourceConnection').mockResolvedValue({
-    id: 'check',
-    resource_id: 'new',
-    status: 'succeeded',
-    message: 'ok',
-    latency_ms: 1,
-    capabilities: [],
-    checked_at: ''
-  });
-  vi.spyOn(api, 'testDraftConnection').mockResolvedValue({
-    status: 'succeeded',
-    message: 'ok',
-    latency_ms: 1
-  });
-  const saved = {
-    ...resource,
-    id: 'new',
-    kind: 'Host',
-    form: 'Direct',
-    config: {}
-  };
-  const create = vi.spyOn(api, 'createResource').mockResolvedValue(saved);
-  const complete = vi.fn();
-  component = mount(ResourcePage, {
-    target: document.body,
-    props: {
-      workflowOnly: true,
-      workflowRequest: { id: 'request', kind: 'Host', scopeId: 'scope' },
-      resourceCreateScopeOptions: [scope],
-      scopeType: () => scope.type,
-      scopeName: () => scope.name,
-      resourceIcon: () => '',
-      formatDate: () => '',
-      onWorkflowComplete: complete
-    }
-  });
-  flushSync();
-  expect(document.querySelector('.resource-catalog-panel')).toBeNull();
-  input('.resource-basic-name input', 'demo');
-  click();
-  click();
-  click();
-  await vi.waitFor(() =>
-    expect(complete).toHaveBeenCalledWith('request', saved)
-  );
-  expect(create).toHaveBeenCalledOnce();
-  expect(create).toHaveBeenCalledWith(
-    expect.objectContaining({
+it.each([
+  ['创建', 'active', 1],
+  ['暂存', 'disabled', 0]
+] as const)(
+  '%s stores an %s resource and runs %i saved connection checks',
+  async (action, status, count) => {
+    const ResourcePage = (await import('./ResourcePage.svelte')).default;
+    const list = vi.spyOn(api, 'resources');
+    const check = vi.spyOn(api, 'testResourceConnection').mockResolvedValue({
+      id: 'check',
+      resource_id: 'new',
+      status: 'succeeded',
+      message: 'ok',
+      latency_ms: 1,
+      capabilities: [],
+      checked_at: ''
+    });
+    const draftCheck = vi.spyOn(api, 'testDraftConnection').mockResolvedValue({
+      status: 'succeeded',
+      message: 'ok',
+      latency_ms: 1
+    });
+    const saved = {
+      ...resource,
+      id: 'new',
       kind: 'Host',
-      scope_id: 'scope',
-      status: 'active'
-    })
-  );
-  expect(check).toHaveBeenCalledOnce();
-  expect(list).not.toHaveBeenCalled();
-});
+      status,
+      form: 'Direct',
+      config: {}
+    };
+    const create = vi.spyOn(api, 'createResource').mockResolvedValue(saved);
+    const complete = vi.fn();
+    component = mount(ResourcePage, {
+      target: document.body,
+      props: {
+        workflowOnly: true,
+        workflowRequest: { id: 'request', kind: 'Host', scopeId: 'scope' },
+        resourceCreateScopeOptions: [scope],
+        scopeType: () => scope.type,
+        scopeName: () => scope.name,
+        resourceIcon: () => '',
+        formatDate: () => '',
+        onWorkflowComplete: complete
+      }
+    });
+    flushSync();
+    expect(document.querySelector('.resource-catalog-panel')).toBeNull();
+    input('.resource-basic-name input', 'demo');
+    click(
+      action === '暂存'
+        ? '.modal-dialog-actions .secondary:nth-child(2)'
+        : '.modal-dialog-actions .primary'
+    );
+    await vi.waitFor(() =>
+      expect(complete).toHaveBeenCalledWith('request', saved)
+    );
+    expect(create).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'Host',
+        scope_id: 'scope',
+        status
+      })
+    );
+    expect(check).toHaveBeenCalledTimes(count);
+    expect(draftCheck).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+  }
+);
 
 it('uses the upload result for the preview and saves the same resource without creating a duplicate', async () => {
   const upload = vi.spyOn(repository, 'uploadBundle').mockResolvedValue({
-    resource,
-    branch: 'main',
-    commitID: 'commit',
-    storageKey: 'key',
-    storageBackend: 'local',
-    preview: { entries: [{ path: 'uploaded.txt', type: 'file' }] }
+    id: 'draft',
+    preview: {
+      default_branch: 'main',
+      commit_id: 'commit',
+      entries: [{ path: 'uploaded.txt', type: 'file' }]
+    }
   });
   const update = vi.spyOn(api, 'updateResource').mockResolvedValue(resource);
+  const publish = vi.spyOn(client, 'request').mockResolvedValue({
+    resource: { ...resource, name: 'bundle' },
+    upload: {
+      storage_key: 'key',
+      storage_backend: 'local',
+      default_branch: 'main',
+      commit_id: 'commit'
+    }
+  });
   const create = vi.spyOn(api, 'createResource');
   open('Repository', 'Bundle');
   input('.resource-basic-name input', 'bundle');
-  click();
   const field = document.querySelector('input[type=file]');
   if (!field) throw Error('missing file');
   Object.defineProperty(field, 'files', {
@@ -394,16 +573,30 @@ it('uses the upload result for the preview and saves the same resource without c
     expect(document.body.textContent).toContain('uploaded.txt')
   );
   expect(upload).toHaveBeenCalledOnce();
-  expect(onUploaded).toHaveBeenCalledOnce();
+  expect(publish).not.toHaveBeenCalled();
   expect(update).not.toHaveBeenCalled();
-  click();
   click();
   await vi.waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
   expect(create).not.toHaveBeenCalled();
-  expect(update).toHaveBeenCalledWith(
-    'repo',
-    expect.objectContaining({
-      config: expect.objectContaining({ endpoint: 'repo [main·commit]' })
-    })
+  expect(publish).toHaveBeenCalledOnce();
+  expect((publish.mock.calls[0][1]?.body as FormData).get('draft_id')).toBe(
+    'draft'
+  );
+  expect(update).not.toHaveBeenCalled();
+});
+
+it('submits only metadata without validating or re-testing saved credentials', async () => {
+  const update = vi.spyOn(api, 'updateResource').mockResolvedValue(resource);
+  open('MySQL', 'Direct', {
+    ...resource,
+    kind: 'MySQL',
+    form: 'Direct',
+    credential_configured: true,
+    config: { host: 'db' }
+  });
+  input('.resource-basic-name input', 'renamed');
+  click();
+  await vi.waitFor(() =>
+    expect(update).toHaveBeenCalledWith('repo', { name: 'renamed' })
   );
 });

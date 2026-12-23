@@ -279,47 +279,13 @@
   align-items: center;
   gap: 8px;
 }
+.application-editor-dialog .project-dialog-content {
+  container: application-editor / inline-size;
+}
 .project-dialog-content {
   min-height: 0;
   overflow: visible;
   padding: 0;
-}
-.application-steps {
-  display: flex;
-  gap: 8px;
-  padding: 0 0 12px;
-}
-.application-steps button {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 0 12px;
-  color: var(--theme-fg-muted);
-  background: transparent;
-  border: 1px solid var(--theme-border);
-  border-radius: 5px;
-}
-.application-steps button.active {
-  color: var(--theme-accent-contrast);
-  background: var(--theme-accent-hover);
-  border-color: var(--theme-accent-hover);
-}
-.application-steps button.active span {
-  color: var(--theme-accent-hover);
-  background: var(--theme-accent-contrast);
-}
-.application-steps button.done {
-  color: var(--theme-success);
-}
-.application-steps span {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--theme-bg-subtle);
-  font-size: 11px;
 }
 .runtime-choice-grid {
   display: grid;
@@ -328,9 +294,11 @@
 }
 .runtime-choice-grid button {
   display: grid;
-  gap: 9px;
-  min-height: 150px;
-  padding: 20px;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  gap: 4px 12px;
+  min-height: 75px;
+  padding: 8px 14px;
   text-align: left;
   color: var(--theme-fg);
   background: var(--theme-bg-surface);
@@ -357,6 +325,7 @@
   font-size: 12px;
 }
 .runtime-choice-grid .project-runtime-icon {
+  grid-row: span 2;
   color: var(--theme-action);
 }
 .runtime-binding-fields {
@@ -365,6 +334,8 @@
   align-items: end;
   gap: 10px;
   margin-top: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--theme-divider);
 }
 .runtime-binding-fields-grid {
   display: grid;
@@ -418,7 +389,7 @@
 }
 .application-candidate-pane-heading {
   display: grid;
-  grid-template-columns: max-content minmax(100px, 1fr) max-content;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
   align-items: center;
   gap: 8px;
   min-height: 43px;
@@ -430,7 +401,7 @@
 .application-candidate-pane-title {
   display: grid;
   gap: 3px;
-  min-width: 64px;
+  white-space: nowrap;
 }
 .application-candidate-pane-title strong {
   color: var(--theme-fg-strong);
@@ -440,8 +411,8 @@
   color: var(--theme-fg-muted);
   font-size: 10px;
 }
-.application-candidate-search.search-input {
-  min-width: 0;
+.application-candidate-search .search-input-clear.invisible {
+  display: none;
 }
 .application-candidate-pane-actions {
   display: inline-flex;
@@ -548,8 +519,9 @@
   font-size: 11px;
 }
 .kubernetes-batch-layout {
+  margin-top: 14px;
   display: grid;
-  grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr);
+  grid-template-columns: minmax(276px, 1fr) minmax(0, 2fr);
   min-height: 310px;
   border: 1px solid var(--theme-border);
   border-radius: 5px;
@@ -1017,7 +989,11 @@
     padding-left: 16px;
     padding-right: 16px;
   }
+}
+@container application-editor (max-width: 650px) {
   .runtime-choice-grid,
+  .runtime-binding-fields.cloud-native-runtime-fields
+    .runtime-binding-fields-grid,
   .runtime-binding-fields-grid,
   .application-identity-row,
   .application-identity-half,
@@ -1046,6 +1022,16 @@
   .kubernetes-application-heading p {
     line-height: 1.4;
   }
+}
+@container application-editor (max-width: 275px) {
+  .application-candidate-pane-heading {
+    grid-template-columns: 1fr auto;
+  }
+  .application-candidate-pane-heading .search-input-shell {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+}
+@media (max-width: 720px) {
   .create-section-heading {
     flex-wrap: wrap;
     align-items: flex-start;
