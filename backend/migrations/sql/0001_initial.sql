@@ -1267,6 +1267,8 @@ CREATE TABLE diagnosis_runs (
     causal_chain_attempt integer DEFAULT 0 NOT NULL,
     causal_chain_lease_owner text DEFAULT ''::text NOT NULL,
     causal_chain_lease_until timestamp with time zone,
+    execution_config jsonb,
+    superseded boolean DEFAULT false NOT NULL,
     CONSTRAINT diagnosis_runs_causal_chain_attempt_check CHECK (((causal_chain_attempt >= 0) AND (causal_chain_attempt <= 3))),
     CONSTRAINT diagnosis_runs_causal_chain_status_check CHECK ((causal_chain_status = ANY (ARRAY['not_started'::text, 'queued'::text, 'running'::text, 'succeeded'::text, 'failed'::text]))),
     CONSTRAINT diagnosis_runs_collaboration_check CHECK (((collaboration >= 1) AND (collaboration <= 5))),
@@ -1428,6 +1430,13 @@ CREATE TABLE groups (
     CONSTRAINT groups_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text])))
 );
 
+CREATE TABLE inspection_batch_reports (
+    run_id text NOT NULL,
+    execution_id text NOT NULL,
+    result jsonb NOT NULL,
+    CONSTRAINT inspection_batch_reports_result_check CHECK ((jsonb_typeof(result) = 'object'::text))
+);
+
 CREATE TABLE inspection_events (
     id text DEFAULT (gen_random_uuid())::text NOT NULL,
     run_id text NOT NULL,
@@ -1564,6 +1573,9 @@ CREATE TABLE inspection_runs (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     execution_ids text[] DEFAULT '{}'::text[] NOT NULL,
     evidence_ids text[] DEFAULT '{}'::text[] NOT NULL,
+    notification_level text DEFAULT ''::text NOT NULL,
+    notification_content text DEFAULT ''::text NOT NULL,
+    CONSTRAINT inspection_runs_notification_level_check CHECK ((notification_level = ANY (ARRAY[''::text, 'normal'::text, 'notice'::text, 'warning'::text, 'critical'::text]))),
     CONSTRAINT inspection_runs_result_level_check CHECK ((result_level = ANY (ARRAY['normal'::text, 'notice'::text, 'warning'::text, 'critical'::text]))),
     CONSTRAINT inspection_runs_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'cancelled'::text]))),
     CONSTRAINT inspection_runs_task_snapshot_check CHECK ((jsonb_typeof(task_snapshot) = 'object'::text)),
@@ -2506,6 +2518,9 @@ ALTER TABLE ONLY group_members
 ALTER TABLE ONLY groups
     ADD CONSTRAINT groups_pkey PRIMARY KEY (id);
 
+ALTER TABLE ONLY inspection_batch_reports
+    ADD CONSTRAINT inspection_batch_reports_pkey PRIMARY KEY (run_id, execution_id);
+
 ALTER TABLE ONLY inspection_events
     ADD CONSTRAINT inspection_events_pkey PRIMARY KEY (id);
 
@@ -3298,6 +3313,9 @@ ALTER TABLE ONLY groups
 
 ALTER TABLE ONLY groups
     ADD CONSTRAINT groups_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
+
+ALTER TABLE ONLY inspection_batch_reports
+    ADD CONSTRAINT inspection_batch_reports_run_id_fkey FOREIGN KEY (run_id) REFERENCES inspection_runs(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY inspection_events
     ADD CONSTRAINT inspection_events_run_id_fkey FOREIGN KEY (run_id) REFERENCES inspection_runs(id) ON DELETE CASCADE;
