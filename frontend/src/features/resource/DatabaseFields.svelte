@@ -1,5 +1,6 @@
 <script lang="ts">
   import SqlConnectionFields from './SqlConnectionFields.svelte';
+  import MongoDBConnectionStep from './MongoDBConnectionStep.svelte';
   import OracleConnectionStep from './OracleConnectionStep.svelte';
   import OceanBaseConnectionStep from './OceanBaseConnectionStep.svelte';
   import type { EditorGroup } from './resourceEditorRegistry';
@@ -15,6 +16,19 @@
     bind:host={editor.state.host}
     bind:port={editor.state.port}
     bind:database={editor.state.database}
+    bind:username={editor.state.username}
+    bind:password={editor.state.password}
+    bind:timeoutSeconds={editor.state.timeoutSeconds}
+    configurationAttempted={editor.state.configurationAttempted}
+    editing={Boolean(editor.state.editingResourceId)}
+    credentialConfigured={savedCredential}
+    onConfigurationChange={resetCheck}
+  />
+{:else if editor.kind === 'MongoDB'}
+  <MongoDBConnectionStep
+    bind:host={editor.state.host}
+    bind:port={editor.state.port}
+    bind:authSource={editor.state.authSource}
     bind:username={editor.state.username}
     bind:password={editor.state.password}
     bind:timeoutSeconds={editor.state.timeoutSeconds}

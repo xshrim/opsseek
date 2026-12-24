@@ -2030,7 +2030,6 @@
     confirmVariant="danger"
     {busy}
     closeOnBackdrop={false}
-    resizable={false}
     onCancel={() => (disableTarget = null)}
     onConfirm={confirmDisable}
   >

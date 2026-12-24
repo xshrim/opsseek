@@ -1,11 +1,16 @@
 package nacos
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,11 +21,13 @@ import (
 type ConnectionInput struct {
 	Host           string `json:"host,omitempty"`
 	Port           int    `json:"port,omitempty"`
-	Scheme         string `json:"scheme,omitempty"`
-	ContextPath    string `json:"context_path,omitempty"`
 	Username       string `json:"username,omitempty"`
 	Password       string `json:"password,omitempty"`
 	AccessToken    string `json:"access_token,omitempty"`
+	TLSCA          string `json:"tls_ca,omitempty"`
+	TLSCert        string `json:"tls_cert,omitempty"`
+	TLSKey         string `json:"tls_key,omitempty"`
+	TLSInsecure    bool   `json:"tls_insecure,omitempty"`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
 }
 type ServicesInput struct {
@@ -56,7 +63,7 @@ var tools = []ToolInfo{{"nacos_health", "检查 Nacos 服务状态和可用性�
 
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }
 func InputSchema(extra map[string]any) map[string]any {
-	p := map[string]any{"host": map[string]any{"type": "string"}, "port": map[string]any{"type": "integer", "minimum": 1, "maximum": 65535}, "scheme": map[string]any{"type": "string", "enum": []string{"http", "https"}}, "context_path": map[string]any{"type": "string"}, "username": map[string]any{"type": "string"}, "password": map[string]any{"type": "string"}, "access_token": map[string]any{"type": "string"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 300}}
+	p := map[string]any{"host": map[string]any{"type": "string"}, "port": map[string]any{"type": "integer", "minimum": 1, "maximum": 65535}, "username": map[string]any{"type": "string"}, "password": map[string]any{"type": "string"}, "access_token": map[string]any{"type": "string"}, "tls_insecure": map[string]any{"type": "boolean"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 300}}
 	for k, v := range extra {
 		p[k] = v
 	}
@@ -64,32 +71,31 @@ func InputSchema(extra map[string]any) map[string]any {
 }
 
 type Client struct {
-	in    ConnectionInput
-	http  *http.Client
-	token string
+	base     string
+	http     *http.Client
+	username string
+	password string
+	token    string
 }
 
 func New(ctx context.Context, in ConnectionInput) (*Client, error) {
-	if strings.TrimSpace(in.Host) == "" {
-		return nil, errors.New("host is required")
-	}
-	if in.Port <= 0 {
-		in.Port = 8848
-	}
-	if in.Scheme == "" {
-		in.Scheme = "http"
-	}
-	if in.Scheme != "http" && in.Scheme != "https" {
-		return nil, errors.New("scheme must be http or https")
-	}
-	if in.ContextPath == "" {
-		in.ContextPath = "/nacos"
+	base, err := serviceEndpoint(in)
+	if err != nil {
+		return nil, err
 	}
 	timeout := 10 * time.Second
 	if in.TimeoutSeconds > 0 {
 		timeout = time.Duration(in.TimeoutSeconds) * time.Second
 	}
-	c := &Client{in: in, http: &http.Client{Timeout: timeout}, token: in.AccessToken}
+	transport := &http.Transport{}
+	if strings.HasPrefix(base, "https://") {
+		tlsConfig, tlsErr := nacosTLSConfig(in)
+		if tlsErr != nil {
+			return nil, tlsErr
+		}
+		transport.TLSClientConfig = tlsConfig
+	}
+	c := &Client{base: base, http: &http.Client{Timeout: timeout, Transport: transport}, username: in.Username, password: in.Password, token: in.AccessToken}
 	if c.token == "" && in.Username != "" && in.Password != "" {
 		if err := c.login(ctx); err != nil {
 			return nil, err
@@ -97,12 +103,89 @@ func New(ctx context.Context, in ConnectionInput) (*Client, error) {
 	}
 	return c, nil
 }
-func (c *Client) base() string {
-	return strings.TrimRight(fmt.Sprintf("%s://%s:%d%s", c.in.Scheme, c.in.Host, c.in.Port, strings.TrimRight(c.in.ContextPath, "/")), "/")
+func serviceEndpoint(in ConnectionInput) (string, error) {
+	raw := normalizeHTTPURL(in.Host)
+	if raw == "" {
+		return "", errors.New("service address is required")
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", errors.New("service address must be an HTTP or HTTPS endpoint")
+	}
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", errors.New("service address must not include credentials or query parameters")
+	}
+	if parsed.Port() == "" {
+		port := in.Port
+		if port <= 0 {
+			port = 8848
+		}
+		parsed.Host = net.JoinHostPort(parsed.Hostname(), strconv.Itoa(port))
+	}
+	parsed.Path = strings.TrimRight(parsed.Path, "/")
+	if parsed.Path == "" {
+		parsed.Path = "/nacos"
+	}
+	return strings.TrimRight(parsed.String(), "/"), nil
+}
+
+func normalizeHTTPURL(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || strings.Contains(trimmed, "://") {
+		return trimmed
+	}
+	return "http://" + trimmed
+}
+
+func nacosTLSConfig(in ConnectionInput) (*tls.Config, error) {
+	config := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: in.TLSInsecure}
+	if strings.TrimSpace(in.TLSCA) != "" {
+		ca, err := nacosTLSMaterial([]byte(in.TLSCA))
+		if err != nil {
+			return nil, fmt.Errorf("decode Nacos CA certificate: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(ca) {
+			return nil, errors.New("Nacos CA certificate is not valid PEM")
+		}
+		config.RootCAs = pool
+	}
+	if strings.TrimSpace(in.TLSCert) == "" && strings.TrimSpace(in.TLSKey) == "" {
+		return config, nil
+	}
+	if strings.TrimSpace(in.TLSCert) == "" || strings.TrimSpace(in.TLSKey) == "" {
+		return nil, errors.New("Nacos client certificate and key must be provided together")
+	}
+	cert, err := nacosTLSMaterial([]byte(in.TLSCert))
+	if err != nil {
+		return nil, fmt.Errorf("decode Nacos client certificate: %w", err)
+	}
+	key, err := nacosTLSMaterial([]byte(in.TLSKey))
+	if err != nil {
+		return nil, fmt.Errorf("decode Nacos client key: %w", err)
+	}
+	clientCert, err := tls.X509KeyPair(cert, key)
+	if err != nil {
+		return nil, fmt.Errorf("parse Nacos client certificate: %w", err)
+	}
+	config.Certificates = []tls.Certificate{clientCert}
+	return config, nil
+}
+
+func nacosTLSMaterial(raw []byte) ([]byte, error) {
+	value := bytes.TrimSpace(raw)
+	if bytes.Contains(value, []byte("-----BEGIN")) {
+		return value, nil
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(string(value)), ""))
+	if err != nil {
+		return nil, err
+	}
+	return decoded, nil
 }
 func (c *Client) login(ctx context.Context) error {
-	v := url.Values{"username": {c.in.Username}, "password": {c.in.Password}}
-	req, e := http.NewRequestWithContext(ctx, http.MethodPost, c.base()+"/v1/auth/login", strings.NewReader(v.Encode()))
+	v := url.Values{"username": {c.username}, "password": {c.password}}
+	req, e := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/v1/auth/login", strings.NewReader(v.Encode()))
 	if e != nil {
 		return e
 	}
@@ -132,7 +215,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) (any, error
 	if c.token != "" {
 		q.Set("accessToken", c.token)
 	}
-	req, e := http.NewRequestWithContext(ctx, http.MethodGet, c.base()+path+"?"+q.Encode(), nil)
+	req, e := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path+"?"+q.Encode(), nil)
 	if e != nil {
 		return nil, e
 	}

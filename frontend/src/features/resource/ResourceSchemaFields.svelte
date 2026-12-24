@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { visibleSchemaFields } from './resourceWorkflow';
+  import {
+    resourceFieldTitle,
+    visibleSchemaFields
+  } from './resourceWorkflow';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import FormField from '../../components/FormField.svelte';
   import PasswordInput from '../../components/PasswordInput.svelte';
@@ -23,8 +26,9 @@
 
 {#if schema?.schema.properties && Object.keys(schema.schema.properties).length > 0}
   <div class="schema-inputs">
-    <p class="eyebrow">SCHEMA FIELDS</p>
+    <p class="eyebrow">配置字段</p>
     {#each visibleProperties.filter(([key]) => key !== 'timeout_seconds') as [key, field]}
+      {@const fieldTitle = resourceFieldTitle(field.title, key)}
       {@const fieldInvalid =
         configurationAttempted &&
         isRequired(key) &&
@@ -33,7 +37,7 @@
         ).trim()}
       {#if field.sensitive}
         <FormField
-          label={field.title || key}
+          label={fieldTitle}
           required={isRequired(key)}
           invalid={fieldInvalid}
           ><PasswordInput
@@ -44,12 +48,12 @@
               ? '已有资源密文，留空保持不变'
               : '敏感信息将加密保存'}
             autocomplete="new-password"
-            secretLabel={field.title || key}
+            secretLabel={fieldTitle}
           /></FormField
         >
       {:else if field.enum}
         <FormField
-          label={field.title || key}
+          label={fieldTitle}
           required={isRequired(key)}
           invalid={fieldInvalid}
           ><DropdownSelect
@@ -59,13 +63,13 @@
               label: option
             }))}
             placeholder="未设置"
-            ariaLabel={field.title || key}
+            ariaLabel={fieldTitle}
             invalid={fieldInvalid}
           /></FormField
         >
       {:else if field.type === 'array'}
         <FormField
-          label={field.title || key}
+          label={fieldTitle}
           required={isRequired(key)}
           invalid={fieldInvalid}
           ><TextArea
@@ -78,7 +82,7 @@
         >
       {:else}
         <FormField
-          label={field.title || key}
+          label={fieldTitle}
           required={isRequired(key)}
           invalid={fieldInvalid}
           ><TextInput
@@ -87,10 +91,12 @@
             invalid={fieldInvalid}
             type={field.type === 'number' || field.type === 'integer'
               ? 'number'
+              : 'text'}
+            placeholder={editMode
+              ? undefined
               : field.type === 'url' || field.format === 'uri'
-                ? 'url'
-                : 'text'}
-            placeholder={editMode ? undefined : field.description || key}
+                ? '例如 http://service.example.com'
+                : field.description || key}
             autocomplete="off"
           /></FormField
         >
@@ -110,7 +116,7 @@
 {:else}
   {#if showTimeout}
     <div class="schema-inputs">
-      <p class="eyebrow">SCHEMA FIELDS</p>
+      <p class="eyebrow">配置字段</p>
       <FormField label="超时时间（秒）"
         ><TextInput
           bind:value={timeoutSeconds}

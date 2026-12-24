@@ -94,6 +94,23 @@
     dialogElement.style.transform = 'none';
   }
 
+  function capturePointer(pointerId: number) {
+    try {
+      dialogElement.setPointerCapture?.(pointerId);
+    } catch {
+      // Window-level listeners below still track the interaction when the
+      // browser rejects capture for a native dialog in the top layer.
+    }
+  }
+
+  function releasePointer(pointerId: number) {
+    try {
+      dialogElement.releasePointerCapture?.(pointerId);
+    } catch {
+      // The pointer may already have been released by the browser.
+    }
+  }
+
   function setFullscreenGeometry() {
     const margin = 12;
     dialogElement.style.margin = '0';
@@ -188,9 +205,12 @@
 
   function handlePointerDown(event: PointerEvent) {
     if (fullscreen) return;
+    if (event.button !== 0) return;
     const target = event.target as HTMLElement | null;
     if (!target || target.closest('.dialog-resize-handle')) return;
-    const header = target.closest('.modal-dialog-header');
+    const header = target.closest(
+      '.modal-dialog-header, [data-dialog-drag-handle]'
+    );
     if (
       !header ||
       target.closest(
@@ -205,7 +225,7 @@
       offsetX: event.clientX - rect.left,
       offsetY: event.clientY - rect.top
     };
-    dialogElement.setPointerCapture?.(event.pointerId);
+    capturePointer(event.pointerId);
     event.preventDefault();
   }
 
@@ -213,10 +233,11 @@
     event: PointerEvent,
     edge: 'left' | 'right'
   ) {
+    if (event.button !== 0) return;
     const rect = dialogElement.getBoundingClientRect();
     userResized = true;
     interaction = { kind: 'resize', pointerId: event.pointerId, edge, rect };
-    dialogElement.setPointerCapture?.(event.pointerId);
+    capturePointer(event.pointerId);
     event.preventDefault();
     event.stopPropagation();
   }
@@ -242,7 +263,7 @@
 
   function handlePointerUp(event: PointerEvent) {
     if (interaction?.pointerId === event.pointerId) {
-      dialogElement.releasePointerCapture?.(event.pointerId);
+      releasePointer(event.pointerId);
       interaction = null;
     }
   }
@@ -287,14 +308,27 @@
       : null;
     resizeObserver?.observe(dialogElement);
     const handleWindowResize = () => positionDialog(userResized);
+    const handleWindowPointerMove = (event: PointerEvent) =>
+      handlePointerMove(event);
+    const handleWindowPointerUp = (event: PointerEvent) =>
+      handlePointerUp(event);
     window.addEventListener('resize', handleWindowResize);
     window.addEventListener('scroll', updateTargetMask, true);
+    // Pointer capture normally retargets moves to the dialog. Window capture
+    // keeps dragging and resizing working when the native dialog is promoted
+    // to the browser top layer.
+    window.addEventListener('pointermove', handleWindowPointerMove, true);
+    window.addEventListener('pointerup', handleWindowPointerUp, true);
+    window.addEventListener('pointercancel', handleWindowPointerUp, true);
     return () => {
       cancelAnimationFrame(frame);
       if (fullscreenFrame !== undefined) cancelAnimationFrame(fullscreenFrame);
       resizeObserver?.disconnect();
       window.removeEventListener('resize', handleWindowResize);
       window.removeEventListener('scroll', updateTargetMask, true);
+      window.removeEventListener('pointermove', handleWindowPointerMove, true);
+      window.removeEventListener('pointerup', handleWindowPointerUp, true);
+      window.removeEventListener('pointercancel', handleWindowPointerUp, true);
       inertElements.forEach((element, index) => {
         element.inert = previousInert[index];
       });
@@ -334,9 +368,6 @@
     on:click={handleBackdrop}
     on:cancel={handleCancel}
     on:pointerdown={handlePointerDown}
-    on:pointermove={handlePointerMove}
-    on:pointerup={handlePointerUp}
-    on:pointercancel={handlePointerUp}
   >
     <slot />
     {#if resizable}
@@ -368,6 +399,7 @@
     border: 0;
     cursor: nwse-resize;
     touch-action: none;
+    user-select: none;
   }
   .dialog-resize-handle-left {
     left: 0;
@@ -391,6 +423,11 @@
     right: auto;
     left: 4px;
     transform: scaleX(-1);
+  }
+  :global([data-dialog-drag-handle]) {
+    cursor: move;
+    touch-action: none;
+    user-select: none;
   }
   .dialog-target-mask {
     position: fixed;

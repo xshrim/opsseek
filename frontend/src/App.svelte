@@ -855,8 +855,10 @@
     errorMessage = '';
     try {
       await operation();
+      return true;
     } catch (error) {
       errorMessage = describeError(error, '操作失败');
+      return false;
     } finally {
       busy = false;
     }
@@ -1592,6 +1594,8 @@
             {experts}
             {expertGroups}
             currentUserId={currentUser?.id ?? ''}
+            canManageProvider={providerManage}
+            onOpenModels={() => chooseView('llm')}
           />{:else}<div class="page-loading" aria-busy="true">
             正在加载页面…
           </div>{/if}

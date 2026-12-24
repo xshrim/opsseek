@@ -3,6 +3,9 @@ package connector
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +25,8 @@ type httpExecutor struct {
 
 func newHTTPExecutor(target Target, client *http.Client, maxResponseBytes int64, fallbackTimeout ...time.Duration) (*httpExecutor, error) {
 	baseURL := configString(target.Resource.Config, "url", "endpoint")
-	parsed, err := url.Parse(strings.TrimSpace(baseURL))
+	baseURL = normalizeHTTPURL(baseURL)
+	parsed, err := url.Parse(baseURL)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil {
 		return nil, connectorError(CategoryConfiguration, "parse connector URL", false, errors.New("url must be an http or https URL without embedded credentials"))
 	}
@@ -36,6 +40,11 @@ func newHTTPExecutor(target Target, client *http.Client, maxResponseBytes int64,
 	timeout := resourceTimeout(target.Resource, fallback)
 	configuredClient := *client
 	configuredClient.Timeout = timeout
+	secret := secretFields(target.Secret)
+	tlsConfig, err := httpTLSConfig(target.Resource.Config, secret)
+	if err != nil {
+		return nil, err
+	}
 	transport, ok := client.Transport.(*http.Transport)
 	if client.Transport == nil {
 		transport, ok = http.DefaultTransport.(*http.Transport)
@@ -44,12 +53,77 @@ func newHTTPExecutor(target Target, client *http.Client, maxResponseBytes int64,
 		cloned := transport.Clone()
 		cloned.TLSHandshakeTimeout = timeout
 		cloned.ResponseHeaderTimeout = timeout
+		if tlsConfig != nil {
+			cloned.TLSClientConfig = tlsConfig
+		}
 		configuredClient.Transport = cloned
 	}
 	return &httpExecutor{
 		client: &configuredClient, baseURL: strings.TrimRight(parsed.String(), "/"),
-		secret: secretFields(target.Secret), maxResponseBytes: maxResponseBytes,
+		secret: secret, maxResponseBytes: maxResponseBytes,
 	}, nil
+}
+
+func normalizeHTTPURL(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || strings.Contains(trimmed, "://") {
+		return trimmed
+	}
+	return "http://" + trimmed
+}
+
+func httpTLSConfig(config map[string]any, secret map[string]string) (*tls.Config, error) {
+	caText := strings.TrimSpace(secret["tls_ca"])
+	certText := strings.TrimSpace(secret["tls_cert"])
+	keyText := strings.TrimSpace(secret["tls_key"])
+	insecure, _ := config["tls_insecure"].(bool)
+	if caText == "" && certText == "" && keyText == "" && !insecure {
+		return nil, nil
+	}
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: insecure}
+	if caText != "" {
+		ca, err := httpTLSMaterial(caText)
+		if err != nil {
+			return nil, connectorError(CategoryConfiguration, "decode TLS CA certificate", false, err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(ca) {
+			return nil, connectorError(CategoryConfiguration, "parse TLS CA certificate", false, errors.New("CA certificate is not valid PEM"))
+		}
+		tlsConfig.RootCAs = pool
+	}
+	if certText == "" && keyText == "" {
+		return tlsConfig, nil
+	}
+	if certText == "" || keyText == "" {
+		return nil, connectorError(CategoryConfiguration, "parse TLS client certificate", false, errors.New("client certificate and key must be provided together"))
+	}
+	cert, err := httpTLSMaterial(certText)
+	if err != nil {
+		return nil, connectorError(CategoryConfiguration, "decode TLS client certificate", false, err)
+	}
+	key, err := httpTLSMaterial(keyText)
+	if err != nil {
+		return nil, connectorError(CategoryConfiguration, "decode TLS client key", false, err)
+	}
+	clientCert, err := tls.X509KeyPair(cert, key)
+	if err != nil {
+		return nil, connectorError(CategoryConfiguration, "parse TLS client certificate", false, err)
+	}
+	tlsConfig.Certificates = []tls.Certificate{clientCert}
+	return tlsConfig, nil
+}
+
+func httpTLSMaterial(value string) ([]byte, error) {
+	trimmed := strings.TrimSpace(value)
+	if strings.Contains(trimmed, "-----BEGIN") {
+		return []byte(trimmed), nil
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(trimmed), ""))
+	if err != nil {
+		return nil, err
+	}
+	return decoded, nil
 }
 
 func (e *httpExecutor) get(ctx context.Context, operation, path string, values url.Values) (json.RawMessage, error) {

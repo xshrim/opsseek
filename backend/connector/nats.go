@@ -14,6 +14,7 @@ func newNATSAdapter(target Target, _ Limits) (Adapter, error) {
 	in := natstool.ConnectionInput{URL: configString(target.Resource.Config, "url"), MonitoringURL: configString(target.Resource.Config, "monitoring_url"), TimeoutSeconds: configInt(target.Resource.Config, "timeout_seconds"), TLSInsecure: configBool(target.Resource.Config, "tls_insecure")}
 	secret := secretFields(target.Secret)
 	in.Username, in.Password, in.Token = strings.TrimSpace(secret["username"]), secret["password"], secret["token"]
+	in.TLSCA, in.TLSCert, in.TLSKey = secret["tls_ca"], secret["tls_cert"], secret["tls_key"]
 	if in.URL == "" {
 		return nil, connectorError(CategoryConfiguration, "configure NATS", false, errors.New("url is required"))
 	}

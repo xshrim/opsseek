@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"errors"
+	"strconv"
 
 	mt "opsseek/backend/tool/minio"
 )
@@ -15,6 +16,10 @@ func newMinIOAdapter(target Target, _ Limits) (Adapter, error) {
 	in.AccessKey = s["access_key"]
 	in.SecretKey = s["secret_key"]
 	in.SessionToken = s["session_token"]
+	in.TLSCA = s["tls_ca"]
+	in.TLSCert = s["tls_cert"]
+	in.TLSKey = s["tls_key"]
+	in.TLSInsecure, _ = strconv.ParseBool(s["tls_insecure"])
 	if in.Endpoint == "" {
 		return nil, connectorError(CategoryConfiguration, "configure MinIO", false, errors.New("endpoint is required"))
 	}

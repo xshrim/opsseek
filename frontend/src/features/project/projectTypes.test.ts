@@ -5,7 +5,6 @@ import {
   matchesSearchFields,
   preferredInstanceEndpoint,
   instanceEndpointsTooltip,
-  normalizeRepositoryBinding,
   preserveConfiguredValue,
   runtimeIcon,
   slugify
@@ -99,20 +98,6 @@ describe('application edit fields', () => {
     expect(javaArtifactFromCommandLine('java com.example.Main')).toBe('');
   });
 
-  it('maps legacy repository revisions to branch or commit ID fields', () => {
-    expect(
-      normalizeRepositoryBinding({
-        directory: 'services/orders',
-        revision: 'main'
-      })
-    ).toEqual({ directory: 'services/orders', branch: 'main' });
-    expect(normalizeRepositoryBinding({ revision: 'a1b2c3d4' })).toEqual({
-      commit_id: 'a1b2c3d4'
-    });
-    expect(
-      normalizeRepositoryBinding({ revision: 'main', branch: 'release' })
-    ).toEqual({ branch: 'release' });
-  });
 });
 
 describe('application search', () => {

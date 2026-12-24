@@ -148,6 +148,7 @@ type ConnectionResult struct {
 }
 
 type DraftConnection struct {
+	ProviderID     string
 	ScopeID        string
 	ProviderType   string
 	Protocol       string

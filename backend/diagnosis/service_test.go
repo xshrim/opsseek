@@ -147,6 +147,32 @@ func TestServiceAskMessagePersistsComposerMetadata(t *testing.T) {
 	}
 }
 
+func TestServiceAskRejectsUnavailableSessionModel(t *testing.T) {
+	store := &memoryStore{session: Session{
+		ID:          "session-1",
+		ScopeID:     "scope-1",
+		ActorUserID: testActor("actor-1"),
+		Status:      StatusSucceeded,
+		ProviderID:  "provider-1",
+		ModelName:   "removed-model",
+	}}
+	service := NewService(store, fakeResources{}, nil).WithModelValidation(
+		func(context.Context, string, string, string) error {
+			return errors.New("model is unavailable")
+		},
+	)
+	ctx := authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{
+		SubjectID: "actor-1",
+		ScopeIDs:  []string{"scope-1"},
+	})
+	if _, err := service.Ask(ctx, "session-1", "continue"); err == nil || !strings.Contains(err.Error(), "unavailable") {
+		t.Fatalf("Ask() error = %v, want unavailable model error", err)
+	}
+	if store.appended.Content != "" {
+		t.Fatal("unavailable model queued a message")
+	}
+}
+
 func TestServiceAddTargetKeepsCompletedSession(t *testing.T) {
 	store := &memoryStore{session: Session{ID: "session-1", ScopeID: "scope-1", ActorUserID: testActor("actor-1"), Status: StatusSucceeded}}
 	resources := fakeResources{items: map[string]resource.Resource{

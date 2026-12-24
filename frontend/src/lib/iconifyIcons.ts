@@ -215,7 +215,7 @@ const namesToIDs: Record<string, string> = {
   Docker: 'iconify:simple-icons:docker',
   Datadog: 'iconify:simple-icons:datadog',
   Elastic: 'iconify:simple-icons:elastic',
-  ElasticSearch: 'iconify:simple-icons:elasticsearch',
+  Elasticsearch: 'iconify:simple-icons:elasticsearch',
   Git: 'iconify:simple-icons:git',
   Gitea: 'iconify:simple-icons:gitea',
   GitHub: 'iconify:simple-icons:github',

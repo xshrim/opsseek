@@ -85,7 +85,7 @@ export function kubernetesSecret(values: Record<string, string>) {
   );
   if (!Object.keys(secret).length) return null;
   return secretPayload(
-    'Kubernetes kubeconfig 与 Token',
+    'Kubernetes kubeconfig 与 Bearer Token',
     JSON.stringify(secret)
   );
 }

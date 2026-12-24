@@ -30,7 +30,7 @@
       bind:value={nameServers}
       required={accessMode === 'direct'}
       invalid={nameServersInvalid}
-      placeholder="多个 NameServer 之间以逗号分隔"
+      placeholder="多个 NameServer 地址用空格或逗号分隔"
       on:input={onConfigurationChange}
     /></FormField
   >
@@ -48,16 +48,16 @@
       on:input={onConfigurationChange}
     /></FormField
   >
-  <FormField label="AccessKey"
+  <FormField label="Access Key"
     ><TextInput
       bind:value={accessKey}
       on:input={onConfigurationChange}
     /></FormField
   >
-  <FormField label="SecretKey"
+  <FormField label="Secret Key"
     ><PasswordInput
       bind:value={secretKey}
-      ariaLabel="SecretKey"
+      ariaLabel="Secret Key"
       on:input={onConfigurationChange}
     /></FormField
   >

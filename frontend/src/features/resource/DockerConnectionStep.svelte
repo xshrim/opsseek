@@ -49,6 +49,9 @@
 
     <FormField
       label="Daemon 地址"
+      labelNote={daemonType === 'containerd'
+        ? '支持 unix、tcp、grpc、grpcs 和 https 地址。'
+        : '支持 unix、tcp、http 和 https 地址。'}
       required
       invalid={configurationAttempted &&
         (!host.trim() || !dockerHostValid(host))}
@@ -92,21 +95,6 @@
         ariaLabel="超时时间（秒）"
       />
     </FormField>
-
-    <p
-      id="docker-host-help"
-      class="docker-field-help docker-daemon-address-help"
-    >
-      {#if daemonType === 'containerd'}
-        <code>unix:///run/containerd/containerd.sock</code>、
-        <code>tcp://host:端口</code>、<code>grpc://host:端口</code>、
-        <code>grpcs://host:端口</code>、<code>https://host:端口</code>
-      {:else}
-        <code>unix:///var/run/docker.sock</code>、
-        <code>tcp://host:端口</code>、<code>http://host:端口</code>、
-        <code>https://host:端口</code>
-      {/if}
-    </p>
   </div>
 
   <TlsCredentialFields

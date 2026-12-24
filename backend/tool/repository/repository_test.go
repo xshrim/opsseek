@@ -398,8 +398,8 @@ func TestParseEndpointSelectionSupportsRevisionEndpointFormats(t *testing.T) {
 	if branch, id := ParseEndpointSelection("Bundle", "", "bundle-id [release·"+commit+"]"); branch != "release" || id != commit {
 		t.Fatalf("Bundle revision = %q %q", branch, id)
 	}
-	if branch, id := ParseEndpointSelection("Git", "https://git.example/repo.git", "https://git.example/repo.git (release:"+commit+")"); branch != "release" || id != commit {
-		t.Fatalf("legacy Git revision = %q %q", branch, id)
+	if branch, id := ParseEndpointSelection("Git", "https://git.example/repo.git", "https://git.example/repo.git (release:"+commit+")"); branch != "" || id != "" {
+		t.Fatalf("retired Git revision format was accepted: %q %q", branch, id)
 	}
 }
 

@@ -1,15 +1,17 @@
 <script lang="ts">
   import type { Resource, ResourceSchema } from '../../lib/api';
+  import { resourceFieldTitle } from './resourceWorkflow';
   export let resource: Resource;
   export let schema: ResourceSchema | null = null;
 </script>
 
 {#if schema?.schema.properties}
   <div class="schema-fields">
-    <p class="eyebrow">SCHEMA FIELDS</p>
+    <p class="eyebrow">配置字段</p>
     {#each Object.entries(schema.schema.properties) as [key, field]}
+      {@const fieldTitle = resourceFieldTitle(field.title, key)}
       <div>
-        <span>{field.title || key}</span><code
+        <span>{fieldTitle}</span><code
           >{field.sensitive
             ? resource.credential_configured
               ? '已由资源加密保存'

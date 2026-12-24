@@ -3,7 +3,7 @@ package engine
 import "testing"
 
 func TestDatabaseConnectionTargetKeepsResourceCredentials(t *testing.T) {
-	for _, kind := range []string{"PostgreSQL", "MySQL", "OceanBase"} {
+	for _, kind := range []string{"PostgreSQL", "MySQL", "OceanBase", "MongoDB"} {
 		defaults := map[string]any{"host": "db", "database": "postgres", "username": "reader", "password": "secret"}
 		got, err := DatabaseConnectionTarget(kind, defaults, map[string]any{"database": "opsseek", "username": "app", "password": "wrong"})
 		if err != nil || got["database"] != "opsseek" || got["username"] != "reader" || got["password"] != "secret" || defaults["database"] != "postgres" {

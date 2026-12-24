@@ -24,6 +24,8 @@ func (s *Service) resolveMinIOTools(ctx context.Context, item engine.ContextReso
 			return err
 		}
 		in.AccessKey, in.SecretKey, in.SessionToken = stringValue(v, "access_key"), stringValue(v, "secret_key"), stringValue(v, "session_token")
+		in.TLSCA, in.TLSCert, in.TLSKey = stringValue(v, "tls_ca"), stringValue(v, "tls_cert"), stringValue(v, "tls_key")
+		in.TLSInsecure, _ = v["tls_insecure"].(bool)
 	}
 	register := func(name string, fn func(context.Context, map[string]any) (any, error)) {
 		add(name, func(c context.Context, args map[string]any) (engine.ToolResult, error) {

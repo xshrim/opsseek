@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +20,9 @@ type ConnectionInput struct {
 	URL            string `json:"url"`
 	Username       string `json:"username,omitempty"`
 	Password       string `json:"password,omitempty"`
+	TLSCA          string `json:"tls_ca,omitempty"`
+	TLSCert        string `json:"tls_cert,omitempty"`
+	TLSKey         string `json:"tls_key,omitempty"`
 	TLSInsecure    bool   `json:"tls_insecure,omitempty"`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
 }
@@ -58,7 +63,7 @@ type QueryOutput struct {
 }
 
 func New(in ConnectionInput) (*Client, error) {
-	base := strings.TrimRight(strings.TrimSpace(in.URL), "/")
+	base := strings.TrimRight(normalizeHTTPURL(in.URL), "/")
 	if base == "" {
 		return nil, errors.New("url is required")
 	}
@@ -72,9 +77,68 @@ func New(in ConnectionInput) (*Client, error) {
 	}
 	tr := &http.Transport{}
 	if strings.HasPrefix(strings.ToLower(base), "https://") {
-		tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: in.TLSInsecure}
+		tlsConfig, tlsErr := elasticsearchTLSConfig(in)
+		if tlsErr != nil {
+			return nil, tlsErr
+		}
+		tr.TLSClientConfig = tlsConfig
 	}
 	return &Client{base: base, http: &http.Client{Timeout: timeout, Transport: tr}, auth: in.Username != "", username: in.Username, password: in.Password}, nil
+}
+
+func normalizeHTTPURL(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || strings.Contains(trimmed, "://") {
+		return trimmed
+	}
+	return "http://" + trimmed
+}
+
+func elasticsearchTLSConfig(in ConnectionInput) (*tls.Config, error) {
+	config := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: in.TLSInsecure}
+	if strings.TrimSpace(in.TLSCA) != "" {
+		ca, err := tlsMaterial([]byte(in.TLSCA))
+		if err != nil {
+			return nil, fmt.Errorf("decode Elasticsearch CA certificate: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(ca) {
+			return nil, errors.New("Elasticsearch CA certificate is not valid PEM")
+		}
+		config.RootCAs = pool
+	}
+	if strings.TrimSpace(in.TLSCert) == "" && strings.TrimSpace(in.TLSKey) == "" {
+		return config, nil
+	}
+	if strings.TrimSpace(in.TLSCert) == "" || strings.TrimSpace(in.TLSKey) == "" {
+		return nil, errors.New("Elasticsearch client certificate and key must be provided together")
+	}
+	cert, err := tlsMaterial([]byte(in.TLSCert))
+	if err != nil {
+		return nil, fmt.Errorf("decode Elasticsearch client certificate: %w", err)
+	}
+	key, err := tlsMaterial([]byte(in.TLSKey))
+	if err != nil {
+		return nil, fmt.Errorf("decode Elasticsearch client key: %w", err)
+	}
+	clientCert, err := tls.X509KeyPair(cert, key)
+	if err != nil {
+		return nil, fmt.Errorf("parse Elasticsearch client certificate: %w", err)
+	}
+	config.Certificates = []tls.Certificate{clientCert}
+	return config, nil
+}
+
+func tlsMaterial(raw []byte) ([]byte, error) {
+	value := bytes.TrimSpace(raw)
+	if bytes.Contains(value, []byte("-----BEGIN")) {
+		return value, nil
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(string(value)), ""))
+	if err != nil {
+		return nil, err
+	}
+	return decoded, nil
 }
 func (c *Client) get(ctx context.Context, path string) (any, error) {
 	req, e := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)

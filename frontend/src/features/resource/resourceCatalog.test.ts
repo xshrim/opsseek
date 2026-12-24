@@ -28,13 +28,13 @@ describe('resource catalog types and tags', () => {
     expect(
       resourceEndpointFor({
         kind: 'MongoDB',
-        config: { host: 'mongo', database: 'orders' }
+        config: { host: 'mongo', auth_source: 'orders' }
       })
     ).toBe('mongo:27017/orders');
     expect(
       resourceEndpointFor({
         kind: 'MongoDB',
-        config: { host: 'mongo', port: 27018, database: 'orders' }
+        config: { host: 'mongo', port: 27018, auth_source: 'orders' }
       })
     ).toBe('mongo:27018/orders');
   });
@@ -85,7 +85,6 @@ describe('resource catalog types and tags', () => {
     }
     expect(resourceCatalogTagsFor('Redis')).toEqual(['键值库']);
     expect(resourceCatalogTagsFor('TongRDS')).toEqual(['键值库']);
-    expect(resourceCatalogTagsFor('ElasticSearch')).toEqual(['检索库']);
     expect(resourceCatalogTagsFor('Elasticsearch')).toEqual(['检索库']);
     expect(resourceCatalogTagsFor('MongoDB')).toEqual(['文档库']);
     expect(resourceCatalogTagsFor('MinIO')).toEqual(['对象存储']);
@@ -128,7 +127,6 @@ describe('resource catalog types and tags', () => {
     expect(resourceDomainFor('Artifact')).toBe('物料仓');
     expect(resourceDomainFor('Repository')).toBe('物料仓');
     expect(resourceDomainFor('KnowledgeBase')).toBe('物料仓');
-    expect(resourceDomainFor('ElasticSearch')).toBe('数据库');
     expect(resourceDomainFor('MongoDB')).toBe('数据库');
     expect(resourceDomainFor('MinIO')).toBe('存储池');
     expect(resourceDomainFor('Redis')).toBe('数据库');

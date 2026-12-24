@@ -11,7 +11,7 @@ import (
 type nacosAdapter struct{ input nt.ConnectionInput }
 
 func newNacosAdapter(target Target, limits Limits) (Adapter, error) {
-	in := nt.ConnectionInput{Host: configString(target.Resource.Config, "host"), Port: configPort(target.Resource.Config, 8848), Scheme: configString(target.Resource.Config, "scheme"), ContextPath: configString(target.Resource.Config, "context_path"), TimeoutSeconds: intValue(target.Resource.Config, "timeout_seconds")}
+	in := nt.ConnectionInput{Host: configString(target.Resource.Config, "host"), Port: configPort(target.Resource.Config, 8848), TLSInsecure: configBool(target.Resource.Config, "tls_insecure"), TimeoutSeconds: intValue(target.Resource.Config, "timeout_seconds")}
 	if in.Host == "" {
 		return nil, connectorError(CategoryConfiguration, "configure Nacos", false, errors.New("host is required"))
 	}
@@ -21,6 +21,9 @@ func newNacosAdapter(target Target, limits Limits) (Adapter, error) {
 			in.Username = stringValue(values, "username")
 			in.Password = stringValue(values, "password")
 			in.AccessToken = stringValue(values, "access_token")
+			in.TLSCA = stringValue(values, "tls_ca")
+			in.TLSCert = stringValue(values, "tls_cert")
+			in.TLSKey = stringValue(values, "tls_key")
 		}
 	}
 	if limits.Timeout > 0 && in.TimeoutSeconds == 0 {

@@ -210,6 +210,35 @@ export function createMySQLState(): MySQLState {
   };
 }
 
+export type MongoDBState = {
+  accessMode: 'direct' | 'agent';
+  host: string;
+  port: number;
+  authSource: string;
+  username: string;
+  password: string;
+  timeoutSeconds: number;
+  mcpResourceId: string;
+  configurationAttempted: boolean;
+  draftTest: ResourceDraftTestState | null;
+  editingResourceId: string;
+};
+export function createMongoDBState(): MongoDBState {
+  return {
+    accessMode: 'direct',
+    host: '',
+    port: 27017,
+    authSource: 'admin',
+    username: '',
+    password: '',
+    timeoutSeconds: 10,
+    mcpResourceId: '',
+    configurationAttempted: false,
+    draftTest: null,
+    editingResourceId: ''
+  };
+}
+
 export type OracleState = {
   accessMode: 'direct' | 'agent';
   host: string;
@@ -309,11 +338,13 @@ export type NacosState = {
   accessMode: 'direct' | 'agent';
   host: string;
   port: number;
-  scheme: string;
-  contextPath: string;
   username: string;
   password: string;
   accessToken: string;
+  caBase64: string;
+  certBase64: string;
+  keyBase64: string;
+  skipTLSVerify: boolean;
   timeoutSeconds: number;
   mcpResourceId: string;
   configurationAttempted: boolean;
@@ -325,11 +356,58 @@ export function createNacosState(): NacosState {
     accessMode: 'direct',
     host: '',
     port: 8848,
-    scheme: 'http',
-    contextPath: '/nacos',
     username: '',
     password: '',
     accessToken: '',
+    caBase64: '',
+    certBase64: '',
+    keyBase64: '',
+    skipTLSVerify: false,
+    timeoutSeconds: 10,
+    mcpResourceId: '',
+    configurationAttempted: false,
+    draftTest: null,
+    editingResourceId: ''
+  };
+}
+
+export type ObservabilityKind =
+  | 'Prometheus'
+  | 'Loki'
+  | 'Tempo'
+  | 'Jaeger'
+  | 'Skywalking'
+  | 'Alertmanager';
+
+export type ObservabilityState = {
+  accessMode: 'direct' | 'agent';
+  url: string;
+  tenantId: string;
+  accessToken: string;
+  username: string;
+  password: string;
+  caBase64: string;
+  certBase64: string;
+  keyBase64: string;
+  skipTLSVerify: boolean;
+  timeoutSeconds: number;
+  mcpResourceId: string;
+  configurationAttempted: boolean;
+  draftTest: ResourceDraftTestState | null;
+  editingResourceId: string;
+};
+export function createObservabilityState(): ObservabilityState {
+  return {
+    accessMode: 'direct',
+    url: '',
+    tenantId: '',
+    accessToken: '',
+    username: '',
+    password: '',
+    caBase64: '',
+    certBase64: '',
+    keyBase64: '',
+    skipTLSVerify: false,
     timeoutSeconds: 10,
     mcpResourceId: '',
     configurationAttempted: false,
@@ -341,10 +419,13 @@ export function createNacosState(): NacosState {
 export type KafkaState = {
   accessMode: 'direct' | 'agent';
   brokers: string;
-  tls: boolean;
   tlsServerName: string;
   username: string;
   password: string;
+  caBase64: string;
+  certBase64: string;
+  keyBase64: string;
+  skipTLSVerify: boolean;
   timeoutSeconds: number;
   mcpResourceId: string;
   configurationAttempted: boolean;
@@ -355,10 +436,13 @@ export function createKafkaState(): KafkaState {
   return {
     accessMode: 'direct',
     brokers: '',
-    tls: false,
     tlsServerName: '',
     username: '',
     password: '',
+    caBase64: '',
+    certBase64: '',
+    keyBase64: '',
+    skipTLSVerify: false,
     timeoutSeconds: 10,
     mcpResourceId: '',
     configurationAttempted: false,
@@ -401,7 +485,10 @@ export type ElasticsearchState = {
   url: string;
   username: string;
   password: string;
-  tlsInsecure: boolean;
+  caBase64: string;
+  certBase64: string;
+  keyBase64: string;
+  skipTLSVerify: boolean;
   timeoutSeconds: number;
   mcpResourceId: string;
   configurationAttempted: boolean;
@@ -414,7 +501,10 @@ export function createElasticsearchState(): ElasticsearchState {
     url: '',
     username: '',
     password: '',
-    tlsInsecure: false,
+    caBase64: '',
+    certBase64: '',
+    keyBase64: '',
+    skipTLSVerify: false,
     timeoutSeconds: 10,
     mcpResourceId: '',
     configurationAttempted: false,
@@ -429,7 +519,10 @@ export type RabbitMQState = {
   username: string;
   password: string;
   timeoutSeconds: number;
-  tlsInsecure: boolean;
+  caBase64: string;
+  certBase64: string;
+  keyBase64: string;
+  skipTLSVerify: boolean;
   mcpResourceId: string;
   configurationAttempted: boolean;
   draftTest: ResourceDraftTestState | null;
@@ -442,7 +535,10 @@ export function createRabbitMQState(): RabbitMQState {
     username: '',
     password: '',
     timeoutSeconds: 10,
-    tlsInsecure: false,
+    caBase64: '',
+    certBase64: '',
+    keyBase64: '',
+    skipTLSVerify: false,
     mcpResourceId: '',
     configurationAttempted: false,
     draftTest: null,
@@ -457,7 +553,10 @@ export type NATSState = {
   username: string;
   password: string;
   token: string;
-  tlsInsecure: boolean;
+  caBase64: string;
+  certBase64: string;
+  keyBase64: string;
+  skipTLSVerify: boolean;
   timeoutSeconds: number;
   mcpResourceId: string;
   configurationAttempted: boolean;
@@ -472,7 +571,10 @@ export function createNATSState(): NATSState {
     username: '',
     password: '',
     token: '',
-    tlsInsecure: false,
+    caBase64: '',
+    certBase64: '',
+    keyBase64: '',
+    skipTLSVerify: false,
     timeoutSeconds: 10,
     mcpResourceId: '',
     configurationAttempted: false,
@@ -489,6 +591,10 @@ export type MinIOState = {
   sessionToken: string;
   region: string;
   secure: boolean;
+  caBase64: string;
+  certBase64: string;
+  keyBase64: string;
+  skipTLSVerify: boolean;
   timeoutSeconds: number;
   mcpResourceId: string;
   configurationAttempted: boolean;
@@ -504,6 +610,10 @@ export function createMinIOState(): MinIOState {
     sessionToken: '',
     region: '',
     secure: false,
+    caBase64: '',
+    certBase64: '',
+    keyBase64: '',
+    skipTLSVerify: false,
     timeoutSeconds: 10,
     mcpResourceId: '',
     configurationAttempted: false,

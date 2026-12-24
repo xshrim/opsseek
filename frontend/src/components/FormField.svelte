@@ -32,6 +32,7 @@
         aria-label={labelNote}
         data-tooltip={labelNote}
       ></small>{/if}
+    <slot name="headingAction" />
   </div>
   <slot />
   {#if error || invalid}<small
@@ -53,7 +54,7 @@
   }
   .form-field-heading {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 6px;
     min-width: 0;
   }
@@ -63,22 +64,23 @@
   .form-field-label-note {
     position: relative;
     flex: 0 0 auto;
-    width: 14px;
-    height: 14px;
+    width: 10px;
+    height: 10px;
     color: var(--theme-fg-muted);
     cursor: help;
     opacity: 0.72;
   }
   .form-field-label-note::before {
     display: grid;
+    box-sizing: border-box;
     width: 100%;
     height: 100%;
     border: 1px solid currentColor;
     border-radius: 50%;
     content: 'i';
-    font-size: 10px;
+    font-size: 7px;
     font-weight: 700;
-    line-height: 12px;
+    line-height: 8px;
     place-items: center;
   }
   .form-field-label-note.warning {

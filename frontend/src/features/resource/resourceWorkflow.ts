@@ -2,7 +2,7 @@ import type { ResourceSchema } from '../../lib/api';
 
 export function parseRocketMQNameServers(input: string): string[] {
   return input
-    .split(input.includes(',') ? ',' : /\s+/)
+    .split(/[\s,]+/)
     .map((address) => address.trim())
     .filter(Boolean);
 }
@@ -12,6 +12,14 @@ export function resourceConfigTitle(kind: string, form = '') {
   if (kind === 'Repository')
     return form === 'Bundle' ? 'Bundle 上传' : 'Git 配置';
   return kind ? `${kind} 配置` : '配置资源';
+}
+
+export function resourceFieldTitle(
+  title: string | undefined,
+  fallback: string
+) {
+  const normalized = title?.trim();
+  return normalized || fallback;
 }
 
 export type DockerAccessMode = 'direct' | 'agent';
@@ -46,7 +54,7 @@ export function kubernetesConfigForSave(
   if (draft.connectionMode === 'kubeconfig') {
     return config;
   }
-  if (draft.server.trim()) config.server = draft.server.trim();
+  if (draft.server.trim()) config.server = normalizeHTTPAddress(draft.server);
   if (draft.skipTLSVerify) config.skip_tls_verify = true;
   return config;
 }
@@ -133,6 +141,77 @@ export function dockerHostSupportsTLS(value: string) {
     return (
       protocol === 'tcp:' || protocol === 'https:' || protocol === 'grpcs:'
     );
+  } catch {
+    return false;
+  }
+}
+
+export function elasticsearchURLSupportsTLS(value: string) {
+  try {
+    return new URL(normalizeHTTPAddress(value)).protocol.toLowerCase() === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function artifactURLSupportsTLS(value: string) {
+  try {
+    return new URL(normalizeHTTPAddress(value)).protocol.toLowerCase() === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function minioEndpointSupportsTLS(value: string) {
+  try {
+    return new URL(normalizeHTTPAddress(value)).protocol.toLowerCase() === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function nacosServiceAddressValid(value: string) {
+  try {
+    const parsed = new URL(normalizeHTTPAddress(value));
+    return (
+      ['http:', 'https:'].includes(parsed.protocol.toLowerCase()) &&
+      Boolean(parsed.host) &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.search &&
+      !parsed.hash
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function nacosServiceAddressSupportsTLS(value: string) {
+  try {
+    return new URL(normalizeHTTPAddress(value)).protocol.toLowerCase() === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function rabbitMQURLSupportsTLS(value: string) {
+  try {
+    return new URL(normalizeHTTPAddress(value)).protocol.toLowerCase() === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/** Normalize user-entered HTTP endpoints while preserving an explicit scheme. */
+export function normalizeHTTPAddress(value: string) {
+  const raw = value.trim();
+  if (!raw) return '';
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `http://${raw}`;
+}
+
+export function httpAddressSupportsTLS(value: string) {
+  try {
+    return new URL(normalizeHTTPAddress(value)).protocol.toLowerCase() === 'https:';
   } catch {
     return false;
   }
@@ -326,7 +405,7 @@ export function hostCredentialForSave(
   draft: HostConnectionDraft
 ): Record<string, string> {
   if (draft.accessMode === 'agent' && !draft.connectionOverride) return {};
-  return Object.fromEntries(
+    return Object.fromEntries(
     [
       ['password', draft.password],
       ['private_key', draft.privateKey],
@@ -456,7 +535,9 @@ export function buildResourceSchemaConfig(
       .map(([key, field]) => [
         key,
         normalizeResourceFieldValue(
-          values[key],
+          isHTTPAddressField(schema, key, field)
+            ? normalizeHTTPAddress(values[key])
+            : values[key],
           field.type,
           typeof field.items === 'object' &&
             field.items !== null &&
@@ -467,6 +548,17 @@ export function buildResourceSchemaConfig(
         )
       ])
   );
+}
+
+function isHTTPAddressField(
+  schema: ResourceSchema | null | undefined,
+  key: string,
+  field: { type?: string; format?: string }
+) {
+  if (!schema) return false;
+  if (schema.kind === 'KnowledgeBase' && key === 'base_url') return true;
+  if (field.format === 'uri') return true;
+  return ['url', 'service_url', 'api_url'].includes(key);
 }
 
 export function parseMCPHeaders(raw: string): Record<string, string> {
@@ -496,7 +588,7 @@ export function mcpConfigurationValid(
   if (!['streamable_http', 'sse'].includes(transport) || !urlValue.trim())
     return false;
   try {
-    const url = new URL(urlValue.trim());
+    const url = new URL(normalizeHTTPAddress(urlValue));
     if (
       !['http:', 'https:'].includes(url.protocol) ||
       url.username ||
@@ -519,7 +611,7 @@ export function mcpConfigForSave(input: {
 }): Record<string, unknown> {
   return {
     transport: input.transport,
-    url: input.url.trim(),
+    url: normalizeHTTPAddress(input.url),
     tool_allowlist: input.toolAllowlist
       .split(/[\n,]/)
       .map((item) => item.trim())

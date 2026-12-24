@@ -119,6 +119,36 @@ describe('request', () => {
     document.querySelector('base')?.remove();
   });
 
+  it('sends provider draft connection tests to the draft endpoint', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        Response.json({ status: 'succeeded', message: 'ok', latency_ms: 1 })
+      );
+    const draft = {
+      provider_id: 'provider-1',
+      scope_id: 'scope-1',
+      provider_type: 'openai_compatible',
+      protocol: 'chat_completions',
+      base_url: 'https://api.example.com/v1',
+      model_name: 'draft-model',
+      api_key: '',
+      timeout_seconds: 30,
+      context_window: 4096,
+      temperature: 0.2,
+      capabilities: ['text'],
+      stream: true
+    };
+    await api.testProviderDraft(draft);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe(
+      'http://localhost:5173/opsseek/api/v1/providers/test-draft'
+    );
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toEqual(draft);
+    document.querySelector('base')?.remove();
+  });
+
   it('unwraps the collection contract for skill version selectors', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(

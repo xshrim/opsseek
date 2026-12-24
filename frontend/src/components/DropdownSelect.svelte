@@ -195,6 +195,14 @@
   async function positionMenu() {
     await tick();
     if (!open || !root) return;
+    if (selectedValues.length > 0) {
+      const selectedOption = root.querySelector<HTMLElement>(
+        '.dropdown-select-option[aria-selected="true"], .option-list button.selected'
+      );
+      if (selectedOption && typeof selectedOption.scrollIntoView === 'function') {
+        selectedOption.scrollIntoView({ block: 'nearest' });
+      }
+    }
     const rect = (trigger ?? root).getBoundingClientRect();
     const padding = 8;
     const gap = 5;
@@ -219,15 +227,20 @@
 
   function mountMenu(menu: HTMLElement) {
     if (!floating) return;
-    menu.showPopover?.();
-    function dismissOnMove(event: Event) {
-      if (!root.contains(event.target as Node)) open = false;
+    try {
+      menu.showPopover?.();
+    } catch {
+      menu.removeAttribute('popover');
     }
-    document.addEventListener('scroll', dismissOnMove, true);
+    function dismissOnMove(event: Event) {
+      if (!root.contains(event.target as Node)) {
+        open = false;
+        menuStyle = '';
+      }
+    }
     document.addEventListener('pointerdown', dismissOnMove, true);
     return {
       destroy() {
-        document.removeEventListener('scroll', dismissOnMove, true);
         document.removeEventListener('pointerdown', dismissOnMove, true);
       }
     };

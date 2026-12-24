@@ -5,6 +5,7 @@
   import McpServerSelect from './McpServerSelect.svelte';
   import ResourceBasicConfigStep from './ResourceBasicConfigStep.svelte';
   import KnowledgeBaseFields from './KnowledgeBaseFields.svelte';
+  import ArtifactConnectionStep from './ArtifactConnectionStep.svelte';
   import KnowledgeIndexStatus from './KnowledgeIndexStatus.svelte';
   import ResourceRelationsSection from './ResourceRelationsSection.svelte';
   import ResourceConfigPreview from './ResourceConfigPreview.svelte';
@@ -24,12 +25,16 @@
   } from './resourceEditorRegistry';
   import {
     resourceCategoryOptions,
+    resourceCategoryFor,
     resourceSchemaForSelection
   } from './resourceCatalog';
   import {
     visibleSchemaFields,
     buildResourceSchemaConfig,
-    resourceConfigTitle
+    resourceConfigTitle,
+    artifactURLSupportsTLS,
+    dockerTLSValueForSave,
+    normalizeHTTPAddress
   } from './resourceWorkflow';
   import {
     publishBundle,
@@ -103,6 +108,10 @@
   let resourceConfig = JSON.stringify(original?.config ?? {}, null, 2);
   let genericTimeoutSeconds = Number(original?.config.timeout_seconds ?? 60);
   let schemaMcpId = original?.agent_ref ?? '';
+  let artifactTLSCA = '';
+  let artifactTLSCert = '';
+  let artifactTLSKey = '';
+  let artifactSkipTLSVerify = Boolean(original?.config?.tls_insecure);
   let advanced = false;
   let generation = 0;
   let disposed = false;
@@ -115,6 +124,9 @@
   $: createSchema = resourceSchemaForSelection(schemas, category, form);
   $: resourceKind = editor?.kind ?? createSchema?.kind ?? category;
   $: isKnowledgeBase = resourceKind === 'KnowledgeBase';
+  $: isArtifact = resourceKind === 'Artifact';
+  $: if (editor && resourceCategoryFor({ kind: editor.kind }) !== category)
+    editor = resourceEditorFor(category)?.({ form });
   $: if (isKnowledgeBase && !resourceConfigValues.source_type)
     resourceConfigValues = { ...resourceConfigValues, source_type: 'local' };
   $: mcpServers = resources
@@ -149,9 +161,11 @@
     scopeId = '';
 
   function selectType(nextCategory: string, nextForm: string) {
+    const selectedForm =
+      nextForm || resourceCategoryOptions[nextCategory]?.[0] || '';
     category = nextCategory;
-    form = nextForm || resourceCategoryOptions[nextCategory]?.[0] || '';
-    editor = resourceEditorFor(category)?.({ form });
+    form = selectedForm;
+    editor = resourceEditorFor(nextCategory)?.({ form: selectedForm });
     if (parent) return;
     advanced = false;
     resourceConfigValues = {};
@@ -159,6 +173,10 @@
     resourceConfig = '{}';
     genericTimeoutSeconds = 60;
     schemaMcpId = '';
+    artifactTLSCA = '';
+    artifactTLSCert = '';
+    artifactTLSKey = '';
+    artifactSkipTLSVerify = false;
   }
   function toggleAdvanced() {
     if (editor?.group === 'managed')
@@ -297,7 +315,11 @@
     resourceSensitiveValues,
     resourceConfig,
     genericTimeoutSeconds,
-    schemaMcpId
+    schemaMcpId,
+    artifactTLSCA,
+    artifactTLSCert,
+    artifactTLSKey,
+    artifactSkipTLSVerify
   ]);
   $: connectionChanged =
     !editing ||
@@ -310,7 +332,11 @@
           resourceSensitiveValues,
           resourceConfig,
           genericTimeoutSeconds,
-          schemaMcpId
+          schemaMcpId,
+          artifactTLSCA,
+          artifactTLSCert,
+          artifactTLSKey,
+          artifactSkipTLSVerify
         ]));
   $: metadataChanges = changedFields(original ?? {}, {
     name: metadata.name,
@@ -410,22 +436,47 @@
       resourceBasicConfigurationAttempted = true;
       throw new Error('请填写所有必填配置项。');
     }
-    const config = buildResourceSchemaConfig(
-      createSchema,
-      resourceConfigValues,
-      resourceConfig
-    );
+    const config = isArtifact
+      ? {
+          url: normalizeHTTPAddress(resourceConfigValues.url ?? ''),
+          provider: resourceConfigValues.provider?.trim() ?? '',
+          namespace: resourceConfigValues.namespace?.trim() ?? '',
+          ...(artifactURLSupportsTLS(resourceConfigValues.url ?? '')
+            ? { tls_insecure: artifactSkipTLSVerify }
+            : {})
+        }
+      : buildResourceSchemaConfig(
+            createSchema,
+            resourceConfigValues,
+            resourceConfig
+          );
     if (resourceSupportsEndpointTimeout(resourceKind))
       config.timeout_seconds = genericTimeoutSeconds;
-    const credential = schemaSecret(
-      createSchema,
-      Object.fromEntries(
-        visibleSchemaFields(createSchema, resourceConfigValues).map(([key]) => [
-          key,
-          resourceSensitiveValues[key] ?? ''
-        ])
-      )
-    );
+    const sensitive = isArtifact
+      ? {
+          username: resourceSensitiveValues.username ?? '',
+          password: resourceSensitiveValues.password ?? '',
+          token: resourceSensitiveValues.token ?? '',
+          ...(artifactURLSupportsTLS(resourceConfigValues.url ?? '')
+            ? {
+                tls_ca: artifactTLSCA.trim()
+                  ? dockerTLSValueForSave(artifactTLSCA)
+                  : '',
+                tls_cert: artifactTLSCert.trim()
+                  ? dockerTLSValueForSave(artifactTLSCert)
+                  : '',
+                tls_key: artifactTLSKey.trim()
+                  ? dockerTLSValueForSave(artifactTLSKey)
+                  : ''
+              }
+            : {})
+        }
+      : Object.fromEntries(
+          visibleSchemaFields(createSchema, resourceConfigValues).map(
+            ([key]) => [key, resourceSensitiveValues[key] ?? '']
+          )
+        );
+    const credential = schemaSecret(createSchema, sensitive);
     return {
       kind: resourceKind,
       scope_id: scopeId,
@@ -439,6 +490,12 @@
   }
   function resourceSchemaConfigurationComplete() {
     if (isAgent && !schemaMcpId) return false;
+    if (isArtifact)
+      return Boolean(
+        resourceConfigValues.url?.trim() &&
+        resourceConfigValues.provider?.trim() &&
+        resourceConfigValues.namespace?.trim()
+      );
     if (resourceKind === 'KnowledgeBase') {
       const sourceType = resourceConfigValues.source_type || 'local';
       if (sourceType === 'local')
@@ -574,16 +631,13 @@
               resources={mcpServers}
               invalid={editor.state.configurationAttempted &&
                 !editor.state.mcpResourceId}
+              labelNote={editor.kind === 'Host'
+                ? '未指定目标时，MCP Agent 使用 HOST_MCP_* 环境变量；未配置时采集 Agent 所在主机。'
+                : ''}
               {onAdd}
               {expanded}
               onToggle={toggleAdvanced}
             />
-            {#if editor.kind === 'Host'}
-              <p class="docker-field-help">
-                未指定目标时，MCP Agent 使用 HOST_MCP_* 环境变量，未配置时采集
-                Agent 所在主机。
-              </p>
-            {/if}
           {:else}
             <McpServerSelect
               bind:value={schemaMcpId}
@@ -598,7 +652,10 @@
             {#if editor.group === 'database'}
               <DatabaseFields bind:editor {savedCredential} />
             {:else if editor.group === 'connector'}
-              <ConnectorFields bind:editor />
+              <ConnectorFields
+                bind:editor
+                credentialConfigured={savedCredential}
+              />
             {:else}
               <ManagedFields bind:editor {savedCredential} />
             {/if}
@@ -643,6 +700,17 @@
                 attempted={resourceBasicConfigurationAttempted}
                 methods={createSchema?.schema.properties?.search_method?.enum ??
                   []}
+              />
+            {:else if isArtifact}
+              <ArtifactConnectionStep
+                bind:values={resourceConfigValues}
+                bind:sensitiveValues={resourceSensitiveValues}
+                bind:caBase64={artifactTLSCA}
+                bind:certBase64={artifactTLSCert}
+                bind:keyBase64={artifactTLSKey}
+                bind:skipTLSVerify={artifactSkipTLSVerify}
+                credentialConfigured={savedCredential}
+                configurationAttempted={resourceBasicConfigurationAttempted}
               />
             {:else}
               <ResourceSchemaFields

@@ -11,7 +11,8 @@ import {
   hostCredentialForSave,
   kubernetesConfigForSave,
   kubernetesCredentialForSave,
-  kubernetesKubeconfigText
+  kubernetesKubeconfigText,
+  normalizeHTTPAddress
 } from './resourceWorkflow';
 
 export type DraftConnectionResult = {
@@ -86,7 +87,7 @@ export async function testKubernetesDraft(
   }
   const result = await api.testDraftConnection('kubernetes', {
     kubeconfig: kubernetesKubeconfigText(draft.kubeconfig),
-    server: draft.server,
+    server: normalizeHTTPAddress(draft.server),
     ca: draft.caBase64,
     token: draft.token,
     client_cert: draft.certBase64,

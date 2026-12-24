@@ -60,10 +60,7 @@ export function repositoryRevisionFromEndpoint(
         ? { branch, commitID }
         : { branch: '', commitID: '' };
     }
-    const legacyPrefix = `${url.trim()} (`;
-    if (!selection.startsWith(legacyPrefix) || !selection.endsWith(')'))
-      return { branch: '', commitID: '' };
-    selection = selection.slice(legacyPrefix.length, -1);
+    return { branch: '', commitID: '' };
   } else if (selection.includes(' [') && selection.endsWith(']')) {
     selection = selection.slice(selection.lastIndexOf(' [') + 2, -1);
     const separator = selection.lastIndexOf('·');

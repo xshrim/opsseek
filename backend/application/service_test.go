@@ -383,7 +383,6 @@ func TestDiagnosticResourceTypeUsesCatalogLabel(t *testing.T) {
 		{kind: "TongRDS", want: "键值库"},
 		{kind: "MongoDB", want: "文档库"},
 		{kind: "Elasticsearch", want: "检索库"},
-		{kind: "ElasticSearch", want: "检索库"},
 		{kind: "Kafka", want: "消息队列"},
 		{kind: "PostgreSQL", want: "关系库"},
 		{kind: "MySQL", want: "关系库"},

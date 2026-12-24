@@ -78,3 +78,15 @@ func TestHealthAcceptsCoreNATSWithoutJetStream(t *testing.T) {
 		t.Fatalf("Health() JetStream = %#v, want unavailable reason", health["jetstream"])
 	}
 }
+
+func TestTLSConfigurationRequiresClientCertificateAndKeyTogether(t *testing.T) {
+	if _, err := natsTLSConfig(ConnectionInput{TLSCert: "Y2VydA=="}); err == nil {
+		t.Fatal("natsTLSConfig accepted a client certificate without a key")
+	}
+	if _, err := natsTLSConfig(ConnectionInput{TLSKey: "a2V5"}); err == nil {
+		t.Fatal("natsTLSConfig accepted a client key without a certificate")
+	}
+	if _, err := natsTLSConfig(ConnectionInput{TLSCA: "not-base64"}); err == nil {
+		t.Fatal("natsTLSConfig accepted invalid CA material")
+	}
+}

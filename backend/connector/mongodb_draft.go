@@ -13,6 +13,11 @@ type MongoDBDraftCheck struct {
 	LatencyMS int64  `json:"latency_ms"`
 }
 
+func TestMongoDBDraft(ctx context.Context, in MongoDBDraftInput) error {
+	_, err := mt.Health(ctx, in.ConnectionInput)
+	return err
+}
+
 func (s *Service) TestMongoDBDraft(ctx context.Context, in MongoDBDraftInput) (MongoDBDraftCheck, error) {
 	started := time.Now()
 	out := MongoDBDraftCheck{Status: "failed"}

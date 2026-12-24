@@ -5,7 +5,7 @@ import {
   type DiagnosisCommandState
 } from './diagnosisCommands';
 
-function sessionCommands() {
+function sessionCommands(validationMessage = '') {
   const state = {
     selectedSessionID: 's',
     applicationIDs: [],
@@ -19,6 +19,7 @@ function sessionCommands() {
     .mockResolvedValue({ id: 'q', guidance_for: 'active' });
   const replaceDiagnosisTargets = vi.fn();
   const onError = vi.fn();
+  const focusModel = vi.fn();
   const clear = vi.fn();
   const updateDiagnosisQueuedMessage = vi.fn();
   const followQuestion = vi.fn();
@@ -39,7 +40,9 @@ function sessionCommands() {
     confirm: vi.fn(),
     prompt: vi.fn(),
     resetStreamState: vi.fn(),
-    onError
+    onError,
+    validateModel: () => validationMessage,
+    focusModel
   });
   return {
     commands,
@@ -49,9 +52,20 @@ function sessionCommands() {
     askDiagnosis,
     replaceDiagnosisTargets,
     onError,
+    focusModel,
     clear
   };
 }
+
+it('blocks submission and preserves the composer when the model is invalid', async () => {
+  const { commands, askDiagnosis, onError, focusModel, clear } =
+    sessionCommands('请选择一个可用的诊断模型后再发送。');
+  await commands.submitDiagnosisMessage('read', clear);
+  expect(askDiagnosis).not.toHaveBeenCalled();
+  expect(clear).not.toHaveBeenCalled();
+  expect(onError).toHaveBeenCalledWith('请选择一个可用的诊断模型后再发送。');
+  expect(focusModel).toHaveBeenCalledOnce();
+});
 
 it('waits for application and resource edits before submitting a follow-up', async () => {
   const { commands, askDiagnosis, replaceDiagnosisTargets, clear } =

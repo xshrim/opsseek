@@ -97,7 +97,10 @@
   on:submit|preventDefault
 >
   <div class="docker-form-grid">
-    <FormField label="目标主机" invalid={configurationAttempted && !valid}
+    <FormField
+      label="目标主机"
+      labelNote="留空时采集当前运行环境的 Linux procfs；SSH 凭据不会进入资源配置或模型上下文。"
+      invalid={configurationAttempted && !valid}
       ><TextInput
         bind:value={host}
         on:input={onConfigurationChange}
@@ -155,13 +158,15 @@
         />
       </label>
       {#if authMethod === 'password'}
-        <label class="host-password">
-          <span
-            >SSH 密码{#if !credentialConfigured}<i
-                class="required-mark"
-                aria-hidden="true">*</i
-              >{/if}</span
-          >
+        <FormField
+          label="SSH 密码"
+          required={!credentialConfigured}
+          labelNote={credentialConfigured
+            ? '凭据已导入并加密保存；留空会保留现有凭据，重新导入可替换。'
+            : ''}
+          className="host-password"
+          asLabel={false}
+        >
           <PasswordInput
             bind:value={password}
             on:input={onConfigurationChange}
@@ -171,7 +176,7 @@
             ariaLabel="SSH 密码"
             secretLabel="SSH 密码"
           />
-        </label>
+        </FormField>
         <label
           class="host-known-hosts"
           class:invalid={Boolean(fileErrors.knownHosts)}
@@ -220,16 +225,18 @@
             secretLabel="私钥口令"
           />
         </label>
-        <label
-          class="host-private-key"
-          class:invalid={Boolean(fileErrors.privateKey)}
+        <FormField
+          label="私钥"
+          required={!credentialConfigured}
+          labelNote={credentialConfigured
+            ? '凭据已导入并加密保存；留空会保留现有凭据，重新导入可替换。'
+            : ''}
+          className="host-private-key"
+          asLabel={false}
+          invalid={Boolean(fileErrors.privateKey)}
+          error={fileErrors.privateKey}
         >
           <span class="docker-credential-label"
-            ><span
-              >私钥{#if !credentialConfigured}<i
-                  class="required-mark"
-                  aria-hidden="true">*</i
-                >{/if}</span
             ><span class="docker-file-picker"
               >{#if selectedFileNames.privateKey}<small
                   >{selectedFileNames.privateKey}</small
@@ -258,10 +265,7 @@
             spellcheck={false}
             required={!credentialConfigured}
           />
-          {#if fileErrors.privateKey}<small class="field-error"
-              >{fileErrors.privateKey}</small
-            >{/if}
-        </label>
+        </FormField>
         <label
           class="host-known-hosts"
           class:invalid={Boolean(fileErrors.knownHosts)}
@@ -300,13 +304,5 @@
         </label>
       {/if}
     </div>
-  {:else}
-    <p class="docker-field-help">
-      未填写目标主机时使用当前运行环境的 Linux procfs；SSH
-      凭据不会进入资源配置或模型上下文。
-    </p>
   {/if}
-  {#if credentialConfigured}<p class="docker-field-help">
-      凭据已导入并加密保存；留空会保留现有凭据，重新导入可替换。
-    </p>{/if}
 </form>

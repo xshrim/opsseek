@@ -110,13 +110,8 @@ func (s *store) List(ctx context.Context, pagination Pagination, kind string, la
 	args := make([]any, 0, 3)
 	base, args = appendResourceVisibility(base, args, ctx, "resource")
 	if kind != "" {
-		if kind == "ElasticSearch" {
-			args = append(args, []string{"ElasticSearch", "Elasticsearch"})
-			base += " AND resource.kind = ANY($" + strconv.Itoa(len(args)) + "::text[])"
-		} else {
-			args = append(args, kind)
-			base += " AND resource.kind = $" + strconv.Itoa(len(args))
-		}
+		args = append(args, kind)
+		base += " AND resource.kind = $" + strconv.Itoa(len(args))
 	}
 	if form := strings.TrimSpace(pagination.Form); form != "" {
 		args = append(args, form)
@@ -230,7 +225,7 @@ func (s *store) attachConnectionChecks(ctx context.Context, items []Resource) er
 }
 
 const resourceFormExpression = `COALESCE(NULLIF(resource.form, ''), NULLIF(resource.config->>'form', ''), CASE
-    WHEN resource.kind IN ('Host', 'KnowledgeBase', 'Docker', 'Kubernetes', 'Nacos', 'Nginx', 'TongHttpServer', 'MongoDB', 'Redis', 'TongRDS', 'Kafka', 'RocketMQ', 'RabbitMQ', 'NATS', 'ElasticSearch', 'Elasticsearch', 'OceanBase', 'Oracle', 'MySQL', 'PostgreSQL', 'MinIO', 'Prometheus', 'Loki', 'Tempo', 'Jaeger', 'Skywalking', 'Alertmanager') THEN 'Direct'
+    WHEN resource.kind IN ('Host', 'KnowledgeBase', 'Docker', 'Kubernetes', 'Nacos', 'Nginx', 'TongHttpServer', 'MongoDB', 'Redis', 'TongRDS', 'Kafka', 'RocketMQ', 'RabbitMQ', 'NATS', 'Elasticsearch', 'OceanBase', 'Oracle', 'MySQL', 'PostgreSQL', 'MinIO', 'Prometheus', 'Loki', 'Tempo', 'Jaeger', 'Skywalking', 'Alertmanager') THEN 'Direct'
     ELSE COALESCE(NULLIF(resource.config->>'provider', ''), CASE resource.kind
     WHEN 'Artifact' THEN 'Generic'
     WHEN 'Repository' THEN 'Git'

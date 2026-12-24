@@ -25,6 +25,7 @@
     PostgreSQLCompatible: 'database',
     Oracle: 'database',
     OceanBase: 'database',
+    MongoDB: 'database',
     TongRDS: 'database',
     Redis: 'cache',
     Kafka: 'messaging',

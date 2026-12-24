@@ -190,15 +190,6 @@ const toolsByKind: Record<string, ResourceTool[]> = {
     tool('elasticsearch_shards', '读取 Elasticsearch 分片分配摘要'),
     tool('elasticsearch_settings', '读取选定的 Elasticsearch 集群配置'),
     tool('elasticsearch_index_mapping', '读取指定索引的映射')
-  ],
-  ElasticSearch: [
-    tool('elasticsearch_health', '读取 Elasticsearch 集群健康状态'),
-    tool('elasticsearch_cluster_info', '读取 Elasticsearch 集群元数据'),
-    tool('elasticsearch_nodes', '列出 Elasticsearch 节点和角色'),
-    tool('elasticsearch_indices', '列出用户索引及存储、文档指标'),
-    tool('elasticsearch_shards', '读取 Elasticsearch 分片分配摘要'),
-    tool('elasticsearch_settings', '读取选定的 Elasticsearch 集群配置'),
-    tool('elasticsearch_index_mapping', '读取指定索引的映射')
   ]
 };
 

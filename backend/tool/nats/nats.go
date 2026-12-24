@@ -1,8 +1,11 @@
 package nats
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +19,9 @@ import (
 )
 
 type ConnectionInput struct {
+	TLSCA          string `json:"tls_ca,omitempty"`
+	TLSCert        string `json:"tls_cert,omitempty"`
+	TLSKey         string `json:"tls_key,omitempty"`
 	URL            string `json:"url,omitempty"`
 	MonitoringURL  string `json:"monitoring_url,omitempty"`
 	Username       string `json:"username,omitempty"`
@@ -78,10 +84,59 @@ func connect(in ConnectionInput) (*gnats.Conn, error) {
 	} else if strings.TrimSpace(in.Username) != "" {
 		options = append(options, gnats.UserInfo(strings.TrimSpace(in.Username), in.Password))
 	}
-	if in.TLSInsecure {
-		options = append(options, gnats.Secure(&tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}))
+	tlsEnabled := in.TLSInsecure || strings.TrimSpace(in.TLSCA) != "" || strings.TrimSpace(in.TLSCert) != "" || strings.TrimSpace(in.TLSKey) != ""
+	if tlsEnabled {
+		tlsConfig, err := natsTLSConfig(in)
+		if err != nil {
+			return nil, err
+		}
+		options = append(options, gnats.Secure(tlsConfig))
 	}
 	return gnats.Connect(raw, options...)
+}
+
+func natsTLSConfig(in ConnectionInput) (*tls.Config, error) {
+	config := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: in.TLSInsecure}
+	if strings.TrimSpace(in.TLSCA) != "" {
+		ca, err := natsTLSMaterial([]byte(in.TLSCA))
+		if err != nil {
+			return nil, fmt.Errorf("decode NATS CA certificate: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(ca) {
+			return nil, errors.New("NATS CA certificate is not valid PEM")
+		}
+		config.RootCAs = pool
+	}
+	certText, keyText := strings.TrimSpace(in.TLSCert), strings.TrimSpace(in.TLSKey)
+	if certText == "" && keyText == "" {
+		return config, nil
+	}
+	if certText == "" || keyText == "" {
+		return nil, errors.New("NATS client certificate and key must be provided together")
+	}
+	cert, err := natsTLSMaterial([]byte(certText))
+	if err != nil {
+		return nil, fmt.Errorf("decode NATS client certificate: %w", err)
+	}
+	key, err := natsTLSMaterial([]byte(keyText))
+	if err != nil {
+		return nil, fmt.Errorf("decode NATS client key: %w", err)
+	}
+	clientCert, err := tls.X509KeyPair(cert, key)
+	if err != nil {
+		return nil, fmt.Errorf("parse NATS client certificate: %w", err)
+	}
+	config.Certificates = []tls.Certificate{clientCert}
+	return config, nil
+}
+
+func natsTLSMaterial(raw []byte) ([]byte, error) {
+	value := bytes.TrimSpace(raw)
+	if bytes.Contains(value, []byte("-----BEGIN")) {
+		return value, nil
+	}
+	return base64.StdEncoding.DecodeString(strings.Join(strings.Fields(string(value)), ""))
 }
 
 func withJetStream(ctx context.Context, in ConnectionInput, fn func(*gnats.Conn, gnats.JetStreamContext) (any, error)) (any, error) {
@@ -200,7 +255,7 @@ func ConsumerInfo(ctx context.Context, in ConnectionInput, stream, consumer stri
 }
 
 func Connections(ctx context.Context, in ConnectionInput) (any, error) {
-	base := strings.TrimRight(strings.TrimSpace(in.MonitoringURL), "/")
+	base := strings.TrimRight(normalizeHTTPURL(in.MonitoringURL), "/")
 	if base == "" {
 		return nil, errors.New("monitoring_url is required for nats_connections")
 	}
@@ -230,4 +285,12 @@ func Connections(ctx context.Context, in ConnectionInput) (any, error) {
 		return nil, err
 	}
 	return output, nil
+}
+
+func normalizeHTTPURL(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || strings.Contains(trimmed, "://") {
+		return trimmed
+	}
+	return "http://" + trimmed
 }

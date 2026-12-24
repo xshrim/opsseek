@@ -1,20 +1,30 @@
 <script lang="ts">
   import FormField from '../../components/FormField.svelte';
   import PasswordInput from '../../components/PasswordInput.svelte';
-  import Switch from '../../components/Switch.svelte';
   import TextInput from '../../components/TextInput.svelte';
+  import TlsCredentialFields from './TlsCredentialFields.svelte';
+  import {
+    dockerTLSValueValid,
+    rabbitMQURLSupportsTLS
+  } from './resourceWorkflow';
   export let url = '';
   export let username = '';
   export let password = '';
+  export let caBase64 = '';
+  export let certBase64 = '';
+  export let keyBase64 = '';
+  export let skipTLSVerify = false;
   export let timeoutSeconds = 10;
-  export let tlsInsecure = false;
+  export let credentialConfigured = false;
   export let configurationAttempted = false;
   export let onConfigurationChange = () => {};
+
+  $: tlsSupported = rabbitMQURLSupportsTLS(url);
 </script>
 
 <div class="docker-form-grid">
   <FormField
-    label="Management API URL"
+    label="Management API 地址"
     required
     invalid={configurationAttempted && !url.trim()}
     ><TextInput
@@ -43,11 +53,23 @@
       bind:value={timeoutSeconds}
       on:input={onConfigurationChange}
     /></FormField
-  ><label class="docker-agent-override-toggle"
-    ><span>跳过 TLS 校验</span><Switch
-      bind:checked={tlsInsecure}
-      ariaLabel="跳过 TLS 校验"
-      on:change={onConfigurationChange}
-    /></label
   >
+</div>
+
+<div class="rabbitmq-tls-fields tls-fields-wrapper">
+  <TlsCredentialFields
+    bind:ca={caBase64}
+    bind:cert={certBase64}
+    bind:key={keyBase64}
+    bind:skipVerify={skipTLSVerify}
+    {configurationAttempted}
+    {credentialConfigured}
+    disabled={!tlsSupported}
+    validate={dockerTLSValueValid}
+    help={tlsSupported
+      ? 'CA 证书、客户端证书和私钥支持粘贴 PEM 文本或 Base64 编码，也支持导入 PEM 文件。客户端证书和私钥必须成对。'
+      : '当前 Management API 地址不是 HTTPS，TLS 客户端配置不可用。请输入 HTTPS 地址后再配置。'}
+    legend="TLS 客户端配置（可选）"
+    onChange={onConfigurationChange}
+  />
 </div>

@@ -7,6 +7,7 @@
   export let value = '';
   export let resources: Resource[];
   export let invalid = false;
+  export let labelNote = '';
   export let onAdd: (() => void) | undefined;
   export let expanded: boolean | undefined = undefined;
   export let onToggle: () => void = () => {};
@@ -20,7 +21,7 @@
 </script>
 
 <div class="agent-connection-row">
-  <FormField label="关联 MCP" asLabel={false} required {invalid}>
+  <FormField label="关联 MCP" {labelNote} asLabel={false} required {invalid}>
     <DropdownSelect
       floating
       bind:value
@@ -63,7 +64,8 @@
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: end;
     gap: 12px;
-    max-width: 620px;
+    width: 100%;
+    max-width: none;
     margin-bottom: 12px;
   }
   .agent-advanced-link,

@@ -108,7 +108,7 @@ export type DiagnosisCommandOptions = {
   session: DiagnosisSessionActions;
   getState: () => DiagnosisCommandState;
   updateState: (patch: Partial<DiagnosisCommandState>) => void;
-  runAction: (operation: () => Promise<void>) => Promise<void>;
+  runAction: (operation: () => Promise<void>) => Promise<boolean | void>;
   openDiagnosis: (sessionID: string) => Promise<unknown>;
   refreshDiagnosis: (sessionID?: string) => Promise<void>;
   scrollToQuestion: (messageID?: string, content?: string) => Promise<void>;
@@ -116,6 +116,8 @@ export type DiagnosisCommandOptions = {
   prompt: (message: string, initialValue: string) => string | null;
   onError: (message: string) => void;
   resetStreamState: () => void;
+  validateModel: () => string;
+  focusModel: () => void;
 };
 
 export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
@@ -124,6 +126,14 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
     string,
     { saved: Selection; done: Promise<boolean> }
   >();
+
+  function ensureModelAvailable() {
+    const message = options.validateModel();
+    if (!message) return true;
+    options.onError(message);
+    options.focusModel();
+    return false;
+  }
 
   async function selectionReady(sessionID: string) {
     while (pending.has(sessionID)) {
@@ -141,7 +151,7 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
     }
     const content = question.trim();
     if (!content) return;
-    await options.runAction(async () => {
+    return options.runAction(async () => {
       const { result: session, stopRequested } = await options.session.submit(
         () =>
           options.session.startDiagnosis({
@@ -216,7 +226,7 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
     const { active, paused } = diagnosisActivity(state.snapshot);
     const activeExecution =
       paused || active || (!state.snapshot && state.generating);
-    await options.runAction(async () => {
+    return options.runAction(async () => {
       const ask = () =>
         options.session.askDiagnosis(state.selectedSessionID, {
           content,
@@ -282,6 +292,7 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
     setComposerText: (value: string) => void,
     forceGuide = false
   ) {
+    if (!ensureModelAvailable()) return;
     const state = options.getState();
     const content =
       composerText.trim() ||
@@ -294,11 +305,12 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       !(await selectionReady(state.selectedSessionID))
     )
       return;
+    let succeeded: boolean | void;
     if (!state.selectedSessionID) {
-      await startDiagnosis(content);
+      succeeded = await startDiagnosis(content);
     } else if (state.queuedEditMessageID) {
       const messageID = state.queuedEditMessageID;
-      await options.runAction(async () => {
+      succeeded = await options.runAction(async () => {
         await options.session.updateDiagnosisQueuedMessage(
           state.selectedSessionID,
           messageID,
@@ -314,10 +326,12 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
           await options.refreshDiagnosis(state.selectedSessionID);
         }
       });
-      options.updateState({ queuedEditMessageID: '' });
     } else {
-      await sendDiagnosisFollowup(content, forceGuide);
+      succeeded = await sendDiagnosisFollowup(content, forceGuide);
     }
+    if (succeeded === false) return;
+    if (state.queuedEditMessageID)
+      options.updateState({ queuedEditMessageID: '' });
     setComposerText('');
     options.updateState({
       skillID: '',
@@ -354,6 +368,7 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       !(await selectionReady(state.selectedSessionID))
     )
       return;
+    if (!ensureModelAvailable()) return;
     await options.runAction(async () => {
       await options.session.guideDiagnosisQueuedMessage(
         state.selectedSessionID,
@@ -517,6 +532,7 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
     const state = options.getState();
     const content = state.editDraft.trim();
     if (!content || !state.selectedSessionID || !state.snapshot) return;
+    if (!ensureModelAvailable()) return;
     if (!(await selectionReady(state.selectedSessionID))) return;
     const originalID = state.editingMessageID;
     if (!diagnosisActivity(state.snapshot).canEdit || state.submissionPending) {

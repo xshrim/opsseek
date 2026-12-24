@@ -111,6 +111,8 @@
   let providerEditorMessage = '';
   let providerEditorMessageTone: 'success' | 'error' = 'success';
   let providerEditorMessageTimer: number | null = null;
+  let providerDraftTestOverride:
+    NonNullable<Provider['last_connection_test']> | undefined;
   let engineEditorMessage = '';
   let engineEditorMessageTone: 'success' | 'error' = 'success';
   let engineEditorMessageTimer: number | null = null;
@@ -306,8 +308,9 @@
     (item) => item.id === selectedProviderId
   );
   $: providerDraftTest = providerDraft.id
-    ? sourceProviders.find((item) => item.id === providerDraft.id)
-        ?.last_connection_test
+    ? (providerDraftTestOverride ??
+      sourceProviders.find((item) => item.id === providerDraft.id)
+        ?.last_connection_test)
     : undefined;
   $: filteredProviders = sourceProviders.filter(providerMatches);
   $: selectedEngine =
@@ -405,6 +408,7 @@
     selectedProviderId = provider.id;
     drawerOpen = true;
     editingProvider = false;
+    providerDraftTestOverride = undefined;
     clearProviderEditorMessage();
     providerDraft = toDraft(provider);
   }
@@ -439,6 +443,7 @@
   function openNewProvider() {
     if (editingProvider && !providerDraft.id) return;
     providerDraft = { ...emptyProvider(), scopeId };
+    providerDraftTestOverride = undefined;
     providerErrors = {};
     clearProviderEditorMessage();
     editingProvider = true;
@@ -447,6 +452,7 @@
   function openEditProvider() {
     if (selectedProvider) {
       providerDraft = toDraft(selectedProvider);
+      providerDraftTestOverride = undefined;
       providerErrors = {};
       clearProviderEditorMessage();
       editingProvider = true;
@@ -455,6 +461,7 @@
   }
   function cancelProviderEdit() {
     providerErrors = {};
+    providerDraftTestOverride = undefined;
     clearProviderEditorMessage();
     editingProvider = false;
     if (selectedProvider) providerDraft = toDraft(selectedProvider);
@@ -762,6 +769,7 @@
       providerDraft = toDraft(
         refreshedProviders.find((item) => item.id === saved.id) ?? saved
       );
+      providerDraftTestOverride = undefined;
       providerErrors = {};
       providerEditorNotice('渠道已保存');
       editingProvider = false;
@@ -924,17 +932,49 @@
     if (!provider || providerIsTesting(provider.id)) return;
     testingProviders = { ...testingProviders, [provider.id]: true };
     try {
-      const model =
-        (provider.id === selectedProviderId && providerDraft.id
-          ? providerDraft.defaultModel
-          : provider.config.default_model) ||
-        provider.config.models[0]?.name ||
-        '';
-      const result: AIConnectionResult = await api.testProvider(provider.id, {
-        scope_id: scopeId,
-        model_name: model,
-        stream: true
-      });
+      const testingDraft = Boolean(
+        editingProvider && provider.id === providerDraft.id && providerDraft.id
+      );
+      const model = testingDraft
+        ? providerDraft.defaultModel || providerDraft.models[0]?.name || ''
+        : provider.config.default_model ||
+          provider.config.models[0]?.name ||
+          '';
+      const result: AIConnectionResult = testingDraft
+        ? await api.testProviderDraft({
+            provider_id: provider.id,
+            scope_id: providerDraft.scopeId || scopeId,
+            provider_type: providerDraft.providerType,
+            protocol: providerDraft.protocol,
+            base_url: providerDraft.baseUrl,
+            model_name: model,
+            api_key: providerDraft.apiKey.trim(),
+            timeout_seconds: providerDraft.timeoutSeconds,
+            context_window:
+              providerDraft.models.find((item) => item.name === model)
+                ?.context_window_tokens ?? 128000,
+            temperature:
+              providerDraft.models.find((item) => item.name === model)
+                ?.temperature ?? 0.2,
+            capabilities: providerDraft.models.find(
+              (item) => item.name === model
+            )?.tags ?? [...defaultModelTags],
+            stream: true
+          })
+        : await api.testProvider(provider.id, {
+            scope_id: scopeId,
+            model_name: model,
+            stream: true
+          });
+      if (testingDraft) {
+        providerDraftTestOverride = {
+          status: result.status,
+          message: result.message,
+          latency_ms: result.latency_ms,
+          checked_at: new Date().toISOString()
+        };
+        return;
+      }
       const refreshed = await reloadProviders();
       const checkedAt = new Date().toISOString();
       const updated = refreshed.map((item) =>

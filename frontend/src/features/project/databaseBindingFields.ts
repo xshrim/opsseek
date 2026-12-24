@@ -25,6 +25,7 @@ export function databaseBindingFields(kind: string, mode = '') {
     placeholder: '例如 ORDERS'
   };
   if (kind === 'MySQL') return [database, username];
+  if (kind === 'MongoDB') return [database];
   if (kind === 'Oracle')
     return [
       service,

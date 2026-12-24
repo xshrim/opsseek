@@ -13,7 +13,7 @@
   export let onConfigurationChange: () => void = () => {};
 </script>
 
-<div class="docker-form-grid">
+<div class="docker-form-grid redis-form-grid">
   <FormField
     label={`${resourceLabel} 主机`}
     required

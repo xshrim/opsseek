@@ -10,7 +10,8 @@ import {
 } from './databaseResourceWorkflow';
 import {
   parseRocketMQNameServers,
-  mcpTransportForForm
+  mcpTransportForForm,
+  nacosServiceAddressValid
 } from './resourceWorkflow';
 import {
   createMcpCredential,
@@ -254,6 +255,13 @@ const editors = {
     (s) => ({ ...s, kind: 'MySQL', mcpServerResourceId: s.mcpResourceId }),
     checks.checkMySQL
   ),
+  MongoDB: database(
+    'MongoDB',
+    drafts.createMongoDBState,
+    edit.editMongoDB,
+    (s) => ({ ...s, kind: 'MongoDB', mcpServerResourceId: s.mcpResourceId }),
+    checks.checkMongoDB
+  ),
   Oracle: database(
     'Oracle',
     drafts.createOracleState,
@@ -324,10 +332,59 @@ const editors = {
     edit.editNacos,
     (s) => s.host,
     connectors.nacosBody,
-    checks.checkNacos
+    checks.checkNacos,
+    nacosServiceAddressValid
   ),
   Redis: redis('Redis'),
   TongRDS: redis('TongRDS'),
+  Prometheus: connector(
+    'Prometheus',
+    drafts.createObservabilityState,
+    edit.editObservability,
+    (s) => s.url,
+    connectors.observabilityBody,
+    checks.checkObservability
+  ),
+  Loki: connector(
+    'Loki',
+    drafts.createObservabilityState,
+    edit.editObservability,
+    (s) => s.url,
+    connectors.observabilityBody,
+    checks.checkObservability
+  ),
+  Tempo: connector(
+    'Tempo',
+    drafts.createObservabilityState,
+    edit.editObservability,
+    (s) => s.url,
+    connectors.observabilityBody,
+    checks.checkObservability
+  ),
+  Jaeger: connector(
+    'Jaeger',
+    drafts.createObservabilityState,
+    edit.editObservability,
+    (s) => s.url,
+    connectors.observabilityBody,
+    checks.checkObservability
+  ),
+  Skywalking: connector(
+    'Skywalking',
+    drafts.createObservabilityState,
+    edit.editObservability,
+    (s) => s.url,
+    connectors.observabilityBody,
+    checks.checkObservability
+  ),
+  Alertmanager: connector(
+    'Alertmanager',
+    drafts.createObservabilityState,
+    edit.editObservability,
+    (s) => s.url,
+    connectors.observabilityBody,
+    checks.checkObservability
+  ),
   MCP: mcp,
   Repository: repository,
   ...managedEditors
@@ -342,5 +399,5 @@ const registry = new Map<string, (input: EditorInput) => ResourceEditor>(
   Object.entries(editors)
 );
 export function resourceEditorFor(kind: string) {
-  return registry.get(kind === 'ElasticSearch' ? 'Elasticsearch' : kind);
+  return registry.get(kind);
 }

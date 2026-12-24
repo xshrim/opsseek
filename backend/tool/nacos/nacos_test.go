@@ -34,12 +34,32 @@ func TestClientUsesReadOnlyNacosAPIs(t *testing.T) {
 	}))
 	defer srv.Close()
 	host := strings.TrimPrefix(srv.URL, "http://")
-	c, err := New(context.Background(), ConnectionInput{Host: strings.Split(host, ":")[0], Port: mustPort(host), ContextPath: ""})
+	c, err := New(context.Background(), ConnectionInput{Host: srv.URL, Port: mustPort(host)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Services(context.Background(), ServicesInput{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestClientBuildsServiceAddressAndTLSConfiguration(t *testing.T) {
+	c, err := New(context.Background(), ConnectionInput{Host: "https://nacos.example.test/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.base != "https://nacos.example.test:8848/nacos" {
+		t.Fatalf("base = %q", c.base)
+	}
+	if _, err := New(context.Background(), ConnectionInput{Host: "https://nacos.example.test/nacos", TLSCert: "Y2VydA=="}); err == nil || !strings.Contains(err.Error(), "certificate and key") {
+		t.Fatalf("incomplete TLS client certificate error = %v", err)
+	}
+	c, err = New(context.Background(), ConnectionInput{Host: "nacos.example.test"})
+	if err != nil {
+		t.Fatalf("address without scheme should default to HTTP: %v", err)
+	}
+	if c.base != "http://nacos.example.test:8848/nacos" {
+		t.Fatalf("default HTTP base = %q", c.base)
 	}
 }
 

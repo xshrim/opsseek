@@ -37,7 +37,6 @@
     resourcesForRuntime,
     runtimeLabel,
     javaArtifactFromCommandLine,
-    normalizeRepositoryBinding,
     slugify,
     preserveConfiguredValue,
     type ApplicationResourceCreationResult,
@@ -496,10 +495,7 @@
             key: randomId(),
             resourceId: dependency.target_resource_id,
             dependencyKind: dependency.dependency_kind,
-            binding:
-              dependency.dependency_kind === 'repository'
-                ? normalizeRepositoryBinding(binding)
-                : binding,
+            binding,
             required: dependency.required
           };
         }),
@@ -867,7 +863,11 @@
 
   function dependencyKindForResource(resource: Resource | undefined) {
     if (!resource) return 'other';
-    if (['PostgreSQL', 'MySQL', 'Oracle', 'OceanBase'].includes(resource.kind))
+    if (
+      ['PostgreSQL', 'MySQL', 'Oracle', 'OceanBase', 'MongoDB'].includes(
+        resource.kind
+      )
+    )
       return 'database';
     if (['Kafka', 'RocketMQ', 'RabbitMQ'].includes(resource.kind))
       return 'messaging';

@@ -4,6 +4,8 @@
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import FormField from '../../components/FormField.svelte';
   import ModalDialog from '../../components/ModalDialog.svelte';
+  import DeleteConfirmationDialog from '../../components/DeleteConfirmationDialog.svelte';
+  import { deleteSelected } from '../../lib/deleteSelected';
   import NotificationChannelFields from './NotificationChannelFields.svelte';
   import TextArea from '../../components/TextArea.svelte';
   import TextInput from '../../components/TextInput.svelte';
@@ -76,6 +78,10 @@
   let ruleChannelIds: string[] = [];
   let ruleChannelTemplates: InspectionNotificationRule['channel_templates'] =
     [];
+  const notificationTemplateHelp = `支持 Go 模板语法：变量、条件和循环。模板在保存时校验，运行后会渲染为投递快照。
+根变量：.Task、.Scope、.Run、.Result、.Targets、.Events。
+常用字段：{{ .Task.Name }}、{{ .Scope.Type }}、{{ .Run.WindowStart }}、{{ .Result.Content }}、{{ .Result.LevelLabel }}。
+示例：{{ if eq .Result.Level "critical" }}立即处理{{ end }}；{{ range .Events }}- [{{ .Level }}] {{ .Title }}{{ end }}`;
   let notificationRecords: NotificationRecord[] = [];
   let recordsLoading = false;
   let recordsLoadingMore = false;
@@ -100,9 +106,17 @@
   let channelDialogOpen = false;
   let ruleDialogOpen = false;
   let expandedRuleId = '';
+  let selectedChannelIds: string[] = [];
+  let selectedRuleIds: string[] = [];
+  let channelDeleteTargets: NotificationChannel[] = [];
+  let ruleDeleteTargets: InspectionNotificationRule[] = [];
 
   $: if (scopeId && scopeId !== loadedScopeId) {
     loadedScopeId = scopeId;
+    selectedChannelIds = [];
+    selectedRuleIds = [];
+    channelDeleteTargets = [];
+    ruleDeleteTargets = [];
     recordsRequestGeneration += 1;
     expandedRuleId = '';
     recordsRuleID = '';
@@ -245,6 +259,41 @@
       onNotice(`通知渠道「${channel.name}」已删除。`);
     } catch (error) {
       onError(describeError(error, '删除通知渠道失败'));
+    } finally {
+      busyAction = '';
+    }
+  }
+  function requestSelectedChannelsDelete() {
+    channelDeleteTargets = selectedChannelIds
+      .map((id) => channels.find((channel) => channel.id === id))
+      .filter((channel): channel is NotificationChannel =>
+        Boolean(channel && !channel.inherited)
+      );
+  }
+  async function deleteSelectedChannels() {
+    const targets = channelDeleteTargets;
+    if (!targets.length || busyAction) return;
+    busyAction = 'delete-channels';
+    try {
+      const { removed, failedIds, failure } = await deleteSelected(
+        targets,
+        (channel) =>
+          api.deleteConfiguredNotificationChannel(channel.id, scopeId),
+        describeError
+      );
+      if (targets !== channelDeleteTargets) return;
+      channels = channels.filter((channel) => !removed.has(channel.id));
+      availableChannels = availableChannels.filter(
+        (channel) => !removed.has(channel.id)
+      );
+      selectedChannelIds = failedIds;
+      channelDeleteTargets = [];
+      await Promise.all([loadChannelPage(), loadAvailableChannels(scopeId)]);
+      if (failure) onError(failure);
+      else onNotice(`已删除 ${targets.length} 个通知渠道。`);
+    } catch (error) {
+      await loadChannelPage();
+      onError(describeError(error, '批量删除通知渠道失败'));
     } finally {
       busyAction = '';
     }
@@ -441,6 +490,16 @@
   $: filteredRules = rules;
   $: pagedChannels = channels;
   $: pagedRules = rules;
+  $: selectableChannelIds = pagedChannels
+    .filter((channel) => !channel.inherited)
+    .map((channel) => channel.id);
+  $: selectableRuleIds = pagedRules.map((rule) => rule.id);
+  $: allChannelsSelected =
+    selectableChannelIds.length > 0 &&
+    selectableChannelIds.every((id) => selectedChannelIds.includes(id));
+  $: allRulesSelected =
+    selectableRuleIds.length > 0 &&
+    selectableRuleIds.every((id) => selectedRuleIds.includes(id));
   $: if (
     channelPage > Math.max(1, Math.ceil(channelTotal / notificationPageSize))
   )
@@ -489,6 +548,9 @@
       )
         return;
       channels = result.items;
+      selectedChannelIds = selectedChannelIds.filter((id) =>
+        result.items.some((item) => item.id === id && !item.inherited)
+      );
       channelTotal = result.total ?? result.items.length;
     } catch (error) {
       if (generation === channelPageGeneration) {
@@ -519,6 +581,9 @@
       )
         return;
       rules = result.items;
+      selectedRuleIds = selectedRuleIds.filter((id) =>
+        result.items.some((item) => item.id === id)
+      );
       ruleTotal = result.total ?? result.items.length;
     } catch (error) {
       if (generation === rulePageGeneration) {
@@ -607,6 +672,37 @@
       busyAction = '';
     }
   }
+  function requestSelectedRulesDelete() {
+    ruleDeleteTargets = selectedRuleIds
+      .map((id) => rules.find((rule) => rule.id === id))
+      .filter((rule): rule is InspectionNotificationRule => Boolean(rule));
+  }
+  async function deleteSelectedRules() {
+    const targets = ruleDeleteTargets;
+    if (!targets.length || busyAction) return;
+    busyAction = 'delete-rules';
+    try {
+      const { removed, failedIds, failure } = await deleteSelected(
+        targets,
+        (rule) => api.deleteInspectionNotificationRule(rule.id, scopeId),
+        describeError
+      );
+      if (targets !== ruleDeleteTargets) return;
+      rules = rules.filter((rule) => !removed.has(rule.id));
+      selectedRuleIds = failedIds;
+      ruleDeleteTargets = [];
+      if (editingRuleId && removed.has(editingRuleId)) resetRule();
+      if (expandedRuleId && removed.has(expandedRuleId)) expandedRuleId = '';
+      await loadRulePage();
+      if (failure) onError(failure);
+      else onNotice(`已删除 ${targets.length} 个通知规则。`);
+    } catch (error) {
+      await loadRulePage();
+      onError(describeError(error, '批量删除通知规则失败'));
+    } finally {
+      busyAction = '';
+    }
+  }
 </script>
 
 <section class="content-grid notification-page">
@@ -633,6 +729,30 @@
           aria-label="刷新通知渠道"
           data-tooltip="刷新通知渠道"
           ><RefreshCw size={15} class={refreshing ? 'spin' : ''} />刷新</button
+        >
+        <label class="notification-select-all">
+          <input
+            type="checkbox"
+            checked={allChannelsSelected}
+            disabled={selectableChannelIds.length === 0 || busyAction !== ''}
+            aria-label="选择当前页可删除通知渠道"
+            on:change={(event) => {
+              const checked = event.currentTarget.checked;
+              selectedChannelIds = checked
+                ? [...new Set([...selectedChannelIds, ...selectableChannelIds])]
+                : selectedChannelIds.filter(
+                    (id) => !selectableChannelIds.includes(id)
+                  );
+            }}
+          />
+          <span>全选</span>
+        </label>
+        <button
+          class="danger-button"
+          type="button"
+          disabled={busyAction !== '' || selectedChannelIds.length === 0}
+          on:click={requestSelectedChannelsDelete}
+          ><Trash2 size={15} />删除渠道</button
         >
         <button
           class="primary"
@@ -661,7 +781,19 @@
       <div class="channel-list">
         {#each pagedChannels as channel}
           <article class="channel-row">
-            <div class="channel-icon"><Bell size={17} /></div>
+            <div class="notification-row-start">
+              {#if !channel.inherited}<input
+                  type="checkbox"
+                  checked={selectedChannelIds.includes(channel.id)}
+                  disabled={busyAction !== ''}
+                  aria-label={`选择 ${channel.name}`}
+                  on:change={(event) => {
+                    selectedChannelIds = event.currentTarget.checked
+                      ? [...new Set([...selectedChannelIds, channel.id])]
+                      : selectedChannelIds.filter((id) => id !== channel.id);
+                  }}
+                />{/if}<span class="channel-icon"><Bell size={17} /></span>
+            </div>
             <div class="channel-main">
               <strong>{channel.name}</strong><span
                 >{channel.kind} · {channel.rate_limit_per_minute} / 分钟 · {channel.inherited
@@ -767,7 +899,14 @@
           >
         </div>
         <fieldset>
-          <legend>匹配条件</legend>
+          <legend>
+            匹配条件
+            <small
+              class="notification-legend-note"
+              aria-label="不添加条件时，规则会匹配当前范围及其子范围内的所有请求通知结果。"
+              data-tooltip="不添加条件时，规则会匹配当前范围及其子范围内的所有请求通知结果。"
+            ></small>
+          </legend>
           <div class="rule-conditions">
             {#each ruleConditions as condition, index}
               <div class="rule-condition">
@@ -862,9 +1001,7 @@
                     ))}><X size={14} /></button
                 >
               </div>
-            {:else}<p class="muted">
-                不添加条件时，规则会匹配当前范围及其子范围内的所有请求通知结果。
-              </p>{/each}
+            {/each}
           </div>
           <button
             class="quiet-button"
@@ -875,7 +1012,14 @@
           >
         </fieldset>
         <fieldset>
-          <legend>生效时段</legend>
+          <legend>
+            生效时段
+            <small
+              class="notification-legend-note"
+              aria-label="按运行环境时区判断；工作日为周一至周五，非工作日为周末。节假日需填写日期；指定日期只在填写的日期生效。留空时间表示全天，结束早于开始时表示跨越午夜。"
+              data-tooltip="按运行环境时区判断；工作日为周一至周五，非工作日为周末。节假日需填写日期；指定日期只在填写的日期生效。留空时间表示全天，结束早于开始时表示跨越午夜。"
+            ></small>
+          </legend>
           <div class="day-options">
             {#each [['workday', '工作日'], ['non_workday', '非工作日'], ['holiday', '节假日'], ['specific_date', '指定日期']] as [value, label]}<label
                 class="check-row"
@@ -917,9 +1061,6 @@
               /></FormField
             >
           </div>
-          <p class="muted">
-            按运行环境时区判断；工作日为周一至周五，非工作日为周末。节假日需填写日期；指定日期只在填写的日期生效。留空时间表示全天，结束早于开始时表示跨越午夜。
-          </p>
         </fieldset>
         <fieldset>
           <legend>通知渠道</legend>
@@ -967,7 +1108,7 @@
                   })}
               /></FormField
             >
-            <FormField label="通知正文模板"
+            <FormField label="通知正文模板" labelNote={notificationTemplateHelp}
               ><TextArea
                 rows={5}
                 value={channelTemplate.body_template}
@@ -981,34 +1122,6 @@
             >
           </fieldset>
         {/each}
-        <div class="template-help muted">
-          <p>
-            支持 Go
-            模板语法：变量、条件和循环。模板在保存时校验，运行后会渲染为投递快照。
-          </p>
-          <p>
-            根变量：<code>.Task</code>、<code>.Scope</code>、<code>.Run</code
-            >、<code>.Result</code>、<code>.Targets</code>、<code>.Events</code
-            >。
-          </p>
-          <p>
-            常用字段：<code>&#123;&#123; .Task.Name &#125;&#125;</code>、<code
-              >&#123;&#123; .Scope.Type &#125;&#125;</code
-            >、<code>&#123;&#123; .Run.WindowStart &#125;&#125;</code>、<code
-              >&#123;&#123; .Result.Content &#125;&#125;</code
-            >、<code>&#123;&#123; .Result.LevelLabel &#125;&#125;</code>。
-          </p>
-          <p>
-            示例：<code
-              >&#123;&#123; if eq .Result.Level "critical"
-              &#125;&#125;立即处理&#123;&#123; end &#125;&#125;</code
-            >；<code
-              >&#123;&#123; range .Events &#125;&#125;- [&#123;&#123; .Level
-              &#125;&#125;] &#123;&#123; .Title &#125;&#125;&#123;&#123; end
-              &#125;&#125;</code
-            >。
-          </p>
-        </div>
       </form></ModalDialog
     >{/if}
 
@@ -1036,6 +1149,30 @@
           data-tooltip="刷新通知规则"
           ><RefreshCw size={15} class={refreshing ? 'spin' : ''} />刷新</button
         >
+        <label class="notification-select-all">
+          <input
+            type="checkbox"
+            checked={allRulesSelected}
+            disabled={selectableRuleIds.length === 0 || busyAction !== ''}
+            aria-label="选择当前页可删除通知规则"
+            on:change={(event) => {
+              const checked = event.currentTarget.checked;
+              selectedRuleIds = checked
+                ? [...new Set([...selectedRuleIds, ...selectableRuleIds])]
+                : selectedRuleIds.filter(
+                    (id) => !selectableRuleIds.includes(id)
+                  );
+            }}
+          />
+          <span>全选</span>
+        </label>
+        <button
+          class="danger-button"
+          type="button"
+          disabled={busyAction !== '' || selectedRuleIds.length === 0}
+          on:click={requestSelectedRulesDelete}
+          ><Trash2 size={15} />删除规则</button
+        >
         <button
           class="primary"
           type="button"
@@ -1059,7 +1196,19 @@
         >
       </div>{:else}<div class="rule-list">
         {#each pagedRules as rule}<article class="rule-row">
-            <div class="channel-icon"><Bell size={17} /></div>
+            <div class="notification-row-start">
+              <input
+                type="checkbox"
+                checked={selectedRuleIds.includes(rule.id)}
+                disabled={busyAction !== ''}
+                aria-label={`选择 ${rule.name}`}
+                on:change={(event) => {
+                  selectedRuleIds = event.currentTarget.checked
+                    ? [...new Set([...selectedRuleIds, rule.id])]
+                    : selectedRuleIds.filter((id) => id !== rule.id);
+                }}
+              /><span class="channel-icon"><Bell size={17} /></span>
+            </div>
             <div class="channel-main">
               <button
                 class="rule-expand-button"
@@ -1184,6 +1333,40 @@
     {/if}
   </section>
 
+  {#if channelDeleteTargets.length}
+    <DeleteConfirmationDialog
+      title={channelDeleteTargets.length === 1
+        ? `删除通知渠道“${channelDeleteTargets[0].name}”？`
+        : `删除 ${channelDeleteTargets.length} 个通知渠道？`}
+      name={channelDeleteTargets.length === 1
+        ? channelDeleteTargets[0].name
+        : `删除 ${channelDeleteTargets.length} 个通知渠道`}
+      description={channelDeleteTargets.length === 1
+        ? '删除后该通知渠道配置和凭据将一并移除。'
+        : `即将删除所选的 ${channelDeleteTargets.length} 个通知渠道，配置和凭据将一并移除。`}
+      impact="此操作不可撤销。"
+      busy={busyAction !== ''}
+      onCancel={() => (channelDeleteTargets = [])}
+      onConfirm={deleteSelectedChannels}
+    />
+  {/if}
+  {#if ruleDeleteTargets.length}
+    <DeleteConfirmationDialog
+      title={ruleDeleteTargets.length === 1
+        ? `删除通知规则“${ruleDeleteTargets[0].name}”？`
+        : `删除 ${ruleDeleteTargets.length} 个通知规则？`}
+      name={ruleDeleteTargets.length === 1
+        ? ruleDeleteTargets[0].name
+        : `删除 ${ruleDeleteTargets.length} 个通知规则`}
+      description={ruleDeleteTargets.length === 1
+        ? '删除后规则停止匹配，已有通知记录保留。'
+        : `即将删除所选的 ${ruleDeleteTargets.length} 个通知规则，已有通知记录保留。`}
+      impact="此操作不可撤销。"
+      busy={busyAction !== ''}
+      onCancel={() => (ruleDeleteTargets = [])}
+      onConfirm={deleteSelectedRules}
+    />
+  {/if}
   {#if channelDialogOpen}<ModalDialog
       title="新增通知渠道"
       description="配置渠道 Provider 和发送参数。"
@@ -1227,7 +1410,7 @@
 
   .notification-heading {
     align-items: center;
-    height: 60px;
+    flex-wrap: wrap;
     min-height: 60px;
     padding: 10px 15px;
     border-bottom: 1px solid var(--theme-divider);
@@ -1260,7 +1443,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    flex: 0 0 auto;
+    flex-wrap: wrap;
   }
   .notification-heading-actions button {
     display: inline-flex;
@@ -1268,6 +1451,26 @@
     justify-content: center;
     gap: 6px;
     white-space: nowrap;
+  }
+  .notification-select-all {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--theme-fg-muted);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .notification-row-start {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    width: calc(2rem + 21px);
+  }
+  .notification-row-start input[type='checkbox'] {
+    width: 13px;
+    height: 13px;
+    margin: 0;
   }
   .notification-error {
     display: flex;
@@ -1364,6 +1567,28 @@
     flex-wrap: wrap;
     gap: 0.8rem;
     padding: 0.2rem 0 0.6rem;
+  }
+  .notification-legend-note {
+    display: inline-grid;
+    width: 7px;
+    height: 7px;
+    margin-left: 3px;
+    color: var(--theme-fg-muted);
+    vertical-align: -1px;
+    cursor: help;
+    opacity: 0.72;
+  }
+  .notification-legend-note::before {
+    display: grid;
+    width: 100%;
+    height: 100%;
+    border: 0.5px solid currentColor;
+    border-radius: 50%;
+    content: 'i';
+    font-size: 5px;
+    font-weight: 700;
+    line-height: 6px;
+    place-items: center;
   }
   .channel-template-fieldset {
     display: grid;

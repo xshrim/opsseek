@@ -289,7 +289,7 @@ it('only shows individual guidance controls', async () => {
           id: 'q',
           session_id: 's',
           role: 'user',
-          content: '继续',
+          content: '继续执行这条诊断消息',
           created_at: ''
         }
       ],
@@ -300,7 +300,12 @@ it('only shows individual guidance controls', async () => {
   });
   try {
     flushSync();
-    expect(target.textContent?.trim()).toBe('继续');
+    expect(target.textContent?.trim()).toBe('继续执行这条诊断消息');
+    expect(
+      target
+        .querySelector<HTMLElement>('.diagnosis-guidance-content')
+        ?.getAttribute('data-tooltip')
+    ).toBe('继续执行这条诊断消息');
     expect(
       [...target.querySelectorAll('button')].map((b) =>
         b.getAttribute('aria-label')

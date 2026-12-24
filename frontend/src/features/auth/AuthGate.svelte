@@ -241,10 +241,9 @@
     <Dialog
       label="初始化管理员"
       closeOnBackdrop={false}
-      resizable={false}
       autoHeight={true}
     >
-      <section class="bootstrap-panel">
+      <section class="bootstrap-panel" data-dialog-drag-handle>
         <h2>初始化管理员</h2>
         <p>设置 admin 管理员的登录密码。</p>
         {#if bootstrapError}<MessageBanner

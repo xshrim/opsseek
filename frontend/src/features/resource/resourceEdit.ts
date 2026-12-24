@@ -2,6 +2,7 @@ import type { Resource } from '../../lib/api';
 import {
   createPostgreSQLState,
   createMySQLState,
+  createMongoDBState,
   createOracleState,
   createOceanBaseState,
   createKafkaState,
@@ -11,7 +12,8 @@ import {
   createNATSState,
   createMinIOState,
   createRedisState,
-  createNacosState
+  createNacosState,
+  createObservabilityState
 } from './resourceDrafts';
 
 type Source = Pick<Resource, 'id' | 'config' | 'form' | 'agent_ref'>;
@@ -39,6 +41,13 @@ export function editMySQL(resource: Source) {
   state.database = String(resource.config?.database ?? '');
   return state;
 }
+export function editMongoDB(resource: Source) {
+  const state = { ...createMongoDBState(), ...connection(resource) };
+  state.host = String(resource.config?.host ?? '');
+  state.port = Number(resource.config?.port ?? 27017);
+  state.authSource = String(resource.config?.auth_source ?? 'admin');
+  return state;
+}
 export function editOracle(resource: Source) {
   const state = { ...createOracleState(), ...connection(resource) };
   state.host = String(resource.config?.host ?? '');
@@ -63,10 +72,10 @@ export function editOceanBase(resource: Source) {
 export function editKafka(resource: Source) {
   const state = { ...createKafkaState(), ...connection(resource) };
   state.brokers = Array.isArray(resource.config?.brokers)
-    ? resource.config.brokers.join('\n')
+    ? resource.config.brokers.join(', ')
     : '';
-  state.tls = Boolean(resource.config?.tls);
   state.tlsServerName = String(resource.config?.tls_server_name ?? '');
+  state.skipTLSVerify = Boolean(resource.config?.tls_insecure);
   return state;
 }
 export function editRocketMQ(resource: Source) {
@@ -81,20 +90,20 @@ export function editRocketMQ(resource: Source) {
 export function editElasticsearch(resource: Source) {
   const state = { ...createElasticsearchState(), ...connection(resource) };
   state.url = String(resource.config?.url ?? '');
-  state.tlsInsecure = Boolean(resource.config?.tls_insecure);
+  state.skipTLSVerify = Boolean(resource.config?.tls_insecure);
   return state;
 }
 export function editRabbitMQ(resource: Source) {
   const state = { ...createRabbitMQState(), ...connection(resource) };
   state.url = String(resource.config?.url ?? '');
-  state.tlsInsecure = Boolean(resource.config?.tls_insecure);
+  state.skipTLSVerify = Boolean(resource.config?.tls_insecure);
   return state;
 }
 export function editNATS(resource: Source) {
   const state = { ...createNATSState(), ...connection(resource) };
   state.url = String(resource.config?.url ?? '');
   state.monitoringURL = String(resource.config?.monitoring_url ?? '');
-  state.tlsInsecure = Boolean(resource.config?.tls_insecure);
+  state.skipTLSVerify = Boolean(resource.config?.tls_insecure);
   return state;
 }
 export function editMinIO(resource: Source) {
@@ -102,6 +111,7 @@ export function editMinIO(resource: Source) {
   state.endpoint = String(resource.config?.endpoint ?? '');
   state.region = String(resource.config?.region ?? '');
   state.secure = Boolean(resource.config?.secure);
+  state.skipTLSVerify = Boolean(resource.config?.tls_insecure);
   return state;
 }
 export function editRedis(resource: Source) {
@@ -115,7 +125,14 @@ export function editNacos(resource: Source) {
   const state = { ...createNacosState(), ...connection(resource) };
   state.host = String(resource.config?.host ?? '');
   state.port = Number(resource.config?.port ?? 8848);
-  state.scheme = String(resource.config?.scheme ?? 'http');
-  state.contextPath = String(resource.config?.context_path ?? '/nacos');
+  state.skipTLSVerify = Boolean(resource.config?.tls_insecure);
+  return state;
+}
+
+export function editObservability(resource: Source) {
+  const state = { ...createObservabilityState(), ...connection(resource) };
+  state.url = String(resource.config?.url ?? '');
+  state.tenantId = String(resource.config?.tenant_id ?? '');
+  state.skipTLSVerify = Boolean(resource.config?.tls_insecure);
   return state;
 }

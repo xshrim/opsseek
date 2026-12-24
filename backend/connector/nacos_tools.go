@@ -83,7 +83,7 @@ func decodeNacos[T any](ctx context.Context, a map[string]any, out *T, fn func()
 	return fn()
 }
 func (s *Service) nacosConnection(ctx context.Context, item engine.ContextResource) (nt.ConnectionInput, error) {
-	in := nt.ConnectionInput{Host: stringValue(item.Config, "host"), Port: intValue(item.Config, "port"), Scheme: stringValue(item.Config, "scheme"), ContextPath: stringValue(item.Config, "context_path"), TimeoutSeconds: intValue(item.Config, "timeout_seconds")}
+	in := nt.ConnectionInput{Host: stringValue(item.Config, "host"), Port: intValue(item.Config, "port"), TLSInsecure: configBool(item.Config, "tls_insecure"), TimeoutSeconds: intValue(item.Config, "timeout_seconds")}
 	secret, configured, e := s.resourceSecret(ctx, item.ID)
 	if e != nil {
 		return in, e
@@ -107,11 +107,8 @@ func (s *Service) nacosConnection(ctx context.Context, item engine.ContextResour
 			}
 		}
 	}
-	if in.Host == "" {
-		in.Host = stringValue(values, "host")
-	}
-	if in.Port == 0 {
-		in.Port = intValue(values, "port")
-	}
+	in.TLSCA = stringValue(values, "tls_ca")
+	in.TLSCert = stringValue(values, "tls_cert")
+	in.TLSKey = stringValue(values, "tls_key")
 	return in, nil
 }

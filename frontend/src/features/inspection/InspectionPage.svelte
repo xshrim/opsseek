@@ -4,6 +4,8 @@
   import { onDestroy } from 'svelte';
   import MarkdownEditor from '../../components/MarkdownEditor.svelte';
   import ModalDialog from '../../components/ModalDialog.svelte';
+  import DeleteConfirmationDialog from '../../components/DeleteConfirmationDialog.svelte';
+  import { deleteSelected } from '../../lib/deleteSelected';
   import EmptyState from '../../components/EmptyState.svelte';
   import ExpandableTable from '../../components/ExpandableTable.svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
@@ -32,7 +34,7 @@
   } from '../../lib/api';
   import { errorMessage as formatErrorMessage } from '../../lib/errorMessage';
   import { renderDiagnosisMarkdown } from '../diagnosis/diagnosisMarkdown';
-  import { Plus, Power, PowerOff, RefreshCw } from 'lucide-svelte';
+  import { Plus, Power, PowerOff, RefreshCw, Trash2 } from 'lucide-svelte';
 
   export let scopeId = '';
   export let executableTargets: Resource[] = [];
@@ -167,6 +169,8 @@
   let editingTask: InspectionTask | undefined;
   let taskDialogOpen = false;
   let deletingTask: InspectionTask | null = null;
+  let selectedTaskIds: string[] = [];
+  let taskDeleteTargets: InspectionTask[] = [];
   let deleteError = '';
   let poll: ReturnType<typeof setInterval> | undefined;
   onDestroy(() => clearInterval(poll));
@@ -256,6 +260,9 @@
       if (generation !== taskPageGeneration || scopeId !== loadedScopeId)
         return;
       tasks = result.items;
+      selectedTaskIds = selectedTaskIds.filter((id) =>
+        result.items.some((item) => item.id === id)
+      );
       taskPageTotal = result.total ?? result.items.length;
     } catch (error) {
       if (generation === taskPageGeneration) {
@@ -386,6 +393,8 @@
   );
   $: if (scopeId && scopeId !== loadedScopeId) {
     loadedScopeId = scopeId;
+    selectedTaskIds = [];
+    taskDeleteTargets = [];
     resetEditor();
     tasks = [];
     runs = [];
@@ -788,6 +797,34 @@
       busy = false;
     }
   }
+  function requestSelectedTasksDelete() {
+    taskDeleteTargets = selectedTaskIds
+      .map((id) => tasks.find((task) => task.id === id))
+      .filter((task): task is InspectionTask => Boolean(task));
+  }
+  async function deleteSelectedTasks() {
+    const targets = taskDeleteTargets;
+    if (!targets.length || busy) return;
+    busy = true;
+    try {
+      const { removed, failedIds, failure } = await deleteSelected(
+        targets,
+        (task) => api.deleteInspectionTask(task.id, scopeId),
+        describeError
+      );
+      if (targets !== taskDeleteTargets) return;
+      if (editingId && removed.has(editingId)) resetEditor();
+      selectedTaskIds = failedIds;
+      taskDeleteTargets = [];
+      await Promise.all([loadTaskPage(), load()]);
+      if (failure) onError(failure);
+      else onNotice(`已删除 ${targets.length} 个巡检任务，历史报告保留。`);
+    } catch (error) {
+      onError(describeError(error, '批量删除巡检任务失败'));
+    } finally {
+      busy = false;
+    }
+  }
 </script>
 
 {#if deletingTask}<ModalDialog
@@ -926,7 +963,10 @@
           /></FormField
         >
       </div>
-      <FormField label="任务描述（可选）" asLabel={false}
+      <FormField
+        label="任务描述（可选）"
+        labelNote="描述、技能、专家或专家组至少填写一项。"
+        asLabel={false}
         ><MarkdownEditor
           rows={12}
           bind:value={description}
@@ -935,7 +975,6 @@
         /></FormField
       >
       <div class="inspection-description-actions">
-        <small class="muted">描述、技能、专家或专家组至少填写一项。</small>
         <button
           type="button"
           class="inspection-template-link"
@@ -1020,6 +1059,12 @@
             data-tooltip="刷新巡检任务"
             aria-label="刷新巡检任务"
             ><RefreshCw size={15} class={loading ? 'spin' : ''} />刷新</button
+          ><button
+            class="danger-button"
+            type="button"
+            disabled={busy || taskPageLoading || selectedTaskIds.length === 0}
+            on:click={requestSelectedTasksDelete}
+            ><Trash2 size={15} />删除巡检任务</button
           ><button class="primary" type="button" on:click={addTask}
             ><Plus size={16} />新增巡检</button
           >
@@ -1030,6 +1075,9 @@
         rows={pagedTasks}
         rowKey={(task) => task.id}
         expandable
+        selectable
+        selectedIds={selectedTaskIds}
+        onSelectionChange={(ids) => (selectedTaskIds = ids)}
         emptyRowBorder={false}
         onRowToggle={handleTaskRowToggle}
         emptyText={taskPageLoading
@@ -1306,6 +1354,23 @@
     </section>
   </section>
 </section>
+{#if taskDeleteTargets.length}
+  <DeleteConfirmationDialog
+    title={taskDeleteTargets.length === 1
+      ? `删除巡检任务“${taskDeleteTargets[0].name}”？`
+      : `删除 ${taskDeleteTargets.length} 个巡检任务？`}
+    name={taskDeleteTargets.length === 1
+      ? taskDeleteTargets[0].name
+      : `删除 ${taskDeleteTargets.length} 个巡检任务`}
+    description={taskDeleteTargets.length === 1
+      ? '删除后停止调度，历史报告和执行配置保留。'
+      : `即将删除所选的 ${taskDeleteTargets.length} 个巡检任务，历史报告和执行配置保留。`}
+    impact="此操作不可撤销。"
+    {busy}
+    onCancel={() => (taskDeleteTargets = [])}
+    onConfirm={deleteSelectedTasks}
+  />
+{/if}
 
 <style>
   .inspection-task-heading {

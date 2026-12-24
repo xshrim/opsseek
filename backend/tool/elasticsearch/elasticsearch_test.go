@@ -2,7 +2,10 @@ package elasticsearch
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -40,6 +43,38 @@ func TestClientUsesReadOnlyElasticsearchAPIs(t *testing.T) {
 func TestConnectionRequiresHTTPEndpoint(t *testing.T) {
 	if _, err := New(ConnectionInput{URL: "tcp://search:9200"}); err == nil {
 		t.Fatal("New() accepted non-HTTP URL")
+	}
+}
+
+func TestTLSConfigurationAcceptsBase64CA(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"green"}`))
+	}))
+	defer server.Close()
+
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	caBase64 := base64.StdEncoding.EncodeToString(caPEM)
+	c, err := New(ConnectionInput{URL: server.URL, TLSCA: caBase64})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if _, err := c.Health(context.Background()); err != nil {
+		t.Fatalf("Health() error = %v", err)
+	}
+
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		t.Fatal("test CA PEM was not accepted")
+	}
+}
+
+func TestTLSConfigurationRequiresClientCertificateAndKeyTogether(t *testing.T) {
+	if _, err := New(ConnectionInput{URL: "https://search.example.test", TLSCert: "Y2VydA=="}); err == nil {
+		t.Fatal("New() accepted a client certificate without a key")
+	}
+	if _, err := New(ConnectionInput{URL: "https://search.example.test", TLSKey: "a2V5"}); err == nil {
+		t.Fatal("New() accepted a client key without a certificate")
 	}
 }
 

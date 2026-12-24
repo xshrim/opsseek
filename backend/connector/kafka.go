@@ -3,6 +3,8 @@ package connector
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"sort"
@@ -36,9 +38,17 @@ func newKafkaAdapter(target Target, limits Limits) (Adapter, error) {
 	timeout := resourceTimeout(target.Resource, limits.Timeout)
 	dialer := &kafka.Dialer{Timeout: timeout, DualStack: true}
 	transport := &kafka.Transport{}
-	if configBool(target.Resource.Config, "tls") {
+	tlsEnabled := configBool(target.Resource.Config, "tls_insecure") ||
+		strings.TrimSpace(configString(target.Resource.Config, "tls_server_name")) != "" ||
+		strings.TrimSpace(secret["tls_ca"]) != "" ||
+		strings.TrimSpace(secret["tls_cert"]) != "" ||
+		strings.TrimSpace(secret["tls_key"]) != ""
+	if tlsEnabled {
 		serverName := configString(target.Resource.Config, "tls_server_name")
-		tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverName}
+		tlsConfig, err := kafkaTLSConfig(serverName, configBool(target.Resource.Config, "tls_insecure"), secret)
+		if err != nil {
+			return nil, connectorError(CategoryConfiguration, "configure Kafka TLS", false, err)
+		}
 		dialer.TLS, transport.TLS = tlsConfig, tlsConfig
 	}
 	if username != "" {
@@ -46,6 +56,50 @@ func newKafkaAdapter(target Target, limits Limits) (Adapter, error) {
 		dialer.SASLMechanism, transport.SASL = mechanism, mechanism
 	}
 	return &kafkaAdapter{broker: broker, dialer: dialer, transport: transport}, nil
+}
+
+func kafkaTLSConfig(serverName string, insecure bool, secret map[string]string) (*tls.Config, error) {
+	config := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverName, InsecureSkipVerify: insecure}
+	if strings.TrimSpace(secret["tls_ca"]) != "" {
+		ca, err := kafkaTLSMaterial([]byte(secret["tls_ca"]))
+		if err != nil {
+			return nil, fmt.Errorf("decode Kafka CA certificate: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(ca) {
+			return nil, errors.New("Kafka CA certificate is not valid PEM")
+		}
+		config.RootCAs = pool
+	}
+	certText, keyText := strings.TrimSpace(secret["tls_cert"]), strings.TrimSpace(secret["tls_key"])
+	if certText == "" && keyText == "" {
+		return config, nil
+	}
+	if certText == "" || keyText == "" {
+		return nil, errors.New("Kafka client certificate and key must be provided together")
+	}
+	cert, err := kafkaTLSMaterial([]byte(certText))
+	if err != nil {
+		return nil, fmt.Errorf("decode Kafka client certificate: %w", err)
+	}
+	key, err := kafkaTLSMaterial([]byte(keyText))
+	if err != nil {
+		return nil, fmt.Errorf("decode Kafka client key: %w", err)
+	}
+	clientCert, err := tls.X509KeyPair(cert, key)
+	if err != nil {
+		return nil, fmt.Errorf("parse Kafka client certificate: %w", err)
+	}
+	config.Certificates = []tls.Certificate{clientCert}
+	return config, nil
+}
+
+func kafkaTLSMaterial(raw []byte) ([]byte, error) {
+	value := strings.TrimSpace(string(raw))
+	if strings.Contains(value, "-----BEGIN") {
+		return []byte(value), nil
+	}
+	return base64.StdEncoding.DecodeString(strings.Join(strings.Fields(value), ""))
 }
 
 func brokerAddresses(value any) []string {

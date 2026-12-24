@@ -13,7 +13,13 @@
   <div class="diagnosis-guidance-queue" aria-label="引导队列">
     {#each messages as message (message.id)}
       <div class="diagnosis-guidance-item">
-        <div class="diagnosis-guidance-content">{message.content}</div>
+        <div
+          class="diagnosis-guidance-content"
+          data-tooltip={message.content}
+          aria-label={message.content}
+        >
+          {message.content}
+        </div>
         <div class="diagnosis-guidance-actions">
           <button
             type="button"

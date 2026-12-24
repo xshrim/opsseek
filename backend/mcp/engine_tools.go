@@ -375,7 +375,7 @@ func (p mcpContextProvider) agentArgumentsWithSecret(contextResource engine.Cont
 			setString(key)
 		}
 	} else if strings.EqualFold(kind, "Nacos") {
-		for _, key := range []string{"host", "port", "scheme", "context_path", "username", "password", "access_token", "timeout_seconds"} {
+		for _, key := range []string{"host", "port", "username", "password", "access_token", "tls_insecure", "timeout_seconds"} {
 			setString(key)
 		}
 	} else if strings.EqualFold(kind, "Repository") {
@@ -383,7 +383,7 @@ func (p mcpContextProvider) agentArgumentsWithSecret(contextResource engine.Cont
 			setString(key)
 		}
 	} else if strings.EqualFold(kind, "Kafka") {
-		for _, key := range []string{"brokers", "tls", "tls_server_name", "timeout_seconds"} {
+		for _, key := range []string{"brokers", "tls_server_name", "tls_insecure", "timeout_seconds"} {
 			if value, ok := contextResource.Config[key]; ok && value != nil {
 				merged[key] = value
 			}
@@ -448,15 +448,15 @@ func (p mcpContextProvider) agentArgumentsWithSecret(contextResource engine.Cont
 	} else if strings.EqualFold(kind, "OceanBase") {
 		keys = []string{"host", "port", "mode", "database", "service_name", "username", "password", "timeout_seconds"}
 	} else if strings.EqualFold(kind, "RabbitMQ") {
-		keys = []string{"url", "username", "password", "timeout_seconds", "tls_insecure"}
+		keys = []string{"url", "username", "password", "timeout_seconds", "tls_insecure", "tls_ca", "tls_cert", "tls_key"}
 	} else if strings.EqualFold(kind, "NATS") {
-		keys = []string{"url", "monitoring_url", "username", "password", "token", "timeout_seconds", "tls_insecure"}
+		keys = []string{"url", "monitoring_url", "username", "password", "token", "timeout_seconds", "tls_insecure", "tls_ca", "tls_cert", "tls_key"}
 	} else if strings.EqualFold(kind, "MinIO") {
 		keys = []string{"endpoint", "access_key", "secret_key", "session_token", "region", "timeout_seconds", "secure"}
 	} else if strings.EqualFold(kind, "Redis") || strings.EqualFold(kind, "TongRDS") {
 		keys = []string{"host", "port", "database", "username", "password", "timeout_seconds"}
 	} else if strings.EqualFold(kind, "Nacos") {
-		keys = []string{"host", "port", "scheme", "context_path", "username", "password", "access_token", "timeout_seconds"}
+		keys = []string{"host", "port", "username", "password", "access_token", "tls_insecure", "timeout_seconds"}
 	} else if strings.EqualFold(kind, "Repository") {
 		keys = []string{"path", "url", "default_branch", "timeout_seconds"}
 	} else if strings.EqualFold(kind, "Kafka") {
@@ -466,7 +466,7 @@ func (p mcpContextProvider) agentArgumentsWithSecret(contextResource engine.Cont
 	} else if strings.EqualFold(kind, "MongoDB") {
 		keys = []string{"host", "port", "database", "auth_source", "username", "password", "timeout_seconds"}
 	} else if isObservabilityKind(kind) {
-		keys = []string{"url", "token", "username", "password", "tenant_id", "timeout_seconds", "tls_insecure"}
+		keys = []string{"url", "token", "username", "password", "tenant_id", "timeout_seconds", "tls_insecure", "tls_ca", "tls_cert", "tls_key"}
 	}
 	for _, key := range keys {
 		if strings.EqualFold(strings.TrimSpace(connectionMode), "endpoint") && key == "kubeconfig" {
@@ -567,11 +567,11 @@ func minIOAgentSchema(raw json.RawMessage) json.RawMessage {
 	return hideConnectionFields(raw, "endpoint", "access_key", "secret_key", "session_token", "region", "secure", "timeout_seconds")
 }
 func nacosAgentSchema(raw json.RawMessage) json.RawMessage {
-	return hideConnectionFields(raw, "host", "port", "scheme", "context_path", "username", "password", "access_token", "timeout_seconds")
+	return hideConnectionFields(raw, "host", "port", "username", "password", "access_token", "tls_insecure", "timeout_seconds")
 }
 
 func kafkaAgentSchema(raw json.RawMessage) json.RawMessage {
-	return hideConnectionFields(raw, "brokers", "username", "password", "tls", "tls_server_name", "timeout_seconds")
+	return hideConnectionFields(raw, "brokers", "username", "password", "tls_server_name", "tls_insecure", "timeout_seconds")
 }
 
 func elasticsearchAgentSchema(raw json.RawMessage) json.RawMessage {

@@ -1,8 +1,11 @@
 package rabbitmq
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +17,9 @@ import (
 )
 
 type ConnectionInput struct {
+	TLSCA          string `json:"tls_ca,omitempty"`
+	TLSCert        string `json:"tls_cert,omitempty"`
+	TLSKey         string `json:"tls_key,omitempty"`
 	URL            string `json:"url,omitempty"`
 	Username       string `json:"username,omitempty"`
 	Password       string `json:"password,omitempty"`
@@ -33,7 +39,7 @@ func InputSchema(extra map[string]any) map[string]any {
 	return map[string]any{"type": "object", "properties": p, "additionalProperties": false}
 }
 func endpoint(in ConnectionInput) (string, error) {
-	raw := strings.TrimSpace(in.URL)
+	raw := normalizeHTTPURL(in.URL)
 	if raw == "" {
 		return "", errors.New("url is required")
 	}
@@ -47,12 +53,72 @@ func endpoint(in ConnectionInput) (string, error) {
 	}
 	return strings.TrimRight(u.String(), "/"), nil
 }
-func client(in ConnectionInput) *http.Client {
+
+func normalizeHTTPURL(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || strings.Contains(trimmed, "://") {
+		return trimmed
+	}
+	return "http://" + trimmed
+}
+func client(in ConnectionInput) (*http.Client, error) {
 	timeout := 10 * time.Second
 	if in.TimeoutSeconds > 0 {
 		timeout = time.Duration(in.TimeoutSeconds) * time.Second
 	}
-	return &http.Client{Timeout: timeout, Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: in.TLSInsecure}}}
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: in.TLSInsecure}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(in.URL)), "https://") {
+		var err error
+		tlsConfig, err = rabbitMQTLSConfig(in)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &http.Client{Timeout: timeout, Transport: &http.Transport{TLSClientConfig: tlsConfig}}, nil
+}
+
+func rabbitMQTLSConfig(in ConnectionInput) (*tls.Config, error) {
+	config := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: in.TLSInsecure}
+	if strings.TrimSpace(in.TLSCA) != "" {
+		ca, err := rabbitMQTLSMaterial([]byte(in.TLSCA))
+		if err != nil {
+			return nil, fmt.Errorf("decode RabbitMQ CA certificate: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(ca) {
+			return nil, errors.New("RabbitMQ CA certificate is not valid PEM")
+		}
+		config.RootCAs = pool
+	}
+	certText, keyText := strings.TrimSpace(in.TLSCert), strings.TrimSpace(in.TLSKey)
+	if certText == "" && keyText == "" {
+		return config, nil
+	}
+	if certText == "" || keyText == "" {
+		return nil, errors.New("RabbitMQ client certificate and key must be provided together")
+	}
+	cert, err := rabbitMQTLSMaterial([]byte(certText))
+	if err != nil {
+		return nil, fmt.Errorf("decode RabbitMQ client certificate: %w", err)
+	}
+	key, err := rabbitMQTLSMaterial([]byte(keyText))
+	if err != nil {
+		return nil, fmt.Errorf("decode RabbitMQ client key: %w", err)
+	}
+	clientCert, err := tls.X509KeyPair(cert, key)
+	if err != nil {
+		return nil, fmt.Errorf("parse RabbitMQ client certificate: %w", err)
+	}
+	config.Certificates = []tls.Certificate{clientCert}
+	return config, nil
+}
+
+func rabbitMQTLSMaterial(raw []byte) ([]byte, error) {
+	value := bytes.TrimSpace(raw)
+	if bytes.Contains(value, []byte("-----BEGIN")) {
+		return value, nil
+	}
+	return base64.StdEncoding.DecodeString(strings.Join(strings.Fields(string(value)), ""))
 }
 func get(ctx context.Context, in ConnectionInput, path string) (any, error) {
 	base, e := endpoint(in)
@@ -66,7 +132,11 @@ func get(ctx context.Context, in ConnectionInput, path string) (any, error) {
 	if strings.TrimSpace(in.Username) != "" {
 		req.SetBasicAuth(in.Username, in.Password)
 	}
-	resp, e := client(in).Do(req)
+	httpClient, e := client(in)
+	if e != nil {
+		return nil, e
+	}
+	resp, e := httpClient.Do(req)
 	if e != nil {
 		return nil, e
 	}

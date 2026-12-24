@@ -467,6 +467,22 @@ func (s *Service) TestConnection(ctx context.Context, scopeID, providerID, model
 
 func (s *Service) TestDraftConnection(ctx context.Context, draft DraftConnection, stream bool) (ConnectionResult, error) {
 	started := time.Now()
+	if strings.TrimSpace(draft.ProviderID) != "" {
+		provider, err := s.readProvider(ctx, strings.TrimSpace(draft.ProviderID), false)
+		if err != nil {
+			return ConnectionResult{}, err
+		}
+		if strings.TrimSpace(draft.ScopeID) == "" {
+			draft.ScopeID = provider.ScopeID
+		}
+		if strings.TrimSpace(draft.APIKey) == "" {
+			secret, secretErr := s.providers.RevealProviderSecret(ctx, provider.ID)
+			if secretErr != nil && !errors.Is(secretErr, ErrNotFound) {
+				return ConnectionResult{}, fmt.Errorf("read provider secret: %w", secretErr)
+			}
+			draft.APIKey = apiKeyFromSecret(secret)
+		}
+	}
 	timeout := providerTimeout(draft.TimeoutSeconds)
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

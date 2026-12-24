@@ -96,6 +96,7 @@ type testProviderRequest struct {
 	Stream    bool   `json:"stream"`
 }
 type testDraftProviderRequest struct {
+	ProviderID     string   `json:"provider_id"`
 	ScopeID        string   `json:"scope_id"`
 	ProviderType   string   `json:"provider_type"`
 	Protocol       string   `json:"protocol"`
@@ -509,7 +510,7 @@ func (h aiHandler) testDraftProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item, err := h.llms.TestDraftConnection(r.Context(), llm.DraftConnection{
-		ScopeID: body.ScopeID, ProviderType: body.ProviderType, Protocol: body.Protocol, BaseURL: body.BaseURL,
+		ProviderID: body.ProviderID, ScopeID: body.ScopeID, ProviderType: body.ProviderType, Protocol: body.Protocol, BaseURL: body.BaseURL,
 		ModelName: body.ModelName, APIKey: body.APIKey, TimeoutSeconds: body.TimeoutSeconds, ContextWindow: body.ContextWindow,
 		Temperature:  body.Temperature,
 		Capabilities: body.Capabilities,

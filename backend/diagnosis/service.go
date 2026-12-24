@@ -56,6 +56,20 @@ func collaborationOrDefault(value int) int {
 	return value
 }
 
+// validateSessionModel protects execution paths from sessions whose model was
+// removed or disabled after the session was created.
+func (s *Service) validateSessionModel(ctx context.Context, session Session) error {
+	if s.modelAvailable == nil {
+		return nil
+	}
+	provider := strings.TrimSpace(session.ProviderID)
+	model := strings.TrimSpace(session.ModelName)
+	if provider == "" || model == "" {
+		return invalid("provider_id and model_name are required")
+	}
+	return s.modelAvailable(ctx, session.ScopeID, provider, model)
+}
+
 func (s *Service) SetCollaboration(ctx context.Context, sessionID string, value int) (Session, error) {
 	if value < 1 || value > 5 {
 		return Session{}, invalid("collaboration must be between 1 and 5")
@@ -90,7 +104,10 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 	}
 	input.ProviderID = strings.TrimSpace(input.ProviderID)
 	input.ModelName = strings.TrimSpace(input.ModelName)
-	if input.ProviderID != "" && input.ModelName != "" && s.modelAvailable != nil {
+	if s.modelAvailable != nil {
+		if input.ProviderID == "" || input.ModelName == "" {
+			return Session{}, invalid("provider_id and model_name are required")
+		}
 		if err := s.modelAvailable(ctx, input.ScopeID, input.ProviderID, input.ModelName); err != nil {
 			return Session{}, err
 		}
@@ -342,6 +359,9 @@ func (s *Service) AskMessage(ctx context.Context, sessionID string, input Append
 	if err := ensureSessionOwner(ctx, session); err != nil {
 		return Message{}, err
 	}
+	if err := s.validateSessionModel(ctx, session); err != nil {
+		return Message{}, err
+	}
 	if err := s.validateSessionTargets(ctx, session, true); err != nil {
 		return Message{}, err
 	}
@@ -398,6 +418,9 @@ func (s *Service) UpdateQueuedMessage(ctx context.Context, sessionID, messageID,
 	if err = ensureSessionOwner(ctx, session); err != nil {
 		return Message{}, err
 	}
+	if err = s.validateSessionModel(ctx, session); err != nil {
+		return Message{}, err
+	}
 	content = strings.TrimSpace(content)
 	if content == "" || len([]rune(content)) > 16000 {
 		return Message{}, invalid("message must contain 1 to 16000 characters")
@@ -438,6 +461,9 @@ func (s *Service) GuideQueuedMessage(ctx context.Context, sessionID, messageID s
 		return err
 	}
 	if err = ensureSessionOwner(ctx, session); err != nil {
+		return err
+	}
+	if err = s.validateSessionModel(ctx, session); err != nil {
 		return err
 	}
 	guider, ok := s.store.(queuedMessageGuider)

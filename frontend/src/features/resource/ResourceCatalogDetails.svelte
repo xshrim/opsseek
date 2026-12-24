@@ -134,7 +134,7 @@
       mcpServerEndpoint={mcpServerEndpointFor(resource)}
       {formatDate}
     />
-  {:else if resource.kind === 'Elasticsearch' || resource.kind === 'ElasticSearch'}
+  {:else if resource.kind === 'Elasticsearch'}
     <ElasticsearchResourceDetails
       {resource}
       {formatDate}

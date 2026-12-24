@@ -23,6 +23,9 @@ func (s *Service) resolveElasticsearchTools(ctx context.Context, item engine.Con
 		_ = json.Unmarshal(raw, &v)
 		in.Username = stringValue(v, "username")
 		in.Password = stringValue(v, "password")
+		in.TLSCA = stringValue(v, "tls_ca")
+		in.TLSCert = stringValue(v, "tls_cert")
+		in.TLSKey = stringValue(v, "tls_key")
 	}
 	c, e := es.New(in)
 	if e != nil {

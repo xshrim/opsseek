@@ -120,7 +120,9 @@
   export let formatDate: (value: string) => string;
   export let scopeId = '';
   export let applicationId = '';
-  export let runAction: (operation: () => Promise<void>) => Promise<void>;
+  export let runAction: (
+    operation: () => Promise<void>
+  ) => Promise<boolean | void>;
   export let describeError: (error: unknown, fallback: string) => string;
   export let onError: (message: string) => void;
   let diagnosisSnapshot: DiagnosisSnapshot | null = null;
@@ -172,14 +174,22 @@
   let diagnosisComposerLinks: string[] = [];
   let diagnosisComposerAttachments: DiagnosisAttachment[] = [];
   let diagnosisAvailableProviders: Provider[] = [];
+  let diagnosisModelsLoading = false;
   let selectedProviderId = '';
   let llmModelName = '';
   let selectedDiagnosisModel: Provider['models'][number] | undefined;
+  let diagnosisModelPickerElement: HTMLDivElement | null = null;
+  let diagnosisModelValidationMessage = '';
+  let diagnosisModelValid = false;
+  let diagnosisAvailableModelCount = 0;
+  let diagnosisSessionModelUnavailable = false;
   export let onNotice: (message: string) => void;
   export let skills: SkillCatalogItem[] = [];
   export let experts: ExpertCatalogItem[] = [];
   export let expertGroups: ExpertGroupCatalogItem[] = [];
   export let currentUserId = '';
+  export let canManageProvider = false;
+  export let onOpenModels: () => void = () => {};
 
   const diagnosisCollaborationOptions = [
     { value: 1, label: '严格串行', icon: UserRound },
@@ -421,7 +431,9 @@
     resetStreamState: resetDiagnosisStreamState,
     confirm: (message) => window.confirm(message),
     prompt: (message, initialValue) => window.prompt(message, initialValue),
-    onError
+    onError,
+    validateModel: () => diagnosisModelValidationMessage,
+    focusModel: focusDiagnosisModelPicker
   });
 
   async function loadDiagnosis(
@@ -430,6 +442,7 @@
   ) {
     const targetScopeId = scopeId;
     if (!targetScopeId) return;
+    diagnosisModelsLoading = true;
     try {
       const applications = await api.diagnosisApplications(targetScopeId);
       if (token !== diagnosisLoadToken || targetScopeId !== scopeId) return;
@@ -455,20 +468,29 @@
       );
       if (token !== diagnosisLoadToken || targetScopeId !== scopeId) return;
       diagnosisAvailableProviders = providers;
-      if (
-        diagnosisAvailableProviders.length > 0 &&
-        (!selectedProviderId ||
-          !diagnosisAvailableProviders.some(
-            (item) => item.provider_id === selectedProviderId
-          ))
-      ) {
-        selectedProviderId = diagnosisAvailableProviders[0].provider_id;
-        llmModelName = diagnosisAvailableProviders[0].models[0]?.name ?? '';
+      const selectedProvider = diagnosisAvailableProviders.find(
+        (item) => item.provider_id === selectedProviderId
+      );
+      const selectedModel = selectedProvider?.models.find(
+        (item) => String(item.name ?? '') === String(llmModelName ?? '')
+      );
+      const firstModelProvider = diagnosisAvailableProviders.find(
+        (item) => item.models.length > 0
+      );
+      if (!firstModelProvider) {
+        selectedProviderId = '';
+        llmModelName = '';
+      } else if (!selectedModel) {
+        selectedProviderId = firstModelProvider.provider_id;
+        llmModelName = String(firstModelProvider.models[0].name ?? '');
       }
     } catch (error) {
       if (token !== diagnosisLoadToken || targetScopeId !== scopeId) return;
       diagnosisAvailableProviders = [];
       onError(describeError(error, '可用渠道加载失败'));
+    } finally {
+      if (token === diagnosisLoadToken && targetScopeId === scopeId)
+        diagnosisModelsLoading = false;
     }
     await loadDiagnosisSessions(targetScopeId, token, selectionToken);
   }
@@ -1063,6 +1085,7 @@
     diagnosisTargetIds = [];
     diagnosisApplicationCandidates = [];
     diagnosisAvailableProviders = [];
+    diagnosisModelsLoading = Boolean(scopeId);
     diagnosisApplicationIds = [];
     resetDiagnosisStreamState();
     if (scopeId) void loadDiagnosis(diagnosisLoadToken);
@@ -1467,6 +1490,40 @@
       label: String(model.name ?? '')
     }))
   }));
+
+  $: diagnosisAvailableModelCount = diagnosisAvailableProviders.reduce(
+    (count, provider) => count + provider.models.length,
+    0
+  );
+  $: diagnosisSessionModelUnavailable = Boolean(
+    currentSession?.provider_id &&
+    currentSession.model_name &&
+    !diagnosisAvailableProviders.some(
+      (provider) =>
+        provider.provider_id === currentSession?.provider_id &&
+        provider.models.some(
+          (model) =>
+            String(model.name ?? '') === String(currentSession?.model_name)
+        )
+    )
+  );
+
+  $: diagnosisModelValidationMessage = diagnosisModelsLoading
+    ? '正在加载可用模型，请稍后再发送。'
+    : diagnosisAvailableModelCount === 0
+      ? '当前范围没有可用的诊断模型，请先配置或启用模型渠道。'
+      : selectedDiagnosisModel
+        ? ''
+        : diagnosisSessionModelUnavailable
+          ? '当前会话使用的模型已不可用，请重新选择模型后再发送。'
+          : '请选择一个可用的诊断模型后再发送。';
+  $: diagnosisModelValid = diagnosisModelValidationMessage === '';
+
+  function focusDiagnosisModelPicker() {
+    diagnosisModelPickerElement
+      ?.querySelector<HTMLElement>('[role="button"]')
+      ?.focus();
+  }
 </script>
 
 <section
@@ -1812,13 +1869,20 @@
           <div
             class="diagnosis-model-picker"
             style={`--diagnosis-model-width:${modelPickerWidth}`}
+            bind:this={diagnosisModelPickerElement}
           >
             <DropdownSelect
               groups={modelGroups}
               group={selectedProviderId}
               value={llmModelName}
               ariaLabel="选择渠道和模型"
-              placeholder="暂无可用渠道"
+              disabled={diagnosisModelsLoading ||
+                diagnosisAvailableModelCount === 0}
+              placeholder={diagnosisModelsLoading
+                ? '正在加载可用模型'
+                : diagnosisAvailableModelCount
+                  ? '请选择可用模型'
+                  : '暂无可用模型'}
               tooltip={modelCapabilityTooltip()}
               placement="top"
               menuWidth={modelPickerWidth}
@@ -1827,12 +1891,24 @@
                 void changeModel(event.detail.group, event.detail.value);
               }}
             />
+            {#if diagnosisModelValidationMessage}<div
+                class="diagnosis-model-status"
+                role="status"
+                aria-live="polite"
+              >
+                <span>{diagnosisModelValidationMessage}</span>
+                {#if !diagnosisModelsLoading && diagnosisAvailableModelCount === 0 && canManageProvider}<button
+                    type="button"
+                    on:click={onOpenModels}>前往模型配置</button
+                  >{/if}
+              </div>{/if}
             <button
               class="primary diagnosis-send-button"
               type="button"
               disabled={busy ||
                 modelSaving ||
                 diagnosisSubmissionPending ||
+                !diagnosisModelValid ||
                 (!diagnosisComposerText.trim() &&
                   !diagnosisComposerAttachments.length &&
                   !diagnosisComposerLinks.length)}

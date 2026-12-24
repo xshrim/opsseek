@@ -4,6 +4,7 @@ import {
   dockerTLSValueForSave,
   mcpConfigForSave,
   mcpConfigurationValid,
+  normalizeHTTPAddress,
   parseMCPHeaders
 } from './resourceWorkflow';
 
@@ -91,7 +92,7 @@ export function mcpConnectionTestInput(state: McpState) {
   const credentials = mcpCredentialInput(state);
   return {
     transport: state.transport,
-    url: state.url.trim(),
+    url: normalizeHTTPAddress(state.url),
     token: credentials.token,
     request_headers: credentials.headers,
     tool_allowlist: state.toolAllowlist

@@ -13,7 +13,12 @@ func (s *Service) resolveKafkaTools(ctx context.Context, item engine.ContextReso
 	if strings.EqualFold(strings.TrimSpace(item.Form), "agent") {
 		return fmt.Errorf("Kafka agent resources must use the MCP provider")
 	}
-	in := kt.ConnectionInput{Brokers: brokerAddresses(item.Config["brokers"]), TLS: configBool(item.Config, "tls"), TLSServerName: stringValue(item.Config, "tls_server_name"), TimeoutSeconds: intValue(item.Config, "timeout_seconds")}
+	in := kt.ConnectionInput{
+		Brokers:        brokerAddresses(item.Config["brokers"]),
+		TLSServerName:  stringValue(item.Config, "tls_server_name"),
+		TLSInsecure:    configBool(item.Config, "tls_insecure"),
+		TimeoutSeconds: intValue(item.Config, "timeout_seconds"),
+	}
 	raw, configured, e := s.resourceSecret(ctx, item.ID)
 	if e != nil {
 		return e
@@ -24,6 +29,9 @@ func (s *Service) resolveKafkaTools(ctx context.Context, item engine.ContextReso
 			return e
 		}
 		in.Username, in.Password = stringValue(v, "username"), stringValue(v, "password")
+		in.TLSCA = stringValue(v, "tls_ca")
+		in.TLSCert = stringValue(v, "tls_cert")
+		in.TLSKey = stringValue(v, "tls_key")
 	}
 	for _, t := range kt.ListTools() {
 		name := t.Name

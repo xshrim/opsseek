@@ -24,6 +24,7 @@ func (s *Service) resolveRabbitMQTools(ctx context.Context, item engine.ContextR
 			return e
 		}
 		in.Username, in.Password = stringValue(v, "username"), stringValue(v, "password")
+		in.TLSCA, in.TLSCert, in.TLSKey = stringValue(v, "tls_ca"), stringValue(v, "tls_cert"), stringValue(v, "tls_key")
 	}
 	for _, t := range rmq.ListTools() {
 		name := t.Name

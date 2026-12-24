@@ -2,8 +2,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as apiModule from '../../lib/api';
 import { api } from '../../lib/api';
 import * as edit from './resourceEdit';
-import { checkMySQL, checkRedis, runDraftCheck } from './draftConnection';
-import { createRepositoryState } from './resourceDrafts';
+import {
+  checkElasticsearch,
+  checkKafka,
+  checkMySQL,
+  checkRedis,
+  runDraftCheck
+} from './draftConnection';
+import {
+  createElasticsearchState,
+  createKafkaState,
+  createRepositoryState
+} from './resourceDrafts';
 import { repositoryBody, uploadBundle } from './repositoryWorkflow';
 
 const source = {
@@ -86,6 +96,65 @@ describe('resource edit', () => {
         timeout_seconds: 45
       })
     );
+  });
+  it('tests the current Elasticsearch draft and enables TLS fields only for HTTPS', async () => {
+    const draft = createElasticsearchState();
+    draft.editingResourceId = 'r1';
+    draft.url = 'https://search.example.test:9200';
+    draft.username = 'operator';
+    draft.password = 'secret';
+    draft.caBase64 = 'Y2E=';
+    draft.certBase64 = 'Y2VydA==';
+    draft.keyBase64 = 'a2V5';
+    draft.skipTLSVerify = true;
+    const direct = vi.spyOn(api, 'testDraftConnection').mockResolvedValue(ok);
+
+    await checkElasticsearch(draft);
+
+    expect(direct).toHaveBeenCalledWith('elasticsearch', {
+      url: 'https://search.example.test:9200',
+      timeout_seconds: 10,
+      tls_insecure: true,
+      username: 'operator',
+      password: 'secret',
+      tls_ca: 'Y2E=',
+      tls_cert: 'Y2VydA==',
+      tls_key: 'a2V5'
+    });
+
+    direct.mockClear();
+    draft.url = 'http://search.example.test:9200';
+    await checkElasticsearch(draft);
+    expect(direct).toHaveBeenCalledWith('elasticsearch', {
+      url: 'http://search.example.test:9200',
+      timeout_seconds: 10,
+      username: 'operator',
+      password: 'secret'
+    });
+  });
+  it('tests the current Kafka draft with whitespace-separated brokers and TLS fields', async () => {
+    const draft = createKafkaState();
+    draft.brokers = 'kafka-1:9092 kafka-2:9092, kafka-3:9092';
+    draft.tlsServerName = 'kafka.example.test';
+    draft.caBase64 = 'Y2E=';
+    draft.username = 'operator';
+    draft.password = 'secret';
+    draft.skipTLSVerify = true;
+    const direct = vi.spyOn(api, 'testDraftConnection').mockResolvedValue(ok);
+
+    await checkKafka(draft);
+
+    expect(direct).toHaveBeenCalledWith('kafka', {
+      brokers: ['kafka-1:9092', 'kafka-2:9092', 'kafka-3:9092'],
+      tls_server_name: 'kafka.example.test',
+      tls_insecure: true,
+      timeout_seconds: 10,
+      username: 'operator',
+      password: 'secret',
+      tls_ca: 'Y2E=',
+      tls_cert: '',
+      tls_key: ''
+    });
   });
   it('presents check results and transport failures consistently', async () => {
     expect(

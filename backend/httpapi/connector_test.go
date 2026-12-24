@@ -31,7 +31,7 @@ func TestConnectionDraftRoutes(t *testing.T) {
 		router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"unexpected":true}`)))
 		return w
 	}
-	for _, kind := range strings.Fields("docker kubernetes host postgresql redis tongrds nacos mysql oracle oceanbase rabbitmq nats kafka rocketmq elasticsearch minio") {
+	for _, kind := range strings.Fields("docker kubernetes host postgresql redis tongrds nacos mysql mongodb oracle oceanbase rabbitmq nats kafka rocketmq elasticsearch minio") {
 		w := post("/connection-tests/draft?kind=" + kind)
 		if authorized != authorization.ResourceUpdate || w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_json") {
 			t.Errorf("%s permission=%s status=%d body=%s", kind, authorized, w.Code, w.Body.String())

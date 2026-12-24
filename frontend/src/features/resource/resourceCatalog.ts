@@ -64,7 +64,7 @@ const categories: Record<string, ReturnType<typeof category>> = {
   RocketMQ: category('微服务', '消息队列', 'iconify:simple-icons:apache'),
   RabbitMQ: category('微服务', '消息队列', 'iconify:simple-icons:rabbitmq'),
   NATS: category('微服务', '消息队列', 'iconify:simple-icons:natsdotio'),
-  ElasticSearch: category(
+  Elasticsearch: category(
     '数据库',
     '检索库',
     'iconify:simple-icons:elasticsearch'
@@ -172,7 +172,7 @@ export function connectorCapabilityName(capability: ConnectorCapability) {
 }
 
 export function resourceCategoryFor(resource: ResourceShape) {
-  return resource.kind === 'Elasticsearch' ? 'ElasticSearch' : resource.kind;
+  return resource.kind;
 }
 
 export function resourceFormFor(resource: ResourceShape) {
@@ -292,13 +292,8 @@ export function resourceEndpointFor(resource: ResourceShape) {
     if (String(resource.form ?? '').toLowerCase() === 'agent')
       return 'MCP 代理';
     const host = String(resource.config?.host ?? '').trim();
-    const scheme = String(resource.config?.scheme ?? 'http');
-    const port = Number(resource.config?.port ?? 8848);
-    const path = String(resource.config?.context_path ?? '/nacos').replace(
-      /\/$/,
-      ''
-    );
-    return host ? `${scheme}://${host}:${port}${path}` : '未设置 Nacos 地址';
+    if (!host) return '未设置 Nacos 地址';
+    return host;
   }
   if (resource.kind === 'Kafka') {
     if (String(resource.form ?? '').toLowerCase() === 'agent')
@@ -323,12 +318,12 @@ export function resourceEndpointFor(resource: ResourceShape) {
       return 'MCP 代理';
     const host = String(resource.config?.host ?? '').trim();
     const port = Number(resource.config?.port ?? 27017);
-    const database = String(resource.config?.database ?? '').trim();
+    const database = String(resource.config?.auth_source ?? '').trim();
     return host
       ? `${host}:${port}/${database || '未设置数据库'}`
       : '未设置 MongoDB 地址';
   }
-  if (resource.kind === 'Elasticsearch' || resource.kind === 'ElasticSearch') {
+  if (resource.kind === 'Elasticsearch') {
     if (String(resource.form ?? '').toLowerCase() === 'agent')
       return 'MCP 代理';
     return (

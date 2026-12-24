@@ -103,6 +103,7 @@ func registerConnectorRoutes(router chi.Router, service connectorService, audito
 		"tongrds":       draftTest(connector.TestTongRDSDraft),
 		"nacos":         draftTest(connector.TestNacosDraft),
 		"mysql":         draftTest(connector.TestMySQLDraft),
+		"mongodb":       draftTest(connector.TestMongoDBDraft),
 		"oracle":        draftTest(connector.TestOracleDraft),
 		"oceanbase":     draftTest(connector.TestOceanBaseDraft),
 		"rabbitmq":      draftTest(connector.TestRabbitMQDraft),
@@ -111,6 +112,12 @@ func registerConnectorRoutes(router chi.Router, service connectorService, audito
 		"rocketmq":      draftTest(connector.TestRocketMQDraft),
 		"elasticsearch": draftTest(connector.TestElasticsearchDraft),
 		"minio":         draftTest(connector.TestMinIODraft),
+		"prometheus":    draftTest(connector.TestPrometheusDraft),
+		"loki":          draftTest(connector.TestLokiDraft),
+		"tempo":         draftTest(connector.TestTempoDraft),
+		"jaeger":        draftTest(connector.TestJaegerDraft),
+		"skywalking":    draftTest(connector.TestSkywalkingDraft),
+		"alertmanager":  draftTest(connector.TestAlertmanagerDraft),
 	}
 	router.With(guard(authorization.ResourceUpdate)).Post("/connection-tests/draft", func(w http.ResponseWriter, r *http.Request) {
 		kinds := r.URL.Query()["kind"]

@@ -1,9 +1,14 @@
 package minio
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -18,6 +23,10 @@ type ConnectionInput struct {
 	SessionToken   string `json:"session_token,omitempty"`
 	Region         string `json:"region,omitempty"`
 	Secure         bool   `json:"secure,omitempty"`
+	TLSCA          string `json:"tls_ca,omitempty"`
+	TLSCert        string `json:"tls_cert,omitempty"`
+	TLSKey         string `json:"tls_key,omitempty"`
+	TLSInsecure    bool   `json:"tls_insecure,omitempty"`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
 }
 type ToolInfo struct{ Name, Description string }
@@ -45,7 +54,7 @@ var tools = []ToolInfo{
 
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }
 func InputSchema(extra map[string]any) map[string]any {
-	p := map[string]any{"endpoint": map[string]any{"type": "string", "minLength": 1}, "access_key": map[string]any{"type": "string"}, "secret_key": map[string]any{"type": "string"}, "session_token": map[string]any{"type": "string"}, "region": map[string]any{"type": "string"}, "secure": map[string]any{"type": "boolean"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 300}}
+	p := map[string]any{"endpoint": map[string]any{"type": "string", "minLength": 1}, "access_key": map[string]any{"type": "string"}, "secret_key": map[string]any{"type": "string"}, "session_token": map[string]any{"type": "string"}, "region": map[string]any{"type": "string"}, "secure": map[string]any{"type": "boolean"}, "tls_insecure": map[string]any{"type": "boolean"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 300}}
 	var required []string
 	for k, v := range extra {
 		if k == "__required" {
@@ -79,7 +88,11 @@ func open(ctx context.Context, in ConnectionInput) (*client.Client, error) {
 	if in.TimeoutSeconds <= 0 {
 		in.TimeoutSeconds = 10
 	}
-	c, err := client.New(endpoint, &client.Options{Creds: credentials.NewStaticV4(in.AccessKey, in.SecretKey, in.SessionToken), Secure: in.Secure, Region: in.Region})
+	transport, err := minioTLSRoundTripper(in)
+	if err != nil {
+		return nil, err
+	}
+	c, err := client.New(endpoint, &client.Options{Creds: credentials.NewStaticV4(in.AccessKey, in.SecretKey, in.SessionToken), Secure: in.Secure, Region: in.Region, Transport: transport})
 	if err != nil {
 		return nil, err
 	}
@@ -89,6 +102,70 @@ func open(ctx context.Context, in ConnectionInput) (*client.Client, error) {
 		return nil, err
 	}
 	return c, nil
+}
+
+func minioTLSRoundTripper(in ConnectionInput) (http.RoundTripper, error) {
+	if !in.Secure && strings.TrimSpace(in.TLSCA) == "" && strings.TrimSpace(in.TLSCert) == "" && strings.TrimSpace(in.TLSKey) == "" && !in.TLSInsecure {
+		return nil, nil
+	}
+	config := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: in.TLSInsecure} //nolint:gosec -- explicitly configured by the resource owner.
+	if strings.TrimSpace(in.TLSCA) != "" {
+		ca, err := tlsMaterial([]byte(in.TLSCA))
+		if err != nil {
+			return nil, fmt.Errorf("decode MinIO CA certificate: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(ca) {
+			return nil, errors.New("MinIO CA certificate is not valid PEM")
+		}
+		config.RootCAs = pool
+	}
+	if strings.TrimSpace(in.TLSCert) == "" && strings.TrimSpace(in.TLSKey) == "" {
+		transport, ok := http.DefaultTransport.(*http.Transport)
+		if !ok {
+			transport = &http.Transport{}
+		} else {
+			transport = transport.Clone()
+		}
+		transport.TLSClientConfig = config
+		return transport, nil
+	}
+	if strings.TrimSpace(in.TLSCert) == "" || strings.TrimSpace(in.TLSKey) == "" {
+		return nil, errors.New("MinIO client certificate and key must be provided together")
+	}
+	cert, err := tlsMaterial([]byte(in.TLSCert))
+	if err != nil {
+		return nil, fmt.Errorf("decode MinIO client certificate: %w", err)
+	}
+	key, err := tlsMaterial([]byte(in.TLSKey))
+	if err != nil {
+		return nil, fmt.Errorf("decode MinIO client key: %w", err)
+	}
+	clientCert, err := tls.X509KeyPair(cert, key)
+	if err != nil {
+		return nil, fmt.Errorf("parse MinIO client certificate: %w", err)
+	}
+	config.Certificates = []tls.Certificate{clientCert}
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		transport = &http.Transport{}
+	} else {
+		transport = transport.Clone()
+	}
+	transport.TLSClientConfig = config
+	return transport, nil
+}
+
+func tlsMaterial(raw []byte) ([]byte, error) {
+	value := bytes.TrimSpace(raw)
+	if bytes.Contains(value, []byte("-----BEGIN")) {
+		return value, nil
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(string(value)), ""))
+	if err != nil {
+		return nil, err
+	}
+	return decoded, nil
 }
 func withClient[T any](ctx context.Context, in ConnectionInput, fn func(context.Context, *client.Client) (T, error)) (T, error) {
 	var zero T

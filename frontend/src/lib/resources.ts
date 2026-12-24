@@ -115,7 +115,7 @@ export function brandNameFor(resource: ResourceShape) {
     rabbitmq: 'RabbitMQ',
     nats: 'NATS',
     elastic: 'Elastic',
-    elasticsearch: 'ElasticSearch',
+    elasticsearch: 'Elasticsearch',
     elasticstack: 'Elastic',
     datadog: 'Datadog',
     jaeger: 'Jaeger',

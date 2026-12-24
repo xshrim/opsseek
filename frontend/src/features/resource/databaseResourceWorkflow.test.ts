@@ -59,6 +59,13 @@ describe('database resource workflow', () => {
     ).toBe(true);
     expect(
       databaseConfigurationComplete(
+        { ...baseDraft, kind: 'MongoDB', authSource: 'admin' },
+        false,
+        false
+      )
+    ).toBe(true);
+    expect(
+      databaseConfigurationComplete(
         {
           ...baseDraft,
           kind: 'OceanBase',
@@ -147,5 +154,24 @@ describe('database resource workflow', () => {
     expect(body.config).toEqual({});
     expect(body.credential).toBeUndefined();
     expect(stageCredential).not.toHaveBeenCalled();
+  });
+
+  it('builds MongoDB authentication source fields without a business database', () => {
+    const body = buildDatabaseResourceBody(
+      {
+        ...baseDraft,
+        kind: 'MongoDB',
+        authSource: 'admin'
+      },
+      'mongo',
+      {},
+      () => null
+    );
+    expect(body.config).toEqual({
+      host: 'database.internal',
+      port: 5432,
+      auth_source: 'admin',
+      timeout_seconds: 12
+    });
   });
 });

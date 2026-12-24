@@ -5,7 +5,6 @@
 
   export let host = '';
   export let port = 27017;
-  export let database = '';
   export let authSource = 'admin';
   export let username = '';
   export let password = '';
@@ -18,7 +17,7 @@
     configurationAttempted && Boolean(username.trim()) !== Boolean(password);
 </script>
 
-<div class="docker-form-grid">
+<div class="sql-connection-fields">
   <FormField
     label="数据库主机"
     required
@@ -38,17 +37,14 @@
       min="1"
       max="65535"
       bind:value={port}
+      required
       on:input={onConfigurationChange}
     />
   </FormField>
-  <FormField label="数据库名">
-    <TextInput
-      bind:value={database}
-      on:input={onConfigurationChange}
-      placeholder="留空使用 admin"
-    />
-  </FormField>
-  <FormField label="认证数据库">
+  <FormField
+    label="数据库名"
+    labelNote="该数据库用于 MongoDB 用户认证，通常是 admin。"
+  >
     <TextInput
       bind:value={authSource}
       on:input={onConfigurationChange}
@@ -85,6 +81,16 @@
     />
   </FormField>
 </div>
-<p class="docker-field-help">
-  数据库和凭据可留空；认证数据库默认为 admin。连接凭据会加密保存。
-</p>
+
+<style>
+  .sql-connection-fields {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+  @media (max-width: 640px) {
+    .sql-connection-fields {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

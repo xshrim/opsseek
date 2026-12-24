@@ -226,18 +226,6 @@ export const javaArtifactFromCommandLine = (commandLine: string) => {
 export const preserveConfiguredValue = (current: string, fallback: string) =>
   current.trim() ? current : fallback;
 
-export const normalizeRepositoryBinding = (binding: Record<string, string>) => {
-  const result = { ...binding };
-  const legacyRevision = result.revision?.trim() ?? '';
-  delete result.revision;
-  if (legacyRevision && !result.branch && !result.commit_id) {
-    if (/^[\da-f]{4,64}$/i.test(legacyRevision))
-      result.commit_id = legacyRevision;
-    else result.branch = legacyRevision;
-  }
-  return result;
-};
-
 export const slugify = (value: string) => {
   const slug = value
     .trim()

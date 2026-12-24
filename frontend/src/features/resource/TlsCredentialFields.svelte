@@ -75,11 +75,16 @@
 </script>
 
 <fieldset class="docker-tls-fieldset tls-credentials" {disabled}>
-  <legend>{legend}</legend>
-  {#if help}<p class="docker-field-help">{help}</p>{/if}
-  {#if credentialConfigured}<p class="docker-field-help">
-      TLS 凭据已加密保存；留空会保留现有凭据，重新导入可替换。
-    </p>{/if}
+  <legend>
+    <span class="docker-tls-legend-text">{legend}</span>
+    {#if help}
+      <small
+        class="docker-tls-legend-note"
+        aria-label={help}
+        data-tooltip={help}
+      ></small>
+    {/if}
+  </legend>
   <div class="docker-form-grid docker-tls-grid">
     <div class="docker-tls-certificate-row">
       {#each [['ca', ca], ['cert', cert], ['key', key]] as entry}
@@ -87,6 +92,9 @@
         {@const value = entry[1] as string}
         <FormField
           label={fileLabel(field)}
+          labelNote={credentialConfigured
+            ? 'TLS 凭据已加密保存；留空会保留现有凭据，重新导入可替换。'
+            : ''}
           className="tls-credential-field"
           asLabel={false}
           invalid={invalid(value)}

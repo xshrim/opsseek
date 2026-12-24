@@ -106,6 +106,29 @@ const knowledgeSchema: client.ResourceSchema = {
     }
   }
 };
+const artifactSchema: client.ResourceSchema = {
+  id: 'artifact',
+  kind: 'Artifact',
+  name: '制品仓库',
+  version: 1,
+  status: 'active',
+  icon: '',
+  description: '',
+  schema: {
+    required: ['url', 'provider', 'namespace'],
+    properties: {
+      url: { type: 'string', title: '仓库地址' },
+      provider: {
+        type: 'string',
+        title: '仓库类型',
+        enum: ['oci', 'harbor', 'docker', 'maven', 'npm', 'generic']
+      },
+      namespace: { type: 'string', title: '命名空间' },
+      token: { type: 'string', title: 'Access Token', sensitive: true },
+      tls_insecure: { type: 'boolean', title: '跳过 TLS 校验' }
+    }
+  }
+};
 
 it('submits only the selected knowledge source and separates the Dify key', async () => {
   const create = vi.spyOn(api, 'createResource').mockResolvedValue(resource);
@@ -116,8 +139,18 @@ it('submits only the selected knowledge source and separates the Dify key', asyn
   input('.embedding input', 'demo-model');
   click('.resource-config-mode button:last-child');
   expect(document.querySelectorAll('.dataset .required-mark')).toHaveLength(3);
-  input('.dataset input[type=url]', 'https://example.org/v1');
-  input('.dataset input[type=text]', 'dataset');
+  expect(document.body.textContent).toContain('服务地址');
+  expect(document.body.textContent).toContain('数据集 ID');
+  expect(document.body.textContent).toContain('数据集 API Key');
+  const retrievalText = document.querySelector('.retrieval')?.textContent ?? '';
+  expect(retrievalText.indexOf('检索方式')).toBeLessThan(
+    retrievalText.indexOf('返回片段数')
+  );
+  expect(retrievalText.indexOf('返回片段数')).toBeLessThan(
+    retrievalText.indexOf('相关度阈值')
+  );
+  input('.dataset input[placeholder="https://api.dify.ai/v1"]', 'https://example.org/v1');
+  input('.dataset input[placeholder="数据集 ID"]', 'dataset');
   input('.dataset input[type=password]', 'secret');
   input('.retrieval input[min="0"]', '0.75');
   click('.retrieval [role=switch]');
@@ -298,6 +331,89 @@ it('selects the first form after choosing a resource category', () => {
     document.querySelector('[aria-label="资源形态"]')?.textContent
   ).toContain('Direct');
 });
+
+it('rebuilds configuration fields when switching from Git to KnowledgeBase', () => {
+  open('Repository', 'Git', undefined, [knowledgeSchema]);
+  click('[aria-label="资源类型"]');
+  const knowledgeOption = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('.dropdown-select-option')
+  ).find((option) => option.textContent?.trim() === 'KnowledgeBase');
+  expect(knowledgeOption).toBeDefined();
+  knowledgeOption?.click();
+  flushSync();
+  expect(document.body.textContent).toContain('知识库配置');
+  expect(document.body.textContent).not.toContain('SCHEMA FIELDS');
+  expect(document.querySelector('.knowledge-fields')).not.toBeNull();
+});
+
+it('renders Artifact fields in two rows and enables TLS only for HTTPS', async () => {
+  const create = vi.spyOn(api, 'createResource').mockResolvedValue(resource);
+  open('Artifact', 'Direct', undefined, [artifactSchema]);
+  expect(document.body.textContent).not.toContain('SCHEMA FIELDS');
+  expect(document.body.textContent).toContain('仓库地址');
+  expect(document.body.textContent).toContain('Access Token');
+  expect(
+    document.querySelectorAll('.artifact-form-grid .required-mark')
+  ).toHaveLength(3);
+  const tls = document.querySelector<HTMLFieldSetElement>(
+    '.artifact-tls-fields fieldset'
+  );
+  expect(tls?.disabled).toBe(true);
+
+  input('.resource-basic-name input', 'packages');
+  input(
+    '.artifact-form-grid input[type="text"]',
+    'https://registry.example.com'
+  );
+  click('[aria-label="仓库类型"]');
+  const dockerOption = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('.dropdown-select-option')
+  ).find((option) => option.textContent?.trim() === 'Docker');
+  expect(dockerOption).toBeDefined();
+  dockerOption?.click();
+  flushSync();
+  input('.artifact-form-grid input[placeholder="例如 team/project"]', 'team');
+  input('.artifact-form-grid input[aria-label="Access Token"]', 'token');
+  expect(tls?.disabled).toBe(false);
+  click();
+  await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(create).toHaveBeenCalledWith(
+    expect.objectContaining({
+      config: {
+        url: 'https://registry.example.com',
+        provider: 'docker',
+        namespace: 'team',
+        tls_insecure: false
+      },
+      credential: expect.objectContaining({
+        secret: JSON.stringify({ token: 'token' })
+      })
+    })
+  );
+});
+
+
+it('uses the Kubernetes endpoint field names and keeps Kubeconfig controls grouped', () => {
+  open('Kubernetes', 'Direct');
+  expect(document.body.textContent).toContain('Kubeconfig 配置');
+  expect(document.querySelector('.kubernetes-kubeconfig-field')).not.toBeNull();
+  expect(
+    document.querySelectorAll('.kubernetes-kubeconfig-field > *')
+  ).toHaveLength(2);
+  expect(
+    document.querySelector('.kubernetes-kubeconfig-field .form-field-heading .docker-file-import')
+  ).not.toBeNull();
+
+  const endpoint = document.querySelector<HTMLButtonElement>(
+    '.resource-config-mode button:last-child'
+  );
+  endpoint?.click();
+  flushSync();
+  expect(document.body.textContent).toContain('API Server 地址');
+  expect(document.body.textContent).toContain('Bearer Token（可选）');
+  expect(document.body.textContent).not.toContain('API Server URL');
+});
+
 it('edits the active database draft and keeps it across metadata changes', () => {
   open('MySQL', 'Direct', {
     ...resource,
@@ -365,7 +481,7 @@ it('links a newly created MCP on return to an existing Agent resource', async ()
   expect(document.querySelector('.add-mcp svg')).not.toBeNull();
   click('.add-mcp');
   input('.resource-basic-name input', mcp.name);
-  input('.mcp-resource-form input[type="url"]', mcp.config.url);
+  input('.mcp-resource-form input[type="text"]', mcp.config.url);
   click();
   await vi.waitFor(() => expect(onSaved).toHaveBeenCalledWith(mcp, true, true));
   expect(create).toHaveBeenCalledOnce();

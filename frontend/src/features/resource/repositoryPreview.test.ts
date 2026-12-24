@@ -103,6 +103,6 @@ describe('repository preview tree', () => {
         'https://git.example/repo.git',
         `https://git.example/repo.git (release:${commit})`
       )
-    ).toEqual({ branch: 'release', commitID: commit });
+    ).toEqual({ branch: '', commitID: '' });
   });
 });

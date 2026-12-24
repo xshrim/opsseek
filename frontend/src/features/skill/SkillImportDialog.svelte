@@ -1715,7 +1715,10 @@
     size="small"
     onCancel={() => (publishConfirmation = false)}
     onConfirm={() => void confirmPublish()}
-    ><FormField label="版本说明">
+    ><FormField
+      label="版本说明"
+      labelNote="仅用于平台版本追溯，不写入 SKILL.md 或导出的技能包。"
+    >
       <textarea
         class="skill-release-note"
         bind:value={releaseNote}
@@ -1723,8 +1726,5 @@
         placeholder="简要说明本版本新增、调整或修复的内容。"
         aria-label="版本说明"
       ></textarea>
-    </FormField>
-    <p class="skill-release-note-hint">
-      仅用于平台版本追溯，不写入 SKILL.md 或导出的技能包。
-    </p></ModalDialog
+    </FormField></ModalDialog
   >{/if}

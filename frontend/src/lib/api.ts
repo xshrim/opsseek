@@ -1441,14 +1441,25 @@ interface DraftConnectionInputs {
   nacos: {
     host: string;
     port: number;
-    scheme?: string;
-    context_path?: string;
     username?: string;
     password?: string;
     access_token?: string;
+    tls_ca?: string;
+    tls_cert?: string;
+    tls_key?: string;
+    tls_insecure?: boolean;
     timeout_seconds?: number;
   };
   mysql: DraftConnectionInputs['postgresql'];
+  mongodb: {
+    host: string;
+    port: number;
+    database?: string;
+    auth_source?: string;
+    username: string;
+    password: string;
+    timeout_seconds?: number;
+  };
   oracle: {
     host: string;
     port: number;
@@ -1492,6 +1503,10 @@ interface DraftConnectionInputs {
     session_token?: string;
     region?: string;
     secure?: boolean;
+    tls_insecure?: boolean;
+    tls_ca?: string;
+    tls_cert?: string;
+    tls_key?: string;
     timeout_seconds?: number;
   };
   kafka: {
@@ -1514,9 +1529,29 @@ interface DraftConnectionInputs {
     url: string;
     username?: string;
     password?: string;
+    tls_ca?: string;
+    tls_cert?: string;
+    tls_key?: string;
     tls_insecure?: boolean;
     timeout_seconds?: number;
   };
+  prometheus: {
+    url: string;
+    tenant_id?: string;
+    username?: string;
+    password?: string;
+    token?: string;
+    tls_ca?: string;
+    tls_cert?: string;
+    tls_key?: string;
+    tls_insecure?: boolean;
+    timeout_seconds?: number;
+  };
+  loki: DraftConnectionInputs['prometheus'];
+  tempo: DraftConnectionInputs['prometheus'];
+  jaeger: DraftConnectionInputs['prometheus'];
+  skywalking: DraftConnectionInputs['prometheus'];
+  alertmanager: DraftConnectionInputs['prometheus'];
 }
 
 async function requestItems<T>(path: string, init?: RequestInit): Promise<T[]> {
@@ -1924,6 +1959,20 @@ export const api = {
     id: string,
     body: { scope_id: string; model_name: string; stream: boolean }
   ) => request<AIConnectionResult>(`api/v1/providers/${id}/test`, json(body)),
+  testProviderDraft: (body: {
+    provider_id?: string;
+    scope_id: string;
+    provider_type: string;
+    protocol?: string;
+    base_url: string;
+    model_name: string;
+    api_key?: string;
+    timeout_seconds: number;
+    context_window: number;
+    temperature: number;
+    capabilities: string[];
+    stream: boolean;
+  }) => request<AIConnectionResult>('api/v1/providers/test-draft', json(body)),
   availableProviders: (scopeId: string, purpose = 'general') =>
     requestItems<ProviderAvailability>(
       `api/v1/providers/available?scope_id=${encodeURIComponent(scopeId)}&purpose=${encodeURIComponent(purpose)}`

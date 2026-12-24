@@ -28,7 +28,7 @@ describe('resource editor registry', () => {
     const kinds = Object.keys(resourceCategoryOptions).filter((kind) =>
       resourceEditorFor(kind)
     );
-    expect(kinds).toHaveLength(18);
+    expect(kinds).toHaveLength(25);
     for (const kind of kinds) {
       const factory = resourceEditorFor(kind);
       for (const form of resourceCategoryOptions[kind]) {
@@ -48,9 +48,6 @@ describe('resource editor registry', () => {
     }
   });
   it('resolves the catalog spelling and keeps unknown schemas isolated', () => {
-    expect(resourceEditorFor('ElasticSearch')).toBe(
-      resourceEditorFor('Elasticsearch')
-    );
     expect(resourceEditorFor('constructor')).toBeUndefined();
     expect(resourceEditorFor('KnowledgeBase')).toBeUndefined();
     expect(

@@ -32,7 +32,7 @@ export function repositoryBody(
     try {
       parsed = new URL(url);
     } catch {
-      throw new Error('Git 仓库 URL 格式无效。');
+      throw new Error('仓库地址格式无效。');
     }
     if (parsed.username || parsed.password)
       throw new Error('Git 凭据不得写入 URL，请使用凭据字段。');

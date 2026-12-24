@@ -13,6 +13,7 @@ func newRabbitMQAdapter(target Target, _ Limits) (Adapter, error) {
 	in := rmq.ConnectionInput{URL: configString(target.Resource.Config, "url"), TimeoutSeconds: configInt(target.Resource.Config, "timeout_seconds"), TLSInsecure: configBool(target.Resource.Config, "tls_insecure")}
 	s := secretFields(target.Secret)
 	in.Username, in.Password = strings.TrimSpace(s["username"]), s["password"]
+	in.TLSCA, in.TLSCert, in.TLSKey = s["tls_ca"], s["tls_cert"], s["tls_key"]
 	if in.URL == "" {
 		return nil, connectorError(CategoryConfiguration, "configure RabbitMQ", false, errors.New("url is required"))
 	}

@@ -41,14 +41,14 @@
 <div class="git-config-row">
   <FormField
     className="git-url-field"
-    label="Git 仓库 URL"
+    label="仓库地址"
     required
     invalid={configurationAttempted && !url.trim()}
-    invalidMessage="请填写 Git 仓库 URL。"
+    invalidMessage="请填写仓库地址。"
   >
     <TextInput
       bind:value={url}
-      type="url"
+      type="text"
       placeholder="https://git.example.com/team/repo.git"
       on:input={() => dispatch('input')}
     />
@@ -61,13 +61,13 @@
       on:input={() => dispatch('input')}
     />
   </FormField>
-  <FormField label="HTTPS 访问令牌">
+  <FormField label="HTTPS Access Token">
     <PasswordInput
       bind:value={password}
       autocomplete="new-password"
       placeholder={editing && credentialConfigured ? '留空以保留现有凭据' : ''}
-      ariaLabel="HTTPS 访问令牌"
-      secretLabel="访问令牌"
+      ariaLabel="HTTPS Access Token"
+      secretLabel="Access Token"
       on:input={() => dispatch('input')}
     />
   </FormField>

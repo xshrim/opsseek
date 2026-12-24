@@ -85,17 +85,19 @@
       <legend>Kubeconfig 配置</legend>
       <div class="docker-form-grid docker-tls-grid">
         <div class="docker-tls-certificate-row kubernetes-kubeconfig-row">
-          <label
-            class:invalid={(configurationAttempted && !kubeconfig.trim()) ||
+          <FormField
+            label="Kubeconfig"
+            required={!credentialConfigured}
+            labelNote={credentialConfigured
+              ? 'Kubeconfig 已导入并加密保存；留空不会覆盖现有凭据。'
+              : ''}
+            className="kubernetes-kubeconfig-field"
+            asLabel={false}
+            invalid={(configurationAttempted && !kubeconfig.trim()) ||
               Boolean(fileError)}
+            error={fileError}
           >
-            <span class="docker-credential-label">
-              <span
-                >Kubeconfig{#if !credentialConfigured}<i
-                    class="required-mark"
-                    aria-hidden="true">*</i
-                  >{/if}</span
-              >
+            <svelte:fragment slot="headingAction">
               <span class="docker-file-picker">
                 {#if selectedFileName}<small>{selectedFileName}</small>{/if}
                 <input
@@ -114,7 +116,7 @@
                     openFilePicker(kubeconfigFileInput)}>导入</button
                 >
               </span>
-            </span>
+            </svelte:fragment>
             <TextArea
               bind:value={kubeconfig}
               on:input={onConfigurationChange}
@@ -125,18 +127,14 @@
                 : '粘贴 kubeconfig 文本或 Base64 编码'}
               spellcheck={false}
             />
-            {#if fileError}<small class="field-error">{fileError}</small>{/if}
-          </label>
-          {#if credentialConfigured}<small class="docker-field-help"
-              >Kubeconfig 已导入并加密保存；留空不会覆盖现有凭据。</small
-            >{/if}
+          </FormField>
         </div>
       </div>
     </fieldset>
   {:else}
     <div class="docker-form-grid kubernetes-endpoint-fields">
       <FormField
-        label="API Server URL"
+        label="API Server 地址"
         required
         invalid={configurationAttempted && !server.trim()}
       >
@@ -147,11 +145,11 @@
           placeholder="https://kubernetes.example:6443"
         />
       </FormField>
-      <FormField label="Token（可选）"
+      <FormField label="Bearer Token（可选）"
         ><PasswordInput
           bind:value={token}
           on:input={onConfigurationChange}
-          ariaLabel="Token"
+          ariaLabel="Bearer Token"
         /></FormField
       >
     </div>

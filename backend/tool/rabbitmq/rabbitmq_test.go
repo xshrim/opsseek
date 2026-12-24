@@ -17,3 +17,12 @@ func TestCatalogAndEndpointValidation(t *testing.T) {
 		t.Fatalf("endpoint=%q err=%v", got, e)
 	}
 }
+
+func TestTLSMaterialOnlyAppliesToHTTPS(t *testing.T) {
+	if _, err := client(ConnectionInput{URL: "http://rabbit:15672", TLSCA: "not-base64"}); err != nil {
+		t.Fatalf("HTTP client should ignore TLS material, got %v", err)
+	}
+	if _, err := client(ConnectionInput{URL: "https://rabbit:15672", TLSCA: "not-base64"}); err == nil {
+		t.Fatal("HTTPS client accepted invalid TLS CA material")
+	}
+}

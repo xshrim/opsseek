@@ -25,6 +25,7 @@ func (s *Service) resolveNATSTools(ctx context.Context, item engine.ContextResou
 			return err
 		}
 		in.Username, in.Password, in.Token = stringValue(values, "username"), stringValue(values, "password"), stringValue(values, "token")
+		in.TLSCA, in.TLSCert, in.TLSKey = stringValue(values, "tls_ca"), stringValue(values, "tls_cert"), stringValue(values, "tls_key")
 	}
 	for _, info := range natstool.ListTools() {
 		name := info.Name

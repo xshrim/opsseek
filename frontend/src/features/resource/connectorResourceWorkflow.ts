@@ -6,10 +6,20 @@ import type {
   NATSState,
   MinIOState,
   RedisState,
-  NacosState
+  NacosState,
+  ObservabilityState
 } from './resourceDrafts';
 import type { ResourceSecret } from './resourceActions';
-import { parseRocketMQNameServers } from './resourceWorkflow';
+import {
+  dockerTLSValueForSave,
+  elasticsearchURLSupportsTLS,
+  httpAddressSupportsTLS,
+  minioEndpointSupportsTLS,
+  normalizeHTTPAddress,
+  nacosServiceAddressSupportsTLS,
+  parseRocketMQNameServers,
+  rabbitMQURLSupportsTLS
+} from './resourceWorkflow';
 
 function credential(purpose: string, secret: string): ResourceSecret {
   return { purpose, secret };
@@ -42,15 +52,30 @@ export function rocketMQDraft(state: RocketMQState) {
 }
 export function kafkaBody(state: KafkaState) {
   let credentialDraft: ResourceSecret | undefined;
-  if (state.username.trim() || state.password) {
+  if (
+    state.username.trim() ||
+    state.password ||
+    state.caBase64.trim() ||
+    state.certBase64.trim() ||
+    state.keyBase64.trim()
+  ) {
     const secret = JSON.stringify({
       username: state.username.trim(),
-      password: state.password
+      password: state.password,
+      ...(state.caBase64.trim()
+        ? { tls_ca: dockerTLSValueForSave(state.caBase64) }
+        : {}),
+      ...(state.certBase64.trim()
+        ? { tls_cert: dockerTLSValueForSave(state.certBase64) }
+        : {}),
+      ...(state.keyBase64.trim()
+        ? { tls_key: dockerTLSValueForSave(state.keyBase64) }
+        : {})
     });
-    credentialDraft = credential('Kafka 凭据', secret);
+    credentialDraft = credential('Kafka 凭据与 TLS 配置', secret);
   }
   const brokers = state.brokers
-    .split(/[\n,]+/)
+    .split(/[\s,]+/)
     .map((v) => v.trim())
     .filter(Boolean);
 
@@ -60,8 +85,8 @@ export function kafkaBody(state: KafkaState) {
       ? {}
       : {
           brokers,
-          tls: state.tls,
           tls_server_name: state.tlsServerName.trim(),
+          tls_insecure: state.skipTLSVerify,
           timeout_seconds: Number(state.timeoutSeconds)
         },
     credentialDraft
@@ -94,36 +119,65 @@ export function rocketMQBody(state: RocketMQState) {
 }
 
 export function elasticsearchBody(state: ElasticsearchState) {
+  const tlsEnabled = elasticsearchURLSupportsTLS(state.url);
   let credentialDraft: ResourceSecret | undefined;
-  if (state.username.trim() || state.password) {
-    const secret = JSON.stringify({
-      username: state.username.trim(),
-      password: state.password
+  const credentials: Record<string, string> = {
+    username: state.username.trim(),
+    password: state.password
+  };
+  if (tlsEnabled) {
+    Object.assign(credentials, {
+      tls_ca: state.caBase64.trim()
+        ? dockerTLSValueForSave(state.caBase64)
+        : '',
+      tls_cert: state.certBase64.trim()
+        ? dockerTLSValueForSave(state.certBase64)
+        : '',
+      tls_key: state.keyBase64.trim()
+        ? dockerTLSValueForSave(state.keyBase64)
+        : ''
     });
-    credentialDraft = credential('Elasticsearch API 凭据', secret);
+  }
+  if (Object.values(credentials).some((value) => value.trim())) {
+    const secret = JSON.stringify(credentials);
+    credentialDraft = credential('Elasticsearch API 与 TLS 凭据', secret);
   }
 
+  const config = {
+    url: normalizeHTTPAddress(state.url),
+    timeout_seconds: Number(state.timeoutSeconds),
+    ...(tlsEnabled ? { tls_insecure: state.skipTLSVerify } : {})
+  };
   return connectionBody(
     state,
-    state.accessMode === 'agent' && !state.url.trim()
-      ? {}
-      : {
-          url: state.url.trim(),
-          tls_insecure: state.tlsInsecure,
-          timeout_seconds: Number(state.timeoutSeconds)
-        },
+    state.accessMode === 'agent' && !state.url.trim() ? {} : config,
     credentialDraft
   );
 }
 
 export function rabbitMQBody(state: RabbitMQState) {
+  const tlsEnabled = rabbitMQURLSupportsTLS(state.url);
   let credentialDraft: ResourceSecret | undefined;
-  if (state.username.trim() || state.password) {
-    const secret = JSON.stringify({
-      username: state.username.trim(),
-      password: state.password
+  const credentials: Record<string, string> = {
+    username: state.username.trim(),
+    password: state.password
+  };
+  if (tlsEnabled) {
+    Object.assign(credentials, {
+      tls_ca: state.caBase64.trim()
+        ? dockerTLSValueForSave(state.caBase64)
+        : '',
+      tls_cert: state.certBase64.trim()
+        ? dockerTLSValueForSave(state.certBase64)
+        : '',
+      tls_key: state.keyBase64.trim()
+        ? dockerTLSValueForSave(state.keyBase64)
+        : ''
     });
-    credentialDraft = credential('RabbitMQ Management API 凭据', secret);
+  }
+  if (Object.values(credentials).some((value) => value.trim())) {
+    const secret = JSON.stringify(credentials);
+    credentialDraft = credential('RabbitMQ Management API 与 TLS 凭据', secret);
   }
 
   return connectionBody(
@@ -131,24 +185,34 @@ export function rabbitMQBody(state: RabbitMQState) {
     state.accessMode === 'agent' && !state.url.trim()
       ? {}
       : {
-          url: state.url.trim(),
+          url: normalizeHTTPAddress(state.url),
           timeout_seconds: Number(state.timeoutSeconds),
-          tls_insecure: state.tlsInsecure
+          ...(tlsEnabled ? { tls_insecure: state.skipTLSVerify } : {})
         },
     credentialDraft
   );
 }
 
 export function natsBody(state: NATSState) {
+  const credentials: Record<string, string> = {
+    username: state.username.trim(),
+    password: state.password,
+    token: state.token
+  };
+  Object.assign(credentials, {
+    tls_ca: state.caBase64.trim() ? dockerTLSValueForSave(state.caBase64) : '',
+    tls_cert: state.certBase64.trim()
+      ? dockerTLSValueForSave(state.certBase64)
+      : '',
+    tls_key: state.keyBase64.trim()
+      ? dockerTLSValueForSave(state.keyBase64)
+      : ''
+  });
   let credentialDraft: ResourceSecret | undefined;
-  if (state.username.trim() || state.password || state.token) {
+  if (Object.values(credentials).some((value) => value.trim())) {
     credentialDraft = credential(
-      'NATS 凭据',
-      JSON.stringify({
-        username: state.username.trim(),
-        password: state.password,
-        token: state.token
-      })
+      'NATS 与 TLS 凭据',
+      JSON.stringify(credentials)
     );
   }
 
@@ -158,8 +222,8 @@ export function natsBody(state: NATSState) {
       ? {}
       : {
           url: state.url.trim(),
-          monitoring_url: state.monitoringURL.trim(),
-          tls_insecure: state.tlsInsecure,
+          monitoring_url: normalizeHTTPAddress(state.monitoringURL),
+          tls_insecure: state.skipTLSVerify,
           timeout_seconds: Number(state.timeoutSeconds)
         },
     credentialDraft
@@ -168,13 +232,37 @@ export function natsBody(state: NATSState) {
 
 export function minIOBody(state: MinIOState) {
   let credentialDraft: ResourceSecret | undefined;
-  if (state.accessKey.trim() || state.secretKey || state.sessionToken) {
+  const tlsEnabled = minioEndpointSupportsTLS(state.endpoint);
+  if (
+    state.accessKey.trim() ||
+    state.secretKey ||
+    state.sessionToken ||
+    (tlsEnabled &&
+      (state.skipTLSVerify ||
+        state.caBase64.trim() ||
+        state.certBase64.trim() ||
+        state.keyBase64.trim()))
+  ) {
     const secret = JSON.stringify({
       access_key: state.accessKey.trim(),
       secret_key: state.secretKey,
-      session_token: state.sessionToken
+      session_token: state.sessionToken,
+      ...(tlsEnabled
+        ? {
+            tls_insecure: state.skipTLSVerify,
+            tls_ca: state.caBase64.trim()
+              ? dockerTLSValueForSave(state.caBase64)
+              : '',
+            tls_cert: state.certBase64.trim()
+              ? dockerTLSValueForSave(state.certBase64)
+              : '',
+            tls_key: state.keyBase64.trim()
+              ? dockerTLSValueForSave(state.keyBase64)
+              : ''
+          }
+        : {})
     });
-    credentialDraft = credential('MinIO S3 凭据', secret);
+    credentialDraft = credential('MinIO S3 与 TLS 凭据', secret);
   }
 
   return connectionBody(
@@ -182,9 +270,12 @@ export function minIOBody(state: MinIOState) {
     state.accessMode === 'agent' && !state.endpoint.trim()
       ? {}
       : {
-          endpoint: state.endpoint.trim(),
+          endpoint: normalizeHTTPAddress(state.endpoint),
           region: state.region.trim(),
-          secure: state.secure,
+          secure:
+            tlsEnabled ||
+            (!/^[a-z][a-z0-9+.-]*:\/\//i.test(state.endpoint.trim()) &&
+              state.secure),
           timeout_seconds: Number(state.timeoutSeconds)
         },
     credentialDraft
@@ -217,11 +308,32 @@ export function redisBody(state: RedisState, kind: string) {
 
 export function nacosBody(state: NacosState) {
   let credentialDraft: ResourceSecret | undefined;
-  if (state.username.trim() || state.password || state.accessToken) {
+  if (
+    state.username.trim() ||
+    state.password ||
+    state.accessToken ||
+    (nacosServiceAddressSupportsTLS(state.host) &&
+      (state.caBase64.trim() ||
+        state.certBase64.trim() ||
+        state.keyBase64.trim()))
+  ) {
     const secret = JSON.stringify({
       username: state.username.trim(),
       password: state.password,
-      access_token: state.accessToken
+      access_token: state.accessToken,
+      ...(nacosServiceAddressSupportsTLS(state.host)
+        ? {
+            tls_ca: state.caBase64.trim()
+              ? dockerTLSValueForSave(state.caBase64)
+              : '',
+            tls_cert: state.certBase64.trim()
+              ? dockerTLSValueForSave(state.certBase64)
+              : '',
+            tls_key: state.keyBase64.trim()
+              ? dockerTLSValueForSave(state.keyBase64)
+              : ''
+          }
+        : {})
     });
     credentialDraft = credential('Nacos API 凭据', secret);
   }
@@ -231,12 +343,58 @@ export function nacosBody(state: NacosState) {
     state.accessMode === 'agent' && !state.host.trim()
       ? {}
       : {
-          host: state.host.trim(),
+          host: normalizeHTTPAddress(state.host),
           port: Number(state.port),
-          scheme: state.scheme,
-          context_path: state.contextPath,
+          ...(nacosServiceAddressSupportsTLS(state.host)
+            ? { tls_insecure: state.skipTLSVerify }
+            : {}),
           timeout_seconds: Number(state.timeoutSeconds)
         },
+    credentialDraft
+  );
+}
+
+export function observabilityBody(
+  state: ObservabilityState,
+  kind: string
+) {
+  const tlsEnabled = httpAddressSupportsTLS(state.url);
+  const credentials: Record<string, string> = {
+    username: state.username.trim(),
+    password: state.password,
+    token: state.accessToken.trim()
+  };
+  if (tlsEnabled) {
+    Object.assign(credentials, {
+      tls_ca: state.caBase64.trim()
+        ? dockerTLSValueForSave(state.caBase64)
+        : '',
+      tls_cert: state.certBase64.trim()
+        ? dockerTLSValueForSave(state.certBase64)
+        : '',
+      tls_key: state.keyBase64.trim()
+        ? dockerTLSValueForSave(state.keyBase64)
+        : ''
+    });
+  }
+  let credentialDraft: ResourceSecret | undefined;
+  if (Object.values(credentials).some((value) => value.trim())) {
+    credentialDraft = credential(
+      `${kind} API 与 TLS 凭据`,
+      JSON.stringify(credentials)
+    );
+  }
+  const config = {
+    url: normalizeHTTPAddress(state.url),
+    timeout_seconds: Number(state.timeoutSeconds),
+    ...(kind === 'Loki' && state.tenantId.trim()
+      ? { tenant_id: state.tenantId.trim() }
+      : {}),
+    ...(tlsEnabled ? { tls_insecure: state.skipTLSVerify } : {})
+  };
+  return connectionBody(
+    state,
+    state.accessMode === 'agent' && !state.url.trim() ? {} : config,
     credentialDraft
   );
 }

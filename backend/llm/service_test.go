@@ -133,3 +133,53 @@ func TestValidateDiagnosisModel(t *testing.T) {
 		}
 	}
 }
+
+func TestTestDraftConnectionUsesDraftConfigAndStoredCredential(t *testing.T) {
+	var gotModel string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/chat/completions" {
+			t.Errorf("request path = %q, want draft base URL", request.URL.Path)
+		}
+		if request.Header.Get("Authorization") != "Bearer embedding-secret" {
+			t.Errorf("authorization header = %q, want stored credential", request.Header.Get("Authorization"))
+		}
+		var body struct {
+			Model string `json:"model"`
+		}
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		gotModel = body.Model
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{"model":"draft-model","choices":[{"finish_reason":"stop","message":{"content":"OK"}}]}`))
+	}))
+	defer server.Close()
+
+	provider := Provider{
+		ID: "provider-1", ScopeID: "team-1", Name: "Draft provider", Status: "active",
+		Config: ProviderConfig{
+			ProviderType: "openai_compatible", BaseURL: server.URL + "/persisted", DefaultModel: "stored-model",
+			Models: []ProviderModel{{Name: "stored-model", ContextWindowTokens: 2048, Tags: []string{"text"}, Status: "active"}},
+		},
+	}
+	service := NewService(embeddingStoreStub{}, embeddingProviderStub{provider: provider})
+	ctx := authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{ScopeIDs: []string{"team-1"}})
+	result, err := service.TestDraftConnection(ctx, DraftConnection{
+		ProviderID:     provider.ID,
+		ScopeID:        provider.ScopeID,
+		ProviderType:   "openai_compatible",
+		Protocol:       "chat_completions",
+		BaseURL:        server.URL,
+		ModelName:      "draft-model",
+		TimeoutSeconds: 10,
+		ContextWindow:  4096,
+		Temperature:    0.2,
+		Capabilities:   []string{"text"},
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "succeeded" || gotModel != "draft-model" {
+		t.Fatalf("draft result = %#v, model = %q", result, gotModel)
+	}
+}

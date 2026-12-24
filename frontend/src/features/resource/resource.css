@@ -1110,7 +1110,7 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
-  gap: 14px;
+  gap: 12px;
 }
 .mcp-resource-form > fieldset,
 .mcp-connection-row {
@@ -1929,7 +1929,7 @@
 }
 .docker-connection-form {
   display: grid;
-  gap: 14px;
+  gap: 12px;
 }
 .resource-configuration .password-control input {
   min-height: 36px;
@@ -1943,6 +1943,46 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
+}
+.redis-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.minio-form-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.artifact-form-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.observability-form-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.observability-url-field {
+  grid-column: span 2;
+}
+
+.observability-form-grid.has-tenant .observability-url-field {
+  grid-column: span 1;
+}
+
+.nats-form-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.kafka-broker-fields,
+.kafka-credential-fields {
+  display: grid;
+  gap: 12px;
+}
+.kafka-broker-fields {
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+.kafka-credential-fields {
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .rocketmq-nameserver-field {
   grid-column: span 3;
@@ -1986,7 +2026,7 @@
   gap: 12px;
   align-items: stretch;
 }
-.host-ssh-form-grid label {
+.host-ssh-form-grid :is(label, .form-field) {
   display: grid;
   grid-template-rows: 26px minmax(0, 1fr) auto;
   align-content: stretch;
@@ -2082,10 +2122,36 @@
   border-radius: 5px;
 }
 .docker-tls-fieldset legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   padding: 0 4px;
   color: var(--theme-fg-muted);
   font-size: 12px;
   font-weight: 700;
+}
+.docker-tls-legend-note {
+  display: inline-grid;
+  flex: 0 0 auto;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  margin: 0;
+  color: var(--theme-fg-muted);
+  cursor: help;
+  opacity: 0.72;
+}
+.docker-tls-legend-note::before {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  border: 0.5px solid currentColor;
+  border-radius: 50%;
+  content: 'i';
+  font-size: 5px;
+  font-weight: 700;
+  line-height: 6px;
+  place-items: center;
 }
 .docker-tls-grid {
   display: grid;
@@ -2109,8 +2175,11 @@
 .kubernetes-kubeconfig-row {
   grid-template-columns: minmax(0, 1fr);
 }
-.kubernetes-kubeconfig-row label {
-  grid-template-rows: 26px minmax(144px, auto) auto;
+.kubernetes-kubeconfig-field {
+  grid-template-rows: 26px minmax(144px, auto);
+}
+.kubernetes-kubeconfig-field .form-field-heading {
+  justify-content: space-between;
 }
 .docker-tls-grid label {
   display: grid;
@@ -2120,7 +2189,11 @@
   min-width: 0;
 }
 .docker-tls-fieldset.tls-credentials {
+  margin-top: 0;
   padding-bottom: 11px;
+}
+.tls-fields-wrapper {
+  margin-top: 12px;
 }
 .tls-credential-field {
   grid-template-columns: max-content auto minmax(0, 1fr);
@@ -2306,6 +2379,11 @@
   }
   .docker-access-mode,
   .docker-form-grid,
+  .redis-form-grid,
+  .observability-form-grid,
+  .nats-form-grid,
+  .kafka-broker-fields,
+  .kafka-credential-fields,
   .docker-daemon-fields,
   .host-ssh-form-grid,
   .resource-config-mode {
@@ -2327,6 +2405,7 @@
   .host-passphrase,
   .host-private-key,
   .host-known-hosts,
+  .observability-url-field,
   .docker-form-grid > .docker-field-help,
   .docker-tool-summary {
     grid-column: auto;

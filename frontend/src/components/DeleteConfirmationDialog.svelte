@@ -25,7 +25,6 @@
   confirmDisabled={!confirmed}
   {busy}
   closeOnBackdrop={false}
-  resizable={false}
   {onCancel}
   {onConfirm}
 >

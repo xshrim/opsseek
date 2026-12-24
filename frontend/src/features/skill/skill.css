@@ -81,7 +81,8 @@
   opacity: 0.78;
 }
 .skill-list-toolbar-actions > .primary,
-.skill-list-toolbar-actions > .secondary {
+.skill-list-toolbar-actions > .secondary,
+.skill-list-toolbar-actions > .danger-button {
   display: inline-flex;
   align-items: center;
   gap: 6px;

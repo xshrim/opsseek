@@ -26,19 +26,19 @@
   {#if values.source_type === 'dify'}
     <div class="dataset">
       <FormField
-        label="Dify API 根地址"
+        label="服务地址"
         required
         invalid={attempted && !values.base_url?.trim()}
       >
         <TextInput
-          type="url"
+          type="text"
           bind:value={values.base_url}
           required
           placeholder="https://api.dify.ai/v1"
         />
       </FormField>
       <FormField
-        label="Dify Dataset ID"
+        label="数据集 ID"
         required
         invalid={attempted && !values.dataset_id?.trim()}
       >
@@ -49,7 +49,7 @@
         />
       </FormField>
       <FormField
-        label="Dify Dataset API Key"
+        label="数据集 API Key"
         required={!isAgent}
         invalid={attempted && needsKey && !apiKey.trim()}
       >
@@ -61,8 +61,8 @@
             : isAgent
               ? '可选'
               : '数据集 API Key'}
-          ariaLabel="Dify Dataset API Key"
-          secretLabel="Dify Dataset API Key"
+          ariaLabel="数据集 API Key"
+          secretLabel="数据集 API Key"
           autocomplete="new-password"
         />
       </FormField>
@@ -78,6 +78,16 @@
             label: methodNames[value] ?? value
           }))}
           on:change={(e) => (values.search_method = String(e.detail))}
+        />
+      </FormField>
+      <FormField label="返回片段数">
+        <TextInput
+          type="number"
+          min="1"
+          max="20"
+          step={1}
+          value={values.top_k ?? '5'}
+          on:value={(e) => (values.top_k = String(e.detail))}
         />
       </FormField>
       <FormField label="相关度阈值">
@@ -102,16 +112,6 @@
             }}
           />
         </div>
-      </FormField>
-      <FormField label="返回片段数">
-        <TextInput
-          type="number"
-          min="1"
-          max="20"
-          step={1}
-          value={values.top_k ?? '5'}
-          on:value={(e) => (values.top_k = String(e.detail))}
-        />
       </FormField>
     </div>
   {:else}

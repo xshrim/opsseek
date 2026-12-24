@@ -294,7 +294,7 @@ func diagnosticResourceType(kind, displayName string) string {
 		return "键值库"
 	case "Kafka", "RabbitMQ":
 		return "消息队列"
-	case "ElasticSearch", "Elasticsearch":
+	case "Elasticsearch":
 		return "检索库"
 	case "MinIO":
 		return "对象存储"
@@ -326,7 +326,7 @@ func diagnosticResourceDomain(kind string) string {
 		return "大模型"
 	case "Artifact", "Repository", "KnowledgeBase":
 		return "物料仓"
-	case "PostgreSQL", "Oracle", "MySQL", "OceanBase", "Redis", "TongRDS", "MongoDB", "ElasticSearch", "Elasticsearch":
+	case "PostgreSQL", "Oracle", "MySQL", "OceanBase", "Redis", "TongRDS", "MongoDB", "Elasticsearch":
 		return "数据库"
 	case "MinIO":
 		return "存储池"

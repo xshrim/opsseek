@@ -32,6 +32,8 @@
   import FormField from '../../components/FormField.svelte';
   import TextInput from '../../components/TextInput.svelte';
   import ModalDialog from '../../components/ModalDialog.svelte';
+  import DeleteConfirmationDialog from '../../components/DeleteConfirmationDialog.svelte';
+  import { deleteSelected } from '../../lib/deleteSelected';
   import Pagination from '../../components/Pagination.svelte';
   import { pageSizePreference } from '../../lib/paginationPreferences';
   import SkillImportDialog from './SkillImportDialog.svelte';
@@ -89,6 +91,8 @@
   let editorFiles: { path: string; content: string }[] = [];
   let dialog: '' | 'copy' | 'delete' | 'delete-version' | 'disable' = '';
   let dialogError = '';
+  let selectedSkillIds: string[] = [];
+  let skillDeleteTargets: SkillCatalogItem[] = [];
   let copyScope = '';
   let copyName = '';
   let editorVersionId = '';
@@ -142,6 +146,8 @@
   let previousSkillRequestSignature = '';
   $: if (scopeId && skillRequestSignature !== previousSkillRequestSignature) {
     previousSkillRequestSignature = skillRequestSignature;
+    selectedSkillIds = [];
+    skillDeleteTargets = [];
     void loadSkillPage();
   }
 
@@ -160,6 +166,9 @@
       );
       if (generation !== skillRequestGeneration) return;
       skillPageItems = result.items;
+      selectedSkillIds = selectedSkillIds.filter((id) =>
+        result.items.some((item) => item.id === id && canModifyRow(item))
+      );
       skillPageTotal = result.total ?? result.items.length;
     } catch (error) {
       if (generation === skillRequestGeneration) {
@@ -257,6 +266,48 @@
       onNotice(status === 'active' ? '技能已启用。' : '技能已停用。');
     } catch (error) {
       onError(errorMessage(error, '更新技能状态失败'));
+    } finally {
+      busy = false;
+    }
+  }
+  function requestSelectedSkillsDelete() {
+    skillDeleteTargets = selectedSkillIds
+      .map((id) => skillPageItems.find((item) => item.id === id))
+      .filter((item): item is SkillCatalogItem =>
+        Boolean(item && canModifyRow(item))
+      );
+  }
+  async function deleteSelectedSkills() {
+    const targets = skillDeleteTargets;
+    if (!targets.length || busy) return;
+    busy = true;
+    try {
+      const references = await Promise.all(
+        targets.map(async (item) => ({
+          item,
+          refs: await api.capabilityReferences('skills', item.id)
+        }))
+      );
+      const blocked = references.filter(({ refs }) => refs.length);
+      if (blocked.length) {
+        throw new Error(
+          `以下技能存在引用，无法删除：${blocked.map(({ item }) => item.name).join('、')}`
+        );
+      }
+      if (targets !== skillDeleteTargets) return;
+      const { removed, failedIds, failure } = await deleteSelected(
+        targets,
+        (item) => api.deleteSkill(item.id)
+      );
+      if (removed.has(selectedSkillId)) closeDetail();
+      selectedSkillIds = failedIds;
+      skillDeleteTargets = [];
+      await Promise.all([onReload(), loadSkillPage()]);
+      if (failure) onError(failure);
+      else onNotice(`已删除 ${targets.length} 个技能。`);
+    } catch (error) {
+      skillDeleteTargets = [];
+      onError(errorMessage(error, '批量删除技能失败'));
     } finally {
       busy = false;
     }
@@ -720,6 +771,13 @@
           }}><RefreshCw size={15} />刷新</button
         >
         {#if manageScopes.length}<button
+            class="danger-button"
+            type="button"
+            disabled={busy || skillPageLoading || selectedSkillIds.length === 0}
+            on:click={requestSelectedSkillsDelete}
+            ><Trash2 size={15} />删除技能</button
+          >{/if}
+        {#if manageScopes.length}<button
             class="primary"
             type="button"
             on:click={() => (uploadMode = 'new')}
@@ -731,8 +789,11 @@
       {columns}
       rows={pagedSkills}
       expandable
+      selectable={manageScopes.length > 0}
+      selectedIds={selectedSkillIds}
+      canSelectRow={canModifyRow}
+      onSelectionChange={(ids) => (selectedSkillIds = ids)}
       singleExpand
-      selectedIds={selectedSkillId ? [selectedSkillId] : []}
       onRowToggle={onSkillRowToggle}
       emptyText={skillPageLoading
         ? '正在加载技能…'
@@ -1112,6 +1173,23 @@
     />
   </section>
 </section>
+{#if skillDeleteTargets.length}
+  <DeleteConfirmationDialog
+    title={skillDeleteTargets.length === 1
+      ? `删除技能“${skillDeleteTargets[0].name}”？`
+      : `删除 ${skillDeleteTargets.length} 个技能？`}
+    name={skillDeleteTargets.length === 1
+      ? skillDeleteTargets[0].name
+      : `删除 ${skillDeleteTargets.length} 个技能`}
+    description={skillDeleteTargets.length === 1
+      ? '删除后技能及其版本将无法用于新任务。'
+      : `即将删除所选的 ${skillDeleteTargets.length} 个技能及其版本。`}
+    impact="存在引用的技能无法删除，此操作不可撤销。"
+    {busy}
+    onCancel={() => (skillDeleteTargets = [])}
+    onConfirm={deleteSelectedSkills}
+  />
+{/if}
 {#if propertiesOpen && selectedSkill && selectedVersion}<ModalDialog
     title="版本完整属性"
     message={detailError}

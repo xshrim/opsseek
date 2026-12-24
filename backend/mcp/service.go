@@ -204,7 +204,11 @@ func normalizeToolResult(raw json.RawMessage) json.RawMessage {
 }
 
 func endpointURL(value string, enhancedSecurity bool) (*url.URL, error) {
-	u, err := url.Parse(strings.TrimSpace(value))
+	raw := strings.TrimSpace(value)
+	if raw != "" && !strings.Contains(raw, "://") {
+		raw = "http://" + raw
+	}
+	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, errors.New("MCP endpoint must be an absolute HTTP(S) URL without user info")
 	}

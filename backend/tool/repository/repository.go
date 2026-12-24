@@ -694,11 +694,7 @@ func ParseEndpointSelection(form, remote, endpoint string) (string, string) {
 			}
 			return "", ""
 		}
-		// Accept the pre-0094 representation while reading resources during rollout.
-		legacy := strings.TrimSpace(remote) + " ("
-		if strings.HasPrefix(selection, legacy) && strings.HasSuffix(selection, ")") {
-			selection = strings.TrimSuffix(strings.TrimPrefix(selection, legacy), ")")
-		}
+		return "", ""
 	} else if open := strings.LastIndex(selection, " ["); open >= 0 && strings.HasSuffix(selection, "]") {
 		selection = strings.TrimSuffix(selection[open+2:], "]")
 		branch, commitID, ok := strings.Cut(selection, "·")

@@ -16,6 +16,10 @@ export type DatabaseResourceDraft =
       database: string;
     })
   | (DatabaseDraftBase & {
+      kind: 'MongoDB';
+      authSource: string;
+    })
+  | (DatabaseDraftBase & {
       kind: 'Oracle';
       serviceName: string;
       sid: string;
@@ -60,6 +64,8 @@ export function databaseConfigurationComplete(
     case 'PostgreSQL':
     case 'MySQL':
       return Boolean(draft.database.trim());
+    case 'MongoDB':
+      return true;
     case 'Oracle':
       return Boolean(
         (draft.serviceName.trim() || draft.sid.trim()) &&
@@ -101,6 +107,14 @@ export function buildDatabaseResourceBody(
           host,
           port: Number(draft.port),
           database: draft.database.trim(),
+          timeout_seconds: Number(draft.timeoutSeconds)
+        };
+        break;
+      case 'MongoDB':
+        config = {
+          host,
+          port: Number(draft.port),
+          auth_source: draft.authSource.trim(),
           timeout_seconds: Number(draft.timeoutSeconds)
         };
         break;

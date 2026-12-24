@@ -73,14 +73,18 @@
       /></FormField
     >
   {:else}
-    <FormField label="数据库名"
+    <FormField
+      label="数据库名"
+      labelNote="Oracle 模式下，MySQL Wire 端口可不填写数据库名。"
       ><TextInput
         bind:value={database}
         on:input={onConfigurationChange}
         placeholder="MySQL Wire 端口可选"
       /></FormField
     >
-    <FormField label="Service Name"
+    <FormField
+      label="Service Name"
+      labelNote="非 MySQL Wire 端口使用 Oracle TNS，必须填写 Service Name。"
       ><TextInput
         bind:value={serviceName}
         on:input={onConfigurationChange}
@@ -93,9 +97,7 @@
       bind:value={username}
       required={!editing || !credentialConfigured}
       invalid={credentialInvalid}
-      placeholder={editing && credentialConfigured
-        ? '留空以保留已配置凭据'
-        : ''}
+      placeholder="用户名@租户名#集群名"
       on:input={onConfigurationChange}
     /></FormField
   >
@@ -120,7 +122,3 @@
     /></FormField
   >
 </div>
-{#if mode === 'oracle'}<p class="docker-field-help">
-    Oracle 模式会先探测目标端口：MySQL Wire 使用 OceanBase Oracle
-    驱动；其他端口使用 Oracle TNS，并要求填写 Service Name。
-  </p>{/if}

@@ -17,15 +17,52 @@ import {
   mcpConfigurationValid,
   parseMCPHeaders,
   parseRocketMQNameServers,
+  nacosServiceAddressSupportsTLS,
+  nacosServiceAddressValid,
+  normalizeHTTPAddress,
+  resourceFieldTitle,
   resourceConfigTitle
 } from './resourceWorkflow';
 
 describe('resource workflow helpers', () => {
+  it('defaults HTTP addresses without a scheme to http', () => {
+    expect(normalizeHTTPAddress(' api.example.test/v1 ')).toBe(
+      'http://api.example.test/v1'
+    );
+    expect(normalizeHTTPAddress('https://api.example.test/v1')).toBe(
+      'https://api.example.test/v1'
+    );
+  });
+  it('validates Nacos service addresses and detects HTTPS', () => {
+    expect(nacosServiceAddressValid('https://nacos.example.test/nacos')).toBe(
+      true
+    );
+    expect(nacosServiceAddressSupportsTLS('https://nacos.example.test')).toBe(
+      true
+    );
+    expect(nacosServiceAddressValid('nacos.example.test')).toBe(true);
+    expect(nacosServiceAddressValid('https://user@nacos.example.test')).toBe(
+      false
+    );
+  });
+
+  it.each([
+    ['Access Token', 'Access Token'],
+    ['服务地址', '服务地址'],
+    ['Management API 地址', 'Management API 地址'],
+    ['仓库地址', '仓库地址']
+  ])('uses the schema field title %s', (title, expected) => {
+    expect(resourceFieldTitle(title, 'fallback')).toBe(expected);
+  });
+  it('uses the fallback when a schema field has no title', () => {
+    expect(resourceFieldTitle('  ', '字段')).toBe('字段');
+  });
+
   it.each([
     ['ns1:9876,ns2:9876', ['ns1:9876', 'ns2:9876']],
     ['  ns1:9876   ns2:9876  ', ['ns1:9876', 'ns2:9876']],
     [' ns1:9876 ,  [::1]:9876, ', ['ns1:9876', '[::1]:9876']],
-    ['ns1:9876 ns2:9876, ns3:9876', ['ns1:9876 ns2:9876', 'ns3:9876']],
+    ['ns1:9876 ns2:9876, ns3:9876', ['ns1:9876', 'ns2:9876', 'ns3:9876']],
     [' , , ', []]
   ])('parses RocketMQ NameServer input %s', (input, expected) => {
     expect(parseRocketMQNameServers(input)).toEqual(expected);

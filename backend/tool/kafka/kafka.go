@@ -1,8 +1,11 @@
 package kafka
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"sort"
@@ -17,8 +20,11 @@ type ConnectionInput struct {
 	Brokers        []string `json:"brokers"`
 	Username       string   `json:"username,omitempty"`
 	Password       string   `json:"password,omitempty"`
-	TLS            bool     `json:"tls,omitempty"`
 	TLSServerName  string   `json:"tls_server_name,omitempty"`
+	TLSCA          string   `json:"tls_ca,omitempty"`
+	TLSCert        string   `json:"tls_cert,omitempty"`
+	TLSKey         string   `json:"tls_key,omitempty"`
+	TLSInsecure    bool     `json:"tls_insecure,omitempty"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
 }
 type HealthOutput struct {
@@ -89,7 +95,7 @@ var tools = []ToolInfo{{"kafka_health", "检查 Kafka 集群健康状态并返�
 
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }
 func InputSchema(extra map[string]any) map[string]any {
-	p := map[string]any{"brokers": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1}, "username": map[string]any{"type": "string"}, "password": map[string]any{"type": "string"}, "tls": map[string]any{"type": "boolean"}, "tls_server_name": map[string]any{"type": "string"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 300}}
+	p := map[string]any{"brokers": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1}, "username": map[string]any{"type": "string"}, "password": map[string]any{"type": "string"}, "tls_server_name": map[string]any{"type": "string"}, "tls_insecure": map[string]any{"type": "boolean"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 300}}
 	for k, v := range extra {
 		p[k] = v
 	}
@@ -108,8 +114,12 @@ func open(ctx context.Context, in ConnectionInput) (*kafka.Conn, *kafka.Dialer, 
 		timeout = time.Duration(in.TimeoutSeconds) * time.Second
 	}
 	d := &kafka.Dialer{Timeout: timeout, DualStack: true}
-	if in.TLS {
-		t := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: in.TLSServerName}
+	tlsEnabled := in.TLSInsecure || strings.TrimSpace(in.TLSServerName) != "" || strings.TrimSpace(in.TLSCA) != "" || strings.TrimSpace(in.TLSCert) != "" || strings.TrimSpace(in.TLSKey) != ""
+	if tlsEnabled {
+		t, err := kafkaTLSConfig(in)
+		if err != nil {
+			return nil, nil, err
+		}
 		d.TLS = t
 	}
 	if in.Username != "" {
@@ -123,6 +133,50 @@ func open(ctx context.Context, in ConnectionInput) (*kafka.Conn, *kafka.Dialer, 
 		return nil, nil, e
 	}
 	return c, d, nil
+}
+
+func kafkaTLSConfig(in ConnectionInput) (*tls.Config, error) {
+	config := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: strings.TrimSpace(in.TLSServerName), InsecureSkipVerify: in.TLSInsecure}
+	if strings.TrimSpace(in.TLSCA) != "" {
+		ca, err := kafkaTLSMaterial([]byte(in.TLSCA))
+		if err != nil {
+			return nil, fmt.Errorf("decode Kafka CA certificate: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(ca) {
+			return nil, errors.New("Kafka CA certificate is not valid PEM")
+		}
+		config.RootCAs = pool
+	}
+	certText, keyText := strings.TrimSpace(in.TLSCert), strings.TrimSpace(in.TLSKey)
+	if certText == "" && keyText == "" {
+		return config, nil
+	}
+	if certText == "" || keyText == "" {
+		return nil, errors.New("Kafka client certificate and key must be provided together")
+	}
+	cert, err := kafkaTLSMaterial([]byte(certText))
+	if err != nil {
+		return nil, fmt.Errorf("decode Kafka client certificate: %w", err)
+	}
+	key, err := kafkaTLSMaterial([]byte(keyText))
+	if err != nil {
+		return nil, fmt.Errorf("decode Kafka client key: %w", err)
+	}
+	clientCert, err := tls.X509KeyPair(cert, key)
+	if err != nil {
+		return nil, fmt.Errorf("parse Kafka client certificate: %w", err)
+	}
+	config.Certificates = []tls.Certificate{clientCert}
+	return config, nil
+}
+
+func kafkaTLSMaterial(raw []byte) ([]byte, error) {
+	value := bytes.TrimSpace(raw)
+	if bytes.Contains(value, []byte("-----BEGIN")) {
+		return value, nil
+	}
+	return base64.StdEncoding.DecodeString(strings.Join(strings.Fields(string(value)), ""))
 }
 func Health(ctx context.Context, in ConnectionInput) (HealthOutput, error) {
 	started := time.Now()

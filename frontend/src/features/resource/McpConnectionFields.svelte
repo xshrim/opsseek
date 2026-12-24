@@ -4,6 +4,7 @@
   import TextArea from '../../components/TextArea.svelte';
   import TextInput from '../../components/TextInput.svelte';
   import TlsCredentialFields from './TlsCredentialFields.svelte';
+  import { normalizeHTTPAddress } from './resourceWorkflow';
 
   export let url = '';
   export let token = '';
@@ -21,7 +22,7 @@
 
   function validServerURL(value: string) {
     try {
-      const parsed = new URL(value.trim());
+      const parsed = new URL(normalizeHTTPAddress(value));
       return (
         ['http:', 'https:'].includes(parsed.protocol) &&
         !parsed.username &&
@@ -45,7 +46,7 @@
     >
       <TextInput
         bind:value={url}
-        type="url"
+        type="text"
         required
         placeholder="https://mcp.example.com/mcp"
         autocomplete="off"

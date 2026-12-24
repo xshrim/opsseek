@@ -32,11 +32,10 @@
     modal={false}
     label="如何生成并上传 Git Bundle"
     closeOnBackdrop
-    resizable={false}
     onBackdrop={() => (open = false)}
   >
     <section class="guide-modal">
-      <header>
+      <header data-dialog-drag-handle>
         <div>
           <h2>如何生成并上传 Git Bundle</h2>
           <p>初次上传需包含目标提交可达的历史；可按实际范围选择打包方式。</p>

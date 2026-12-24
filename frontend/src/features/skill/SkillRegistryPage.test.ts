@@ -288,6 +288,111 @@ it('keeps imported package tags when selecting an existing skill target', async 
   expect(tags?.textContent).not.toContain('stale');
 });
 
+it('confirms eligible skills only and retains failed selections for retry', async () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  for (const method of ['showModal', 'close']) {
+    Object.defineProperty(HTMLDialogElement.prototype, method, {
+      configurable: true,
+      value: vi.fn()
+    });
+  }
+  const skills: SkillCatalogItem[] = [
+    'first',
+    'second',
+    'busy',
+    'outside',
+    'builtin'
+  ].map((id) => ({
+    id,
+    name: id,
+    scope_id: id === 'outside' ? 'other' : 'scope',
+    description: '',
+    source: id === 'builtin' ? 'built-in' : 'user',
+    status: 'active',
+    default_version_id: '',
+    maintainer: '',
+    tags: [],
+    reference_count: id === 'busy' ? 1 : 0
+  }));
+  mockSkillPages(skills);
+  const refs = vi.spyOn(api, 'capabilityReferences').mockResolvedValue([]);
+  const remove = vi.spyOn(api, 'deleteSkill').mockImplementation(async (id) => {
+    if (id === 'second') throw new Error('无法删除');
+    skills.splice(
+      skills.findIndex((item) => item.id === id),
+      1
+    );
+  });
+  const onError = vi.fn();
+  component = mount(SkillRegistryPage, {
+    target: document.body,
+    props: {
+      skills,
+      scopeId: 'scope',
+      scopeName: () => '平台',
+      manageScopes: [{ id: 'scope', name: '平台', type: 'platform' }],
+      onNotice: vi.fn(),
+      onError
+    }
+  });
+  const button = (label: string) =>
+    Array.from(document.querySelectorAll('button')).find(
+      (item) => item.textContent?.trim() === label
+    );
+  const checks = () =>
+    Array.from(
+      document.querySelectorAll<HTMLInputElement>('tbody input[type=checkbox]')
+    );
+  await vi.waitFor(() => expect(checks()).toHaveLength(5));
+  expect(button('删除技能')?.disabled).toBe(true);
+  document
+    .querySelector<HTMLInputElement>('thead input[type=checkbox]')
+    ?.click();
+  flushSync();
+  expect(checks().map((input) => input.checked)).toEqual([
+    true,
+    true,
+    false,
+    false,
+    false
+  ]);
+  button('删除技能')?.click();
+  flushSync();
+  expect(button('确认删除')?.disabled).toBe(true);
+  expect(remove).not.toHaveBeenCalled();
+  const confirmation = document.querySelector<HTMLInputElement>(
+    '.delete-confirmation-field input'
+  );
+  if (!confirmation) throw new Error('缺少确认输入框');
+  confirmation.value = '删除 2 个技能';
+  confirmation.dispatchEvent(new Event('input', { bubbles: true }));
+  flushSync();
+  button('确认删除')?.click();
+  await vi.waitFor(() =>
+    expect(onError).toHaveBeenCalledWith(
+      expect.stringContaining('已删除 1 项，1 项删除失败')
+    )
+  );
+  expect(refs.mock.calls).toEqual([
+    ['skills', 'first'],
+    ['skills', 'second']
+  ]);
+  expect(remove.mock.calls).toEqual([['first'], ['second']]);
+  expect(checks().map((input) => input.checked)).toEqual([
+    true,
+    false,
+    false,
+    false
+  ]);
+});
+
 it.each([
   { canManage: true, count: 3 },
   { canManage: false, count: 3 },

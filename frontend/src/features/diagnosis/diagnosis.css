@@ -48,6 +48,29 @@
 .diagnosis-model-picker .dropdown-select.open {
   z-index: 1001;
 }
+.diagnosis-model-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: min(100%, 520px);
+  margin-top: 6px;
+  color: var(--theme-warning);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.diagnosis-model-status span {
+  min-width: 0;
+}
+.diagnosis-model-status button {
+  flex: 0 0 auto;
+  padding: 0;
+  color: var(--diagnosis-accent);
+  background: transparent;
+  border: 0;
+  font-size: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
 .diagnosis-model-menu .dropdown-select-group-list button,
 .diagnosis-model-menu .dropdown-select-group-items button {
   font-size: 11px;
