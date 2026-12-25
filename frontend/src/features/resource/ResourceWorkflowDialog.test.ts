@@ -8,6 +8,7 @@ import * as repository from './repositoryWorkflow';
 let component: ReturnType<typeof mount> | undefined;
 const scope = { id: 'scope', name: 'team', type: 'team' };
 const resource: Resource = {
+  connection_test: true,
   id: 'repo',
   kind: 'Repository',
   form: 'Bundle',
@@ -149,7 +150,10 @@ it('submits only the selected knowledge source and separates the Dify key', asyn
   expect(retrievalText.indexOf('返回片段数')).toBeLessThan(
     retrievalText.indexOf('相关度阈值')
   );
-  input('.dataset input[placeholder="https://api.dify.ai/v1"]', 'https://example.org/v1');
+  input(
+    '.dataset input[placeholder="https://api.dify.ai/v1"]',
+    'https://example.org/v1'
+  );
   input('.dataset input[placeholder="数据集 ID"]', 'dataset');
   input('.dataset input[type=password]', 'secret');
   input('.retrieval input[min="0"]', '0.75');
@@ -392,7 +396,6 @@ it('renders Artifact fields in two rows and enables TLS only for HTTPS', async (
   );
 });
 
-
 it('uses the Kubernetes endpoint field names and keeps Kubeconfig controls grouped', () => {
   open('Kubernetes', 'Direct');
   expect(document.body.textContent).toContain('Kubeconfig 配置');
@@ -401,7 +404,9 @@ it('uses the Kubernetes endpoint field names and keeps Kubeconfig controls group
     document.querySelectorAll('.kubernetes-kubeconfig-field > *')
   ).toHaveLength(2);
   expect(
-    document.querySelector('.kubernetes-kubeconfig-field .form-field-heading .docker-file-import')
+    document.querySelector(
+      '.kubernetes-kubeconfig-field .form-field-heading .docker-file-import'
+    )
   ).not.toBeNull();
 
   const endpoint = document.querySelector<HTMLButtonElement>(
@@ -716,3 +721,23 @@ it('submits only metadata without validating or re-testing saved credentials', a
     expect(update).toHaveBeenCalledWith('repo', { name: 'renamed' })
   );
 });
+
+it.each(['Nginx', 'TongHttpServer'])(
+  'shows SSH and replica editors for %s',
+  async (kind) => {
+    open(kind, 'Direct');
+    expect(document.body.textContent).toContain('SSH 主机');
+    expect(document.body.textContent).toContain('主配置文件');
+    expect(document.body.textContent).not.toContain('配置 JSON');
+    if (component) await unmount(component);
+    open(kind, 'Agent');
+    expect(document.body.textContent).not.toContain('SSH 主机');
+    const add = Array.from(document.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('添加副本')
+    );
+    expect(add).toBeDefined();
+    add?.click();
+    flushSync();
+    expect(document.body.textContent).toContain('副本 2 MCP');
+  }
+);

@@ -96,6 +96,9 @@ var tools = []ToolInfo{{"kafka_health", "检查 Kafka 集群健康状态并返�
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }
 func InputSchema(extra map[string]any) map[string]any {
 	p := map[string]any{"brokers": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1}, "username": map[string]any{"type": "string"}, "password": map[string]any{"type": "string"}, "tls_server_name": map[string]any{"type": "string"}, "tls_insecure": map[string]any{"type": "boolean"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 300}}
+	for _, key := range []string{"tls_ca", "tls_cert", "tls_key"} {
+		p[key] = map[string]any{"type": "string"}
+	}
 	for k, v := range extra {
 		p[k] = v
 	}
@@ -105,10 +108,7 @@ func open(ctx context.Context, in ConnectionInput) (*kafka.Conn, *kafka.Dialer, 
 	if len(in.Brokers) == 0 {
 		return nil, nil, errors.New("at least one broker is required")
 	}
-	broker := strings.TrimSpace(in.Brokers[0])
-	if broker == "" {
-		return nil, nil, errors.New("broker address is required")
-	}
+
 	timeout := 10 * time.Second
 	if in.TimeoutSeconds > 0 {
 		timeout = time.Duration(in.TimeoutSeconds) * time.Second
@@ -128,7 +128,7 @@ func open(ctx context.Context, in ConnectionInput) (*kafka.Conn, *kafka.Dialer, 
 		}
 		d.SASLMechanism = plain.Mechanism{Username: in.Username, Password: in.Password}
 	}
-	c, e := d.DialContext(ctx, "tcp", broker)
+	c, e := DialBrokers(ctx, d, in.Brokers)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -266,7 +266,7 @@ func ConsumerGroups(ctx context.Context, in ConnectionInput) (ConsumerGroupsOutp
 		return ConsumerGroupsOutput{}, e
 	}
 	defer c.Close()
-	cl := &kafka.Client{Addr: kafka.TCP(strings.TrimSpace(in.Brokers[0])), Timeout: d.Timeout, Transport: &kafka.Transport{TLS: d.TLS, SASL: d.SASLMechanism}}
+	cl := &kafka.Client{Addr: kafka.TCP(in.Brokers...), Timeout: d.Timeout, Transport: &kafka.Transport{TLS: d.TLS, SASL: d.SASLMechanism}}
 	r, e := cl.ListGroups(ctx, &kafka.ListGroupsRequest{})
 	if e != nil {
 		return ConsumerGroupsOutput{}, e
@@ -358,7 +358,7 @@ func ConsumerLag(ctx context.Context, in ConnectionInput, arg ConsumerLagInput) 
 	for _, p := range partitions {
 		leaders[p.Topic+":"+fmt.Sprint(p.ID)] = p
 	}
-	client := &kafka.Client{Addr: kafka.TCP(strings.TrimSpace(in.Brokers[0])), Timeout: d.Timeout, Transport: &kafka.Transport{TLS: d.TLS, SASL: d.SASLMechanism}}
+	client := &kafka.Client{Addr: kafka.TCP(in.Brokers...), Timeout: d.Timeout, Transport: &kafka.Transport{TLS: d.TLS, SASL: d.SASLMechanism}}
 	groups, err := client.ListGroups(ctx, &kafka.ListGroupsRequest{})
 	if err != nil {
 		return ConsumerLagOutput{}, err
@@ -410,4 +410,24 @@ func ConsumerLag(ctx context.Context, in ConnectionInput, arg ConsumerLagInput) 
 		return out.Entries[i].Partition < out.Entries[j].Partition
 	})
 	return out, nil
+}
+
+func DialBrokers(ctx context.Context, d *kafka.Dialer, brokers []string) (*kafka.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, d.Timeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	last := errors.New("no Kafka broker available")
+	for i, broker := range brokers {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		attempt, stop := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(brokers)-i))
+		conn, err := d.DialContext(attempt, "tcp", strings.TrimSpace(broker))
+		stop()
+		if err == nil {
+			return conn, nil
+		}
+		last = err
+	}
+	return nil, last
 }

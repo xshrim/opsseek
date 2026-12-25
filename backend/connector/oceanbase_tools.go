@@ -131,18 +131,6 @@ func (s *Service) oceanBaseConnection(ctx context.Context, item engine.ContextRe
 		return in, fmt.Errorf("decode OceanBase credential: %w", err)
 	}
 	in.Username, in.Password = stringValue(values, "username"), stringValue(values, "password")
-	if in.Host == "" {
-		in.Host = stringValue(values, "host")
-	}
-	if in.Port == 0 {
-		in.Port = intValue(values, "port")
-	}
-	if in.Database == "" {
-		in.Database = stringValue(values, "database")
-	}
-	if in.ServiceName == "" {
-		in.ServiceName = stringValue(values, "service_name")
-	}
 	target, err := engine.DatabaseConnectionTarget(item.Kind, map[string]any{"database": in.Database, "service_name": in.ServiceName}, item.Binding)
 	if err != nil {
 		return in, err

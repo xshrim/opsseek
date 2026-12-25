@@ -25,7 +25,7 @@ export function databaseBindingFields(kind: string, mode = '') {
     placeholder: '例如 ORDERS'
   };
   if (kind === 'MySQL') return [database, username];
-  if (kind === 'MongoDB') return [database];
+  if (kind === 'MongoDB') return [{...database,placeholder:'目标业务库，留空使用 admin，认证库由资源配置决定'}];
   if (kind === 'Oracle')
     return [
       service,

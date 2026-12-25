@@ -8,7 +8,6 @@ import (
 
 type NacosDraftInput struct {
 	Host           string `json:"host"`
-	Port           int    `json:"port"`
 	Username       string `json:"username"`
 	Password       string `json:"password"`
 	AccessToken    string `json:"access_token"`
@@ -20,6 +19,6 @@ type NacosDraftInput struct {
 }
 
 func TestNacosDraft(ctx context.Context, in NacosDraftInput) error {
-	_, err := nt.Health(ctx, nt.ConnectionInput{Host: in.Host, Port: in.Port, Username: in.Username, Password: in.Password, AccessToken: in.AccessToken, TLSCA: in.TLSCA, TLSCert: in.TLSCert, TLSKey: in.TLSKey, TLSInsecure: in.TLSInsecure, TimeoutSeconds: in.TimeoutSeconds})
+	_, err := nt.Health(ctx, nt.ConnectionInput{Host: in.Host, Username: in.Username, Password: in.Password, AccessToken: in.AccessToken, TLSCA: in.TLSCA, TLSCert: in.TLSCert, TLSKey: in.TLSKey, TLSInsecure: in.TLSInsecure, TimeoutSeconds: in.TimeoutSeconds})
 	return err
 }

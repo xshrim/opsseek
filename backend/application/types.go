@@ -292,7 +292,7 @@ func diagnosticResourceType(kind, displayName string) string {
 		return "文档库"
 	case "TongRDS", "Redis":
 		return "键值库"
-	case "Kafka", "RabbitMQ":
+	case "Kafka", "RocketMQ", "NATS", "RabbitMQ":
 		return "消息队列"
 	case "Elasticsearch":
 		return "检索库"
@@ -330,7 +330,7 @@ func diagnosticResourceDomain(kind string) string {
 		return "数据库"
 	case "MinIO":
 		return "存储池"
-	case "Nacos", "Nginx", "TongHttpServer", "Kafka", "RabbitMQ":
+	case "Nacos", "Nginx", "TongHttpServer", "Kafka", "RocketMQ", "NATS", "RabbitMQ":
 		return "微服务"
 	case "Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager":
 		return "可观测"

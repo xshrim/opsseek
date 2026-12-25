@@ -33,8 +33,7 @@ func TestClientUsesReadOnlyNacosAPIs(t *testing.T) {
 		fmt.Fprint(w, `{"count":0,"doms":[]}`)
 	}))
 	defer srv.Close()
-	host := strings.TrimPrefix(srv.URL, "http://")
-	c, err := New(context.Background(), ConnectionInput{Host: srv.URL, Port: mustPort(host)})
+	c, err := New(context.Background(), ConnectionInput{Host: srv.URL})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,12 +60,4 @@ func TestClientBuildsServiceAddressAndTLSConfiguration(t *testing.T) {
 	if c.base != "http://nacos.example.test:8848/nacos" {
 		t.Fatalf("default HTTP base = %q", c.base)
 	}
-}
-
-func mustPort(host string) int {
-	var p int
-	if _, err := fmt.Sscanf(host[strings.LastIndex(host, ":")+1:], "%d", &p); err != nil {
-		panic(err)
-	}
-	return p
 }

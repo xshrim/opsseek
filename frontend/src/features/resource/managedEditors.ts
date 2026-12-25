@@ -1,3 +1,4 @@
+import { api } from '../../lib/api';
 import type { Resource } from '../../lib/api';
 import type { EditorInput, EditorMetadata } from './resourceEditorRegistry';
 import {
@@ -23,6 +24,7 @@ import {
   hostConnectionConfigurationValid,
   hostConfigForSave,
   hostCredentialForSave,
+  normalizeHTTPAddress,
   kubernetesConfigurationValid,
   kubernetesConfigForSave,
   kubernetesCredentialForSave
@@ -39,7 +41,7 @@ import {
 } from './managedConnectionWorkflow';
 
 function managed<
-  K extends 'Docker' | 'Kubernetes' | 'Host',
+  K extends 'Docker' | 'Kubernetes' | 'Host' | 'Nginx' | 'TongHttpServer',
   S extends DockerState | KubernetesState | HostState
 >(
   kind: K,
@@ -58,7 +60,20 @@ function managed<
     group,
     state,
     valid,
-    check,
+    check: async () => {
+      if (agent || !state.editingResourceId) return check();
+      const result = await api.testResourceDraft(
+        kind,
+        state.editingResourceId,
+        fields()
+      );
+      return {
+        status: result.status,
+        message: result.message,
+        latency: result.latency_ms,
+        error: result.status === 'succeeded' ? '' : result.message
+      };
+    },
     save: (metadata: EditorMetadata, actions: ManagedConnectionOperations) =>
       saveManagedConnection(
         {
@@ -187,6 +202,121 @@ function host({ resource, form }: EditorInput) {
   );
 }
 
+function proxy<K extends 'Nginx' | 'TongHttpServer'>(kind: K) {
+  return ({ resource, form }: EditorInput) => {
+    const agent = form === 'Agent';
+    const c = resource?.config ?? {};
+    const service = kind.toLowerCase();
+    const state = {
+      ...createHostState(),
+      serviceName: String(
+        c.service_name ?? (kind === 'Nginx' ? 'nginx' : 'tonghttpserver')
+      ),
+      configPath: String(c.config_path ?? `/etc/${service}/nginx.conf`),
+      accessLog: String(c.access_log ?? `/var/log/${service}/access.log`),
+      errorLog: String(c.error_log ?? `/var/log/${service}/error.log`),
+      stubURL: String(c.stub_url ?? ''),
+      replicas: Array.isArray(c.replica_refs)
+        ? c.replica_refs.map(String)
+        : ([] as string[])
+    };
+    state.accessMode = agent ? 'agent' : 'direct';
+    state.host = Array.isArray(c.hosts) ? c.hosts.join(', ') : '';
+    state.port = Number(c.port ?? 22);
+    state.username = String(c.username ?? '');
+    state.authMethod = c.auth_method === 'key' ? 'key' : 'password';
+    state.timeoutSeconds = Number(c.timeout_seconds ?? 30);
+    state.mcpResourceId = resource?.agent_ref ?? '';
+    state.editingResourceId = resource?.id ?? '';
+    const hosts = () =>
+      state.host
+        .trim()
+        .split(/[\s,]+/)
+        .filter(Boolean);
+    const draft = () => ({
+      ...state,
+      mcpServerResourceId: state.mcpResourceId,
+      credentialConfigured: Boolean(
+        resource?.credential_configured &&
+        c.auth_method === state.authMethod &&
+        JSON.stringify(c.hosts) === JSON.stringify(hosts()) &&
+        c.username === state.username &&
+        c.port === state.port
+      )
+    });
+    const fields = () => {
+      if (agent)
+        return { config: { replica_refs: state.replicas }, credential: null };
+      const config = hostConfigForSave(draft());
+      delete config.host;
+      return {
+        config: {
+          ...config,
+          hosts: hosts(),
+          service_name: state.serviceName.trim(),
+          config_path: state.configPath.trim(),
+          access_log: state.accessLog.trim(),
+          error_log: state.errorLog.trim(),
+          stub_url: normalizeHTTPAddress(state.stubURL)
+        },
+        credential: hostSecret(hostCredentialForSave(draft()))
+      };
+    };
+    return managed(
+      kind,
+      state,
+      agent,
+      (servers) => {
+        if (agent) {
+          const ids = [state.mcpResourceId, ...state.replicas];
+          return (
+            ids.length <= 16 &&
+            ids.length === new Set(ids).size &&
+            ids.every((id) =>
+              servers.some((s) => s.id === id && s.status === 'active')
+            )
+          );
+        }
+        const nodes = hosts();
+        return (
+          nodes.length > 0 &&
+          nodes.length <= 16 &&
+          new Set(nodes).size === nodes.length &&
+          hostConnectionConfigurationValid(draft()) &&
+          Boolean(
+            (draft().credentialConfigured || state.knownHosts.trim()) &&
+            state.serviceName.trim() &&
+            state.configPath.trim() &&
+            state.accessLog.trim() &&
+            state.errorLog.trim()
+          )
+        );
+      },
+      async () => {
+        const result = agent
+          ? await testDraftAgentResourceHealth(
+              kind,
+              state.mcpResourceId,
+              fields().config,
+              {},
+              state.editingResourceId
+            )
+          : await api.testResourceDraft(
+              kind,
+              state.editingResourceId,
+              fields()
+            );
+        return {
+          status: result.status,
+          latency: result.latency_ms,
+          message: result.message,
+          error: result.status === 'succeeded' ? '' : result.message
+        };
+      },
+      fields
+    );
+  };
+}
 function kubernetes({ resource, form }: EditorInput) {
   const state = createKubernetesState();
   const agent = form.toLowerCase() === 'agent';
@@ -194,10 +324,7 @@ function kubernetes({ resource, form }: EditorInput) {
     const config = resource.config;
     state.editingResourceId = resource.id;
     state.connectionMode =
-      (config.connection_mode ??
-        (config.server ? 'endpoint' : 'kubeconfig')) === 'endpoint'
-        ? 'endpoint'
-        : 'kubeconfig';
+      config.connection_mode === 'endpoint' ? 'endpoint' : 'kubeconfig';
     state.server = String(config.server ?? '');
     state.skipTLSVerify = config.skip_tls_verify === true;
     state.mcpResourceId = resource.agent_ref ?? '';
@@ -237,6 +364,8 @@ function kubernetes({ resource, form }: EditorInput) {
 
 export const managedEditors = {
   Docker: docker,
+  Nginx: proxy('Nginx'),
+  TongHttpServer: proxy('TongHttpServer'),
   Host: host,
   Kubernetes: kubernetes
 };

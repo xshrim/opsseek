@@ -194,18 +194,6 @@ func (s *Service) postgreSQLConnection(ctx context.Context, item engine.ContextR
 	}
 	input.Username = stringValue(values, "username")
 	input.Password = stringValue(values, "password")
-	if input.Host == "" {
-		input.Host = stringValue(values, "host")
-	}
-	if input.Database == "" {
-		input.Database = stringValue(values, "database")
-	}
-	if input.Port == 0 {
-		input.Port = intValue(values, "port")
-	}
-	if input.TimeoutSeconds == 0 {
-		input.TimeoutSeconds = intValue(values, "timeout_seconds")
-	}
 	target, err := engine.DatabaseConnectionTarget(item.Kind, map[string]any{"database": input.Database}, item.Binding)
 	if err != nil {
 		return input, err

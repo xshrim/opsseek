@@ -14,7 +14,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	kclient "opsseek/backend/mcpserver/kubernetes/client"
 )
 
 type kubernetesAdapter struct {
@@ -44,11 +46,21 @@ var allowedKubernetesResources = map[string]kubernetesResource{
 }
 
 func newKubernetesAdapter(target Target, limits Limits) (Adapter, error) {
-	kubeconfig, err := kubeconfigSecret(target.Secret)
-	if err != nil {
-		return nil, err
+	var config *rest.Config
+	var err error
+	if configString(target.Resource.Config, "connection_mode") == "endpoint" {
+		c := kclient.ConnectionInput{}
+		setKubernetesConnection(&c, target.Resource.Config)
+		values := secretFields(target.Secret)
+		c.Token, c.CA, c.ClientCert, c.ClientKey = values["token"], values["ca"], values["client_cert"], values["client_key"]
+		config, err = kclient.EndpointRESTConfig(c)
+	} else {
+		kubeconfig, loadErr := kubeconfigSecret(target.Secret)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		config, err = clientcmd.RESTConfigFromKubeConfig([]byte(kubeconfig))
 	}
-	config, err := clientcmd.RESTConfigFromKubeConfig([]byte(kubeconfig))
 	if err != nil {
 		return nil, connectorError(CategoryConfiguration, "load kubeconfig", false, err)
 	}

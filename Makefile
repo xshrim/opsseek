@@ -287,7 +287,16 @@ backend-integration-test: ## Run PostgreSQL-backed integration tests.
 		./process ./repository ./resource ./skill ./taskqueue ./tool/postgresql
 
 # MCP artifacts
-mcp-build: docker-mcp-build host-mcp-build kubernetes-mcp-build nats-mcp-build ## Build all MCP binaries.
+mcp-build: nginx-mcp-build tonghttpserver-mcp-build docker-mcp-build host-mcp-build kubernetes-mcp-build nats-mcp-build ## Build all MCP binaries.
+
+.PHONY: nginx-mcp-build tonghttpserver-mcp-build
+tonghttpserver-mcp-build: ## Build the TongHttpServer MCP server.
+	mkdir -p backend/bin
+	cd backend && CGO_ENABLED=$(CGO_ENABLED) go build -buildvcs=false -o bin/opsseek-tonghttpserver-mcp ./cmd/tonghttpserver-mcp
+
+nginx-mcp-build: ## Build the Nginx MCP server.
+	mkdir -p backend/bin
+	cd backend && CGO_ENABLED=$(CGO_ENABLED) go build -buildvcs=false -o bin/opsseek-nginx-mcp ./cmd/nginx-mcp
 
 docker-mcp-build: ## Build the standalone Docker MCP server binary.
 	mkdir -p backend/bin

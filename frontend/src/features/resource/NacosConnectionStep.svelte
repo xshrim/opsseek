@@ -10,7 +10,6 @@
   } from './resourceWorkflow';
 
   export let host = '';
-  export let port = 8848;
   export let username = '';
   export let password = '';
   export let accessToken = '';
@@ -37,18 +36,10 @@
       required
       invalid={addressInvalid}
       on:input={onConfigurationChange}
-      placeholder="例如 https://nacos.example.com/nacos"
+      placeholder="例如 https://nacos.example.com:8848/nacos"
     /></FormField
   >
-  <FormField label="端口"
-    ><TextInput
-      type="number"
-      min="1"
-      max="65535"
-      bind:value={port}
-      on:input={onConfigurationChange}
-    /></FormField
-  >
+
   <FormField label="用户名（可选）"
     ><TextInput
       bind:value={username}

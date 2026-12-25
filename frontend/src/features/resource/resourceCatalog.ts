@@ -176,11 +176,11 @@ export function resourceCategoryFor(resource: ResourceShape) {
 }
 
 export function resourceFormFor(resource: ResourceShape) {
-  const explicit = resource.form || resource.config?.form;
+  const explicit = resource.form;
   if (explicit) return String(explicit);
   const first = categoryDefinition(resource)?.forms[0];
   if (first === 'Direct') return first;
-  return String(resource.config?.provider || first || resource.kind);
+  return String(first || resource.kind);
 }
 
 export function resourceFormOptionsFor(resource: Resource) {

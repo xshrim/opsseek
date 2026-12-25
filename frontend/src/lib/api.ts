@@ -245,6 +245,7 @@ async function fetchAllPages<T>(
 }
 
 export interface Resource {
+  connection_test?: boolean;
   permissions?: string[];
   connection_check?: ConnectionCheck;
   id: string;
@@ -277,6 +278,7 @@ export interface ApplicationReference {
 }
 
 export interface ResourceSchema {
+  tools?: { name: string; description: string }[];
   id: string;
   kind: string;
   version: number;
@@ -1440,7 +1442,6 @@ interface DraftConnectionInputs {
   tongrds: DraftConnectionInputs['redis'];
   nacos: {
     host: string;
-    port: number;
     username?: string;
     password?: string;
     access_token?: string;
@@ -1481,6 +1482,9 @@ interface DraftConnectionInputs {
     timeout_seconds?: number;
   };
   rabbitmq: {
+    tls_ca?: string;
+    tls_cert?: string;
+    tls_key?: string;
     url: string;
     username?: string;
     password?: string;
@@ -1488,6 +1492,9 @@ interface DraftConnectionInputs {
     tls_insecure?: boolean;
   };
   nats: {
+    tls_ca?: string;
+    tls_cert?: string;
+    tls_key?: string;
     url: string;
     monitoring_url?: string;
     username?: string;
@@ -1502,7 +1509,7 @@ interface DraftConnectionInputs {
     secret_key?: string;
     session_token?: string;
     region?: string;
-    secure?: boolean;
+
     tls_insecure?: boolean;
     tls_ca?: string;
     tls_cert?: string;
@@ -1510,10 +1517,13 @@ interface DraftConnectionInputs {
     timeout_seconds?: number;
   };
   kafka: {
+    tls_ca?: string;
+    tls_cert?: string;
+    tls_key?: string;
     brokers: string[];
     username?: string;
     password?: string;
-    tls?: boolean;
+    tls_insecure?: boolean;
     tls_server_name?: string;
     timeout_seconds?: number;
   };
@@ -1943,6 +1953,22 @@ export const api = {
     request<ConnectionCheck>(`api/v1/resources/${id}/connection-tests`, {
       method: 'POST'
     }),
+  testResourceDraft: (
+    kind: string,
+    resource_id: string,
+    body: Record<string, unknown>,
+    clear_credential = false
+  ) =>
+    request<{ status: string; message: string; latency_ms: number }>(
+      'api/v1/connection-tests/resource-draft',
+      json({
+        kind,
+        resource_id,
+        config: body.config,
+        credential: body.credential,
+        clear_credential
+      })
+    ),
   testDraftConnection: <K extends keyof DraftConnectionInputs>(
     kind: K,
     body: DraftConnectionInputs[K]

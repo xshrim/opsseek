@@ -29,6 +29,7 @@
   import RepositoryResourceDetails from './RepositoryResourceDetails.svelte';
   import { resourceToolsFor } from './resourceTools';
 
+  export let schemas: import('../../lib/api').ResourceSchema[] = [];
   export let resource: Resource;
   export let resourceCheck: ConnectionCheck | null | undefined;
   export let operationSnapshots: Record<string, MCPSnapshot[]> = {};
@@ -43,7 +44,7 @@
       ? (operationSnapshots[resource.id]?.[0]?.tools ?? []).map(
           ({ name, description }) => ({ name, description })
         )
-      : resourceToolsFor(resource.kind);
+      : resourceToolsFor(resource.kind, schemas);
 </script>
 
 <div class="resource-catalog-details-stack">

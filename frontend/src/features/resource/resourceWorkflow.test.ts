@@ -187,7 +187,8 @@ describe('resource workflow helpers', () => {
     expect(dockerConfigForSave(direct)).toEqual({
       daemon_type: 'dockerd',
       host: 'tcp://docker.example.com:2376',
-      timeout: 10
+      timeout: 10,
+      skip_tls_verify: false
     });
     expect(dockerCredentialForSave(direct)).toEqual({
       tls_ca: 'Y2E=',
@@ -215,7 +216,8 @@ describe('resource workflow helpers', () => {
       daemon_type: 'containerd',
       namespace: 'k8s.io',
       host: 'tcp://docker.example.com:2376',
-      timeout: 10
+      timeout: 10,
+      skip_tls_verify: false
     });
     expect(
       dockerCredentialForSave({

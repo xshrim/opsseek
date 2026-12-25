@@ -238,8 +238,7 @@ export function minIOBody(state: MinIOState) {
     state.secretKey ||
     state.sessionToken ||
     (tlsEnabled &&
-      (state.skipTLSVerify ||
-        state.caBase64.trim() ||
+      (state.caBase64.trim() ||
         state.certBase64.trim() ||
         state.keyBase64.trim()))
   ) {
@@ -249,7 +248,6 @@ export function minIOBody(state: MinIOState) {
       session_token: state.sessionToken,
       ...(tlsEnabled
         ? {
-            tls_insecure: state.skipTLSVerify,
             tls_ca: state.caBase64.trim()
               ? dockerTLSValueForSave(state.caBase64)
               : '',
@@ -272,10 +270,7 @@ export function minIOBody(state: MinIOState) {
       : {
           endpoint: normalizeHTTPAddress(state.endpoint),
           region: state.region.trim(),
-          secure:
-            tlsEnabled ||
-            (!/^[a-z][a-z0-9+.-]*:\/\//i.test(state.endpoint.trim()) &&
-              state.secure),
+          ...(tlsEnabled ? { tls_insecure: state.skipTLSVerify } : {}),
           timeout_seconds: Number(state.timeoutSeconds)
         },
     credentialDraft
@@ -344,7 +339,6 @@ export function nacosBody(state: NacosState) {
       ? {}
       : {
           host: normalizeHTTPAddress(state.host),
-          port: Number(state.port),
           ...(nacosServiceAddressSupportsTLS(state.host)
             ? { tls_insecure: state.skipTLSVerify }
             : {}),
@@ -354,10 +348,7 @@ export function nacosBody(state: NacosState) {
   );
 }
 
-export function observabilityBody(
-  state: ObservabilityState,
-  kind: string
-) {
+export function observabilityBody(state: ObservabilityState, kind: string) {
   const tlsEnabled = httpAddressSupportsTLS(state.url);
   const credentials: Record<string, string> = {
     username: state.username.trim(),

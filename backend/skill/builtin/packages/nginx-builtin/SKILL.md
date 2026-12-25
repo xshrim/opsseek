@@ -1,6 +1,6 @@
 ---
 name: nginx-builtin
-description: 通过关联运行时、日志、指标和已发现 MCP 工具调查 Nginx 相关证据，不假定已存在 Nginx 控制面适配器。
+description: 通过 Nginx 资源工具、关联运行时、日志和指标调查 Nginx 相关证据。
 metadata:
   display: Nginx 运维
   version: 1.0.0
@@ -13,7 +13,7 @@ allowed-tools: ""
 
 # Nginx 运维
 
-Nginx 当前没有专用原生诊断适配器或固定 Agent 映射。此技能用实际承载运行时、日志、监控与动态工具组织调查，不猜测配置路径、模块、状态页或访问日志格式。
+Nginx 资源提供 `nginx_health`、`nginx_config`、`nginx_logs` 和 `nginx_stub_status` 四个只读工具。Direct 资源通过配置的 SSH 副本执行，Agent 资源通过关联 MCP Server 执行。工具只访问资源声明的副本和路径，不猜测配置路径或日志格式。
 
 ## 适用范围
 
@@ -23,21 +23,21 @@ Nginx 当前没有专用原生诊断适配器或固定 Agent 映射。此技能�
 
 ## 调查路径
 
-先依据应用关联的 Host、Docker 或 Kubernetes 定位 Nginx 实例，再读取实际进程、容器或 Pod 状态和监听。错误、超时和访问问题优先查同窗口的日志与指标；仅当本轮发现专用 MCP 工具时，才按其 Schema 读取配置或状态。
+先确认 Nginx 资源的副本和服务路径，再按需调用健康、配置、日志或 stub_status 工具。错误、超时和访问问题优先查同窗口的日志与指标，运行时资源用于补充进程、容器或 Pod 背景。
 
 配置文件、状态页、模块和日志路径必须来自绑定、运行时发现或工具返回，不能使用常见默认路径替代现场事实。
 
 ## 工具协同
 
-Host、Docker、Kubernetes 技能用于实例定位；`connector.query_logs` 和 `connector.query_metrics` 用于同时间窗口的日志与指标；动态工具只在已发现、允许且授权时使用。应将监听、错误日志和指标按具体实例或工作负载关联。
+`nginx_health` 用于服务状态，`nginx_config` 用于配置文件，`nginx_logs` 用于访问和错误日志，`nginx_stub_status` 用于已启用的 stub_status 统计。`loki_query_logs` 和 `prometheus_query_metrics` 用于同时间窗口的外部日志与指标，应按具体副本关联。
 
 ## 证据边界
 
-监听存在不等于路由、TLS、upstream 或业务请求成功。运行时关系、同名配置和时间接近只能提供线索。没有专用适配器时，不能宣布已验证 Nginx 配置、模块状态或请求分布。
+监听存在不等于路由、TLS、upstream 或业务请求成功。配置读取失败、日志路径未配置和 stub_status 未启用都应单独报告，不能用运行时关系或时间接近替代直接证据。
 
 ## 巡检要点
 
-巡检可关注实例可定位性、监听、异常日志、关键错误指标和已发现的只读状态信号。未提供日志路径、标签或动态工具时，应说明哪些 Nginx 内部状态未覆盖。
+巡检可关注副本可定位性、服务状态、配置、异常日志、关键错误指标和 stub_status 统计。未提供相应路径或未启用 stub_status 时，应说明对应内部状态未覆盖。
 
 ## 报告口径
 

@@ -11,7 +11,7 @@ import (
 type nacosAdapter struct{ input nt.ConnectionInput }
 
 func newNacosAdapter(target Target, limits Limits) (Adapter, error) {
-	in := nt.ConnectionInput{Host: configString(target.Resource.Config, "host"), Port: configPort(target.Resource.Config, 8848), TLSInsecure: configBool(target.Resource.Config, "tls_insecure"), TimeoutSeconds: intValue(target.Resource.Config, "timeout_seconds")}
+	in := nt.ConnectionInput{Host: configString(target.Resource.Config, "host"), TLSInsecure: configBool(target.Resource.Config, "tls_insecure"), TimeoutSeconds: intValue(target.Resource.Config, "timeout_seconds")}
 	if in.Host == "" {
 		return nil, connectorError(CategoryConfiguration, "configure Nacos", false, errors.New("host is required"))
 	}

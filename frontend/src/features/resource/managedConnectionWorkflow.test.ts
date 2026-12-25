@@ -30,7 +30,7 @@ describe('managed connection workflow', () => {
     });
   });
 
-  it('uses update for an existing resource and clears credentials explicitly', async () => {
+  it('uses update for an existing resource and preserves untouched credentials', async () => {
     const update = vi.fn().mockResolvedValue({ id: 'resource-1' });
     const create = vi.fn();
     await saveManagedConnection(
@@ -54,8 +54,7 @@ describe('managed connection workflow', () => {
       form: 'Direct',
       agent_ref: null,
       labels: {},
-      config: { host: 'ssh://host' },
-      credential: null
+      config: { host: 'ssh://host' }
     });
   });
 });

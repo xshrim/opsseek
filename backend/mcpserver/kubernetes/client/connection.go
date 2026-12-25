@@ -380,3 +380,8 @@ func envBool(name string, fallback bool) bool {
 
 // kept as a variable for small tests without coupling callers to a YAML package.
 var yamlUnmarshal = yaml.Unmarshal
+
+func EndpointRESTConfig(input ConnectionInput) (*rest.Config, error) {
+	config, _, err := endpointConfig(input, "resource")
+	return config, err
+}

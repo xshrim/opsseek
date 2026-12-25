@@ -38,7 +38,7 @@ func newDockerAdapter(target Target) Adapter {
 	setDockerConnectionFromMap(&connection, target.Resource.Config)
 	var credentialValues map[string]any
 	if json.Unmarshal(target.Secret, &credentialValues) == nil {
-		setDockerConnectionFromMapIfEmpty(&connection, credentialValues)
+		setDockerConnectionCredentials(&connection, credentialValues)
 	}
 	return dockerAdapter{connection: connection}
 }

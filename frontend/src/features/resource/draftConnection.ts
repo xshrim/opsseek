@@ -29,7 +29,6 @@ import {
 } from './resourceWorkflow';
 
 type CheckResult = { status: string; message: string; latency_ms: number };
-type SavedCheck = (id: string) => Promise<CheckResult>;
 
 export async function runDraftCheck(
   check: () => Promise<CheckResult>,
@@ -47,7 +46,7 @@ export async function runDraftCheck(
     return { error: describeError(error) };
   }
 }
-export function checkPostgreSQL(state: PostgreSQLState, saved: SavedCheck) {
+export function checkPostgreSQL(state: PostgreSQLState) {
   const kind = 'PostgreSQL';
   const config = {
     host: state.host.trim(),
@@ -67,11 +66,9 @@ export function checkPostgreSQL(state: PostgreSQLState, saved: SavedCheck) {
       credential,
       state.editingResourceId
     );
-  if (state.editingResourceId && !credential.username && !credential.password)
-    return saved(state.editingResourceId);
   return api.testDraftConnection('postgresql', { ...config, ...credential });
 }
-export function checkMySQL(state: MySQLState, saved: SavedCheck) {
+export function checkMySQL(state: MySQLState) {
   const kind = 'MySQL';
   const config = {
     host: state.host.trim(),
@@ -91,11 +88,9 @@ export function checkMySQL(state: MySQLState, saved: SavedCheck) {
       credential,
       state.editingResourceId
     );
-  if (state.editingResourceId && !credential.username && !credential.password)
-    return saved(state.editingResourceId);
   return api.testDraftConnection('mysql', { ...config, ...credential });
 }
-export function checkMongoDB(state: MongoDBState, saved: SavedCheck) {
+export function checkMongoDB(state: MongoDBState) {
   const kind = 'MongoDB';
   const config = {
     host: state.host.trim(),
@@ -115,11 +110,9 @@ export function checkMongoDB(state: MongoDBState, saved: SavedCheck) {
       credential,
       state.editingResourceId
     );
-  if (state.editingResourceId && !credential.username && !credential.password)
-    return saved(state.editingResourceId);
   return api.testDraftConnection('mongodb', { ...config, ...credential });
 }
-export function checkOracle(state: OracleState, saved: SavedCheck) {
+export function checkOracle(state: OracleState) {
   const kind = 'Oracle';
   const config = {
     host: state.host.trim(),
@@ -141,11 +134,9 @@ export function checkOracle(state: OracleState, saved: SavedCheck) {
       credential,
       state.editingResourceId
     );
-  if (state.editingResourceId && !credential.username && !credential.password)
-    return saved(state.editingResourceId);
   return api.testDraftConnection('oracle', { ...config, ...credential });
 }
-export function checkOceanBase(state: OceanBaseState, saved: SavedCheck) {
+export function checkOceanBase(state: OceanBaseState) {
   const kind = 'OceanBase';
   const config = {
     host: state.host.trim(),
@@ -167,8 +158,6 @@ export function checkOceanBase(state: OceanBaseState, saved: SavedCheck) {
       credential,
       state.editingResourceId
     );
-  if (state.editingResourceId && !credential.username && !credential.password)
-    return saved(state.editingResourceId);
   return api.testDraftConnection('oceanbase', { ...config, ...credential });
 }
 export function checkKafka(state: KafkaState) {
@@ -337,9 +326,7 @@ export function checkMinIO(state: MinIOState) {
   const config = {
     endpoint: normalizeHTTPAddress(state.endpoint),
     region: state.region.trim(),
-    secure:
-      tlsEnabled ||
-      (!/^[a-z][a-z0-9+.-]*:\/\//i.test(state.endpoint.trim()) && state.secure),
+    ...(tlsEnabled ? { tls_insecure: state.skipTLSVerify } : {}),
     timeout_seconds: Number(state.timeoutSeconds)
   };
   const credential = {
@@ -348,7 +335,6 @@ export function checkMinIO(state: MinIOState) {
     session_token: state.sessionToken,
     ...(tlsEnabled
       ? {
-          tls_insecure: state.skipTLSVerify,
           tls_ca: state.caBase64.trim()
             ? dockerTLSValueForSave(state.caBase64)
             : '',
@@ -375,7 +361,7 @@ export function checkMinIO(state: MinIOState) {
 export function checkRedis(state: RedisState, kind: string) {
   const direct = kind === 'TongRDS' ? 'tongrds' : 'redis';
   const config = {
-    host: normalizeHTTPAddress(state.host),
+    host: state.host.trim(),
     port: Number(state.port),
     database: Number(state.database),
     timeout_seconds: Number(state.timeoutSeconds)
@@ -399,7 +385,6 @@ export function checkNacos(state: NacosState) {
   const kind = 'Nacos';
   const config = {
     host: normalizeHTTPAddress(state.host),
-    port: Number(state.port),
     timeout_seconds: Number(state.timeoutSeconds),
     ...(nacosServiceAddressSupportsTLS(state.host)
       ? { tls_insecure: state.skipTLSVerify }
@@ -435,10 +420,7 @@ export function checkNacos(state: NacosState) {
   return api.testDraftConnection('nacos', { ...config, ...credential });
 }
 
-export function checkObservability(
-  state: ObservabilityState,
-  kind: string
-) {
+export function checkObservability(state: ObservabilityState, kind: string) {
   const config = {
     url: normalizeHTTPAddress(state.url),
     timeout_seconds: Number(state.timeoutSeconds),
@@ -470,8 +452,8 @@ export function checkObservability(
       state.editingResourceId
     );
 
-  return api.testDraftConnection(
-    kind.toLowerCase() as 'prometheus',
-    { ...config, ...credential }
-  );
+  return api.testDraftConnection(kind.toLowerCase() as 'prometheus', {
+    ...config,
+    ...credential
+  });
 }

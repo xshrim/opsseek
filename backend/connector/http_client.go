@@ -24,7 +24,7 @@ type httpExecutor struct {
 }
 
 func newHTTPExecutor(target Target, client *http.Client, maxResponseBytes int64, fallbackTimeout ...time.Duration) (*httpExecutor, error) {
-	baseURL := configString(target.Resource.Config, "url", "endpoint")
+	baseURL := configString(target.Resource.Config, "url")
 	baseURL = normalizeHTTPURL(baseURL)
 	parsed, err := url.Parse(baseURL)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil {
@@ -40,7 +40,10 @@ func newHTTPExecutor(target Target, client *http.Client, maxResponseBytes int64,
 	timeout := resourceTimeout(target.Resource, fallback)
 	configuredClient := *client
 	configuredClient.Timeout = timeout
-	secret := secretFields(target.Secret)
+	secret := map[string]string{}
+	if len(target.Secret) > 0 && (json.Unmarshal(target.Secret, &secret) != nil || secret == nil) {
+		return nil, connectorError(CategoryConfiguration, "decode HTTP credential", false, errors.New("invalid HTTP credential"))
+	}
 	tlsConfig, err := httpTLSConfig(target.Resource.Config, secret)
 	if err != nil {
 		return nil, err
@@ -127,13 +130,23 @@ func httpTLSMaterial(value string) ([]byte, error) {
 }
 
 func (e *httpExecutor) get(ctx context.Context, operation, path string, values url.Values) (json.RawMessage, error) {
+	return e.request(ctx, operation, path, values, nil)
+}
+func (e *httpExecutor) request(ctx context.Context, operation, path string, values url.Values, payload []byte) (json.RawMessage, error) {
 	endpoint := e.baseURL + "/" + strings.TrimLeft(path, "/")
 	if len(values) > 0 {
 		endpoint += "?" + values.Encode()
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	method := http.MethodGet
+	if payload != nil {
+		method = http.MethodPost
+	}
+	request, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return nil, connectorError(CategoryConfiguration, operation, false, err)
+	}
+	if payload != nil {
+		request.Header.Set("Content-Type", "application/json")
 	}
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("User-Agent", "opsseek-connector/1")
@@ -231,8 +244,7 @@ func secretFields(secret []byte) map[string]string {
 	if json.Unmarshal(secret, &fields) == nil {
 		return fields
 	}
-	fields["token"] = strings.TrimSpace(string(secret))
-	return fields
+	return map[string]string{}
 }
 
 func configString(config map[string]any, keys ...string) string {

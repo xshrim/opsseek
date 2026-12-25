@@ -13,10 +13,11 @@ import (
 
 	"github.com/segmentio/kafka-go"
 	"github.com/segmentio/kafka-go/sasl/plain"
+	kt "opsseek/backend/tool/kafka"
 )
 
 type kafkaAdapter struct {
-	broker    string
+	brokers   []string
 	dialer    *kafka.Dialer
 	transport *kafka.Transport
 }
@@ -31,10 +32,7 @@ func newKafkaAdapter(target Target, limits Limits) (Adapter, error) {
 	if len(brokers) == 0 {
 		return nil, connectorError(CategoryConfiguration, "configure Kafka", false, errors.New("at least one broker is required"))
 	}
-	broker := brokers[0]
-	if strings.TrimSpace(broker) == "" {
-		return nil, connectorError(CategoryConfiguration, "configure Kafka", false, errors.New("broker address is required"))
-	}
+
 	timeout := resourceTimeout(target.Resource, limits.Timeout)
 	dialer := &kafka.Dialer{Timeout: timeout, DualStack: true}
 	transport := &kafka.Transport{}
@@ -55,7 +53,7 @@ func newKafkaAdapter(target Target, limits Limits) (Adapter, error) {
 		mechanism := plain.Mechanism{Username: username, Password: password}
 		dialer.SASLMechanism, transport.SASL = mechanism, mechanism
 	}
-	return &kafkaAdapter{broker: broker, dialer: dialer, transport: transport}, nil
+	return &kafkaAdapter{brokers: brokers, dialer: dialer, transport: transport}, nil
 }
 
 func kafkaTLSConfig(serverName string, insecure bool, secret map[string]string) (*tls.Config, error) {
@@ -130,7 +128,7 @@ func configBool(config map[string]any, key string) bool { value, _ := config[key
 func (a *kafkaAdapter) Kind() string               { return "Kafka" }
 func (a *kafkaAdapter) Capabilities() []Capability { return []Capability{CapabilityKafkaInspect} }
 func (a *kafkaAdapter) Test(ctx context.Context) error {
-	conn, err := a.dialer.DialContext(ctx, "tcp", a.broker)
+	conn, err := kt.DialBrokers(ctx, a.dialer, a.brokers)
 	if err != nil {
 		return kafkaError("connect Kafka", err)
 	}
@@ -139,7 +137,7 @@ func (a *kafkaAdapter) Test(ctx context.Context) error {
 	return kafkaError("read Kafka controller", err)
 }
 func (a *kafkaAdapter) InspectKafka(ctx context.Context) (DiagnosticSnapshot, error) {
-	conn, err := a.dialer.DialContext(ctx, "tcp", a.broker)
+	conn, err := kt.DialBrokers(ctx, a.dialer, a.brokers)
 	if err != nil {
 		return DiagnosticSnapshot{}, kafkaError("connect Kafka", err)
 	}
@@ -187,7 +185,7 @@ func kafkaPartitionFacts(partitions []kafka.Partition) (topicCount, underReplica
 // optional request is independently degradable because it is commonly denied
 // by Group ACLs or unsupported by older brokers.
 func (a *kafkaAdapter) inspectGroups(ctx context.Context, partitions []kafka.Partition, snapshot *DiagnosticSnapshot) {
-	client := &kafka.Client{Addr: kafka.TCP(a.broker), Timeout: a.dialer.Timeout, Transport: a.transport}
+	client := &kafka.Client{Addr: kafka.TCP(a.brokers...), Timeout: a.dialer.Timeout, Transport: a.transport}
 	groups, err := client.ListGroups(ctx, &kafka.ListGroupsRequest{})
 	if err != nil || groups.Error != nil {
 		snapshot.Unavailable = append(snapshot.Unavailable, "consumer_groups", "lag")

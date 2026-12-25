@@ -101,7 +101,7 @@ func (s *Service) kubernetesConnection(ctx context.Context, item engine.ContextR
 	}
 	var values map[string]any
 	if json.Unmarshal(secret, &values) == nil {
-		setKubernetesConnectionEmpty(&c, values)
+		setKubernetesConnectionCredentials(&c, values)
 		if c.ConnectionMode != "endpoint" && c.Kubeconfig == "" {
 			c.Kubeconfig = stringValue(values, "kubeconfig")
 		}
@@ -123,35 +123,23 @@ func setKubernetesConnection(c *kclient.ConnectionInput, v map[string]any) {
 	c.ClientKey = stringValue(v, "client_key")
 	c.SkipTLSVerify = boolValue(v, "skip_tls_verify")
 }
-func setKubernetesConnectionEmpty(c *kclient.ConnectionInput, v map[string]any) {
-	if c.ConnectionMode != "endpoint" && c.Kubeconfig == "" {
-		c.Kubeconfig = stringValue(v, "kubeconfig")
+
+// setKubernetesConnectionCredentials applies only secret-backed endpoint
+// credentials. Server and TLS policy remain owned by the resource config.
+func setKubernetesConnectionCredentials(c *kclient.ConnectionInput, v map[string]any) {
+	if c == nil {
+		return
 	}
-	if c.ConnectionMode == "" {
-		c.ConnectionMode = stringValue(v, "connection_mode")
+	if value := stringValue(v, "token"); value != "" {
+		c.Token = value
 	}
-	if c.Context == "" {
-		c.Context = stringValue(v, "context")
+	if value := stringValue(v, "ca"); value != "" {
+		c.CA = value
 	}
-	if c.Profile == "" {
-		c.Profile = stringValue(v, "profile")
+	if value := stringValue(v, "client_cert"); value != "" {
+		c.ClientCert = value
 	}
-	if c.Server == "" {
-		c.Server = stringValue(v, "server")
-	}
-	if c.CA == "" {
-		c.CA = stringValue(v, "ca")
-	}
-	if c.Token == "" {
-		c.Token = stringValue(v, "token")
-	}
-	if c.ClientCert == "" {
-		c.ClientCert = stringValue(v, "client_cert")
-	}
-	if c.ClientKey == "" {
-		c.ClientKey = stringValue(v, "client_key")
-	}
-	if !c.SkipTLSVerify {
-		c.SkipTLSVerify = boolValue(v, "skip_tls_verify")
+	if value := stringValue(v, "client_key"); value != "" {
+		c.ClientKey = value
 	}
 }

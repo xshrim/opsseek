@@ -165,9 +165,9 @@ export function diagnosisActionData(
   const events = [...(snapshot.events ?? [])].sort((a, b) => a.id - b.id);
   const titleForTool = (name: string) => {
     const titles: Record<string, string> = {
-      'connector.query_metrics': '查询监控指标',
-      'connector.get_alerts': '查询告警',
-      'connector.query_logs': '查询日志',
+      'prometheus_query_metrics': '查询监控指标',
+      'prometheus_get_alerts': '查询告警',
+      'loki_query_logs': '查询日志',
       'connector.inspect_postgresql': '检查 PostgreSQL',
       'connector.read_kubernetes': '查询 Kubernetes'
     };

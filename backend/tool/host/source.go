@@ -374,6 +374,9 @@ func openSource(ctx context.Context, input ConnectionInput) (source, Target, err
 	if target.Mode == "local" {
 		return localSource{}, target, nil
 	}
+	return openSSH(ctx, input, target)
+}
+func openSSH(ctx context.Context, input ConnectionInput, target Target) (source, Target, error) {
 	connectCtx, cancel := timeoutContext(ctx, input)
 	defer cancel()
 	clientConfig, cleanup, err := sshConfig(input)
@@ -386,12 +389,16 @@ func openSource(ctx context.Context, input ConnectionInput) (source, Target, err
 		cleanup()
 		return nil, Target{}, fmt.Errorf("dial SSH host: %w", err)
 	}
+	defer cleanup()
+	if deadline, ok := connectCtx.Deadline(); ok {
+		_ = client.SetDeadline(deadline)
+	}
 	conn, chans, requests, err := ssh.NewClientConn(client, address, clientConfig)
 	if err != nil {
 		_ = client.Close()
-		cleanup()
 		return nil, Target{}, fmt.Errorf("SSH handshake: %w", err)
 	}
+	_ = client.SetDeadline(time.Time{})
 	sshClient := ssh.NewClient(conn, chans, requests)
 	return &sshSource{client: sshClient}, target, nil
 }

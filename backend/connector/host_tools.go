@@ -91,7 +91,7 @@ func (s *Service) hostConnection(ctx context.Context, item engine.ContextResourc
 	}
 	var values map[string]any
 	if json.Unmarshal(secret, &values) == nil {
-		setHostInputIfEmpty(&input, values)
+		setHostCredentials(&input, values)
 	}
 	return input, nil
 }

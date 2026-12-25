@@ -89,17 +89,5 @@ func (s *Service) tongRDSConnection(ctx context.Context, item engine.ContextReso
 		return in, fmt.Errorf("decode TongRDS credential: %w", err)
 	}
 	in.Username, in.Password = stringValue(values, "username"), stringValue(values, "password")
-	if in.Host == "" {
-		in.Host = stringValue(values, "host")
-	}
-	if in.Port == 0 {
-		in.Port = intValue(values, "port")
-	}
-	if in.Database == 0 {
-		in.Database = intValue(values, "database")
-	}
-	if in.TimeoutSeconds == 0 {
-		in.TimeoutSeconds = intValue(values, "timeout_seconds")
-	}
 	return in, nil
 }

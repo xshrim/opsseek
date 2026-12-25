@@ -22,7 +22,6 @@ type ConnectionInput struct {
 	SecretKey      string `json:"secret_key,omitempty"`
 	SessionToken   string `json:"session_token,omitempty"`
 	Region         string `json:"region,omitempty"`
-	Secure         bool   `json:"secure,omitempty"`
 	TLSCA          string `json:"tls_ca,omitempty"`
 	TLSCert        string `json:"tls_cert,omitempty"`
 	TLSKey         string `json:"tls_key,omitempty"`
@@ -54,8 +53,11 @@ var tools = []ToolInfo{
 
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }
 func InputSchema(extra map[string]any) map[string]any {
-	p := map[string]any{"endpoint": map[string]any{"type": "string", "minLength": 1}, "access_key": map[string]any{"type": "string"}, "secret_key": map[string]any{"type": "string"}, "session_token": map[string]any{"type": "string"}, "region": map[string]any{"type": "string"}, "secure": map[string]any{"type": "boolean"}, "tls_insecure": map[string]any{"type": "boolean"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 300}}
+	p := map[string]any{"endpoint": map[string]any{"type": "string", "minLength": 1}, "access_key": map[string]any{"type": "string"}, "secret_key": map[string]any{"type": "string"}, "session_token": map[string]any{"type": "string"}, "region": map[string]any{"type": "string"}, "tls_insecure": map[string]any{"type": "boolean"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 300}}
 	var required []string
+	for _, key := range []string{"tls_ca", "tls_cert", "tls_key"} {
+		p[key] = map[string]any{"type": "string"}
+	}
 	for k, v := range extra {
 		if k == "__required" {
 			if values, ok := v.([]string); ok {
@@ -77,7 +79,7 @@ func open(ctx context.Context, in ConnectionInput) (*client.Client, error) {
 		return nil, errors.New("endpoint is required")
 	}
 	if strings.HasPrefix(strings.ToLower(endpoint), "https://") {
-		in.Secure = true
+
 		endpoint = endpoint[len("https://"):]
 	} else if strings.HasPrefix(strings.ToLower(endpoint), "http://") {
 		endpoint = endpoint[len("http://"):]
@@ -92,7 +94,7 @@ func open(ctx context.Context, in ConnectionInput) (*client.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c, err := client.New(endpoint, &client.Options{Creds: credentials.NewStaticV4(in.AccessKey, in.SecretKey, in.SessionToken), Secure: in.Secure, Region: in.Region, Transport: transport})
+	c, err := client.New(endpoint, &client.Options{Creds: credentials.NewStaticV4(in.AccessKey, in.SecretKey, in.SessionToken), Secure: strings.HasPrefix(strings.ToLower(strings.TrimSpace(in.Endpoint)), "https://"), Region: in.Region, Transport: transport})
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +107,7 @@ func open(ctx context.Context, in ConnectionInput) (*client.Client, error) {
 }
 
 func minioTLSRoundTripper(in ConnectionInput) (http.RoundTripper, error) {
-	if !in.Secure && strings.TrimSpace(in.TLSCA) == "" && strings.TrimSpace(in.TLSCert) == "" && strings.TrimSpace(in.TLSKey) == "" && !in.TLSInsecure {
+	if strings.TrimSpace(in.TLSCA) == "" && strings.TrimSpace(in.TLSCert) == "" && strings.TrimSpace(in.TLSKey) == "" && !in.TLSInsecure {
 		return nil, nil
 	}
 	config := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: in.TLSInsecure} //nolint:gosec -- explicitly configured by the resource owner.

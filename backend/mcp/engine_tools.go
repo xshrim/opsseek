@@ -69,7 +69,7 @@ func validateAgentQuery(kind, name string, args map[string]any) error {
 }
 
 func (mcpContextProvider) Kinds() []string {
-	return []string{"MCP", "Host", "Docker", "Kubernetes", "Nacos", "Repository", "Redis", "MongoDB", "PostgreSQL", "Kafka", "RabbitMQ", "NATS", "Elasticsearch", "MinIO", "OceanBase", "Oracle", "MySQL", "TongRDS", "Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager"}
+	return []string{"MCP", "Host", "Docker", "Kubernetes", "Nacos", "Repository", "Redis", "MongoDB", "PostgreSQL", "Kafka", "RocketMQ", "Nginx", "TongHttpServer", "RabbitMQ", "NATS", "Elasticsearch", "MinIO", "OceanBase", "Oracle", "MySQL", "TongRDS", "Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager"}
 }
 
 func (mcpContextProvider) AccessModes() []string {
@@ -86,6 +86,9 @@ func (p mcpContextProvider) Resolve(ctx context.Context, resource engine.Context
 			return nil, nil, fmt.Errorf("agent resource requires an MCP association")
 		}
 		transportResourceID = strings.TrimSpace(*resource.AgentRef)
+	}
+	if resource.Kind == "Nginx" || resource.Kind == "TongHttpServer" {
+		return p.service.proxyTools(resource)
 	}
 	snapshot, err := p.service.Discover(ctx, transportResourceID)
 	if err != nil {
@@ -138,6 +141,12 @@ func (p mcpContextProvider) Resolve(ctx context.Context, resource engine.Context
 		} else if isObservabilityKind(resource.Kind) && strings.EqualFold(strings.TrimSpace(resource.Form), "agent") {
 			inputSchema = observabilityAgentSchema(inputSchema)
 		}
+		if strings.EqualFold(resource.Form, "agent") {
+			inputSchema = hideConnectionFields(inputSchema, "tls_ca", "tls_cert", "tls_key", "tls_insecure")
+			if resource.Kind == "RocketMQ" {
+				inputSchema = hideConnectionFields(inputSchema, "namesrv_addrs", "broker_addr", "namespace", "access_key", "secret_key", "timeout_seconds")
+			}
+		}
 		tools = append(tools, engine.ToolFunc{
 			Def: engine.ToolDefinition{
 				Name: item.Name, Description: item.Description, ShortDescription: item.Description, InputSchema: inputSchema,
@@ -180,6 +189,7 @@ func (p mcpContextProvider) Resolve(ctx context.Context, resource engine.Context
 }
 
 func agentToolNames(kind string) map[string]struct{} {
+
 	for _, group := range toolcatalog.List() {
 		if !strings.EqualFold(strings.TrimSpace(group.Object), strings.TrimSpace(kind)) {
 			continue
@@ -292,7 +302,7 @@ func (p mcpContextProvider) agentArgumentsWithSecret(contextResource engine.Cont
 		}
 	}()
 	kind := strings.TrimSpace(contextResource.Kind)
-	if (!strings.EqualFold(kind, "Docker") && !strings.EqualFold(kind, "Kubernetes") && !strings.EqualFold(kind, "Host") && !strings.EqualFold(kind, "PostgreSQL") && !strings.EqualFold(kind, "MySQL") && !strings.EqualFold(kind, "Oracle") && !strings.EqualFold(kind, "OceanBase") && !strings.EqualFold(kind, "Redis") && !strings.EqualFold(kind, "TongRDS") && !strings.EqualFold(kind, "MongoDB") && !strings.EqualFold(kind, "Nacos") && !strings.EqualFold(kind, "Repository") && !strings.EqualFold(kind, "Kafka") && !strings.EqualFold(kind, "RabbitMQ") && !strings.EqualFold(kind, "NATS") && !strings.EqualFold(kind, "Elasticsearch") && !strings.EqualFold(kind, "MinIO") && !isObservabilityKind(kind)) || !strings.EqualFold(strings.TrimSpace(contextResource.Form), "agent") {
+	if !strings.EqualFold(strings.TrimSpace(contextResource.Form), "agent") || kind == "MCP" {
 		return arguments, nil
 	}
 	if err := rejectInternalLocatorArguments(kind, arguments); err != nil {
@@ -308,185 +318,32 @@ func (p mcpContextProvider) agentArgumentsWithSecret(contextResource engine.Cont
 			merged[key] = value
 		}
 	}
-	setString := func(key string) {
-		if value, ok := contextResource.Config[key].(string); ok && strings.TrimSpace(value) != "" {
-			merged[key] = strings.TrimSpace(value)
-		}
+	if kind == "Kubernetes" && requestedKubernetesContext != "" {
+		merged["context"] = strings.TrimSpace(requestedKubernetesContext)
 	}
-	if strings.EqualFold(kind, "Kubernetes") {
-		for _, key := range []string{"kubeconfig", "connection_mode", "context", "profile", "server", "ca", "token", "client_cert", "client_key"} {
-			setString := func() {
-				if value, ok := contextResource.Config[key].(string); ok && strings.TrimSpace(value) != "" {
-					merged[key] = strings.TrimSpace(value)
-				}
-			}
-			setString()
-		}
-		if value, ok := contextResource.Config["skip_tls_verify"].(bool); ok {
-			merged["skip_tls_verify"] = value
-		}
-		if strings.TrimSpace(requestedKubernetesContext) != "" {
-			merged["context"] = strings.TrimSpace(requestedKubernetesContext)
-		}
-	} else if strings.EqualFold(kind, "Host") {
-		for _, key := range []string{"host", "port", "username", "auth_method", "password", "private_key", "passphrase", "known_hosts", "timeout_seconds"} {
-			setString(key)
-		}
-	} else if strings.EqualFold(kind, "PostgreSQL") {
-		for _, key := range []string{"host", "port", "database", "username", "password", "timeout_seconds"} {
-			setString(key)
-		}
-	} else if strings.EqualFold(kind, "MySQL") {
-		for _, key := range []string{"host", "port", "database", "username", "password", "timeout_seconds"} {
-			setString(key)
-		}
-	} else if strings.EqualFold(kind, "Oracle") {
-		for _, key := range []string{"host", "port", "service_name", "sid", "username", "password", "timeout_seconds", "tls"} {
-			if value, ok := contextResource.Config[key]; ok && value != nil {
-				merged[key] = value
-			}
-		}
-	} else if strings.EqualFold(kind, "OceanBase") {
-		for _, key := range []string{"host", "port", "mode", "database", "service_name", "username", "password", "timeout_seconds"} {
-			if value, ok := contextResource.Config[key]; ok && value != nil {
-				merged[key] = value
-			}
-		}
-	} else if strings.EqualFold(kind, "RabbitMQ") {
-		for _, key := range []string{"url", "timeout_seconds", "tls_insecure"} {
-			if value, ok := contextResource.Config[key]; ok && value != nil {
-				merged[key] = value
-			}
-		}
-	} else if strings.EqualFold(kind, "NATS") {
-		for _, key := range []string{"url", "monitoring_url", "timeout_seconds", "tls_insecure"} {
-			if value, ok := contextResource.Config[key]; ok && value != nil {
-				merged[key] = value
-			}
-		}
-	} else if strings.EqualFold(kind, "MinIO") {
-		for _, key := range []string{"endpoint", "region", "secure", "timeout_seconds"} {
-			if value, ok := contextResource.Config[key]; ok && value != nil {
-				merged[key] = value
-			}
-		}
-	} else if strings.EqualFold(kind, "Redis") || strings.EqualFold(kind, "TongRDS") {
-		for _, key := range []string{"host", "port", "database", "username", "password", "timeout_seconds"} {
-			setString(key)
-		}
-	} else if strings.EqualFold(kind, "Nacos") {
-		for _, key := range []string{"host", "port", "username", "password", "access_token", "tls_insecure", "timeout_seconds"} {
-			setString(key)
-		}
-	} else if strings.EqualFold(kind, "Repository") {
-		for _, key := range []string{"path", "url", "default_branch", "username", "password", "timeout_seconds", "storage_backend", "storage_key", "s3_endpoint", "s3_bucket", "s3_prefix"} {
-			setString(key)
-		}
-	} else if strings.EqualFold(kind, "Kafka") {
-		for _, key := range []string{"brokers", "tls_server_name", "tls_insecure", "timeout_seconds"} {
-			if value, ok := contextResource.Config[key]; ok && value != nil {
-				merged[key] = value
-			}
-		}
-	} else if strings.EqualFold(kind, "Elasticsearch") {
-		for _, key := range []string{"url", "tls_insecure", "timeout_seconds"} {
-			if value, ok := contextResource.Config[key]; ok && value != nil {
-				merged[key] = value
-			}
-		}
-	} else if strings.EqualFold(kind, "MongoDB") {
-		for _, key := range []string{"host", "port", "database", "auth_source", "timeout_seconds"} {
-			if value, ok := contextResource.Config[key]; ok && value != nil {
-				merged[key] = value
-			}
-		}
-	} else if isObservabilityKind(kind) {
-		for _, key := range []string{"url", "tenant_id", "timeout_seconds", "tls_insecure"} {
-			if value, ok := contextResource.Config[key]; ok && value != nil {
-				merged[key] = value
-			}
-		}
-	} else {
-		setString("host")
-	}
-	for _, key := range []string{"tls_ca", "tls_cert", "tls_key"} {
-		// These values may be resource secrets; config support also permits
-		// non-secret paths when a connector explicitly needs them.
-		setString(key)
-	}
-	if value, ok := contextResource.Config["timeout"]; ok {
-		merged["timeout"] = value
-	}
-	if value, ok := contextResource.Config["skip_tls_verify"].(bool); ok {
-		merged["skip_tls_verify"] = value
-	}
-	var values map[string]any
-	if secret != nil {
-		values = secret
-	}
-	connectionMode, _ := contextResource.Config["connection_mode"].(string)
-	if strings.EqualFold(kind, "Kubernetes") {
-		if strings.EqualFold(strings.TrimSpace(connectionMode), "endpoint") {
+	keys := []string{"username", "password"}
+	switch kind {
+	case "Kafka", "Elasticsearch", "Nacos", "RabbitMQ", "NATS", "MinIO", "Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager":
+		keys = append(keys, "tls_ca", "tls_cert", "tls_key", "token", "access_token", "access_key", "secret_key", "session_token")
+	case "Docker":
+		keys = []string{"tls_ca", "tls_cert", "tls_key"}
+	case "RocketMQ":
+		keys = []string{"access_key", "secret_key"}
+	case "Host":
+		keys = append(keys, "private_key", "passphrase", "known_hosts")
+	case "Kubernetes":
+		if contextResource.Config["connection_mode"] == "endpoint" {
+			keys = []string{"ca", "token", "client_cert", "client_key"}
 			delete(merged, "kubeconfig")
-		} else if _, configured := contextResource.Config["kubeconfig"]; !configured {
-			if raw, ok := values["kubeconfig"].(string); ok && strings.TrimSpace(raw) != "" {
-				merged["kubeconfig"] = strings.TrimSpace(raw)
-			}
+		} else {
+			keys = []string{"kubeconfig"}
 		}
-	}
-	keys := []string{"tls_ca", "tls_cert", "tls_key", "host"}
-	if strings.EqualFold(kind, "Kubernetes") {
-		keys = []string{"kubeconfig", "connection_mode", "context", "profile", "server", "ca", "token", "client_cert", "client_key"}
-	} else if strings.EqualFold(kind, "Host") {
-		keys = []string{"host", "port", "username", "auth_method", "password", "private_key", "passphrase", "known_hosts", "timeout_seconds"}
-	} else if strings.EqualFold(kind, "PostgreSQL") {
-		keys = []string{"host", "port", "database", "username", "password", "timeout_seconds"}
-	} else if strings.EqualFold(kind, "MySQL") {
-		keys = []string{"host", "port", "database", "username", "password", "timeout_seconds"}
-	} else if strings.EqualFold(kind, "Oracle") {
-		keys = []string{"host", "port", "service_name", "sid", "username", "password", "timeout_seconds"}
-	} else if strings.EqualFold(kind, "OceanBase") {
-		keys = []string{"host", "port", "mode", "database", "service_name", "username", "password", "timeout_seconds"}
-	} else if strings.EqualFold(kind, "RabbitMQ") {
-		keys = []string{"url", "username", "password", "timeout_seconds", "tls_insecure", "tls_ca", "tls_cert", "tls_key"}
-	} else if strings.EqualFold(kind, "NATS") {
-		keys = []string{"url", "monitoring_url", "username", "password", "token", "timeout_seconds", "tls_insecure", "tls_ca", "tls_cert", "tls_key"}
-	} else if strings.EqualFold(kind, "MinIO") {
-		keys = []string{"endpoint", "access_key", "secret_key", "session_token", "region", "timeout_seconds", "secure"}
-	} else if strings.EqualFold(kind, "Redis") || strings.EqualFold(kind, "TongRDS") {
-		keys = []string{"host", "port", "database", "username", "password", "timeout_seconds"}
-	} else if strings.EqualFold(kind, "Nacos") {
-		keys = []string{"host", "port", "username", "password", "access_token", "tls_insecure", "timeout_seconds"}
-	} else if strings.EqualFold(kind, "Repository") {
-		keys = []string{"path", "url", "default_branch", "timeout_seconds"}
-	} else if strings.EqualFold(kind, "Kafka") {
-		keys = []string{"brokers", "username", "password", "tls_server_name", "timeout_seconds"}
-	} else if strings.EqualFold(kind, "Elasticsearch") {
-		keys = []string{"url", "username", "password", "tls_insecure", "timeout_seconds"}
-	} else if strings.EqualFold(kind, "MongoDB") {
-		keys = []string{"host", "port", "database", "auth_source", "username", "password", "timeout_seconds"}
-	} else if isObservabilityKind(kind) {
-		keys = []string{"url", "token", "username", "password", "tenant_id", "timeout_seconds", "tls_insecure", "tls_ca", "tls_cert", "tls_key"}
+	case "Nginx", "TongHttpServer":
+		return arguments, nil
 	}
 	for _, key := range keys {
-		if strings.EqualFold(strings.TrimSpace(connectionMode), "endpoint") && key == "kubeconfig" {
-			continue
-		}
-		if value, ok := values[key].(string); ok && strings.TrimSpace(value) != "" {
-			// Explicit resource config wins over credential values.
-			if _, configured := contextResource.Config[key]; !configured {
-				merged[key] = strings.TrimSpace(value)
-			}
-		}
-	}
-	if _, configured := contextResource.Config["timeout"]; !configured {
-		if value, ok := values["timeout"]; ok {
-			merged["timeout"] = value
-		}
-	}
-	if _, configured := contextResource.Config["skip_tls_verify"]; !configured {
-		if value, ok := values["skip_tls_verify"].(bool); ok {
-			merged["skip_tls_verify"] = value
+		if value, ok := secret[key].(string); ok && value != "" {
+			merged[key] = value
 		}
 	}
 	return merged, nil
@@ -564,10 +421,10 @@ func natsAgentSchema(raw json.RawMessage) json.RawMessage {
 	return hideConnectionFields(raw, "url", "monitoring_url", "username", "password", "token", "timeout_seconds", "tls_insecure")
 }
 func minIOAgentSchema(raw json.RawMessage) json.RawMessage {
-	return hideConnectionFields(raw, "endpoint", "access_key", "secret_key", "session_token", "region", "secure", "timeout_seconds")
+	return hideConnectionFields(raw, "endpoint", "access_key", "secret_key", "session_token", "region", "timeout_seconds")
 }
 func nacosAgentSchema(raw json.RawMessage) json.RawMessage {
-	return hideConnectionFields(raw, "host", "port", "username", "password", "access_token", "tls_insecure", "timeout_seconds")
+	return hideConnectionFields(raw, "host", "username", "password", "access_token", "tls_insecure", "timeout_seconds")
 }
 
 func kafkaAgentSchema(raw json.RawMessage) json.RawMessage {

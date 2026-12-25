@@ -13,7 +13,7 @@ func (s *Service) resolveMinIOTools(ctx context.Context, item engine.ContextReso
 	if strings.EqualFold(strings.TrimSpace(item.Form), "agent") {
 		return fmt.Errorf("MinIO agent resources must use the MCP provider")
 	}
-	in := mt.ConnectionInput{Endpoint: stringValue(item.Config, "endpoint"), Region: stringValue(item.Config, "region"), Secure: configBool(item.Config, "secure"), TimeoutSeconds: intValue(item.Config, "timeout_seconds")}
+	in := mt.ConnectionInput{Endpoint: stringValue(item.Config, "endpoint"), Region: stringValue(item.Config, "region"), TLSInsecure: configBool(item.Config, "tls_insecure"), TimeoutSeconds: intValue(item.Config, "timeout_seconds")}
 	raw, configured, err := s.resourceSecret(ctx, item.ID)
 	if err != nil {
 		return err
@@ -25,7 +25,7 @@ func (s *Service) resolveMinIOTools(ctx context.Context, item engine.ContextReso
 		}
 		in.AccessKey, in.SecretKey, in.SessionToken = stringValue(v, "access_key"), stringValue(v, "secret_key"), stringValue(v, "session_token")
 		in.TLSCA, in.TLSCert, in.TLSKey = stringValue(v, "tls_ca"), stringValue(v, "tls_cert"), stringValue(v, "tls_key")
-		in.TLSInsecure, _ = v["tls_insecure"].(bool)
+
 	}
 	register := func(name string, fn func(context.Context, map[string]any) (any, error)) {
 		add(name, func(c context.Context, args map[string]any) (engine.ToolResult, error) {

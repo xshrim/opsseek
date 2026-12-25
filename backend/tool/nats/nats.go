@@ -56,6 +56,9 @@ func InputSchema(extra map[string]any) map[string]any {
 		"timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 300, "description": "连接和监控请求超时时间，单位秒。"},
 		"tls_insecure":    map[string]any{"type": "boolean", "description": "仅在验证自签名 TLS 证书有明确需要时设为 true。"},
 	}
+	for _, key := range []string{"tls_ca", "tls_cert", "tls_key"} {
+		properties[key] = map[string]any{"type": "string"}
+	}
 	for key, value := range extra {
 		properties[key] = value
 	}
@@ -267,7 +270,11 @@ func Connections(ctx context.Context, in ConnectionInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	client := &http.Client{Timeout: timeout(in), Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: in.TLSInsecure}}}
+	tlsConfig, err := natsTLSConfig(in)
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{Timeout: timeout(in), Transport: &http.Transport{TLSClientConfig: tlsConfig}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, err

@@ -55,7 +55,7 @@ export function kubernetesConfigForSave(
     return config;
   }
   if (draft.server.trim()) config.server = normalizeHTTPAddress(draft.server);
-  if (draft.skipTLSVerify) config.skip_tls_verify = true;
+  config.skip_tls_verify = draft.skipTLSVerify;
   return config;
 }
 export function kubernetesCredentialForSave(
@@ -146,29 +146,11 @@ export function dockerHostSupportsTLS(value: string) {
   }
 }
 
-export function elasticsearchURLSupportsTLS(value: string) {
-  try {
-    return new URL(normalizeHTTPAddress(value)).protocol.toLowerCase() === 'https:';
-  } catch {
-    return false;
-  }
-}
+export const elasticsearchURLSupportsTLS = httpAddressSupportsTLS;
 
-export function artifactURLSupportsTLS(value: string) {
-  try {
-    return new URL(normalizeHTTPAddress(value)).protocol.toLowerCase() === 'https:';
-  } catch {
-    return false;
-  }
-}
+export const artifactURLSupportsTLS = httpAddressSupportsTLS;
 
-export function minioEndpointSupportsTLS(value: string) {
-  try {
-    return new URL(normalizeHTTPAddress(value)).protocol.toLowerCase() === 'https:';
-  } catch {
-    return false;
-  }
-}
+export const minioEndpointSupportsTLS = httpAddressSupportsTLS;
 
 export function nacosServiceAddressValid(value: string) {
   try {
@@ -186,21 +168,9 @@ export function nacosServiceAddressValid(value: string) {
   }
 }
 
-export function nacosServiceAddressSupportsTLS(value: string) {
-  try {
-    return new URL(normalizeHTTPAddress(value)).protocol.toLowerCase() === 'https:';
-  } catch {
-    return false;
-  }
-}
+export const nacosServiceAddressSupportsTLS = httpAddressSupportsTLS;
 
-export function rabbitMQURLSupportsTLS(value: string) {
-  try {
-    return new URL(normalizeHTTPAddress(value)).protocol.toLowerCase() === 'https:';
-  } catch {
-    return false;
-  }
-}
+export const rabbitMQURLSupportsTLS = httpAddressSupportsTLS;
 
 /** Normalize user-entered HTTP endpoints while preserving an explicit scheme. */
 export function normalizeHTTPAddress(value: string) {
@@ -211,7 +181,9 @@ export function normalizeHTTPAddress(value: string) {
 
 export function httpAddressSupportsTLS(value: string) {
   try {
-    return new URL(normalizeHTTPAddress(value)).protocol.toLowerCase() === 'https:';
+    return (
+      new URL(normalizeHTTPAddress(value)).protocol.toLowerCase() === 'https:'
+    );
   } catch {
     return false;
   }
@@ -405,7 +377,7 @@ export function hostCredentialForSave(
   draft: HostConnectionDraft
 ): Record<string, string> {
   if (draft.accessMode === 'agent' && !draft.connectionOverride) return {};
-    return Object.fromEntries(
+  return Object.fromEntries(
     [
       ['password', draft.password],
       ['private_key', draft.privateKey],
@@ -425,7 +397,7 @@ export function dockerConfigForSave(
   if (draft.host.trim()) config.host = draft.host.trim();
   config.timeout = draft.timeoutSeconds;
   if (dockerHostSupportsTLS(draft.host)) {
-    if (draft.skipTLSVerify) config.skip_tls_verify = true;
+    config.skip_tls_verify = draft.skipTLSVerify;
   }
   return config;
 }

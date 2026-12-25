@@ -28,7 +28,7 @@ describe('resource editor registry', () => {
     const kinds = Object.keys(resourceCategoryOptions).filter((kind) =>
       resourceEditorFor(kind)
     );
-    expect(kinds).toHaveLength(25);
+    expect(kinds).toHaveLength(27);
     for (const kind of kinds) {
       const factory = resourceEditorFor(kind);
       for (const form of resourceCategoryOptions[kind]) {
@@ -161,7 +161,7 @@ it('uses one snapshot request for both MCP connection status and tools', async (
   ]);
   try {
     const result = await loadResourceConnection(
-      { ...existing, kind: 'MCP' },
+      { ...existing, kind: 'MCP', connection_test: true },
       new AbortController().signal
     );
     expect(snapshots).toHaveBeenCalledOnce();

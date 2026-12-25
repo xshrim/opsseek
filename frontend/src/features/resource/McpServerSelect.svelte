@@ -5,10 +5,11 @@
   import type { Resource } from '../../lib/api';
 
   export let value = '';
+  export let label = '关联 MCP';
   export let resources: Resource[];
   export let invalid = false;
   export let labelNote = '';
-  export let onAdd: (() => void) | undefined;
+  export let onAdd: (() => void) | undefined = undefined;
   export let expanded: boolean | undefined = undefined;
   export let onToggle: () => void = () => {};
 
@@ -21,12 +22,12 @@
 </script>
 
 <div class="agent-connection-row">
-  <FormField label="关联 MCP" {labelNote} asLabel={false} required {invalid}>
+  <FormField {label} {labelNote} asLabel={false} required {invalid}>
     <DropdownSelect
       floating
       bind:value
       {options}
-      ariaLabel="关联 MCP"
+      ariaLabel={label}
       placeholder="请选择活动的 MCP"
       {invalid}
     >

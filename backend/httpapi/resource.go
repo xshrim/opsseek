@@ -15,6 +15,7 @@ import (
 	"opsseek/backend/authorization"
 	"opsseek/backend/pagination"
 	"opsseek/backend/resource"
+	"opsseek/backend/toolcatalog"
 )
 
 type resourceService interface {
@@ -40,8 +41,12 @@ type resourceHandler struct {
 	auth      authorizationService
 }
 
-type resourceListItem struct {
+type resourceResponse struct {
+	ConnectionTest bool `json:"connection_test"`
 	resource.Resource
+}
+type resourceListItem struct {
+	resourceResponse
 	Permissions []authorization.Permission `json:"permissions"`
 }
 
@@ -185,7 +190,11 @@ func (h resourceHandler) list(writer http.ResponseWriter, request *http.Request,
 		return
 	}
 	if contextList || len(items.Items) == 0 {
-		writeJSON(writer, http.StatusOK, pageResponse(items.Items, items.Total, listRequest))
+		result := make([]resourceResponse, len(items.Items))
+		for i, item := range items.Items {
+			result[i] = describeResource(item)
+		}
+		writeJSON(writer, http.StatusOK, pageResponse(result, items.Total, listRequest))
 		return
 	}
 	rows, err := h.resourceListPermissions(request.Context(), authorization.Subject{UserID: currentUser(request).ID}, items.Items)
@@ -196,10 +205,18 @@ func (h resourceHandler) list(writer http.ResponseWriter, request *http.Request,
 	writeJSON(writer, http.StatusOK, pageResponse(rows, items.Total, listRequest))
 }
 
+func describeResource(item resource.Resource) resourceResponse {
+	_, probe := toolcatalog.HealthToolName(item.Kind)
+	supported := probe || item.Kind == "MCP" || item.Kind == "Repository" && (item.Form == "Git" || item.Form == "Bundle") || item.Kind == "Artifact"
+	if strings.EqualFold(item.Form, "Agent") {
+		supported = probe && item.AgentRef != nil
+	}
+	return resourceResponse{Resource: item, ConnectionTest: supported}
+}
 func (h resourceHandler) resourceListPermissions(ctx context.Context, subject authorization.Subject, items []resource.Resource) ([]resourceListItem, error) {
 	rows := make([]resourceListItem, len(items))
 	for i, item := range items {
-		rows[i] = resourceListItem{Resource: item, Permissions: []authorization.Permission{authorization.ResourceRead}}
+		rows[i] = resourceListItem{resourceResponse: describeResource(item), Permissions: []authorization.Permission{authorization.ResourceRead}}
 	}
 	for _, permission := range []authorization.Permission{authorization.ResourceUse, authorization.ResourceUpdate, authorization.ResourceDelete} {
 		filter, err := h.auth.ResourceFilter(ctx, subject, permission)
@@ -227,7 +244,7 @@ func (h resourceHandler) createResource(writer http.ResponseWriter, request *htt
 	}
 	h.record(request, "resource.create", "resource", item.ID, item.ScopeID)
 	writer.Header().Set("Location", request.URL.Path+"/"+item.ID)
-	writeJSON(writer, http.StatusCreated, item)
+	writeJSON(writer, http.StatusCreated, describeResource(item))
 }
 
 func resourceCreateInput(body createResourceRequest) resource.CreateInput {
@@ -244,7 +261,7 @@ func (h resourceHandler) getResource(writer http.ResponseWriter, request *http.R
 		writeResourceError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, item)
+	writeJSON(writer, http.StatusOK, describeResource(item))
 }
 
 func (h resourceHandler) listApplicationReferences(writer http.ResponseWriter, request *http.Request) {
@@ -282,7 +299,7 @@ func (h resourceHandler) updateResource(writer http.ResponseWriter, request *htt
 		return
 	}
 	h.record(request, "resource.update", "resource", item.ID, item.ScopeID)
-	writeJSON(writer, http.StatusOK, item)
+	writeJSON(writer, http.StatusOK, describeResource(item))
 }
 
 func valueOrEmpty(value *string) string {
@@ -323,7 +340,22 @@ func (h resourceHandler) listSchemas(writer http.ResponseWriter, request *http.R
 		writeResourceError(writer, request, err)
 		return
 	}
-	writeJSON(writer, http.StatusOK, collection(items))
+	type summary struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	type entry struct {
+		resource.Schema
+		Tools []summary `json:"tools"`
+	}
+	rows := make([]entry, len(items))
+	for i, item := range items {
+		rows[i] = entry{item, []summary{}}
+		for _, tool := range toolcatalog.ListObject(item.Kind) {
+			rows[i].Tools = append(rows[i].Tools, summary{tool.Name, tool.ShortDescription})
+		}
+	}
+	writeJSON(writer, http.StatusOK, collection(rows))
 }
 
 func (h resourceHandler) setDefault(writer http.ResponseWriter, request *http.Request) {

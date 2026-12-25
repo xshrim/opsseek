@@ -48,7 +48,7 @@ func directKubernetesSchema(extra map[string]any) json.RawMessage {
 func minioSchema(extra map[string]any) json.RawMessage {
 	schema := minio.InputSchema(extra)
 	if properties, ok := schema["properties"].(map[string]any); ok {
-		for _, name := range []string{"endpoint", "access_key", "secret_key", "session_token", "region", "secure", "tls_insecure", "timeout_seconds", "__required"} {
+		for _, name := range []string{"endpoint", "access_key", "secret_key", "session_token", "region", "tls_ca", "tls_cert", "tls_key", "tls_insecure", "timeout_seconds", "__required"} {
 			delete(properties, name)
 		}
 	}
@@ -62,7 +62,7 @@ func minioSchema(extra map[string]any) json.RawMessage {
 func nacosSchema(extra map[string]any) json.RawMessage {
 	schema := nacos.InputSchema(extra)
 	if properties, ok := schema["properties"].(map[string]any); ok {
-		for _, name := range []string{"host", "port", "username", "password", "access_token", "tls_insecure", "timeout_seconds", "__required"} {
+		for _, name := range []string{"host", "username", "password", "access_token", "tls_ca", "tls_cert", "tls_key", "tls_insecure", "timeout_seconds", "__required"} {
 			delete(properties, name)
 		}
 	}

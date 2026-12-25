@@ -11,6 +11,7 @@
 
   export let accessMode: HostAccessMode = 'direct';
   export let host = '';
+  export let proxy = false;
   export let port = 22;
   export let username = '';
   export let authMethod: 'password' | 'key' = 'password';
@@ -98,13 +99,18 @@
 >
   <div class="docker-form-grid">
     <FormField
-      label="目标主机"
-      labelNote="留空时采集当前运行环境的 Linux procfs；SSH 凭据不会进入资源配置或模型上下文。"
+      label={proxy ? 'SSH 主机' : '目标主机'}
+      required={proxy}
+      labelNote={proxy
+        ? '同组副本共用 SSH 账号、端口和采集路径，主机用空格或逗号分隔。'
+        : '留空时采集当前运行环境的 Linux procfs。'}
       invalid={configurationAttempted && !valid}
       ><TextInput
         bind:value={host}
         on:input={onConfigurationChange}
-        placeholder="留空采集本机；填写主机名后使用 SSH"
+        placeholder={proxy
+          ? '例如 edge01, edge02'
+          : '留空采集本机；填写主机名后使用 SSH'}
         autocomplete="off"
         ariaLabel="目标主机"
       /></FormField
@@ -182,7 +188,8 @@
           class:invalid={Boolean(fileErrors.knownHosts)}
         >
           <span class="docker-credential-label"
-            ><span>known_hosts（可选）</span><span class="docker-file-picker"
+            ><span>{proxy ? 'known_hosts *' : 'known_hosts（可选）'}</span><span
+              class="docker-file-picker"
               >{#if selectedFileNames.knownHosts}<small
                   >{selectedFileNames.knownHosts}</small
                 >{/if}<input
@@ -271,7 +278,8 @@
           class:invalid={Boolean(fileErrors.knownHosts)}
         >
           <span class="docker-credential-label"
-            ><span>known_hosts（可选）</span><span class="docker-file-picker"
+            ><span>{proxy ? 'known_hosts *' : 'known_hosts（可选）'}</span><span
+              class="docker-file-picker"
               >{#if selectedFileNames.knownHosts}<small
                   >{selectedFileNames.knownHosts}</small
                 >{/if}<input

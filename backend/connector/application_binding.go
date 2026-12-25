@@ -48,7 +48,7 @@ func (s *Service) PreviewApplicationBinding(ctx context.Context, runtimeKind, re
 		if configured {
 			var values map[string]any
 			if json.Unmarshal(secret, &values) == nil {
-				setHostInputIfEmpty(&connection, values)
+				setHostCredentials(&connection, values)
 			}
 		}
 		keyword, _ := selector["process_keyword"].(string)

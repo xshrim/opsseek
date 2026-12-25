@@ -33,6 +33,9 @@ var tools = []ToolInfo{{"rabbitmq_health", "检查 RabbitMQ 管理 API 健康状
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }
 func InputSchema(extra map[string]any) map[string]any {
 	p := map[string]any{"url": map[string]any{"type": "string", "format": "uri"}, "username": map[string]any{"type": "string"}, "password": map[string]any{"type": "string"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 300}, "tls_insecure": map[string]any{"type": "boolean"}}
+	for _, key := range []string{"tls_ca", "tls_cert", "tls_key"} {
+		p[key] = map[string]any{"type": "string"}
+	}
 	for k, v := range extra {
 		p[k] = v
 	}

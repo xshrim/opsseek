@@ -32,7 +32,6 @@
 {:else if editor.kind === 'Nacos'}
   <NacosConnectionStep
     bind:host={editor.state.host}
-    bind:port={editor.state.port}
     bind:username={editor.state.username}
     bind:password={editor.state.password}
     bind:accessToken={editor.state.accessToken}

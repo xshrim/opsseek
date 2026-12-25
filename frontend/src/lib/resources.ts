@@ -59,35 +59,7 @@ export function resourceSupportsEndpointTimeout(kind: string) {
 }
 
 export function resourceHasConnector(resource: Resource) {
-  if (resource.kind === 'MCP') return true;
-  if (resource.kind === 'Repository')
-    return String(resource.form ?? '').toLowerCase() === 'bundle';
-  if (String(resource.form ?? '').toLowerCase() === 'agent')
-    return Boolean(resource.agent_ref);
-  return [
-    'Host',
-    'Docker',
-    'Kubernetes',
-    'Nacos',
-    'Prometheus',
-    'Loki',
-    'Tempo',
-    'Jaeger',
-    'Skywalking',
-    'Alertmanager',
-    'PostgreSQL',
-    'Oracle',
-    'OceanBase',
-    'RabbitMQ',
-    'RocketMQ',
-    'NATS',
-    'MinIO',
-    'MySQL',
-    'MongoDB',
-    'Redis',
-    'TongRDS',
-    'Kafka'
-  ].includes(resource.kind);
+  return resource.connection_test === true;
 }
 
 export function resourceSchemaName(kind: string, schemas: ResourceSchema[]) {

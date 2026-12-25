@@ -34,9 +34,6 @@ func DatabaseConnectionTarget(kind string, defaults, binding map[string]any) (ma
 	}
 	if kind == "Oracle" || kind == "OceanBase" {
 		service := text("service_name")
-		if service == "" {
-			service = text("service")
-		}
 		sid := text("sid")
 		if kind == "Oracle" && service != "" && sid != "" {
 			return nil, fmt.Errorf("application database service_name and sid are mutually exclusive")

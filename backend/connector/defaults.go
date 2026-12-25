@@ -9,6 +9,7 @@ func DefaultRegistry(limits Limits) (*Registry, error) {
 		kind    string
 		factory Factory
 	}{
+		{kind: "Artifact", factory: newArtifactAdapter}, {kind: "Nginx", factory: newWebAdapter}, {kind: "TongHttpServer", factory: newWebAdapter},
 		{kind: "Docker", factory: func(target Target) (Adapter, error) {
 			return newDockerAdapter(target), nil
 		}},
@@ -61,6 +62,7 @@ func DefaultRegistry(limits Limits) (*Registry, error) {
 		{kind: "NATS", factory: func(target Target) (Adapter, error) { return newNATSAdapter(target, limits) }},
 		{kind: "MinIO", factory: func(target Target) (Adapter, error) { return newMinIOAdapter(target, limits) }},
 		{kind: "Nacos", factory: func(target Target) (Adapter, error) { return newNacosAdapter(target, limits) }},
+		{kind: "Elasticsearch", factory: newElasticsearchAdapter},
 		{kind: "Kafka", factory: func(target Target) (Adapter, error) {
 			return newKafkaAdapter(target, limits)
 		}},

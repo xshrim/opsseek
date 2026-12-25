@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Plus, Trash2 } from 'lucide-svelte';
   import type { ResourceDraftTestState } from './resourceDrafts';
   import { onDestroy, tick } from 'svelte';
   import ModalDialog from '../../components/ModalDialog.svelte';
@@ -10,12 +11,12 @@
   import ResourceRelationsSection from './ResourceRelationsSection.svelte';
   import ResourceConfigPreview from './ResourceConfigPreview.svelte';
   import { changedFields, configChanges } from '../../lib/changes';
-  import ResourceSchemaFields from './ResourceSchemaFields.svelte';
   import DatabaseFields from './DatabaseFields.svelte';
   import ConnectorFields from './ConnectorFields.svelte';
   import ManagedFields from './ManagedFields.svelte';
   import RepositoryWorkflowEditor from './RepositoryWorkflowEditor.svelte';
   import McpConnectionFields from './McpConnectionFields.svelte';
+  import { api } from '../../lib/api';
   import type { Resource, ResourceSchema } from '../../lib/api';
   import { formatLabels, parseLabels } from '../../lib/labels';
   import { resourceSupportsEndpointTimeout } from '../../lib/resources';
@@ -230,12 +231,57 @@
     field?.scrollIntoView?.({ block: 'nearest' });
     field?.focus();
   }
-  $: check = editor?.check ? editor.state.draftTest : null;
-  $: checkUnavailable = editor?.check
-    ? undefined
-    : editor?.group === 'repository'
-      ? '请通过仓库预览检查内容是否可读'
-      : '此资源暂不支持保存前测试连接';
+  let artifactResult: ResourceDraftTestState | null = null;
+  $: if (
+    isArtifact &&
+    [
+      resourceConfigValues,
+      resourceSensitiveValues,
+      artifactTLSCA,
+      artifactTLSCert,
+      artifactTLSKey,
+      artifactSkipTLSVerify
+    ].length
+  )
+    artifactResult = null;
+  async function checkArtifact() {
+    if (!resourceSchemaConfigurationComplete()) {
+      resourceBasicConfigurationAttempted = true;
+      await showInvalid();
+      return;
+    }
+    const id = ++generation;
+    artifactResult = { busy: true };
+    try {
+      const result = await api.testResourceDraft(
+        'Artifact',
+        editing ? (original?.id ?? '') : '',
+        schemaBody()
+      );
+      if (id === generation && artifactResult?.busy)
+        artifactResult = {
+          status: result.status,
+          error: result.message,
+          latency: result.latency_ms
+        };
+    } catch (error) {
+      if (id === generation)
+        artifactResult = {
+          error: describeResourceError(error, '仓库连接失败')
+        };
+    }
+  }
+  $: check = editor?.check
+    ? editor.state.draftTest
+    : isArtifact
+      ? artifactResult
+      : null;
+  $: checkUnavailable =
+    isArtifact || editor?.check
+      ? undefined
+      : editor?.group === 'repository'
+        ? '请通过仓库预览检查内容是否可读'
+        : '此资源暂不支持保存前测试连接';
   $: checkMessage = connectionMessage(check);
   function connectionMessage(result: ResourceDraftTestState | null) {
     if (!result || result.busy) return '';
@@ -369,9 +415,17 @@
     if (!baseline) return updateResourceRecord(id, body);
     const { config, ...fields } = body;
     const patch = changedFields(baseline, fields);
+    if (
+      editor?.group === 'managed' &&
+      isAgent &&
+      !editor.state.connectionOverride &&
+      baseline.credential_configured
+    )
+      patch.credential = null;
     if (!patch.agent_ref && !baseline.agent_ref) delete patch.agent_ref;
     if (config) {
-      const next = { ...baseline.config };
+      const next: Record<string, unknown> =
+        editor?.group === 'repository' ? { ...baseline.config } : {};
       if (!editor) {
         const keys = createSchema?.schema.properties
           ? Object.keys(createSchema.schema.properties)
@@ -446,10 +500,10 @@
             : {})
         }
       : buildResourceSchemaConfig(
-            createSchema,
-            resourceConfigValues,
-            resourceConfig
-          );
+          createSchema,
+          resourceConfigValues,
+          resourceConfig
+        );
     if (resourceSupportsEndpointTimeout(resourceKind))
       config.timeout_seconds = genericTimeoutSeconds;
     const sensitive = isArtifact
@@ -489,6 +543,9 @@
     };
   }
   function resourceSchemaConfigurationComplete() {
+    if (!isKnowledgeBase && !isArtifact) return false;
+    if (isArtifact && Boolean(artifactTLSCert) !== Boolean(artifactTLSKey))
+      return false;
     if (isAgent && !schemaMcpId) return false;
     if (isArtifact)
       return Boolean(
@@ -601,9 +658,10 @@
           <button
             class="primary modal-action"
             type="button"
-            disabled={busy || !editor?.check || check?.busy}
+            disabled={busy || (!isArtifact && !editor?.check) || check?.busy}
             data-tooltip={checkUnavailable}
-            on:click={() => editor && testConnection(editor)}
+            on:click={() =>
+              isArtifact ? checkArtifact() : editor && testConnection(editor)}
             >{check?.busy ? '测试中…' : '连接测试'}</button
           >
         </div>
@@ -635,9 +693,45 @@
                 ? '未指定目标时，MCP Agent 使用 HOST_MCP_* 环境变量；未配置时采集 Agent 所在主机。'
                 : ''}
               {onAdd}
-              {expanded}
+              expanded={editor.kind === 'Nginx' ||
+              editor.kind === 'TongHttpServer'
+                ? undefined
+                : expanded}
               onToggle={toggleAdvanced}
             />
+            {#if editor.kind === 'Nginx' || editor.kind === 'TongHttpServer'}
+              {@const proxy = editor.state}
+              {#each proxy.replicas as ref, i}
+                <div class="proxy-node">
+                  <McpServerSelect
+                    bind:value={proxy.replicas[i]}
+                    resources={mcpServers}
+                    label={'副本 ' + (i + 2) + ' MCP'}
+                    invalid={proxy.configurationAttempted &&
+                      (!ref ||
+                        ref === proxy.mcpResourceId ||
+                        proxy.replicas.indexOf(ref) !== i)}
+                  />
+                  <button
+                    type="button"
+                    data-tooltip="移除副本"
+                    aria-label={'移除副本 ' + (i + 2)}
+                    on:click={() => {
+                      proxy.replicas.splice(i, 1);
+                      editor = editor;
+                    }}><Trash2 size={14} /></button
+                  >
+                </div>
+              {/each}
+              {#if proxy.replicas.length < 15}<button
+                  class="add-replica"
+                  type="button"
+                  on:click={() => {
+                    proxy.replicas.push('');
+                    editor = editor;
+                  }}><Plus size={14} />添加副本</button
+                >{/if}
+            {/if}
           {:else}
             <McpServerSelect
               bind:value={schemaMcpId}
@@ -713,19 +807,7 @@
                 configurationAttempted={resourceBasicConfigurationAttempted}
               />
             {:else}
-              <ResourceSchemaFields
-                schema={createSchema}
-                editMode={editing}
-                credentialConfigured={savedCredential}
-                showTimeout={resourceSupportsEndpointTimeout(resourceKind)}
-                bind:timeoutSeconds={genericTimeoutSeconds}
-                bind:values={resourceConfigValues}
-                bind:sensitiveValues={resourceSensitiveValues}
-                bind:rawConfig={resourceConfig}
-                isRequired={(key) =>
-                  createSchema?.schema.required?.includes(key) ?? false}
-                configurationAttempted={resourceBasicConfigurationAttempted}
-              />
+              <span role="alert">该类型尚未配置资源编辑器。</span>
             {/if}
           </form>
         {/if}
@@ -749,3 +831,22 @@
     {/if}
   </div>
 </ModalDialog>
+
+<style>
+  .proxy-node {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+    align-items: center;
+  }
+  .proxy-node button,
+  .add-replica {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--theme-action);
+    cursor: pointer;
+    background: none;
+    border: 0;
+  }
+</style>

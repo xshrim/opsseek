@@ -319,7 +319,8 @@ func (s *store) IsReferenced(ctx context.Context, id string) (bool, error) {
 	var referenced bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (
 		SELECT 1 FROM application_instances WHERE target_resource_id=$1::text
-		UNION ALL SELECT 1 FROM application_dependencies WHERE target_resource_id=$1::text
+		UNION ALL SELECT 1 FROM resources WHERE deleted_at IS NULL AND (agent_ref=$1::text OR (kind IN ('Nginx','TongHttpServer') AND (config->'replica_refs') ? $1::text))
+ UNION ALL SELECT 1 FROM application_dependencies WHERE target_resource_id=$1::text
 		UNION ALL SELECT 1 FROM resource_relations WHERE source_resource_id=$1::text OR target_resource_id=$1::text
 		UNION ALL SELECT 1 FROM inspection_task_targets target JOIN inspection_tasks task ON task.id=target.task_id WHERE target.resource_id=$1::text AND task.deleted_at IS NULL
 		UNION ALL SELECT 1 FROM diagnosis_targets target JOIN diagnosis_sessions session ON session.id=target.session_id WHERE target.resource_id=$1::text AND session.deleted_at IS NULL
@@ -490,6 +491,7 @@ func (s *store) deleteResources(ctx context.Context, ids []string) error {
         SELECT 1 FROM application_dependencies dependency
         JOIN applications application ON application.id = dependency.application_id
         WHERE dependency.target_resource_id = ANY($1::text[]) AND application.deleted_at IS NULL
+ UNION ALL SELECT 1 FROM resources WHERE deleted_at IS NULL AND NOT id=ANY($1::text[]) AND (agent_ref=ANY($1::text[]) OR (kind IN ('Nginx','TongHttpServer') AND (config->'replica_refs') ?| $1::text[]))
     )`, ids).Scan(&inUse); err != nil {
 		return fmt.Errorf("check resource application references: %w", err)
 	}

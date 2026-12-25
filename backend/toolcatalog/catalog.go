@@ -17,6 +17,7 @@ import (
 	"opsseek/backend/tool/mysql"
 	"opsseek/backend/tool/nacos"
 	"opsseek/backend/tool/nats"
+	"opsseek/backend/tool/nginx"
 	"opsseek/backend/tool/oceanbase"
 	"opsseek/backend/tool/oracle"
 	"opsseek/backend/tool/postgresql"
@@ -24,6 +25,7 @@ import (
 	"opsseek/backend/tool/redis"
 	"opsseek/backend/tool/repository"
 	"opsseek/backend/tool/rocketmq"
+	"opsseek/backend/tool/tonghttpserver"
 	"opsseek/backend/tool/tongrds"
 )
 
@@ -45,10 +47,8 @@ func catalogTool(object, name, short string, schema json.RawMessage) Tool {
 
 func LookupObject(kind, name string) (Tool, bool) {
 	ensureToolContracts()
-	groupName := kind
-	if groupName == "Repository" {
-		groupName = "代码库"
-	}
+	groupName := objectName(kind)
+
 	item, ok := toolContracts.byGroup[groupName][name]
 	return cloneTool(item), ok
 }
@@ -87,6 +87,12 @@ func HealthToolName(kind string) (string, bool) {
 		return "mongodb_health", true
 	case "kafka":
 		return "kafka_health", true
+	case "artifact":
+		return "artifact_health", true
+	case "nginx":
+		return nginx.Health, true
+	case "tonghttpserver":
+		return tonghttpserver.Health, true
 	case "rocketmq":
 		return "rocketmq_health", true
 	case "rabbitmq":
@@ -153,7 +159,15 @@ func List() []Group {
 	return groups
 }
 
+func objectName(kind string) string {
+	switch kind {
+	case "Repository":
+		return "代码库"
+	}
+	return kind
+}
 func ListObject(object string) []Tool {
+	object = objectName(object)
 	for _, group := range List() {
 		if group.Object == strings.TrimSpace(object) {
 			return group.Tools
@@ -277,7 +291,31 @@ func schemaString(value any) string {
 // buildToolCatalog defines business arguments only. Direct and MCP adapters
 // add their transport-specific connection fields separately.
 func buildToolCatalog() []Group {
-	var groups []Group
+	groups := []Group{catalogGroup("Artifact", catalogTool("Artifact", "artifact_health", "检查制品仓库地址与认证响应。", hostDirectSchema(nil)))}
+	proxySchema := func(properties map[string]any) json.RawMessage {
+		if properties == nil {
+			properties = map[string]any{}
+		}
+		properties["replica"] = map[string]any{"type": "integer", "minimum": 1, "maximum": 16, "description": "可选副本序号，从 1 开始。省略时查询全部副本。"}
+		return hostDirectSchema(properties)
+	}
+	logSchema := func() json.RawMessage {
+		return proxySchema(map[string]any{"log": map[string]any{"type": "string", "enum": []string{"access", "error"}, "description": "日志类别，默认 error。"}, "lines": map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "description": "末尾行数，默认 50。"}})
+	}
+	groups = append(groups,
+		catalogGroup("Nginx",
+			catalogTool("Nginx", nginx.Health, "查看 Nginx 运行状态、主进程和启动时间。", proxySchema(nil)),
+			catalogTool("Nginx", nginx.Config, "读取 Nginx 主配置文件，最多返回 64 KiB。", proxySchema(nil)),
+			catalogTool("Nginx", nginx.Logs, "读取 Nginx 近期访问日志或错误日志。", logSchema()),
+			catalogTool("Nginx", nginx.StubStatus, "读取 Nginx 已配置的 stub_status 连接和请求计数。", proxySchema(nil)),
+		),
+		catalogGroup("TongHttpServer",
+			catalogTool("TongHttpServer", tonghttpserver.Health, "查看 TongHttpServer 运行状态、主进程和启动时间。", proxySchema(nil)),
+			catalogTool("TongHttpServer", tonghttpserver.Config, "读取 TongHttpServer 主配置文件，最多返回 64 KiB。", proxySchema(nil)),
+			catalogTool("TongHttpServer", tonghttpserver.Logs, "读取 TongHttpServer 近期访问日志或错误日志。", logSchema()),
+			catalogTool("TongHttpServer", tonghttpserver.StubStatus, "读取 TongHttpServer 已配置的 stub_status 连接和请求计数。", proxySchema(nil)),
+		),
+	)
 	hostTools := []Tool{
 		catalogTool("Host", "host_info", "读取 Linux 主机标识和系统信息。", hostDirectSchema(nil)),
 		catalogTool("Host", "host_health", "检查 Linux 主机健康状况和可用性。", hostDirectSchema(nil)),
@@ -338,24 +376,28 @@ func buildToolCatalog() []Group {
 		),
 		catalogGroup("Prometheus",
 			catalogTool("Prometheus", "prometheus_health", "检查 Prometheus 服务是否可连接。", json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)),
-			catalogTool("Prometheus", "connector.query_metrics", "在明确的时间范围内使用 PromQL 查询有界的 Prometheus 时序指标。", metricsCatalogSchema()),
-			catalogTool("Prometheus", "connector.get_alerts", "读取已连接 Prometheus 资源的告警记录。", alertsCatalogSchema()),
+			catalogTool("Prometheus", "prometheus_query_metrics", "在明确的时间范围内使用 PromQL 查询有界的 Prometheus 时序指标。", metricsCatalogSchema()),
+			catalogTool("Prometheus", "prometheus_get_alerts", "读取已连接 Prometheus 资源的告警记录。", alertsCatalogSchema()),
 		),
 		catalogGroup("Loki",
 			catalogTool("Loki", "loki_health", "检查 Loki 服务是否可连接。", json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)),
-			catalogTool("Loki", "connector.query_logs", "在明确的时间范围内使用 LogQL 查询有界的 Loki 日志条目。", logsCatalogSchema()),
+			catalogTool("Loki", "loki_query_logs", "在明确的时间范围内使用 LogQL 查询有界的 Loki 日志条目。", logsCatalogSchema()),
 		),
 		catalogGroup("Tempo",
 			catalogTool("Tempo", "tempo_health", "检查 Tempo 服务是否可连接。", json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)),
+			catalogTool("Tempo", "tempo_trace", "根据 Trace ID 查询 Tempo 调用链。", traceSchema()),
 		),
 		catalogGroup("Jaeger",
 			catalogTool("Jaeger", "jaeger_health", "检查 Jaeger 服务是否可连接。", json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)),
+			catalogTool("Jaeger", "jaeger_trace", "根据 Trace ID 查询 Jaeger 调用链。", traceSchema()),
 		),
 		catalogGroup("Skywalking",
 			catalogTool("Skywalking", "skywalking_health", "检查 SkyWalking 服务是否可连接。", json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)),
+			catalogTool("Skywalking", "skywalking_trace", "根据 Trace ID 查询 Skywalking 调用链。", traceSchema()),
 		),
 		catalogGroup("Alertmanager",
 			catalogTool("Alertmanager", "alertmanager_health", "检查 Alertmanager 服务是否可连接。", json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)),
+			catalogTool("Alertmanager", "alertmanager_get_alerts", "读取 Alertmanager 当前告警。", hostDirectSchema(nil)),
 		),
 		toolInfoGroup("Nacos", nacos.ListTools(), func(item nacos.ToolInfo) (string, string) { return item.Name, item.Description }, func(name string) json.RawMessage {
 			switch name {
@@ -584,4 +626,8 @@ func MCPInputSchema(name string, existing map[string]any) map[string]any {
 	schema["type"] = "object"
 	schema["additionalProperties"] = false
 	return schema
+}
+
+func traceSchema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"trace_id":{"type":"string","minLength":1,"maxLength":128,"description":"从日志或上游调用获取的 Trace ID。"}},"required":["trace_id"],"additionalProperties":false}`)
 }

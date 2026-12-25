@@ -131,18 +131,6 @@ func (s *Service) oracleConnection(ctx context.Context, item engine.ContextResou
 		return in, fmt.Errorf("decode Oracle credential: %w", e)
 	}
 	in.Username, in.Password = stringValue(values, "username"), stringValue(values, "password")
-	if in.Host == "" {
-		in.Host = stringValue(values, "host")
-	}
-	if in.Port == 0 {
-		in.Port = intValue(values, "port")
-	}
-	if in.ServiceName == "" {
-		in.ServiceName = stringValue(values, "service_name")
-	}
-	if in.SID == "" {
-		in.SID = stringValue(values, "sid")
-	}
 	target, err := engine.DatabaseConnectionTarget(item.Kind, map[string]any{"service_name": in.ServiceName, "sid": in.SID}, item.Binding)
 	if err != nil {
 		return in, err

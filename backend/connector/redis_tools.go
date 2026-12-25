@@ -93,17 +93,5 @@ func (s *Service) redisConnection(ctx context.Context, item engine.ContextResour
 	}
 	in.Username = stringValue(values, "username")
 	in.Password = stringValue(values, "password")
-	if in.Host == "" {
-		in.Host = stringValue(values, "host")
-	}
-	if in.Port == 0 {
-		in.Port = intValue(values, "port")
-	}
-	if in.Database == 0 {
-		in.Database = intValue(values, "database")
-	}
-	if in.TimeoutSeconds == 0 {
-		in.TimeoutSeconds = intValue(values, "timeout_seconds")
-	}
 	return in, nil
 }

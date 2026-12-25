@@ -1,7 +1,7 @@
 import type { Resource } from '../../lib/api';
 
 export type ManagedConnectionInput = {
-  kind: 'Docker' | 'Kubernetes' | 'Host';
+  kind: 'Docker' | 'Kubernetes' | 'Host' | 'Nginx' | 'TongHttpServer';
   resourceId: string;
   scopeId: string;
   name: string;
@@ -31,9 +31,7 @@ export function managedConnectionBody(
     agent_ref: input.form === 'Agent' ? input.agentRef : null,
     labels: input.labels,
     config: input.config,
-    ...(input.resourceId || input.credential
-      ? { credential: input.credential }
-      : {})
+    ...(input.credential ? { credential: input.credential } : {})
   };
 }
 

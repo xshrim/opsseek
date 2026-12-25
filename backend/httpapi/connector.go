@@ -94,6 +94,11 @@ func registerConnectorRoutes(router chi.Router, service connectorService, audito
 	}
 	router.With(guard(authorization.ResourceUse)).Post("/resources/{resourceID}/connection-tests", handler.test)
 
+	if tester, ok := service.(interface {
+		TestResourceDraft(context.Context, connector.ResourceDraft) error
+	}); ok {
+		router.With(guard(authorization.ResourceUpdate)).Post("/connection-tests/resource-draft", draftTest(tester.TestResourceDraft))
+	}
 	drafts := map[string]http.HandlerFunc{
 		"docker":        draftTest(connector.TestDockerDraft),
 		"kubernetes":    draftTest(connector.TestKubernetesDraft),

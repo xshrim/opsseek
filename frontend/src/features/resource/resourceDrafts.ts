@@ -337,7 +337,6 @@ export function createRedisState(): RedisState {
 export type NacosState = {
   accessMode: 'direct' | 'agent';
   host: string;
-  port: number;
   username: string;
   password: string;
   accessToken: string;
@@ -355,7 +354,6 @@ export function createNacosState(): NacosState {
   return {
     accessMode: 'direct',
     host: '',
-    port: 8848,
     username: '',
     password: '',
     accessToken: '',
@@ -372,12 +370,7 @@ export function createNacosState(): NacosState {
 }
 
 export type ObservabilityKind =
-  | 'Prometheus'
-  | 'Loki'
-  | 'Tempo'
-  | 'Jaeger'
-  | 'Skywalking'
-  | 'Alertmanager';
+  'Prometheus' | 'Loki' | 'Tempo' | 'Jaeger' | 'Skywalking' | 'Alertmanager';
 
 export type ObservabilityState = {
   accessMode: 'direct' | 'agent';
@@ -590,7 +583,6 @@ export type MinIOState = {
   secretKey: string;
   sessionToken: string;
   region: string;
-  secure: boolean;
   caBase64: string;
   certBase64: string;
   keyBase64: string;
@@ -609,7 +601,6 @@ export function createMinIOState(): MinIOState {
     secretKey: '',
     sessionToken: '',
     region: '',
-    secure: false,
     caBase64: '',
     certBase64: '',
     keyBase64: '',

@@ -96,10 +96,10 @@ func TestCatalogOutputDescriptionIsExplicitAndLanguageNeutral(t *testing.T) {
 		byName[item.Name] = item
 	}
 	for name, expected := range map[string]string{
-		"host_file_logs":          "调用结果为结构化数据",
-		"host_metrics":            "调用结果为结构化数据",
-		"connector.query_metrics": "调用结果为结构化数据",
-		"connector.query_logs":    "调用结果为结构化数据",
+		"host_file_logs":           "调用结果为结构化数据",
+		"host_metrics":             "调用结果为结构化数据",
+		"prometheus_query_metrics": "调用结果为结构化数据",
+		"loki_query_logs":          "调用结果为结构化数据",
 	} {
 		item, ok := byName[name]
 		if !ok || !strings.Contains(item.Description, "出参说明："+expected) {

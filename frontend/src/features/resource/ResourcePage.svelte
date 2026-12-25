@@ -594,6 +594,7 @@
           >
             <svelte:fragment slot="details" let:resource let:resourceCheck>
               <ResourceCatalogDetails
+                {schemas}
                 {resource}
                 {resourceCheck}
                 {operationSnapshots}

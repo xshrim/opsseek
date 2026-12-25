@@ -18,13 +18,13 @@ func (s *Service) EngineProvider() engine.ContextProvider {
 type connectorContextProvider struct{ service *Service }
 
 func (connectorContextProvider) Kinds() []string {
-	return []string{"Host", "Docker", "Kubernetes", "Nacos", "Repository", "Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager", "PostgreSQL", "MySQL", "Oracle", "OceanBase", "Redis", "TongRDS", "MongoDB", "Kafka", "RocketMQ", "RabbitMQ", "NATS", "Elasticsearch", "MinIO"}
+	return []string{"Artifact", "Nginx", "TongHttpServer", "Host", "Docker", "Kubernetes", "Nacos", "Repository", "Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager", "PostgreSQL", "MySQL", "Oracle", "OceanBase", "Redis", "TongRDS", "MongoDB", "Kafka", "RocketMQ", "RabbitMQ", "NATS", "Elasticsearch", "MinIO"}
 }
 
 type engineToolAdder func(string, func(context.Context, map[string]any) (engine.ToolResult, error))
 
 func (connectorContextProvider) AccessModes() []string {
-	return []string{"direct", "git", "bundle", "virtual_machine", "containerized", "cloud_native", "虚拟机", "容器化", "云原生"}
+	return []string{"generic", "docker", "helm", "direct", "git", "bundle", "virtual_machine", "containerized", "cloud_native", "虚拟机", "容器化", "云原生"}
 }
 func (p connectorContextProvider) Resolve(ctx context.Context, resource engine.ContextResource) ([]engine.Tool, []engine.ContextFact, error) {
 	if p.service == nil || p.service.resources == nil {
@@ -64,8 +64,16 @@ func (p connectorContextProvider) Resolve(ctx context.Context, resource engine.C
 		tools = append(tools, engine.ToolFunc{Def: engine.ToolDefinition{Name: contract.Name, Description: contract.Description, ShortDescription: contract.ShortDescription, InputSchema: contract.InputSchema, Source: "connector", ResourceID: resource.ID, ReadOnly: contract.ReadOnly}, Fn: fn})
 	})
 	switch resource.Kind {
+	case "Artifact":
+		add("artifact_health", func(ctx context.Context, _ map[string]any) (engine.ToolResult, error) {
+			return p.service.artifactHealth(ctx, resource.ID)
+		})
 	case "Host":
 		if err := p.service.resolveHostTools(ctx, resource, add); err != nil {
+			return nil, nil, err
+		}
+	case "Nginx", "TongHttpServer":
+		if err := p.service.resolveWebTools(ctx, resource, add); err != nil {
 			return nil, nil, err
 		}
 	case "Docker":
@@ -76,21 +84,21 @@ func (p connectorContextProvider) Resolve(ctx context.Context, resource engine.C
 		add("prometheus_health", func(runCtx context.Context, _ map[string]any) (engine.ToolResult, error) {
 			return healthResult(p.service, runCtx, resource.ID)
 		})
-		add("connector.query_metrics", func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
+		add("prometheus_query_metrics", func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
 			query, err := parseMetricsQuery(args)
 			if err != nil {
 				return engine.ToolResult{}, err
 			}
 			return evidenceResult(p.service.QueryMetrics(runCtx, resource.ID, query))
 		})
-		add("connector.get_alerts", func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
+		add("prometheus_get_alerts", func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
 			return evidenceResult(p.service.GetAlerts(runCtx, resource.ID, AlertsQuery{ActiveOnly: boolArg(args, "active_only", true)}))
 		})
 	case "Loki":
 		add("loki_health", func(runCtx context.Context, _ map[string]any) (engine.ToolResult, error) {
 			return healthResult(p.service, runCtx, resource.ID)
 		})
-		add("connector.query_logs", func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
+		add("loki_query_logs", func(runCtx context.Context, args map[string]any) (engine.ToolResult, error) {
 			query, err := parseLogsQuery(args)
 			if err != nil {
 				return engine.ToolResult{}, err
@@ -99,6 +107,22 @@ func (p connectorContextProvider) Resolve(ctx context.Context, resource engine.C
 		})
 	case "Tempo", "Jaeger", "Skywalking", "Alertmanager":
 		healthTool, _ := toolcatalog.HealthToolName(resource.Kind)
+		queryName := strings.ToLower(resource.Kind) + "_trace"
+		if resource.Kind == "Alertmanager" {
+			queryName = "alertmanager_get_alerts"
+		}
+		add(queryName, func(ctx context.Context, args map[string]any) (engine.ToolResult, error) {
+			adapter, err := p.service.prepare(ctx, item)
+			if err != nil {
+				return engine.ToolResult{}, err
+			}
+			source, ok := adapter.(*observabilityHealthAdapter)
+			if !ok {
+				return engine.ToolResult{}, ErrUnsupported
+			}
+			out, err := source.query(ctx, stringValue(args, "trace_id"))
+			return engine.ToolResult{Output: out, Untrusted: true}, err
+		})
 		add(healthTool, func(runCtx context.Context, _ map[string]any) (engine.ToolResult, error) {
 			return healthResult(p.service, runCtx, resource.ID)
 		})

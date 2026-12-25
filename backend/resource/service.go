@@ -126,6 +126,9 @@ func (s *Service) prepareCreateInput(ctx context.Context, input CreateInput, req
 	if err := validateAccessConfig(input.Kind, accessMode, input.Config); err != nil {
 		return CreateInput{}, err
 	}
+	if err := s.validateProxy(ctx, input.Kind, input.Config, agentRef); err != nil {
+		return CreateInput{}, err
+	}
 	input.SchemaVersion = schema.Version
 	return input, nil
 }
@@ -341,6 +344,9 @@ func (s *Service) prepareUpdate(ctx context.Context, id string, input UpdateInpu
 	if err := validateAccessConfig(current.Kind, accessMode, effectiveConfig); err != nil {
 		return Resource{}, UpdateInput{}, err
 	}
+	if err := s.validateProxy(ctx, current.Kind, effectiveConfig, normalizedAgentRef); err != nil {
+		return Resource{}, UpdateInput{}, err
+	}
 	credentialAvailable := current.CredentialConfigured && !input.ClearCredential
 	if input.Credential != nil && input.Credential.Secret != nil && strings.TrimSpace(*input.Credential.Secret) != "" {
 		credentialAvailable = true
@@ -351,10 +357,11 @@ func (s *Service) prepareUpdate(ctx context.Context, id string, input UpdateInpu
 	if current.Kind == "KnowledgeBase" && !requiresDifyCredential(current.Kind, accessMode, effectiveConfig) && current.CredentialConfigured {
 		input.ClearCredential = true
 	}
-	if current.Kind == "Docker" && accessMode == AccessModeAgent {
-		// Agent resources use the linked MCP transport and must never
-		// retain Direct TLS credentials.
-		input.ClearCredential = true
+	if input.ClearCredential {
+		input.Credential = nil
+	}
+	if err := s.mergeConnectionPatch(ctx, current, effectiveConfig, normalizedAgentRef, &input); err != nil {
+		return Resource{}, UpdateInput{}, err
 	}
 	if input.Form != nil || input.AgentRef != nil {
 		if accessMode != "" {
@@ -397,7 +404,7 @@ func validateAccessConfig(kind, accessMode string, config map[string]any) error 
 	if accessMode != AccessModeDirect {
 		return nil
 	}
-	if kind != "NATS" && kind != "Tempo" && kind != "Jaeger" && kind != "Skywalking" && kind != "Alertmanager" {
+	if kind != "Prometheus" && kind != "Loki" && kind != "NATS" && kind != "Tempo" && kind != "Jaeger" && kind != "Skywalking" && kind != "Alertmanager" {
 		return nil
 	}
 	url, _ := config["url"].(string)
@@ -409,7 +416,7 @@ func validateAccessConfig(kind, accessMode string, config map[string]any) error 
 
 func requiresDifyCredential(kind, accessMode string, config map[string]any) bool {
 	sourceType, _ := config["source_type"].(string)
-	return kind == "KnowledgeBase" && accessMode == AccessModeDirect && strings.EqualFold(sourceType, "dify")
+	return kind == "KnowledgeBase" && strings.EqualFold(accessMode, AccessModeDirect) && strings.EqualFold(sourceType, "dify")
 }
 
 func (s *Service) normalizeAccess(ctx context.Context, resourceID, kind, form string, agentRef *string) (string, *string, error) {
@@ -587,7 +594,7 @@ func validateResourceInput(scopeID, kind, name string) error {
 }
 
 var directAgentKinds = map[string]struct{}{
-	"Host": {}, "Docker": {}, "Kubernetes": {}, "Nacos": {}, "Redis": {}, "MongoDB": {}, "TongRDS": {},
+	"Nginx": {}, "TongHttpServer": {}, "Host": {}, "Docker": {}, "Kubernetes": {}, "Nacos": {}, "Redis": {}, "MongoDB": {}, "TongRDS": {},
 	"Kafka": {}, "RocketMQ": {}, "RabbitMQ": {}, "NATS": {}, "Elasticsearch": {}, "OceanBase": {},
 	"Oracle": {}, "MySQL": {}, "PostgreSQL": {}, "Prometheus": {}, "Loki": {},
 	"Tempo": {}, "Jaeger": {}, "Skywalking": {}, "Alertmanager": {},

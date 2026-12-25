@@ -30,7 +30,7 @@ func testObservabilityDraft(ctx context.Context, kind, path string, in Observabi
 		config["tenant_id"] = in.TenantID
 	}
 	secret, err := json.Marshal(map[string]string{
-		"username": in.Username,
+		"tenant_id": in.TenantID, "username": in.Username,
 		"password": in.Password,
 		"token":    in.Token,
 		"tls_ca":   in.TLSCA,

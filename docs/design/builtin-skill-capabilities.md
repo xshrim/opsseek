@@ -26,17 +26,17 @@
 | Elasticsearch | elasticsearch-diagnosis-builtin<br>elasticsearch-inspection-builtin | 集群、节点、索引、分片、mapping 与受限 Query DSL 检索 | MCP 同名工具目录 | `backend/connector/elasticsearch_tools.go`、`backend/tool/elasticsearch/` |
 | MinIO | minio-diagnosis-builtin<br>minio-inspection-builtin | S3 桶、对象元数据、版本和生命周期 | MCP 同名工具目录 | `backend/connector/minio_tools.go`、`backend/tool/minio/` |
 | Repository | repository-diagnosis-builtin<br>repository-inspection-builtin | Git/Bundle 只读固定版本快照 | MCP Repository 目录，接口版本以发现结果为准 | `backend/connector/repository_tools.go`、`backend/tool/repository/` |
-| Prometheus | prometheus-diagnosis-builtin<br>prometheus-inspection-builtin | `connector.query_metrics`、`connector.get_alerts` | 只有发现同名工具才可用 | `backend/connector/engine_tools.go`、`backend/connector/prometheus.go` |
-| Loki | loki-diagnosis-builtin<br>loki-inspection-builtin | `connector.query_logs` | 只有发现同名工具才可用 | `backend/connector/engine_tools.go`、`backend/connector/loki.go` |
+| Prometheus | prometheus-diagnosis-builtin<br>prometheus-inspection-builtin | `prometheus_query_metrics`、`prometheus_get_alerts` | 只有发现同名工具才可用 | `backend/connector/engine_tools.go`、`backend/connector/prometheus.go` |
+| Loki | loki-diagnosis-builtin<br>loki-inspection-builtin | `loki_query_logs` | 只有发现同名工具才可用 | `backend/connector/engine_tools.go`、`backend/connector/loki.go` |
 | MCP | mcp-diagnosis-builtin<br>mcp-inspection-builtin | 不适用 | 运行时发现并授权的工具，无固定静态清单 | `backend/mcp/engine_tools.go`、`backend/mcp/resource_service.go` |
 | Artifact | artifact-diagnosis-builtin<br>artifact-inspection-builtin | 无原生仓库检索/制品读取工具 | 无专用 Agent 映射 | 配置关系；可使用已授权运行时、代码库或动态 MCP 的相关证据，但不能虚构制品下载工具 |
 | KnowledgeBase | knowledgebase-diagnosis-builtin<br>knowledgebase-inspection-builtin | Engine KnowledgeRetriever：Local 索引、Dify API；Agent 通过 MCP `knowledge_search` 契约 | 知识检索层内部按 KnowledgeBase form 分派，不向模型暴露任意 MCP 工具 | 检索结果提供文档标题、来源地址、片段位置和 Evidence ID |
-| Nginx | nginx-diagnosis-builtin<br>nginx-inspection-builtin | 无专用诊断适配器 | 无专用 Agent 映射 | 通过已关联运行时的进程、文件日志、配置与已接入监控取证 |
-| TongHttpServer | tong-http-server-diagnosis-builtin<br>tong-http-server-inspection-builtin | 无专用诊断适配器 | 无专用 Agent 映射 | 通过已关联运行时及明确可用的监控/日志取证，不假定 Nginx 配置兼容 |
-| Tempo | tempo-diagnosis-builtin<br>tempo-inspection-builtin | 无专用链路查询适配器 | 无专用 Agent 映射 | 仅可使用实际发现、已授权的 MCP 链路工具或现有日志证据 |
-| Jaeger | jaeger-diagnosis-builtin<br>jaeger-inspection-builtin | 无专用链路查询适配器 | 无专用 Agent 映射 | 同上，不虚构 trace 查询工具 |
-| Skywalking | skywalking-diagnosis-builtin<br>skywalking-inspection-builtin | 无专用 GraphQL/链路适配器 | 无专用 Agent 映射 | 同上，不把监控配置当作已采集的拓扑 |
-| Alertmanager | alertmanager-diagnosis-builtin<br>alertmanager-inspection-builtin | 无专用告警/静默查询适配器 | 无专用 Agent 映射 | Prometheus 活跃告警不是 Alertmanager 路由/静默状态；不得混称 |
+| Nginx | nginx-diagnosis-builtin<br>nginx-inspection-builtin | `nginx_health`、`nginx_config`、`nginx_logs`、`nginx_stub_status`，Direct 通过 SSH 副本 | 通过关联 MCP Server 使用同名工具 | `backend/connector/webserver.go`、`backend/tool/nginx/` |
+| TongHttpServer | tong-http-server-diagnosis-builtin<br>tong-http-server-inspection-builtin | `tonghttpserver_health`、`tonghttpserver_config`、`tonghttpserver_logs`、`tonghttpserver_stub_status`，Direct 通过 SSH 副本 | 通过关联 MCP Server 使用独立同名前缀工具 | `backend/connector/webserver.go`、`backend/tool/tonghttpserver/` |
+| Tempo | tempo-diagnosis-builtin<br>tempo-inspection-builtin | `tempo_health`、`tempo_trace` | 发现并授权同名工具后使用 | `backend/connector/engine_tools.go`、`backend/connector/observability_health.go` |
+| Jaeger | jaeger-diagnosis-builtin<br>jaeger-inspection-builtin | `jaeger_health`、`jaeger_trace` | 发现并授权同名工具后使用 | `backend/connector/engine_tools.go`、`backend/connector/observability_health.go` |
+| Skywalking | skywalking-diagnosis-builtin<br>skywalking-inspection-builtin | `skywalking_health`、`skywalking_trace` | 发现并授权同名工具后使用 | `backend/connector/engine_tools.go`、`backend/connector/observability_health.go` |
+| Alertmanager | alertmanager-diagnosis-builtin<br>alertmanager-inspection-builtin | `alertmanager_health`、`alertmanager_get_alerts`，不覆盖静默/抑制/路由/投递 | 发现并授权同名工具后使用 | `backend/connector/engine_tools.go`、`backend/connector/observability_health.go` |
 
 另有 `application-diagnosis-builtin` 与 `application-inspection-builtin`，分别负责应用→实例→运行时、资源绑定和依赖的取证路由，以及应用范围的可重复健康检查；二者都不重复资源工具手册。
 
@@ -85,8 +85,10 @@
 ### 仓库、监控与动态扩展
 
 - Repository：branches/status/metadata 定位快照，tree/file/search 按需查询。`repository_path` 是仓库相对目录，可省略代表根；不是平台资源 ID。绑定 directory、branch、commit_id 由服务解析。树/搜索使用 start_offset/page_size，文件使用 byte_offset/max_bytes；跟随 next_offset，只有 done 且 search.complete 为真才算读完。报告 pinned revision、范围与截断；源码事实不能冒充线上事实。
-- Prometheus：query_metrics 必填 query/start/end/step_seconds；时间是 RFC3339，步长秒；结果 Evidence.data 保留 Prometheus envelope，summary 含 result_type/series_count。计数器需按窗口求速率，单位由指标定义，空序列不等于零。get_alerts 当前不实际按 active_only 过滤，不能承诺参数效果。
-- Loki：query_logs 必填 query/start/end/limit；RFC3339 时间由适配器转为纳秒，不能将毫秒数直接填入。结果 Evidence 含 source_resource_id/collected_at/window/summary/data/partial，日志按 backward 返回；limit 是条目上限，不是完整日志承诺。先按绑定标签缩小范围，不猜应用标签名。
+- Prometheus：`prometheus_query_metrics` 必填 query/start/end/step_seconds；时间是 RFC3339，步长秒；结果 Evidence.data 保留 Prometheus envelope，summary 含 result_type/series_count。计数器需按窗口求速率，单位由指标定义，空序列不等于零。`prometheus_get_alerts` 当前不实际按 active_only 过滤，不能承诺参数效果。
+- Loki：`loki_query_logs` 必填 query/start/end/limit；RFC3339 时间由适配器转为纳秒，不能将毫秒数直接填入。结果 Evidence 含 source_resource_id/collected_at/window/summary/data/partial，日志按 backward 返回；limit 是条目上限，不是完整日志承诺。先按绑定标签缩小范围，不猜应用标签名。
+- Tempo / Jaeger / Skywalking：`*_trace` 按 Trace ID 查询链路。Tempo 和 Jaeger 使用资源 API，Skywalking 使用 GraphQL 适配器。健康工具只证明端点可连接，链路结果仍受采样、权限、时间和服务端返回限制。
+- Alertmanager：`alertmanager_get_alerts` 读取 `/api/v2/alerts` 的当前告警。它不覆盖静默、抑制、路由和通知投递，Prometheus 告警只能作为交叉证据。
 - MCP：使用运行时发现的 schema、描述及本次策略，结果可能是 content/structuredContent 或业务 JSON；没有固定输出 Schema。发现失败、空工具目录、工具执行失败分别说明。远端写操作不因“诊断”名称自动获授权。
 
 ## 4. 旧提示词归属

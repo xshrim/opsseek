@@ -19,7 +19,7 @@ func newHostAdapter(target Target) (Adapter, error) {
 	if len(target.Secret) > 0 {
 		var values map[string]any
 		if json.Unmarshal(target.Secret, &values) == nil {
-			setHostInputIfEmpty(&input, values)
+			setHostCredentials(&input, values)
 		}
 	}
 	return hostAdapter{input: input}, nil
@@ -52,19 +52,8 @@ func setHostInput(input *host.ConnectionInput, values map[string]any) {
 	input.KnownHosts = stringValue(values, "known_hosts")
 	input.TimeoutSeconds = intValue(values, "timeout_seconds")
 }
-func setHostInputIfEmpty(input *host.ConnectionInput, values map[string]any) {
-	if input.Host == "" {
-		input.Host = stringValue(values, "host")
-	}
-	if input.Port == 0 {
-		input.Port = intValue(values, "port")
-	}
-	if input.Username == "" {
-		input.Username = stringValue(values, "username")
-	}
-	if input.AuthMethod == "" {
-		input.AuthMethod = strings.ToLower(stringValue(values, "auth_method"))
-	}
+func setHostCredentials(input *host.ConnectionInput, values map[string]any) {
+
 	if input.Password == "" {
 		input.Password = stringValue(values, "password")
 	}
@@ -77,9 +66,7 @@ func setHostInputIfEmpty(input *host.ConnectionInput, values map[string]any) {
 	if input.KnownHosts == "" {
 		input.KnownHosts = stringValue(values, "known_hosts")
 	}
-	if input.TimeoutSeconds == 0 {
-		input.TimeoutSeconds = intValue(values, "timeout_seconds")
-	}
+
 }
 func intValue(values map[string]any, key string) int {
 	switch value := values[key].(type) {

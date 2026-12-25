@@ -33,6 +33,9 @@ var tools = []ToolInfo{{"elasticsearch_health", "读取 Elasticsearch 集群健�
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }
 func InputSchema(extra map[string]any) map[string]any {
 	p := map[string]any{"url": map[string]any{"type": "string"}, "username": map[string]any{"type": "string"}, "password": map[string]any{"type": "string"}, "tls_insecure": map[string]any{"type": "boolean"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 300}}
+	for _, key := range []string{"tls_ca", "tls_cert", "tls_key"} {
+		p[key] = map[string]any{"type": "string"}
+	}
 	for k, v := range extra {
 		p[k] = v
 	}

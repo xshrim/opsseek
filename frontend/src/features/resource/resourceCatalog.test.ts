@@ -57,9 +57,11 @@ describe('resource catalog types and tags', () => {
       })
     ).toBe('ob.example.com:2884/app_service');
     expect(
-      resourceHasConnector({ id: 'ob', kind: 'OceanBase' } as Parameters<
-        typeof resourceHasConnector
-      >[0])
+      resourceHasConnector({
+        id: 'ob',
+        kind: 'OceanBase',
+        connection_test: true
+      } as Parameters<typeof resourceHasConnector>[0])
     ).toBe(true);
   });
 

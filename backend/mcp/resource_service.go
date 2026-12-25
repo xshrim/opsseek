@@ -185,6 +185,9 @@ func (s *Service) TestAgentHealth(ctx context.Context, item resource.Resource) e
 	if !strings.EqualFold(strings.TrimSpace(item.Form), resource.AccessModeAgent) || item.AgentRef == nil || strings.TrimSpace(*item.AgentRef) == "" {
 		return errors.New("Agent resource requires an MCP association")
 	}
+	if resource.IsProxy(item.Kind) {
+		return s.checkProxy(ctx, item.Kind, item.AgentRef, item.Config)
+	}
 	contextResource := engine.ContextResource{ID: item.ID, ScopeID: item.ScopeID, Kind: item.Kind, Name: item.Name, Form: item.Form, AgentRef: item.AgentRef, Config: item.Config}
 	arguments, err := (mcpContextProvider{service: s}).agentArguments(ctx, contextResource, map[string]any{})
 	if err != nil {
@@ -211,20 +214,19 @@ func (s *Service) TestDraftAgentHealth(ctx context.Context, input DraftAgentHeal
 		if !strings.EqualFold(item.Kind, input.Kind) {
 			return time.Since(started).Milliseconds(), errors.New("draft resource kind does not match Agent health-check kind")
 		}
-		if item.AgentRef == nil || !strings.EqualFold(strings.TrimSpace(*item.AgentRef), strings.TrimSpace(input.MCPResourceID)) {
-			return time.Since(started).Milliseconds(), errors.New("draft resource MCP association does not match saved Agent resource")
+		reader, _ := s.resources.(resource.SecretReader)
+		fields, err := resource.ConnectionSecret(ctx, reader, item, input.Config, &input.MCPResourceID, input.Secret)
+		if err != nil {
+			return time.Since(started).Milliseconds(), err
 		}
-		contextResource.ID = item.ID
-		contextResource.ScopeID = item.ScopeID
+		input.Secret = fields
+	}
+	if resource.IsProxy(input.Kind) {
+		err := s.checkProxy(ctx, input.Kind, &input.MCPResourceID, input.Config)
+		return time.Since(started).Milliseconds(), err
 	}
 	provider := mcpContextProvider{service: s}
-	var arguments map[string]any
-	var err error
-	if len(input.Secret) == 0 && contextResource.ID != "" {
-		arguments, err = provider.agentArguments(ctx, contextResource, map[string]any{})
-	} else {
-		arguments, err = provider.agentArgumentsWithSecret(contextResource, map[string]any{}, input.Secret)
-	}
+	arguments, err := provider.agentArgumentsWithSecret(contextResource, map[string]any{}, input.Secret)
 	if err == nil {
 		err = s.testAgentHealth(ctx, input.Kind, input.MCPResourceID, arguments)
 	}
@@ -397,8 +399,6 @@ func (s *Service) requestHeaders(ctx context.Context, server resource.Resource) 
 			if strings.TrimSpace(secret.Token) != "" {
 				headers["Authorization"] = "Bearer " + strings.TrimSpace(secret.Token)
 			}
-		} else if token := strings.TrimSpace(string(raw)); token != "" {
-			headers["Authorization"] = "Bearer " + token
 		}
 	}
 	if err := validateHeaders(headers); err != nil {

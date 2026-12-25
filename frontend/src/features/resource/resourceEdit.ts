@@ -110,7 +110,6 @@ export function editMinIO(resource: Source) {
   const state = { ...createMinIOState(), ...connection(resource) };
   state.endpoint = String(resource.config?.endpoint ?? '');
   state.region = String(resource.config?.region ?? '');
-  state.secure = Boolean(resource.config?.secure);
   state.skipTLSVerify = Boolean(resource.config?.tls_insecure);
   return state;
 }
@@ -124,7 +123,6 @@ export function editRedis(resource: Source) {
 export function editNacos(resource: Source) {
   const state = { ...createNacosState(), ...connection(resource) };
   state.host = String(resource.config?.host ?? '');
-  state.port = Number(resource.config?.port ?? 8848);
   state.skipTLSVerify = Boolean(resource.config?.tls_insecure);
   return state;
 }

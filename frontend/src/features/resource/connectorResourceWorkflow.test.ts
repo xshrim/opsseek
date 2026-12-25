@@ -121,7 +121,6 @@ describe('connector form submission', () => {
 
     expect(body.config).toEqual({
       host: 'https://nacos.example.test/nacos',
-      port: 8848,
       tls_insecure: true,
       timeout_seconds: 10
     });
@@ -203,14 +202,13 @@ describe('connector form submission', () => {
     expect(body.config).toEqual({
       endpoint: 'https://minio.example.test:9000',
       region: '',
-      secure: true,
+      tls_insecure: true,
       timeout_seconds: 10
     });
     expect(JSON.parse(body.credential!.secret)).toEqual({
       access_key: '',
       secret_key: '',
       session_token: '',
-      tls_insecure: true,
       tls_ca: 'Y2E=',
       tls_cert: 'Y2VydA==',
       tls_key: 'a2V5'
@@ -225,7 +223,8 @@ describe('connector form submission', () => {
 
     const body = bodies.minIOBody(draft);
 
-    expect(body.config.secure).toBe(false);
+    expect(body.config).not.toHaveProperty('secure');
+    expect(body.config).not.toHaveProperty('tls_insecure');
     expect(body).not.toHaveProperty('credential');
   });
 });

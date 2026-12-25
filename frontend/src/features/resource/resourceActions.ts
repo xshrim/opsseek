@@ -171,7 +171,7 @@ export function updateResourceRecord(
 ) {
   const { credential, ...resource } = body;
   // Encrypted credentials are write-only; an empty edit form means keep the saved secret.
-  if (credential === undefined || credential === '' || credential === null)
+  if (credential === undefined || credential === '')
     return api.updateResource(resourceId, resource);
   return api.updateResource(resourceId, body);
 }

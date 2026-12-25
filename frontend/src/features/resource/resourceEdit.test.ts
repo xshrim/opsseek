@@ -78,16 +78,18 @@ describe('resource edit', () => {
       })
     );
   });
-  it('keeps saved credentials for a database edit and tests replacement credentials directly', async () => {
+  it('tests current database values without invoking the saved target', async () => {
     const draft = edit.editMySQL({ ...source, form: 'Direct' });
-    const saved = vi.fn().mockResolvedValue(ok);
+    draft.host = 'new.example.test';
     const direct = vi.spyOn(api, 'testDraftConnection').mockResolvedValue(ok);
-    await checkMySQL(draft, saved);
-    expect(saved).toHaveBeenCalledWith('r1');
-    expect(direct).not.toHaveBeenCalled();
+    await checkMySQL(draft);
+    expect(direct).toHaveBeenCalledWith(
+      'mysql',
+      expect.objectContaining({ host: 'new.example.test' })
+    );
     draft.username = 'operator';
     draft.password = 'replacement';
-    await checkMySQL(draft, saved);
+    await checkMySQL(draft);
     expect(direct).toHaveBeenCalledWith(
       'mysql',
       expect.objectContaining({

@@ -20,7 +20,6 @@ import (
 
 type ConnectionInput struct {
 	Host           string `json:"host,omitempty"`
-	Port           int    `json:"port,omitempty"`
 	Username       string `json:"username,omitempty"`
 	Password       string `json:"password,omitempty"`
 	AccessToken    string `json:"access_token,omitempty"`
@@ -63,7 +62,10 @@ var tools = []ToolInfo{{"nacos_health", "检查 Nacos 服务状态和可用性�
 
 func ListTools() []ToolInfo { return append([]ToolInfo(nil), tools...) }
 func InputSchema(extra map[string]any) map[string]any {
-	p := map[string]any{"host": map[string]any{"type": "string"}, "port": map[string]any{"type": "integer", "minimum": 1, "maximum": 65535}, "username": map[string]any{"type": "string"}, "password": map[string]any{"type": "string"}, "access_token": map[string]any{"type": "string"}, "tls_insecure": map[string]any{"type": "boolean"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 300}}
+	p := map[string]any{"host": map[string]any{"type": "string"}, "username": map[string]any{"type": "string"}, "password": map[string]any{"type": "string"}, "access_token": map[string]any{"type": "string"}, "tls_insecure": map[string]any{"type": "boolean"}, "timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 300}}
+	for _, key := range []string{"tls_ca", "tls_cert", "tls_key"} {
+		p[key] = map[string]any{"type": "string"}
+	}
 	for k, v := range extra {
 		p[k] = v
 	}
@@ -116,11 +118,7 @@ func serviceEndpoint(in ConnectionInput) (string, error) {
 		return "", errors.New("service address must not include credentials or query parameters")
 	}
 	if parsed.Port() == "" {
-		port := in.Port
-		if port <= 0 {
-			port = 8848
-		}
-		parsed.Host = net.JoinHostPort(parsed.Hostname(), strconv.Itoa(port))
+		parsed.Host = net.JoinHostPort(parsed.Hostname(), "8848")
 	}
 	parsed.Path = strings.TrimRight(parsed.Path, "/")
 	if parsed.Path == "" {

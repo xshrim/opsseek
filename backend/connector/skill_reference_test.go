@@ -47,13 +47,13 @@ func TestBuiltinSkillToolGuidance(t *testing.T) {
 		},
 		"Prometheus": func(_ context.Context, _ engine.ContextResource, add addTool) error {
 			add("prometheus_health", nil)
-			add("connector.query_metrics", nil)
-			add("connector.get_alerts", nil)
+			add("prometheus_query_metrics", nil)
+			add("prometheus_get_alerts", nil)
 			return nil
 		},
 		"Loki": func(_ context.Context, _ engine.ContextResource, add addTool) error {
 			add("loki_health", nil)
-			add("connector.query_logs", nil)
+			add("loki_query_logs", nil)
 			return nil
 		},
 	}

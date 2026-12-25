@@ -1,4 +1,4 @@
-import type { Resource } from '../../lib/api';
+import { api, type Resource } from '../../lib/api';
 import * as drafts from './resourceDrafts';
 import * as edit from './resourceEdit';
 import * as checks from './draftConnection';
@@ -20,10 +20,7 @@ import {
   mcpDraftConfigurationValid,
   testMcpDraft
 } from './mcpWorkflow';
-import {
-  testResourceConnector,
-  describeResourceError
-} from './resourceActions';
+import { describeResourceError } from './resourceActions';
 import { managedEditors } from './managedEditors';
 import {
   repositoryBody,
@@ -99,19 +96,16 @@ function database<
   create: () => S,
   load: (resource: Resource) => S,
   draft: (state: S) => DatabaseResourceDraft,
-  check: (
-    state: S,
-    saved: Parameters<typeof checks.checkMySQL>[1]
-  ) => ReturnType<Check>
+  check: (state: S) => ReturnType<Check>
 ) {
   return (input: EditorInput) => {
     const state = connectionState(input, create, load);
     const existing = input.resource;
-    const saved = async (id: string) => {
-      if (!existing || existing.id !== id)
-        throw new Error('找不到已保存的资源，请刷新列表。');
-      return (await testResourceConnector(existing)).check;
-    };
+    const body = () =>
+      buildDatabaseResourceBody(draft(state), '', {}, (purpose, secret) => ({
+        purpose,
+        secret
+      }));
     return record(
       kind,
       'database',
@@ -129,7 +123,13 @@ function database<
           labels,
           (purpose, secret) => ({ purpose, secret })
         ),
-      checked(() => check(state, saved), kind)
+      checked(
+        () =>
+          state.accessMode === 'direct' && existing
+            ? api.testResourceDraft(kind, existing.id, body())
+            : check(state),
+        kind
+      )
     );
   };
 }
@@ -154,12 +154,24 @@ function connector<
       state,
       () => {
         const value = endpoint(state).trim();
+        if (
+          'certBase64' in state &&
+          'keyBase64' in state &&
+          Boolean(state.certBase64) !== Boolean(state.keyBase64)
+        )
+          return false;
         if (state.accessMode === 'agent')
           return Boolean(state.mcpResourceId && (!value || isValid(value)));
         return isValid(value);
       },
       () => body(state, kind),
-      checked(() => check(state, kind), kind)
+      checked(
+        () =>
+          state.accessMode === 'direct' && input.resource
+            ? api.testResourceDraft(kind, input.resource.id, body(state, kind))
+            : check(state, kind),
+        kind
+      )
     );
   };
 }

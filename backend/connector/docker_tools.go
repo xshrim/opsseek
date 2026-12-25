@@ -135,7 +135,7 @@ func (s *Service) dockerConnection(ctx context.Context, item engine.ContextResou
 	}
 	var credentialValues map[string]any
 	if json.Unmarshal(secret, &credentialValues) == nil {
-		setDockerConnectionFromMapIfEmpty(&connection, credentialValues)
+		setDockerConnectionCredentials(&connection, credentialValues)
 	}
 	return connection, nil
 }
@@ -152,35 +152,24 @@ func setDockerConnectionFromMap(connection *client.ConnectionInput, values map[s
 	connection.DockerKey = stringValue(values, "tls_key")
 	connection.DockerSkipVerify = boolValue(values, "skip_tls_verify")
 }
-func setDockerConnectionFromMapIfEmpty(connection *client.ConnectionInput, values map[string]any) {
+
+// setDockerConnectionCredentials applies only secret-backed TLS material.
+// Connection targets and non-secret options belong to the resource config.
+func setDockerConnectionCredentials(connection *client.ConnectionInput, values map[string]any) {
 	if connection == nil {
 		return
 	}
-	if connection.DaemonType == "" {
-		connection.DaemonType = stringValue(values, "daemon_type")
+	if value := stringValue(values, "tls_ca"); value != "" {
+		connection.DockerCA = value
 	}
-	if connection.Namespace == "" {
-		connection.Namespace = stringValue(values, "namespace")
+	if value := stringValue(values, "tls_cert"); value != "" {
+		connection.DockerCert = value
 	}
-	if connection.DockerHost == "" {
-		connection.DockerHost = stringValue(values, "host")
-	}
-	if client.TimeoutSeconds(connection.TimeoutSeconds) <= 0 {
-		connection.TimeoutSeconds = values["timeout"]
-	}
-	if connection.DockerCA == "" {
-		connection.DockerCA = stringValue(values, "tls_ca")
-	}
-	if connection.DockerCert == "" {
-		connection.DockerCert = stringValue(values, "tls_cert")
-	}
-	if connection.DockerKey == "" {
-		connection.DockerKey = stringValue(values, "tls_key")
-	}
-	if !connection.DockerSkipVerify {
-		connection.DockerSkipVerify = boolValue(values, "skip_tls_verify")
+	if value := stringValue(values, "tls_key"); value != "" {
+		connection.DockerKey = value
 	}
 }
+
 func stringValue(values map[string]any, key string) string {
 	value, _ := values[key].(string)
 	return strings.TrimSpace(value)

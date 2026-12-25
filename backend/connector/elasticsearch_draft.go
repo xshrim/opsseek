@@ -28,3 +28,16 @@ func TestElasticsearchDraft(ctx context.Context, in ElasticsearchDraftInput) err
 	}
 	return e
 }
+
+type elasticsearchAdapter struct{ input ElasticsearchDraftInput }
+
+func newElasticsearchAdapter(target Target) (Adapter, error) {
+	s := secretFields(target.Secret)
+	c := target.Resource.Config
+	return elasticsearchAdapter{ElasticsearchDraftInput{URL: configString(c, "url"), Username: s["username"], Password: s["password"], TLSCA: s["tls_ca"], TLSCert: s["tls_cert"], TLSKey: s["tls_key"], TLSInsecure: configBool(c, "tls_insecure"), TimeoutSeconds: intValue(c, "timeout_seconds")}}, nil
+}
+func (elasticsearchAdapter) Kind() string               { return "Elasticsearch" }
+func (elasticsearchAdapter) Capabilities() []Capability { return nil }
+func (a elasticsearchAdapter) Test(ctx context.Context) error {
+	return TestElasticsearchDraft(ctx, a.input)
+}

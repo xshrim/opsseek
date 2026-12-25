@@ -3,7 +3,10 @@
   import PasswordInput from '../../components/PasswordInput.svelte';
   import TextInput from '../../components/TextInput.svelte';
   import TlsCredentialFields from './TlsCredentialFields.svelte';
-  import { dockerTLSValueValid, httpAddressSupportsTLS } from './resourceWorkflow';
+  import {
+    dockerTLSValueValid,
+    httpAddressSupportsTLS
+  } from './resourceWorkflow';
   import type { ObservabilityKind } from './resourceDrafts';
 
   export let kind: ObservabilityKind;
@@ -25,7 +28,10 @@
   $: tlsSupported = httpAddressSupportsTLS(url);
 </script>
 
-<div class:has-tenant={hasTenant} class="docker-form-grid observability-form-grid">
+<div
+  class:has-tenant={hasTenant}
+  class="docker-form-grid observability-form-grid"
+>
   <FormField
     label="服务地址"
     required
