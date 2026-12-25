@@ -1015,7 +1015,7 @@ func TestAgentRunnerSurfacesUnknownToolObservation(t *testing.T) {
 		if event.Type == "tool.failed" && event.Payload["error_code"] == "tool_not_found" {
 			failed = true
 		}
-		if event.Type == "model.resumed" && event.Payload["outcome"] == "error" && event.Payload["tool"] == "not_registered" {
+		if event.Type == "model.resumed" && event.Payload["outcome"] == "error" && event.Payload["observations"].([]map[string]any)[0]["tool"] == "not_registered" {
 			if !failed {
 				t.Fatalf("unknown tool observation arrived before tool.failed: %+v", events)
 			}
@@ -1077,7 +1077,7 @@ func TestAgentRunnerEmitsLifecycleForToolArgumentValidation(t *testing.T) {
 		if event.Type == "tool.failed" && event.Payload["error_code"] == "tool_validation" {
 			failed = true
 		}
-		if event.Type == "model.resumed" && event.Payload["outcome"] == "error" && event.Payload["tool"] == "lookup" {
+		if event.Type == "model.resumed" && event.Payload["outcome"] == "error" && event.Payload["observations"].([]map[string]any)[0]["tool"] == "lookup" {
 			resumed = true
 		}
 	}

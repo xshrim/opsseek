@@ -10,6 +10,7 @@ import (
 
 	"opsseek/backend/application"
 	"opsseek/backend/authorization"
+	"opsseek/backend/engine"
 	"opsseek/backend/pagination"
 	"opsseek/backend/resource"
 )
@@ -25,7 +26,14 @@ type ApplicationReader interface {
 	DiagnosticContext(context.Context, string, string) (application.DiagnosticContext, error)
 }
 
+type executionResolver interface {
+	engine.ExpertResolver
+	engine.ExpertGroupResolver
+}
+
 type Service struct {
+	plans                engine.PlanResolver
+	experts              executionResolver
 	modelAvailable       func(context.Context, string, string, string) error
 	defaultCollaboration int
 	store                Store
@@ -37,6 +45,54 @@ type Service struct {
 
 func NewService(store Store, resources ResourceReader, applications ApplicationReader) *Service {
 	return &Service{store: store, resources: resources, applications: applications, subscribers: make(map[string]map[chan struct{}]struct{})}
+}
+
+func (s *Service) WithCapabilities(plans engine.PlanResolver, experts executionResolver) *Service {
+	s.plans, s.experts = plans, experts
+	return s
+}
+
+// Check visibility before enqueueing. Execution resolves the latest published version again.
+func (s *Service) validateSelection(ctx context.Context, scope, skill, expert, group string) error {
+	if expert != "" && group != "" {
+		return invalid("expert_id and expert_group_id are mutually exclusive")
+	}
+	if skill != "" {
+		if s.plans == nil {
+			return invalid("skill resolver is unavailable")
+		}
+		plan, err := s.plans.ResolvePlan(ctx, scope, skill, "")
+		if errors.Is(err, authorization.ErrForbidden) {
+			return err
+		}
+		if err != nil || plan.SourceSkillID != skill || plan.SourceVersionID == "" {
+			return invalid("skill version is unavailable")
+		}
+	}
+	if expert == "" && group == "" {
+		return nil
+	}
+	if s.experts == nil {
+		return invalid("expert resolver is unavailable")
+	}
+	if expert != "" {
+		profile, err := s.experts.Resolve(ctx, scope, expert)
+		if errors.Is(err, authorization.ErrForbidden) {
+			return err
+		}
+		if err != nil || profile.ExpertVersionID == "" {
+			return invalid("expert version is unavailable")
+		}
+	} else {
+		profile, err := s.experts.ResolveGroup(ctx, scope, group)
+		if errors.Is(err, authorization.ErrForbidden) {
+			return err
+		}
+		if err != nil || profile.ExpertGroupVersionID == "" {
+			return invalid("expert group version is unavailable")
+		}
+	}
+	return nil
 }
 
 func (s *Service) WithModelValidation(validate func(context.Context, string, string, string) error) *Service {
@@ -94,14 +150,7 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 	input.ActorUserID = strings.TrimSpace(input.ActorUserID)
 	input.Title = strings.TrimSpace(input.Title)
 	input.Question = strings.TrimSpace(input.Question)
-	input.ApplicationID = strings.TrimSpace(input.ApplicationID)
 	input.ApplicationIDs = distinctIDs(input.ApplicationIDs)
-	if len(input.ApplicationIDs) == 0 && input.ApplicationID != "" {
-		input.ApplicationIDs = []string{input.ApplicationID}
-	}
-	if len(input.ApplicationIDs) > 0 {
-		input.ApplicationID = input.ApplicationIDs[0]
-	}
 	input.ProviderID = strings.TrimSpace(input.ProviderID)
 	input.ModelName = strings.TrimSpace(input.ModelName)
 	if s.modelAvailable != nil {
@@ -113,17 +162,10 @@ func (s *Service) Start(ctx context.Context, input StartInput) (Session, error) 
 		}
 	}
 	input.SkillID = strings.TrimSpace(input.SkillID)
-	input.SkillVersionID = strings.TrimSpace(input.SkillVersionID)
 	input.ExpertID = strings.TrimSpace(input.ExpertID)
-	input.ExpertVersionID = strings.TrimSpace(input.ExpertVersionID)
 	input.ExpertGroupID = strings.TrimSpace(input.ExpertGroupID)
-	input.ExpertGroupVersionID = strings.TrimSpace(input.ExpertGroupVersionID)
-	input.SkillVersionID, input.ExpertVersionID, input.ExpertGroupVersionID = "", "", ""
-	input.SkillVersionDefault = input.SkillID != ""
-	input.ExpertVersionDefault = input.ExpertID != ""
-	input.ExpertGroupVersionDefault = input.ExpertGroupID != ""
-	if input.ExpertID != "" && input.ExpertGroupID != "" {
-		return Session{}, invalid("expert_id and expert_group_id are mutually exclusive")
+	if err := s.validateSelection(ctx, input.ScopeID, input.SkillID, input.ExpertID, input.ExpertGroupID); err != nil {
+		return Session{}, err
 	}
 	input.Links = distinctStrings(input.Links)
 	if len(input.Attachments) > 10 || len(input.Links) > 10 {
@@ -347,49 +389,46 @@ func (s *Service) ReplaceTargets(ctx context.Context, sessionID string, resource
 	return items, nil
 }
 
-func (s *Service) Ask(ctx context.Context, sessionID, content string) (Message, error) {
-	return s.AskMessage(ctx, sessionID, AppendMessageInput{Content: content})
-}
-
-func (s *Service) AskMessage(ctx context.Context, sessionID string, input AppendMessageInput) (Message, error) {
+func (s *Service) prepareUserMessage(ctx context.Context, sessionID string, input *AppendMessageInput) (Session, error) {
 	session, err := s.store.Get(ctx, strings.TrimSpace(sessionID))
 	if err != nil {
-		return Message{}, err
+		return Session{}, err
 	}
 	if err := ensureSessionOwner(ctx, session); err != nil {
-		return Message{}, err
+		return Session{}, err
 	}
 	if err := s.validateSessionModel(ctx, session); err != nil {
-		return Message{}, err
+		return Session{}, err
 	}
 	if err := s.validateSessionTargets(ctx, session, true); err != nil {
-		return Message{}, err
+		return Session{}, err
 	}
 	input.Content = strings.TrimSpace(input.Content)
 	input.SkillID = strings.TrimSpace(input.SkillID)
-	input.SkillVersionID = strings.TrimSpace(input.SkillVersionID)
 	input.ExpertID = strings.TrimSpace(input.ExpertID)
-	input.ExpertVersionID = strings.TrimSpace(input.ExpertVersionID)
 	input.ExpertGroupID = strings.TrimSpace(input.ExpertGroupID)
-	input.ExpertGroupVersionID = strings.TrimSpace(input.ExpertGroupVersionID)
-	input.SkillVersionID, input.ExpertVersionID, input.ExpertGroupVersionID = "", "", ""
-	input.SkillVersionDefault = input.SkillID != ""
-	input.ExpertVersionDefault = input.ExpertID != ""
-	input.ExpertGroupVersionDefault = input.ExpertGroupID != ""
-	if input.ExpertID != "" && input.ExpertGroupID != "" {
-		return Message{}, invalid("expert_id and expert_group_id are mutually exclusive")
+	if err := s.validateSelection(ctx, session.ScopeID, input.SkillID, input.ExpertID, input.ExpertGroupID); err != nil {
+		return Session{}, err
 	}
 	input.Links = distinctStrings(input.Links)
 	if len(input.Attachments) > 10 || len(input.Links) > 10 {
-		return Message{}, invalid("a message may include at most 10 links or attachments")
+		return Session{}, invalid("a message may include at most 10 links or attachments")
 	}
 	if err := validateMessageExtras(input.Attachments, input.Links); err != nil {
-		return Message{}, err
+		return Session{}, err
 	}
 	if input.Content == "" || len([]rune(input.Content)) > 16000 {
-		return Message{}, invalid("message must contain 1 to 16000 characters")
+		return Session{}, invalid("message must contain 1 to 16000 characters")
 	}
 	input.Role = "user"
+	return session, nil
+}
+
+func (s *Service) AskMessage(ctx context.Context, sessionID string, input AppendMessageInput) (Message, error) {
+	session, err := s.prepareUserMessage(ctx, sessionID, &input)
+	if err != nil {
+		return Message{}, err
+	}
 	item, err := s.store.AppendMessage(ctx, session.ID, input)
 	if err != nil {
 		return Message{}, err
@@ -399,7 +438,7 @@ func (s *Service) AskMessage(ctx context.Context, sessionID string, input Append
 }
 
 type queuedMessageEditor interface {
-	UpdateQueuedMessage(context.Context, string, string, string, bool) (Message, error)
+	UpdateQueuedMessage(context.Context, string, string, AppendMessageInput) (Message, error)
 }
 
 type queuedMessageDeleter interface {
@@ -410,26 +449,20 @@ type queuedMessageGuider interface {
 	GuideQueuedMessage(context.Context, string, string) error
 }
 
-func (s *Service) UpdateQueuedMessage(ctx context.Context, sessionID, messageID, content string, guide bool) (Message, error) {
-	session, err := s.store.Get(ctx, strings.TrimSpace(sessionID))
+type queuedMessageReorderer interface {
+	ReorderQueuedMessages(context.Context, string, []string) error
+}
+
+func (s *Service) UpdateQueuedMessage(ctx context.Context, sessionID, messageID string, input AppendMessageInput) (Message, error) {
+	session, err := s.prepareUserMessage(ctx, sessionID, &input)
 	if err != nil {
 		return Message{}, err
-	}
-	if err = ensureSessionOwner(ctx, session); err != nil {
-		return Message{}, err
-	}
-	if err = s.validateSessionModel(ctx, session); err != nil {
-		return Message{}, err
-	}
-	content = strings.TrimSpace(content)
-	if content == "" || len([]rune(content)) > 16000 {
-		return Message{}, invalid("message must contain 1 to 16000 characters")
 	}
 	editor, ok := s.store.(queuedMessageEditor)
 	if !ok {
 		return Message{}, errors.New("queued diagnosis message editing is unavailable")
 	}
-	item, err := editor.UpdateQueuedMessage(ctx, session.ID, strings.TrimSpace(messageID), content, guide)
+	item, err := editor.UpdateQueuedMessage(ctx, session.ID, strings.TrimSpace(messageID), input)
 	if err == nil {
 		s.notifyEventSubscribers(session.ID)
 	}
@@ -471,6 +504,41 @@ func (s *Service) GuideQueuedMessage(ctx context.Context, sessionID, messageID s
 		return errors.New("queued diagnosis message guidance is unavailable")
 	}
 	err = guider.GuideQueuedMessage(ctx, session.ID, strings.TrimSpace(messageID))
+	if err == nil {
+		s.notifyEventSubscribers(session.ID)
+	}
+	return err
+}
+
+func (s *Service) ReorderQueuedMessages(ctx context.Context, sessionID string, messageIDs []string) error {
+	session, err := s.store.Get(ctx, strings.TrimSpace(sessionID))
+	if err != nil {
+		return err
+	}
+	if err = ensureSessionOwner(ctx, session); err != nil {
+		return err
+	}
+	ordered := make([]string, 0, len(messageIDs))
+	seen := make(map[string]struct{}, len(messageIDs))
+	for _, id := range messageIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return invalid("queued message ids must not be empty")
+		}
+		if _, exists := seen[id]; exists {
+			return invalid("queued message ids must be unique")
+		}
+		seen[id] = struct{}{}
+		ordered = append(ordered, id)
+	}
+	if len(ordered) < 2 {
+		return invalid("at least two queued messages are required to reorder")
+	}
+	reorderer, ok := s.store.(queuedMessageReorderer)
+	if !ok {
+		return errors.New("queued diagnosis message reordering is unavailable")
+	}
+	err = reorderer.ReorderQueuedMessages(ctx, session.ID, ordered)
 	if err == nil {
 		s.notifyEventSubscribers(session.ID)
 	}
@@ -660,7 +728,7 @@ func (s *Service) checkExecutionSelection(ctx context.Context, session Session, 
 			return err
 		}
 	}
-	apps := distinctIDs(append(slices.Clone(session.ApplicationIDs), session.ApplicationID))
+	apps := distinctIDs(session.ApplicationIDs)
 	targets := slices.Clone(ids)
 	for _, entry := range snapshot.Applications {
 		if !slices.Contains(apps, entry.Application.ID) {

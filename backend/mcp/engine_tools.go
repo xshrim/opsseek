@@ -436,7 +436,7 @@ func elasticsearchAgentSchema(raw json.RawMessage) json.RawMessage {
 }
 
 func mongodbAgentSchema(raw json.RawMessage) json.RawMessage {
-	return hideConnectionFields(raw, "host", "port", "database", "auth_source", "username", "password", "timeout_seconds")
+	return hideConnectionFields(raw, "host", "port", "database", "username", "password", "timeout_seconds")
 }
 
 func observabilityAgentSchema(raw json.RawMessage) json.RawMessage {

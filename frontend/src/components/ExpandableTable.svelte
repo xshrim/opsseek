@@ -1,5 +1,6 @@
 <script lang="ts" generics="Row extends object">
   import { ChevronDown, ChevronRight } from 'lucide-svelte';
+  import SearchInput from './SearchInput.svelte';
   import type { ReadonlyTableColumn } from './ReadonlyTable.svelte';
 
   export let columns: ReadonlyTableColumn[] = [];
@@ -77,18 +78,18 @@
 
 <div class={`expandable-table-container ${className}`}>
   {#if filterable}
-    <label class="expandable-table-filter">
+    <div class="expandable-table-filter">
       {#if filterLabel}<span>{filterLabel}</span>{/if}
-      <input
-        type="search"
-        value={filterValue}
+      <SearchInput
+        literal
+        width="min(260px, 100%)"
+        height="30px"
+        ariaLabel={filterLabel}
+        bind:value={filterValue}
         placeholder={filterPlaceholder}
-        on:input={(event) => {
-          filterValue = event.currentTarget.value;
-          onFilterChange(filterValue);
-        }}
+        on:value={(event) => onFilterChange(event.detail)}
       />
-    </label>
+    </div>
   {/if}
   <div class="expandable-table-scroll">
     <table class="expandable-table">
@@ -238,24 +239,6 @@
     margin-bottom: 8px;
     color: var(--theme-fg-muted);
     font-size: 11px;
-  }
-
-  .expandable-table-filter input {
-    min-width: 0;
-    width: min(260px, 100%);
-    height: 30px;
-    padding: 0 9px;
-    color: var(--theme-fg);
-    background: var(--theme-bg-input);
-    border: 1px solid var(--theme-border);
-    border-radius: 4px;
-    outline: none;
-  }
-
-  .expandable-table-filter input:focus {
-    border-color: var(--theme-border-focus);
-    outline: 2px solid var(--theme-border-focus);
-    outline-offset: -2px;
   }
 
   .expandable-table {

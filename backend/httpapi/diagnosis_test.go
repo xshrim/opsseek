@@ -22,18 +22,33 @@ var testDiagnosisHTTPUser = identity.User{ID: "user-1"}
 func TestDiagnosisStartPassesActorAndPayload(t *testing.T) {
 	service := &stubDiagnosisService{}
 	handler := diagnosisHandler{service: service}
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/diagnosis-sessions", strings.NewReader(`{"scope_id":"scope-1","question":"why","target_resource_ids":["resource-1"],"skill_id":"skill-1","skill_version_id":"version-2","scope_shared":true}`))
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/diagnosis-sessions", strings.NewReader(`{"scope_id":"scope-1","question":"why","target_resource_ids":["resource-1"],"skill_id":"skill-1","scope_shared":true}`))
 	request = request.WithContext(context.WithValue(request.Context(), authenticatedUserContextKey{}, testDiagnosisHTTPUser))
 	response := httptest.NewRecorder()
 
 	handler.start(response, request)
 
-	if response.Code != http.StatusCreated || service.start.ActorUserID != testDiagnosisHTTPUser.ID || service.start.ScopeID != "scope-1" || service.start.SkillID != "skill-1" || service.start.SkillVersionID != "version-2" || len(service.start.TargetResourceIDs) != 1 || !service.start.ScopeShared {
+	if response.Code != http.StatusCreated || service.start.ActorUserID != testDiagnosisHTTPUser.ID || service.start.ScopeID != "scope-1" || service.start.SkillID != "skill-1" || len(service.start.TargetResourceIDs) != 1 || !service.start.ScopeShared {
 		t.Fatalf("status=%d input=%#v body=%s", response.Code, service.start, response.Body.String())
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil || payload["id"] != "session-1" || payload["scope_id"] != "scope-1" {
 		t.Fatalf("diagnosis session JSON payload = %#v, err=%v", payload, err)
+	}
+}
+
+func TestDiagnosisRejectsVersionOverrides(t *testing.T) {
+	for _, field := range []string{"skill_version_id", "expert_version_id", "expert_group_version_id"} {
+		service := &stubDiagnosisService{}
+		handler := diagnosisHandler{service: service}
+		for _, action := range []http.HandlerFunc{handler.start, handler.ask} {
+			request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"`+field+`":"old"}`))
+			response := httptest.NewRecorder()
+			action(response, request)
+			if response.Code != http.StatusBadRequest || service.askCalls != 0 || service.start.ScopeID != "" {
+				t.Fatalf("accepted %s: %d", field, response.Code)
+			}
+		}
 	}
 }
 
@@ -151,7 +166,7 @@ func (*stubDiagnosisService) List(context.Context, string, int, *pagination.Posi
 func (*stubDiagnosisService) AddTarget(context.Context, string, string) (diagnosis.Target, error) {
 	return diagnosis.Target{}, nil
 }
-func (s *stubDiagnosisService) Ask(context.Context, string, string) (diagnosis.Message, error) {
+func (s *stubDiagnosisService) AskMessage(context.Context, string, diagnosis.AppendMessageInput) (diagnosis.Message, error) {
 	s.askCalls++
 	return diagnosis.Message{}, nil
 }

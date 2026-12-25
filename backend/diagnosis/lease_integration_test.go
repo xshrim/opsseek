@@ -4,6 +4,7 @@ package diagnosis
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -63,6 +64,100 @@ func TestFollowUpWaitsForCompleteExecutionTree(t *testing.T) {
 	if err := first.Finish(ownerCtx, session.ID, Completion{Status: StatusFailed}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale worker finish %v", err)
 	}
+}
+
+func TestDiagnosisExpertOptions(t *testing.T) {
+	pool := testdb.Pool(t)
+	ctx := t.Context()
+	var scope string
+	if err := pool.QueryRow(ctx, "SELECT scope_id FROM platforms LIMIT 1").Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO experts(id,scope_id,name) VALUES('only-draft',$1,'draft'),('ready',$1,'ready')`, scope); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO expert_versions(expert_id,version,config,status) VALUES('ready',1,'{"description":"visible"}','published'),('only-draft',1,'{}','draft')`); err != nil {
+		t.Fatal(err)
+	}
+	reader := &store{pool: pool}
+	for _, allow := range []bool{false, true} {
+		items, groups, err := reader.expertOptions(ctx, scope, allow, false)
+		if err != nil || len(groups) != 0 {
+			t.Fatalf("options %v %v", groups, err)
+		}
+		found := false
+		for _, item := range items {
+			if item.ID == "only-draft" {
+				t.Fatal("draft visible")
+			}
+			if item.ID == "ready" && item.Description == "visible" {
+				found = true
+			}
+		}
+		if found != allow {
+			t.Fatalf("unexpected options: %v", items)
+		}
+	}
+}
+
+func TestSnapshotCompactsOnlyFinishedTextBlocks(t *testing.T) {
+	pool := testdb.Pool(t)
+	ctx := t.Context()
+	var scope string
+	if err := pool.QueryRow(ctx, "SELECT scope_id FROM platforms LIMIT 1").Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(pool)
+	session, err := s.Start(ctx, StartInput{ScopeID: scope, ScopeShared: true, Question: "check"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, ok, err := s.ClaimRunLease(ctx, session.ID, "test", time.Minute)
+	if !ok || err != nil {
+		t.Fatal(err)
+	}
+	owner := lease.executionContext(ctx, "test")
+	var last int64
+	for _, text := range []string{"a", "b", "", "c", "d"} {
+		kind := "assistant.delta"
+		if text == "" {
+			kind = "tool.started"
+		}
+		event, err := s.AppendEvent(owner, session.ID, CreateEventInput{Type: kind, Payload: map[string]any{"text": text, "iteration": 1}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = event.ID
+	}
+	verify := func(want string) {
+		snap, err := s.Snapshot(ctx, session.ID, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		var cursor int64
+		for _, ev := range snap.Events {
+			if ev.Type == "tool.started" {
+				got += "|"
+			}
+			if ev.Type == "assistant.delta" {
+				var data struct{ Text string }
+				if err := json.Unmarshal(ev.Payload, &data); err != nil {
+					t.Fatal(err)
+				}
+				got += "[" + data.Text + "]"
+				cursor = ev.ID
+			}
+		}
+		if got != want || cursor != last {
+			t.Fatalf("timeline %q cursor %d want %q %d", got, cursor, want, last)
+		}
+	}
+	verify("[a][b]|[c][d]")
+	if err = s.Finish(owner, session.ID, successfulTurn("abcd")); err != nil {
+		t.Fatal(err)
+	}
+	verify("[ab]|[cd]")
 }
 
 func TestEventCursorPreservesCrossReplicaCommitOrder(t *testing.T) {
@@ -137,7 +232,7 @@ func TestRecoveryFencesExpiredWorkerAndCancellationClosesQueue(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT scope_id FROM platforms LIMIT 1`).Scan(&scope); err != nil {
 		t.Fatal(err)
 	}
-	session, err := s.Start(ctx, StartInput{ScopeID: scope, Question: "one"})
+	session, err := s.Start(ctx, StartInput{ScopeID: scope, Question: "one", ScopeShared: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,6 +242,10 @@ func TestRecoveryFencesExpiredWorkerAndCancellationClosesQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := first.executionContext(ctx, "first")
+	expired, err := s.AppendEvent(old, id, CreateEventInput{Type: "assistant.delta", Payload: map[string]any{"text": "expired"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	evidence, err := s.SaveEvidence(old, id, CreateEvidenceInput{RunID: first.activeRun.ID, CollectedAt: time.Now(), Capability: "metrics"})
 	if err != nil {
 		t.Fatal(err)
@@ -175,6 +274,23 @@ func TestRecoveryFencesExpiredWorkerAndCancellationClosesQueue(t *testing.T) {
 	}
 	if err = s.Finish(ctx, id, Completion{Status: StatusCancelled}); err != nil {
 		t.Fatal(err)
+	}
+	events, err := s.EventsAfter(ctx, id, 0, 100)
+	if err != nil || len(events) == 0 {
+		t.Fatalf("cancel events: %v %v", events, err)
+	}
+	for _, event := range events {
+		if event.ID == expired.ID {
+			t.Fatal("replayed expired attempt")
+		}
+	}
+	var terminal struct {
+		RunID   string `json:"run_id"`
+		Attempt int    `json:"attempt"`
+	}
+	last := events[len(events)-1]
+	if last.Type != "diagnosis.cancelled" || json.Unmarshal(last.Payload, &terminal) != nil || terminal.RunID != next.activeRun.ID || terminal.Attempt != 2 {
+		t.Fatalf("cancel identity: %+v %s", last, last.Payload)
 	}
 	owner := next.executionContext(ctx, "next")
 	if _, err = s.AppendEvent(owner, id, CreateEventInput{Type: "assistant.delta"}); !errors.Is(err, ErrConflict) {
@@ -318,7 +434,7 @@ func TestGuidanceThroughoutRunningTurn(t *testing.T) {
 		t.Fatalf("guidance run = %q", msg.GuidanceFor)
 	}
 	check(1, "collecting", "before first text", "during answer")
-	if _, err = s.(queuedMessageEditor).UpdateQueuedMessage(ctx, session.ID, msg.ID, "edited", false); err != nil {
+	if _, err = s.(queuedMessageEditor).UpdateQueuedMessage(ctx, session.ID, msg.ID, AppendMessageInput{Content: "edited", Guide: false, Links: []string{"https://example.org/test"}}); err != nil {
 		t.Fatal(err)
 	}
 	emit("assistant.progress", map[string]any{"kind": "tool_decision"})

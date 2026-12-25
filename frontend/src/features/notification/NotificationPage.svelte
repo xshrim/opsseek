@@ -52,7 +52,6 @@
   let channelName = '';
   let channelKind = '';
   let channelRateLimit = 30;
-  let channelShare = false;
   let channelConfig: Record<string, string> = {};
   let rules: InspectionNotificationRule[] = [];
   let channelQuery = '';
@@ -110,6 +109,10 @@
   let selectedRuleIds: string[] = [];
   let channelDeleteTargets: NotificationChannel[] = [];
   let ruleDeleteTargets: InspectionNotificationRule[] = [];
+  $: activeChannelCount = channels.filter(
+    (channel) => channel.status === 'active'
+  ).length;
+  $: activeRuleCount = rules.filter((rule) => rule.status === 'active').length;
 
   $: if (scopeId && scopeId !== loadedScopeId) {
     loadedScopeId = scopeId;
@@ -156,7 +159,7 @@
           nextProviders.find((provider) => provider.supported)?.kind ?? '';
     } catch (error) {
       if (targetScopeId === scopeId)
-        loadError = describeError(error, '通知渠道加载失败');
+        loadError = describeError(error, '通知通道加载失败');
     } finally {
       loading = false;
       refreshing = false;
@@ -178,7 +181,7 @@
         generation === availableChannelGeneration &&
         targetScopeId === scopeId
       )
-        onError(describeError(error, '通知渠道选项加载失败'));
+        onError(describeError(error, '通知通道选项加载失败'));
     }
   }
 
@@ -191,8 +194,7 @@
         kind: channelKind,
         config: channelConfig,
         status,
-        rate_limit_per_minute: channelRateLimit,
-        share_with_children: channelShare
+        rate_limit_per_minute: channelRateLimit
       });
       availableChannels = [created, ...availableChannels];
       void loadChannelPage();
@@ -200,10 +202,10 @@
       channelConfig = {};
       channelDialogOpen = false;
       onNotice(
-        status === 'disabled' ? '通知渠道已暂存并停用。' : '通知渠道已创建。'
+        status === 'disabled' ? '通知通道已暂存并停用。' : '通知通道已创建。'
       );
     } catch (error) {
-      onError(describeError(error, '创建通知渠道失败'));
+      onError(describeError(error, '创建通知通道失败'));
     } finally {
       busyAction = '';
     }
@@ -227,9 +229,9 @@
         item.id === updated.id ? updated : item
       );
       void loadChannelPage();
-      onNotice(status === 'active' ? '通知渠道已启用。' : '通知渠道已停用。');
+      onNotice(status === 'active' ? '通知通道已启用。' : '通知通道已停用。');
     } catch (error) {
-      onError(describeError(error, '更新通知渠道状态失败'));
+      onError(describeError(error, '更新通知通道状态失败'));
     } finally {
       busyAction = '';
     }
@@ -241,7 +243,7 @@
       await api.testConfiguredNotificationChannel(channel.id, scopeId);
       onNotice(`已向「${channel.name}」发送测试通知。`);
     } catch (error) {
-      onError(describeError(error, '测试通知渠道失败'));
+      onError(describeError(error, '测试通知通道失败'));
     } finally {
       busyAction = '';
     }
@@ -256,9 +258,9 @@
         (item) => item.id !== channel.id
       );
       void loadChannelPage();
-      onNotice(`通知渠道「${channel.name}」已删除。`);
+      onNotice(`通知通道「${channel.name}」已删除。`);
     } catch (error) {
-      onError(describeError(error, '删除通知渠道失败'));
+      onError(describeError(error, '删除通知通道失败'));
     } finally {
       busyAction = '';
     }
@@ -290,10 +292,10 @@
       channelDeleteTargets = [];
       await Promise.all([loadChannelPage(), loadAvailableChannels(scopeId)]);
       if (failure) onError(failure);
-      else onNotice(`已删除 ${targets.length} 个通知渠道。`);
+      else onNotice(`已删除 ${targets.length} 个通知通道。`);
     } catch (error) {
       await loadChannelPage();
-      onError(describeError(error, '批量删除通知渠道失败'));
+      onError(describeError(error, '批量删除通知通道失败'));
     } finally {
       busyAction = '';
     }
@@ -493,7 +495,9 @@
   $: selectableChannelIds = pagedChannels
     .filter((channel) => !channel.inherited)
     .map((channel) => channel.id);
-  $: selectableRuleIds = pagedRules.map((rule) => rule.id);
+  $: selectableRuleIds = pagedRules
+    .filter((rule) => !rule.inherited)
+    .map((rule) => rule.id);
   $: allChannelsSelected =
     selectableChannelIds.length > 0 &&
     selectableChannelIds.every((id) => selectedChannelIds.includes(id));
@@ -554,7 +558,7 @@
       channelTotal = result.total ?? result.items.length;
     } catch (error) {
       if (generation === channelPageGeneration) {
-        channelPageError = describeError(error, '通知渠道列表加载失败');
+        channelPageError = describeError(error, '通知通道列表加载失败');
         onError(channelPageError);
       }
     } finally {
@@ -582,7 +586,7 @@
         return;
       rules = result.items;
       selectedRuleIds = selectedRuleIds.filter((id) =>
-        result.items.some((item) => item.id === id)
+        result.items.some((item) => item.id === id && !item.inherited)
       );
       ruleTotal = result.total ?? result.items.length;
     } catch (error) {
@@ -675,7 +679,10 @@
   function requestSelectedRulesDelete() {
     ruleDeleteTargets = selectedRuleIds
       .map((id) => rules.find((rule) => rule.id === id))
-      .filter((rule): rule is InspectionNotificationRule => Boolean(rule));
+      .filter(
+        (rule): rule is InspectionNotificationRule =>
+          Boolean(rule && !rule.inherited)
+      );
   }
   async function deleteSelectedRules() {
     const targets = ruleDeleteTargets;
@@ -705,20 +712,43 @@
   }
 </script>
 
-<section class="content-grid notification-page">
-  <section class="panel">
+<section class="notification-page">
+  <div class="notification-summary" aria-label="通知统计">
+    <div class="notification-summary-card">
+      <span>通知通道</span>
+      <strong>{channelTotal}</strong>
+      <small>已配置通道</small>
+    </div>
+    <div class="notification-summary-card">
+      <span>通知规则</span>
+      <strong>{ruleTotal}</strong>
+      <small>当前范围规则</small>
+    </div>
+    <div class="notification-summary-card notification-summary-success">
+      <span>启用通道</span>
+      <strong>{activeChannelCount}</strong>
+      <small>当前页启用</small>
+    </div>
+    <div class="notification-summary-card notification-summary-accent">
+      <span>生效规则</span>
+      <strong>{activeRuleCount}</strong>
+      <small>当前页生效</small>
+    </div>
+  </div>
+  <div class="notification-workspace">
+  <section class="panel notification-channel-panel">
     <div class="panel-heading notification-heading">
       <div class="notification-heading-copy">
-        <h2>通知渠道 <small>CHANNELS</small></h2>
-        <p>{channelTotal} 条通知渠道</p>
+        <h2>通知通道 <small>CHANNELS</small></h2>
+        <p>{channelTotal} 条通知通道</p>
       </div>
       <SearchInput
         className="notification-list-search"
         bind:value={channelQuery}
         width="min(200px, 100%)"
         height="32px"
-        placeholder="搜索通知渠道"
-        ariaLabel="搜索通知渠道"
+        placeholder="搜索通知通道"
+        ariaLabel="搜索通知通道"
       />
       <div class="notification-heading-actions">
         <button
@@ -726,8 +756,8 @@
           type="button"
           disabled={refreshing}
           on:click={() => loadData(scopeId, true)}
-          aria-label="刷新通知渠道"
-          data-tooltip="刷新通知渠道"
+          aria-label="刷新通知通道"
+          data-tooltip="刷新通知通道"
           ><RefreshCw size={15} class={refreshing ? 'spin' : ''} />刷新</button
         >
         <label class="notification-select-all">
@@ -735,7 +765,7 @@
             type="checkbox"
             checked={allChannelsSelected}
             disabled={selectableChannelIds.length === 0 || busyAction !== ''}
-            aria-label="选择当前页可删除通知渠道"
+            aria-label="选择当前页可删除通知通道"
             on:change={(event) => {
               const checked = event.currentTarget.checked;
               selectedChannelIds = checked
@@ -752,13 +782,13 @@
           type="button"
           disabled={busyAction !== '' || selectedChannelIds.length === 0}
           on:click={requestSelectedChannelsDelete}
-          ><Trash2 size={15} />删除渠道</button
+          ><Trash2 size={15} />删除通道</button
         >
         <button
           class="primary"
           type="button"
           on:click={() => (channelDialogOpen = true)}
-          ><Plus size={16} />新增渠道</button
+          ><Plus size={16} />新增通道</button
         >
       </div>
     </div>
@@ -767,7 +797,7 @@
       </div>{/if}
     {#if loading || channelPageLoading}
       <div class="notification-state">
-        <RefreshCw class="spin" size={22} /><span>正在读取通知渠道。</span>
+        <RefreshCw class="spin" size={22} /><span>正在读取通知通道。</span>
       </div>
     {:else if channelPageError}
       <div class="notification-error" role="alert">
@@ -797,10 +827,8 @@
             <div class="channel-main">
               <strong>{channel.name}</strong><span
                 >{channel.kind} · {channel.rate_limit_per_minute} / 分钟 · {channel.inherited
-                  ? '继承渠道'
-                  : channel.share_with_children
-                    ? '向下共享'
-                    : '当前范围'}</span
+                  ? '继承通道'
+                  : '当前范围及下级范围'}</span
               >
             </div>
             <span
@@ -815,11 +843,11 @@
                 disabled={busyAction !== '' || channel.inherited}
                 on:click={() => void toggleChannel(channel)}
                 data-tooltip={channel.status === 'active'
-                  ? '停用渠道'
-                  : '启用渠道'}
+                  ? '停用通道'
+                  : '启用通道'}
                 aria-label={channel.status === 'active'
-                  ? '停用渠道'
-                  : '启用渠道'}
+                  ? '停用通道'
+                  : '启用通道'}
                 ><svelte:component
                   this={channel.status === 'active' ? PowerOff : Power}
                   size={14}
@@ -843,7 +871,7 @@
           </article>
         {:else}
           <EmptyState className="empty-state"
-            >当前范围还没有通知渠道。</EmptyState
+            >当前范围还没有通知通道。</EmptyState
           >
         {/each}
       </div>
@@ -857,7 +885,7 @@
 
   {#if ruleDialogOpen}<ModalDialog
       title={editingRuleId ? '编辑通知规则' : '新增通知规则'}
-      description="配置巡检结果匹配、通知时段、渠道及每个渠道的消息模板。"
+      description="配置巡检结果匹配、通知时段、通道及每个通道的消息模板。"
       confirmLabel={editingRuleId ? '保存规则' : '新增规则'}
       confirmForm="notification-rule-form"
       size="wide"
@@ -1063,7 +1091,7 @@
           </div>
         </fieldset>
         <fieldset>
-          <legend>通知渠道</legend>
+          <legend>通知通道</legend>
           <div class="check-grid">
             {#each availableChannels.filter((channel) => channel.status === 'active') as channel}<label
                 class="check-row"
@@ -1073,7 +1101,7 @@
                   on:change={() =>
                     updateRuleChannels(toggle(ruleChannelIds, channel.id))}
                 />{channel.name} · {channel.kind}</label
-              >{:else}<p class="muted">请先新增一个可用通知渠道。</p>{/each}
+              >{:else}<p class="muted">请先新增一个可用通知通道。</p>{/each}
           </div>
         </fieldset>
         {#each ruleChannelTemplates as channelTemplate (channelTemplate.channel_id)}
@@ -1085,7 +1113,7 @@
             <FormField label="通知标题"
               ><TextInput
                 value={channelTemplate.subject_template}
-                ariaLabel={`${channel?.name ?? '通知渠道'}标题模板`}
+                ariaLabel={`${channel?.name ?? '通知通道'}标题模板`}
                 on:input={(event) =>
                   updateChannelTemplate(channelTemplate.channel_id, {
                     subject_template: eventValue(event)
@@ -1100,7 +1128,7 @@
                   { value: 'markdown', label: 'Markdown' },
                   { value: 'html', label: 'HTML' }
                 ]}
-                ariaLabel={`${channel?.name ?? '通知渠道'}正文格式`}
+                ariaLabel={`${channel?.name ?? '通知通道'}正文格式`}
                 on:change={(event) =>
                   updateChannelTemplate(channelTemplate.channel_id, {
                     body_format: eventValue(event) as
@@ -1112,7 +1140,7 @@
               ><TextArea
                 rows={5}
                 value={channelTemplate.body_template}
-                ariaLabel={`${channel?.name ?? '通知渠道'}正文模板`}
+                ariaLabel={`${channel?.name ?? '通知通道'}正文模板`}
                 on:input={(event) =>
                   updateChannelTemplate(channelTemplate.channel_id, {
                     body_template: (event.currentTarget as HTMLTextAreaElement)
@@ -1125,7 +1153,7 @@
       </form></ModalDialog
     >{/if}
 
-  <section class="panel">
+  <section class="panel notification-rule-panel">
     <div class="panel-heading notification-heading">
       <div class="notification-heading-copy">
         <h2>通知规则 <small>RULES</small></h2>
@@ -1197,17 +1225,17 @@
       </div>{:else}<div class="rule-list">
         {#each pagedRules as rule}<article class="rule-row">
             <div class="notification-row-start">
-              <input
-                type="checkbox"
-                checked={selectedRuleIds.includes(rule.id)}
-                disabled={busyAction !== ''}
-                aria-label={`选择 ${rule.name}`}
-                on:change={(event) => {
-                  selectedRuleIds = event.currentTarget.checked
-                    ? [...new Set([...selectedRuleIds, rule.id])]
-                    : selectedRuleIds.filter((id) => id !== rule.id);
-                }}
-              /><span class="channel-icon"><Bell size={17} /></span>
+              {#if !rule.inherited}<input
+                  type="checkbox"
+                  checked={selectedRuleIds.includes(rule.id)}
+                  disabled={busyAction !== ''}
+                  aria-label={`选择 ${rule.name}`}
+                  on:change={(event) => {
+                    selectedRuleIds = event.currentTarget.checked
+                      ? [...new Set([...selectedRuleIds, rule.id])]
+                      : selectedRuleIds.filter((id) => id !== rule.id);
+                  }}
+                />{/if}<span class="channel-icon"><Bell size={17} /></span>
             </div>
             <div class="channel-main">
               <button
@@ -1230,20 +1258,22 @@
                       .join('')
                   : '匹配所有请求通知结果'} · {rule.active_start
                   ? `${rule.active_start}–${rule.active_end}（运行环境时区）`
-                  : '全天生效'} · {rule.channel_ids.length} 个渠道</span
+                  : '全天生效'} · {rule.channel_ids.length} 个通道 · {rule.inherited
+                  ? '继承规则'
+                  : '当前范围及下级范围'}</span
               >
             </div>
             <div class="inline-actions">
               <button
                 class="quiet-button"
                 type="button"
-                disabled={busyAction !== ''}
+                disabled={busyAction !== '' || rule.inherited}
                 on:click={() => editRule(rule)}
                 aria-label={`编辑 ${rule.name}`}><Pencil size={14} /></button
               ><button
                 class="quiet-button"
                 type="button"
-                disabled={busyAction !== ''}
+                disabled={busyAction !== '' || rule.inherited}
                 on:click={() => void toggleRule(rule)}
                 data-tooltip={rule.status === 'active'
                   ? '停用规则'
@@ -1253,13 +1283,12 @@
                   this={rule.status === 'active' ? PowerOff : Power}
                   size={14}
                 /></button
-              ><button
+              >{#if !rule.inherited}<button
                 class="quiet-button danger"
                 type="button"
                 disabled={busyAction !== ''}
                 on:click={() => deleteRule(rule)}
-                aria-label={`删除 ${rule.name}`}><Trash2 size={14} /></button
-              >
+                aria-label={`删除 ${rule.name}`}><Trash2 size={14} /></button>{/if}
             </div>
             {#if expandedRuleId === rule.id}<div class="notification-records">
                 {#if recordsLoading}<p class="muted">
@@ -1332,18 +1361,19 @@
       />
     {/if}
   </section>
+  </div>
 
   {#if channelDeleteTargets.length}
     <DeleteConfirmationDialog
       title={channelDeleteTargets.length === 1
-        ? `删除通知渠道“${channelDeleteTargets[0].name}”？`
-        : `删除 ${channelDeleteTargets.length} 个通知渠道？`}
+        ? `删除通知通道“${channelDeleteTargets[0].name}”？`
+        : `删除 ${channelDeleteTargets.length} 个通知通道？`}
       name={channelDeleteTargets.length === 1
         ? channelDeleteTargets[0].name
-        : `删除 ${channelDeleteTargets.length} 个通知渠道`}
+        : `删除 ${channelDeleteTargets.length} 个通知通道`}
       description={channelDeleteTargets.length === 1
-        ? '删除后该通知渠道配置和凭据将一并移除。'
-        : `即将删除所选的 ${channelDeleteTargets.length} 个通知渠道，配置和凭据将一并移除。`}
+        ? '删除后该通知通道配置和凭据将一并移除。'
+        : `即将删除所选的 ${channelDeleteTargets.length} 个通知通道，配置和凭据将一并移除。`}
       impact="此操作不可撤销。"
       busy={busyAction !== ''}
       onCancel={() => (channelDeleteTargets = [])}
@@ -1368,9 +1398,9 @@
     />
   {/if}
   {#if channelDialogOpen}<ModalDialog
-      title="新增通知渠道"
-      description="配置渠道 Provider 和发送参数。"
-      confirmLabel="新增渠道"
+      title="新增通知通道"
+      description="配置通道 Provider 和发送参数。"
+      confirmLabel="新增通道"
       confirmForm="notification-channel-form"
       size="wide"
       busy={busyAction !== ''}
@@ -1395,7 +1425,6 @@
             bind:channelName
             bind:channelKind
             bind:channelRateLimit
-            bind:channelShare
             bind:channelConfig
           />
         </div>
@@ -1405,7 +1434,87 @@
 
 <style>
   .notification-page {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: grid;
+    gap: 1rem;
+    min-width: 0;
+  }
+
+  .notification-summary {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.8rem;
+  }
+  .notification-summary-card {
+    display: grid;
+    min-width: 0;
+    min-height: 88px;
+    padding: 0.8rem 1rem;
+    border: 1px solid var(--theme-border);
+    border-left: 3px solid var(--theme-accent);
+    border-radius: 0.45rem;
+    background: var(--theme-bg-raised);
+  }
+  .notification-summary-card span,
+  .notification-summary-card small {
+    color: var(--theme-fg-muted);
+    font-size: 0.76rem;
+  }
+  .notification-summary-card strong {
+    color: var(--theme-fg-strong);
+    font-size: 1.7rem;
+    line-height: 1.15;
+  }
+  .notification-summary-success {
+    border-left-color: var(--theme-success);
+  }
+  .notification-summary-accent {
+    border-left-color: var(--theme-info);
+  }
+  .notification-workspace {
+    display: grid;
+    grid-template-columns: minmax(220px, 0.27fr) minmax(0, 1fr);
+    gap: 1rem;
+    min-width: 0;
+  }
+  .notification-channel-panel,
+  .notification-rule-panel {
+    min-width: 0;
+  }
+  .notification-channel-panel .panel-heading {
+    align-items: flex-start;
+  }
+  .notification-channel-panel .notification-heading-actions {
+    width: 100%;
+  }
+  .notification-channel-panel .channel-list {
+    gap: 0.6rem;
+  }
+  .notification-channel-panel .channel-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    padding: 0.8rem;
+    border: 1px solid var(--theme-border);
+    border-radius: 0.45rem;
+    background: var(--theme-bg-raised);
+  }
+  .notification-channel-panel .channel-main {
+    gap: 0.25rem;
+  }
+  .notification-channel-panel .channel-status {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .notification-channel-panel .inline-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--theme-border);
+  }
+  .notification-rule-panel .rule-list {
+    gap: 0;
+  }
+  .notification-rule-panel .rule-row {
+    padding: 0.85rem 0.75rem;
   }
 
   .notification-heading {
@@ -1646,7 +1755,7 @@
     }
   }
   @media (max-width: 720px) {
-    .notification-page {
+    .notification-workspace {
       grid-template-columns: minmax(0, 1fr);
     }
 
@@ -1669,6 +1778,9 @@
     }
   }
   @media (max-width: 640px) {
+    .notification-summary {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
     .notification-heading {
       align-items: stretch;
       flex-direction: column;
@@ -1678,6 +1790,15 @@
     }
     .notification-heading-actions {
       justify-content: flex-end;
+    }
+  }
+  @media (max-width: 420px) {
+    .notification-summary-card {
+      min-height: 76px;
+      padding: 0.65rem 0.75rem;
+    }
+    .notification-summary-card strong {
+      font-size: 1.35rem;
     }
   }
 </style>

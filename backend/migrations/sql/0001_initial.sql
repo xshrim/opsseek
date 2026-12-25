@@ -334,26 +334,9 @@ CREATE FUNCTION validate_capability_references() RETURNS trigger
 DECLARE
     b record;
     data jsonb;
-    capability_kind text;
-    inherited_default boolean;
 BEGIN
     IF TG_TABLE_NAME='diagnosis_messages' THEN
-        IF TG_OP='INSERT' THEN
-            NEW.metadata:=NEW.metadata||jsonb_build_object(
-                'skill_version_default',NULLIF(NEW.metadata->>'skill_id','') IS NOT NULL AND NULLIF(NEW.metadata->>'skill_version_id','') IS NULL,
-                'expert_version_default',NULLIF(NEW.metadata->>'expert_id','') IS NOT NULL AND NULLIF(NEW.metadata->>'expert_version_id','') IS NULL,
-                'expert_group_version_default',NULLIF(NEW.metadata->>'expert_group_id','') IS NOT NULL AND NULLIF(NEW.metadata->>'expert_group_version_id','') IS NULL);
-            NEW.metadata:=pin_capability_bindings(NEW.metadata);
-        ELSIF NEW.metadata IS DISTINCT FROM OLD.metadata THEN
-            FOREACH capability_kind IN ARRAY ARRAY['skill','expert','expert_group'] LOOP
-                IF NULLIF(OLD.metadata->>(capability_kind||'_id'),'') IS NULL AND NULLIF(NEW.metadata->>(capability_kind||'_id'),'') IS NOT NULL THEN
-                    SELECT COALESCE((m.metadata->>(capability_kind||'_version_default'))::boolean,false) INTO inherited_default
-                    FROM diagnosis_messages m WHERE m.session_id=NEW.session_id AND m.role='user'
-                      AND m.id<>NEW.id AND m.created_at<=NEW.created_at AND NULLIF(m.metadata->>(capability_kind||'_id'),'') IS NOT NULL
-                    ORDER BY m.created_at DESC,m.id DESC LIMIT 1;
-                    NEW.metadata:=jsonb_set(NEW.metadata,ARRAY[capability_kind||'_version_default'],to_jsonb(COALESCE(inherited_default,false)));
-                END IF;
-            END LOOP;
+        IF TG_OP='INSERT' OR NEW.metadata IS DISTINCT FROM OLD.metadata THEN
             NEW.metadata:=pin_capability_bindings(NEW.metadata);
         END IF;
     ELSIF TG_TABLE_NAME='inspection_tasks' THEN
@@ -369,8 +352,6 @@ BEGIN
         NEW.expert_group_version_id:=(data->>'expert_group_version_id')::text;
     ELSIF TG_TABLE_NAME='inspection_runs' THEN
         NEW.task_snapshot:=pin_capability_bindings(NEW.task_snapshot);
-    ELSIF TG_TABLE_NAME='skill_scope_defaults' THEN
-        PERFORM resolve_capability_version('skill',NEW.skill_id::text,NEW.skill_version_id::text);
     ELSIF TG_TABLE_NAME='expert_group_members' THEN
         PERFORM resolve_capability_version('expert',NEW.expert_id::text,NEW.expert_version_id::text);
     ELSE
@@ -648,6 +629,19 @@ BEGIN
 END;
 $$;
 
+-- Only the installer may refresh the selected unreferenced package, never delete it.
+CREATE FUNCTION assert_skill_package_mutable(owner_id text, package_id text) RETURNS void
+    LANGUAGE plpgsql AS $$
+BEGIN
+    IF current_setting('opsseek.installing_builtin', true) = package_id
+       AND EXISTS (SELECT 1 FROM skills WHERE id = owner_id AND source = 'built-in')
+       AND NOT EXISTS (SELECT 1 FROM capability_references('skill', owner_id, package_id)) THEN
+        RETURN;
+    END IF;
+    PERFORM assert_capability_mutable('skill', owner_id, package_id);
+END;
+$$;
+
 CREATE FUNCTION validate_skill_file() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
@@ -658,32 +652,9 @@ BEGIN
     version_id := CASE WHEN TG_OP='DELETE' THEN OLD.version_id ELSE NEW.version_id END;
     SELECT skill_id INTO owner_id FROM skill_versions WHERE id=version_id;
     IF NOT EXISTS (SELECT 1 FROM skill_versions WHERE id=version_id AND status='draft') THEN
-        PERFORM assert_capability_mutable('skill', owner_id, version_id);
+        PERFORM assert_skill_package_mutable(owner_id, version_id);
     END IF;
     IF TG_OP='DELETE' THEN RETURN OLD; END IF;
-    RETURN NEW;
-END;
-$$;
-
-CREATE FUNCTION validate_skill_scope_default() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-DECLARE
-    skill_scope text;
-    skill_status text;
-    version_skill text;
-    version_status text;
-BEGIN
-    SELECT scope_id, status INTO skill_scope, skill_status
-      FROM skills WHERE id = NEW.skill_id AND deleted_at IS NULL;
-    SELECT skill_id, status INTO version_skill, version_status
-      FROM skill_versions WHERE id = NEW.skill_version_id;
-    IF skill_status IS DISTINCT FROM 'active'
-       OR version_skill IS DISTINCT FROM NEW.skill_id
-       OR version_status IS DISTINCT FROM 'published'
-       OR NOT resource_scope_contains(skill_scope, NEW.scope_id) THEN
-        RAISE EXCEPTION 'default Skill version is unavailable from scope' USING ERRCODE = '23514';
-    END IF;
     RETURN NEW;
 END;
 $$;
@@ -701,7 +672,7 @@ BEGIN
         NEW.content_sha256 IS DISTINCT FROM OLD.content_sha256 OR NEW.origin IS DISTINCT FROM OLD.origin OR
         NEW.issues IS DISTINCT FROM OLD.issues OR NEW.release_note IS DISTINCT FROM OLD.release_note
     ) THEN
-        PERFORM assert_capability_mutable('skill', OLD.skill_id, OLD.id);
+        PERFORM assert_skill_package_mutable(OLD.skill_id, OLD.id);
     END IF;
     RETURN NEW;
 END;
@@ -890,19 +861,16 @@ CREATE TABLE diagnosis_sessions (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     provider_id text,
     model_name text,
-    application_id text,
     application_ids text[] DEFAULT '{}'::text[] NOT NULL,
     application_context jsonb DEFAULT '{}'::jsonb NOT NULL,
     scope_shared boolean DEFAULT false NOT NULL,
     lease_owner text DEFAULT ''::text NOT NULL,
     lease_expires_at timestamp with time zone,
     collaboration smallint DEFAULT 2 NOT NULL,
-    skill_snapshot jsonb DEFAULT '{}'::jsonb NOT NULL,
     CONSTRAINT diagnosis_sessions_application_context_object_check CHECK ((jsonb_typeof(application_context) = 'object'::text)),
     CONSTRAINT diagnosis_sessions_collaboration_check CHECK (((collaboration >= 1) AND (collaboration <= 5))),
     CONSTRAINT diagnosis_sessions_error_code_check CHECK ((length(error_code) <= 120)),
     CONSTRAINT diagnosis_sessions_error_message_check CHECK ((length(error_message) <= 1000)),
-    CONSTRAINT diagnosis_sessions_skill_snapshot_object_check CHECK ((jsonb_typeof(skill_snapshot) = 'object'::text)),
     CONSTRAINT diagnosis_sessions_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'planning'::text, 'collecting'::text, 'analyzing'::text, 'succeeded'::text, 'failed'::text, 'cancelled'::text]))),
     CONSTRAINT diagnosis_sessions_title_check CHECK ((length(title) <= 200))
 );
@@ -1079,16 +1047,6 @@ CREATE TABLE resources (
     CONSTRAINT resources_form_check CHECK ((length(btrim(form)) <= 120))
 );
 
-CREATE TABLE skill_scope_defaults (
-    scope_id text NOT NULL,
-    skill_id text NOT NULL,
-    skill_version_id text NOT NULL,
-    created_by text,
-    updated_by text,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
-);
-
 CREATE VIEW capability_reference_sources AS
  SELECT b.kind AS target_kind,
     b.object_id,
@@ -1142,16 +1100,6 @@ UNION ALL
    FROM ((diagnosis_messages m
      JOIN diagnosis_sessions s ON ((s.id = m.session_id)))
      CROSS JOIN LATERAL capability_bindings(m.metadata) b(kind, object_id, version_id))
-UNION ALL
- SELECT 'skill'::text AS target_kind,
-    d.skill_id AS object_id,
-    d.skill_version_id AS version_id,
-    'scope_default'::text AS kind,
-    d.scope_id AS id,
-    '范围默认技能'::text AS name,
-    d.scope_id AS source_scope,
-    NULL::text AS private_owner
-   FROM skill_scope_defaults d
 UNION ALL
  SELECT b.kind AS target_kind,
     b.object_id,
@@ -1689,7 +1637,6 @@ CREATE TABLE notification_channels (
     scope_id text NOT NULL,
     name text NOT NULL,
     kind text NOT NULL,
-    webhook_url text NOT NULL,
     status text DEFAULT 'active'::text NOT NULL,
     rate_limit_per_minute integer DEFAULT 30 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -1698,13 +1645,11 @@ CREATE TABLE notification_channels (
     updated_by text,
     deleted_at timestamp with time zone,
     config_version integer DEFAULT 1 NOT NULL,
-    share_with_children boolean DEFAULT false NOT NULL,
     CONSTRAINT notification_channels_config_version_check CHECK ((config_version > 0)),
     CONSTRAINT notification_channels_kind_check CHECK (((length(btrim(kind)) >= 1) AND (length(btrim(kind)) <= 80))),
     CONSTRAINT notification_channels_name_check CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 120))),
     CONSTRAINT notification_channels_rate_limit_per_minute_check CHECK (((rate_limit_per_minute >= 1) AND (rate_limit_per_minute <= 600))),
-    CONSTRAINT notification_channels_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text]))),
-    CONSTRAINT notification_channels_webhook_url_check CHECK (((length(btrim(webhook_url)) >= 1) AND (length(btrim(webhook_url)) <= 2000)))
+    CONSTRAINT notification_channels_status_check CHECK ((status = ANY (ARRAY['active'::text, 'disabled'::text])))
 );
 
 CREATE TABLE platforms (
@@ -2000,6 +1945,7 @@ CREATE TABLE skill_files (
 );
 
 CREATE TABLE skill_versions (
+    builtin_source_sha256 text,
     id text DEFAULT (gen_random_uuid())::text NOT NULL,
     skill_id text NOT NULL,
     source_version_id text,
@@ -2156,50 +2102,51 @@ INSERT INTO resource_roles VALUES ('9cc6ce00-5f1e-4cca-be06-bceb4ece9806', 'Reso
 INSERT INTO resource_roles VALUES ('3b78297e-d41a-4911-84ef-e68a66f73440', 'ResourceOperator', true, '2026-10-22 01:22:31.617466+00');
 INSERT INTO resource_roles VALUES ('6007eec6-9c72-4670-9222-59093c573681', 'ResourceViewer', true, '2026-10-22 01:22:31.617466+00');
 
-INSERT INTO resource_schemas VALUES ('ad0acccf-1d89-46ba-9569-3ee348c67f65', 'GenericMiddleware', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '通用中间件', '无法归入具体类型的中间件或平台服务。', 'lucide:Workflow');
-INSERT INTO resource_schemas VALUES ('700df82f-4aca-4624-a6ea-138881c1863b', 'Tempo', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Tempo', 'Tempo 链路追踪服务连接配置。', 'lucide:Activity');
-INSERT INTO resource_schemas VALUES ('21af89e3-2e89-4b18-9574-7df4d6c7c459', 'Jaeger', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Jaeger', 'Jaeger 链路追踪服务连接配置。', 'lucide:Activity');
-INSERT INTO resource_schemas VALUES ('cbaac967-24cb-4a03-8f71-250e2c8365ba', 'Elastic', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:31.617466+00', 'Elastic Observability', 'Elastic 可观测性服务连接配置。', 'iconify:simple-icons:elasticsearch');
-INSERT INTO resource_schemas VALUES ('70bfed51-bd3a-4bf2-8b43-30fb68054868', 'Pod', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '', '', 'lucide:Circle');
-INSERT INTO resource_schemas VALUES ('48c80d07-04e0-4ba8-8743-03986df4c4f4', 'Endpoint', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '服务端点', '业务应用对外提供的访问端点。', 'lucide:ArrowLeftRight');
-INSERT INTO resource_schemas VALUES ('52de74a8-a528-41cb-ad07-117ab1a28559', 'Prometheus', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["url"], "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Prometheus', 'Prometheus 指标查询和告警来源。', 'lucide:Activity');
-INSERT INTO resource_schemas VALUES ('1eeeff00-3fb1-4caa-bb9f-799def2404df', 'Loki', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["url"], "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "tenant_id": {"type": "string", "title": "租户 ID"}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Loki', 'Loki 日志查询来源。', 'lucide:Activity');
-INSERT INTO resource_schemas VALUES ('733f64fd-8296-4002-98a3-f938c1c5d081', 'OceanBase', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "主机", "minLength": 1}, "mode": {"enum": ["mysql", "oracle"], "type": "string", "title": "兼容模式", "default": "mysql"}, "port": {"type": "integer", "title": "端口", "default": 2883, "maximum": 65535, "minimum": 1}, "database": {"type": "string", "title": "数据库名"}, "service_name": {"type": "string", "title": "Service Name"}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:36.368656+00', 'OceanBase', 'OceanBase database resource with unified MySQL and Oracle mode access.', 'lucide:Database');
-INSERT INTO resource_schemas VALUES ('c4531680-54f3-4d8a-96ba-b8bc76bca495', 'Host', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:36.368656+00', 'Host', 'Host connection resource.', 'lucide:Server');
-INSERT INTO resource_schemas VALUES ('dec79f55-80ae-4b19-a9a9-154a8de4856a', 'Docker', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:36.368656+00', 'Docker', 'Docker Engine resource.', 'iconify:simple-icons:docker');
-INSERT INTO resource_schemas VALUES ('0409542e-5b66-446a-b282-60f5a9f2046c', 'TongRDS', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:36.368656+00', 'TongRDS', 'TongRDS database resource.', 'lucide:Database');
+INSERT INTO resource_schemas VALUES ('a2b641d9-1e8b-4f21-965d-8b4c01ad7a7c', 'Alertmanager', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务地址", "format": "uri"}, "token": {"type": "string", "title": "Access Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-11-26 00:00:00+00', 'Alertmanager', 'Alertmanager 告警服务连接配置。', 'lucide:Siren');
+INSERT INTO resource_schemas VALUES ('7bcb5e90-0238-4554-b6ea-9b789c648291', 'Artifact', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["url", "provider", "namespace"], "properties": {"url": {"type": "string", "title": "仓库地址"}, "token": {"type": "string", "title": "Access Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "provider": {"enum": ["oci", "harbor", "docker", "maven", "npm", "generic"], "type": "string", "title": "仓库类型"}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "namespace": {"type": "string", "title": "命名空间"}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '制品仓库', 'Artifact repository resource.', 'lucide:Database');
 INSERT INTO resource_schemas VALUES ('b8614ea0-ddd8-4366-b0b3-ac4daf6c5827', 'Datadog', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:31.617466+00', 'Datadog', 'Datadog 可观测性服务连接配置。', 'lucide:Activity');
-INSERT INTO resource_schemas VALUES ('19f2e289-a042-4071-81bb-581e7a30ad50', 'NotificationChannel', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:31.617466+00', '通知渠道', 'Webhook、邮件或其他通知目标。', 'lucide:Bell');
-INSERT INTO resource_schemas VALUES ('de85d322-5744-4ae6-a843-30dd3106fab5', 'Runbook', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:31.617466+00', '运行手册', '可供运维流程引用的运行手册。', 'lucide:BookOpen');
-INSERT INTO resource_schemas VALUES ('cdbbbc42-cd09-47c9-af20-9815b6cc521c', 'Namespace', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '', '', 'lucide:Circle');
-INSERT INTO resource_schemas VALUES ('9fe57350-a502-49c5-a610-4071329e3f3b', 'Node', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '', '', 'lucide:Circle');
-INSERT INTO resource_schemas VALUES ('2c7f38be-a5b9-4d61-aa90-98859aebb4a6', 'Workload', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '', '', 'lucide:Circle');
-INSERT INTO resource_schemas VALUES ('46ee0a19-3759-4650-a31c-245d9f0f2edc', 'Service', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '', '', 'lucide:Circle');
-INSERT INTO resource_schemas VALUES ('0b0d572a-f707-4edc-bb7f-afdc8cdbb554', 'Ingress', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '', '', 'lucide:Circle');
-INSERT INTO resource_schemas VALUES ('ce4780eb-602c-4263-9a15-4a845e87d45f', 'Model', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '', '', 'lucide:Circle');
+INSERT INTO resource_schemas VALUES ('dec79f55-80ae-4b19-a9a9-154a8de4856a', 'Docker', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:36.368656+00', 'Docker', 'Docker Engine resource.', 'iconify:simple-icons:docker');
+INSERT INTO resource_schemas VALUES ('97df70dc-7873-43a8-a1b4-4bb71515c6b3', 'Elasticsearch', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务地址", "minLength": 1}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Elasticsearch', 'Elasticsearch 文档数据库资源，支持集群、索引和分片诊断。', 'iconify:simple-icons:elasticsearch');
+INSERT INTO resource_schemas VALUES ('48c80d07-04e0-4ba8-8743-03986df4c4f4', 'Endpoint', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '服务端点', '业务应用对外提供的访问端点。', 'lucide:ArrowLeftRight');
 INSERT INTO resource_schemas VALUES ('758d1deb-b625-4899-995e-d5bbb5bb1ff9', 'GenericAPI', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '通用 API', '可通过 HTTP 访问的外部 API。', 'lucide:ArrowLeftRight');
-INSERT INTO resource_schemas VALUES ('9e58deb0-bb72-4a72-9873-eb6828f2b90c', 'Redis', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "主机", "minLength": 1}, "port": {"type": "integer", "title": "端口", "default": 6379, "maximum": 65535, "minimum": 1}, "database": {"type": "integer", "title": "数据库编号", "default": 0, "minimum": 0}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Redis', 'Redis resource with unified Direct/Agent read-only tools.', 'iconify:simple-icons:redis');
+INSERT INTO resource_schemas VALUES ('ad0acccf-1d89-46ba-9569-3ee348c67f65', 'GenericMiddleware', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '通用中间件', '无法归入具体类型的中间件或平台服务。', 'lucide:Workflow');
+INSERT INTO resource_schemas VALUES ('c4531680-54f3-4d8a-96ba-b8bc76bca495', 'Host', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:36.368656+00', 'Host', 'Host connection resource.', 'lucide:Server');
+INSERT INTO resource_schemas VALUES ('0b0d572a-f707-4edc-bb7f-afdc8cdbb554', 'Ingress', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '', '', 'lucide:Circle');
+INSERT INTO resource_schemas VALUES ('21af89e3-2e89-4b18-9574-7df4d6c7c459', 'Jaeger', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务地址", "format": "uri"}, "token": {"type": "string", "title": "Access Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Jaeger', 'Jaeger 链路追踪服务连接配置。', 'lucide:Activity');
+INSERT INTO resource_schemas VALUES ('60d47c8f-b618-4b8c-853c-34b28099d0cd', 'Kafka', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"brokers": {"type": "array", "items": {"type": "string", "minLength": 1}, "title": "Broker 地址", "minItems": 1}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}, "tls_server_name": {"type": "string", "title": "TLS Server Name"}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '消息队列', 'Kafka resource with unified Direct/Agent access.', 'iconify:simple-icons:apache-kafka');
+INSERT INTO resource_schemas VALUES ('27625acc-687a-447c-9169-68982682b1cb', 'KnowledgeBase', 2, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["source_type"], "properties": {"top_k": {"type": "integer", "title": "返回片段数", "default": 5, "maximum": 20, "minimum": 1}, "api_key": {"type": "string", "title": "数据集 API Key", "sensitive": true}, "base_url": {"type": "string", "title": "服务地址", "format": "uri", "description": "例如 https://api.dify.ai/v1。"}, "documents": {"type": "array", "items": {"type": "object", "required": ["id", "content"], "properties": {"id": {"type": "string", "maxLength": 200, "minLength": 1}, "title": {"type": "string", "maxLength": 500}, "content": {"type": "string", "maxLength": 200000, "minLength": 1}, "metadata": {"type": "object"}, "source_uri": {"type": "string", "maxLength": 2000}, "updated_at": {"type": "string", "format": "date-time"}}, "additionalProperties": false}, "title": "托管文档", "maxItems": 10000}, "dataset_id": {"type": "string", "title": "数据集 ID"}, "source_type": {"enum": ["local", "dify"], "type": "string", "title": "知识来源", "default": "local"}, "search_method": {"enum": ["hybrid_search", "semantic_search", "keyword_search", "full_text_search"], "type": "string", "title": "检索方式", "default": "hybrid_search"}, "embedding_model": {"type": "string", "title": "向量模型", "description": "模型需声明 embedding 能力并支持 1536 维输出。"}, "score_threshold": {"type": "number", "title": "相关度阈值", "default": 0.5, "maximum": 1, "minimum": 0}, "embedding_provider_id": {"type": "string", "title": "向量模型 Provider ID", "description": "本地托管文档使用的 embedding Provider。"}, "score_threshold_enabled": {"type": "boolean", "title": "启用相关度阈值", "default": false}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:35.732849+00', '知识库', '按 Scope 管理、可索引并提供可追溯片段的知识文档集合。', 'lucide:BookOpen');
 INSERT INTO resource_schemas VALUES ('4553e23c-dedf-42b7-81c2-beab20cb7ba6', 'Kubernetes', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"server": {"type": "string"}, "connection_mode": {"enum": ["kubeconfig", "endpoint"], "type": "string"}, "skip_tls_verify": {"type": "boolean"}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Kubernetes', 'Kubernetes cluster resource.', 'iconify:simple-icons:kubernetes');
-INSERT INTO resource_schemas VALUES ('60d47c8f-b618-4b8c-853c-34b28099d0cd', 'Kafka', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"tls": {"type": "boolean", "title": "启用 TLS", "default": false}, "brokers": {"type": "array", "items": {"type": "string", "minLength": 1}, "title": "Broker 地址", "minItems": 1}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}, "tls_server_name": {"type": "string", "title": "TLS Server Name"}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '消息队列', 'Kafka resource with unified Direct/Agent access.', 'iconify:simple-icons:apache-kafka');
-INSERT INTO resource_schemas VALUES ('d641d0a1-bef4-4cb8-b078-2cb1364b01db', 'RocketMQ', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"namespace": {"type": "string", "title": "Namespace"}, "broker_addr": {"type": "string", "title": "Broker 地址"}, "namesrv_addrs": {"type": "array", "items": {"type": "string", "minLength": 1}, "title": "NameServer 地址", "minItems": 1}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-12-04 00:00:00+00', '消息队列', 'RocketMQ resource with unified Direct/Agent read-only tools.', 'iconify:simple-icons:apache');
-INSERT INTO resource_schemas VALUES ('d4af3cce-4312-449d-9a63-45a2986e45a9', 'PostgreSQL', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "主机", "minLength": 1}, "port": {"type": "integer", "title": "端口", "default": 5432, "maximum": 65535, "minimum": 1}, "database": {"type": "string", "title": "数据库", "minLength": 1}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'PostgreSQL', 'PostgreSQL database resource with Direct/Agent access.', 'iconify:simple-icons:postgresql');
-INSERT INTO resource_schemas VALUES ('faf6837b-bfbc-4236-b0ef-99952f68042c', 'MySQL', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "主机", "minLength": 1}, "port": {"type": "integer", "title": "端口", "default": 3306, "maximum": 65535, "minimum": 1}, "database": {"type": "string", "title": "数据库", "minLength": 1}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:36.368656+00', 'MySQL', 'MySQL database resource with Direct/Agent access.', 'lucide:Database');
-INSERT INTO resource_schemas VALUES ('455d7d3f-53a2-4dfc-8214-ec60815edaf0', 'Oracle', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"sid": {"type": "string", "title": "SID"}, "tls": {"type": "boolean", "title": "启用 TCPS", "default": false}, "host": {"type": "string", "title": "主机", "minLength": 1}, "port": {"type": "integer", "title": "端口", "default": 1521, "maximum": 65535, "minimum": 1}, "service_name": {"type": "string", "title": "Service Name"}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:36.368656+00', 'Oracle', 'Oracle database resource with unified Direct/Agent access.', 'lucide:Database');
-INSERT INTO resource_schemas VALUES ('97df70dc-7873-43a8-a1b4-4bb71515c6b3', 'Elasticsearch', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "minLength": 1}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Elasticsearch', 'Elasticsearch 文档数据库资源，支持集群、索引和分片诊断。', 'iconify:simple-icons:elasticsearch');
-INSERT INTO resource_schemas VALUES ('b3d2e3a1-7f4e-4d6b-9a2c-1f8e6b5c4d30', 'MongoDB', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "主机", "minLength": 1}, "port": {"type": "integer", "title": "端口", "default": 27017, "maximum": 65535, "minimum": 1}, "database": {"type": "string", "title": "数据库"}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "auth_source": {"type": "string", "title": "认证数据库", "default": "admin"}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-11-27 00:00:00+00', 'MongoDB', 'MongoDB 文档数据库资源，支持 Direct 和 Agent 只读诊断工具。', 'iconify:simple-icons:mongodb');
+INSERT INTO resource_schemas VALUES ('1eeeff00-3fb1-4caa-bb9f-799def2404df', 'Loki', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务地址", "format": "uri"}, "token": {"type": "string", "title": "Access Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "tenant_id": {"type": "string", "title": "租户 ID"}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Loki', 'Loki 日志查询来源。', 'lucide:Activity');
 INSERT INTO resource_schemas VALUES ('15eeb9c9-9176-4cab-8efd-b7ad841ce10f', 'MCP', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:31.617466+00', '工具接入', '提供受控工具能力的 MCP 服务。', 'lucide:Waypoints');
-INSERT INTO resource_schemas VALUES ('840402b4-fd25-4e7a-8c1e-5e4b659d4ffb', 'MCP', 2, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["transport"], "properties": {"url": {"type": "string", "title": "服务 URL"}, "command": {"type": "string", "title": "启动命令"}, "transport": {"enum": ["stdio", "streamable_http"], "type": "string", "title": "传输方式"}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '工具接入', '提供受控工具能力的 MCP 服务；运行时接入在 T14 实施。', 'lucide:Waypoints');
-INSERT INTO resource_schemas VALUES ('7bcb5e90-0238-4554-b6ea-9b789c648291', 'Artifact', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "仓库 URL"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "provider": {"enum": ["oci", "harbor", "docker", "maven", "npm", "generic"], "type": "string", "title": "仓库类型"}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "namespace": {"type": "string", "title": "命名空间"}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '制品仓库', 'Artifact repository resource.', 'lucide:Database');
+INSERT INTO resource_schemas VALUES ('840402b4-fd25-4e7a-8c1e-5e4b659d4ffb', 'MCP', 2, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["transport"], "properties": {"url": {"type": "string", "title": "服务地址"}, "command": {"type": "string", "title": "启动命令"}, "transport": {"enum": ["stdio", "streamable_http"], "type": "string", "title": "传输方式"}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '工具接入', '提供受控工具能力的 MCP 服务；运行时接入在 T14 实施。', 'lucide:Waypoints');
 INSERT INTO resource_schemas VALUES ('6189420f-4b89-4541-a544-59cd10010fed', 'MCP', 3, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["transport", "url"], "properties": {"url": {"type": "string", "title": "Server 地址", "format": "uri"}, "transport": {"enum": ["streamable_http", "sse"], "type": "string", "title": "传输方式"}, "tool_allowlist": {"type": "array", "items": {"type": "string", "maxLength": 128}, "title": "工具白名单"}, "request_headers": {"type": "object", "title": "请求 Header", "additionalProperties": {"type": "string"}}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 120, "maximum": 600, "minimum": 1}, "max_response_bytes": {"type": "integer", "title": "响应体大小限制（字节）", "default": 4194304, "maximum": 16777216, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '工具接入', '通过 Streamable HTTP 或 SSE 接入 MCP 服务。Token 加密后保存在资源本身；工具白名单支持通配符，空白表示不限制。', 'lucide:Waypoints');
-INSERT INTO resource_schemas VALUES ('ba44185e-363a-4ab7-b2c2-632b3dcb830b', 'Nacos', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "主机", "minLength": 1}, "port": {"type": "integer", "title": "端口", "default": 8848, "maximum": 65535, "minimum": 1}, "scheme": {"enum": ["http", "https"], "type": "string", "title": "协议", "default": "http"}, "context_path": {"type": "string", "title": "上下文路径", "default": "/nacos"}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:37.318307+00', '注册中心和配置中心', 'Nacos service registry and configuration center resource.', 'lucide:Network');
-INSERT INTO resource_schemas VALUES ('b03332f0-36e8-4e1d-93b7-8ddac0ceb302', 'RabbitMQ', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "Management API URL", "minLength": 1}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:36.368656+00', '消息队列', 'RabbitMQ Management API resource with unified Direct/Agent access.', 'iconify:simple-icons:rabbitmq');
+INSERT INTO resource_schemas VALUES ('3d8ed7ab-62f3-4bc5-843e-e0907c6ae6c4', 'MinIO', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"region": {"type": "string"}, "endpoint": {"type": "string", "minLength": 1}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "timeout_seconds": {"type": "integer", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:38.285744+00', '对象存储', 'MinIO object storage resource with unified Direct/Agent access.', 'lucide:Database');
+INSERT INTO resource_schemas VALUES ('ce4780eb-602c-4263-9a15-4a845e87d45f', 'Model', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '', '', 'lucide:Circle');
+INSERT INTO resource_schemas VALUES ('b3d2e3a1-7f4e-4d6b-9a2c-1f8e6b5c4d30', 'MongoDB', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "数据库主机", "minLength": 1}, "port": {"type": "integer", "title": "端口", "default": 27017, "maximum": 65535, "minimum": 1}, "database": {"type": "string", "title": "数据库名", "default": "admin"}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-11-27 00:00:00+00', 'MongoDB', 'MongoDB 文档数据库资源，支持 Direct 和 Agent 只读诊断工具。', 'iconify:simple-icons:mongodb');
+INSERT INTO resource_schemas VALUES ('faf6837b-bfbc-4236-b0ef-99952f68042c', 'MySQL', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "主机", "minLength": 1}, "port": {"type": "integer", "title": "端口", "default": 3306, "maximum": 65535, "minimum": 1}, "database": {"type": "string", "title": "数据库", "minLength": 1}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:36.368656+00', 'MySQL', 'MySQL database resource with Direct/Agent access.', 'lucide:Database');
+INSERT INTO resource_schemas VALUES ('ba44185e-363a-4ab7-b2c2-632b3dcb830b', 'Nacos', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "服务地址", "format": "uri", "minLength": 1}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:37.318307+00', '注册中心和配置中心', 'Nacos service registry and configuration center resource.', 'lucide:Network');
+INSERT INTO resource_schemas VALUES ('cdbbbc42-cd09-47c9-af20-9815b6cc521c', 'Namespace', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '', '', 'lucide:Circle');
 INSERT INTO resource_schemas VALUES ('0468a3c9-98ac-4450-9f7f-21b71f76a9ef', 'NATS', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "NATS 地址", "minLength": 1}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "monitoring_url": {"type": "string", "title": "监控地址"}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-11-26 03:30:00+00', '消息队列', 'NATS resource with Direct and Agent access.', 'iconify:simple-icons:natsdotio');
-INSERT INTO resource_schemas VALUES ('3d8ed7ab-62f3-4bc5-843e-e0907c6ae6c4', 'MinIO', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"region": {"type": "string"}, "secure": {"type": "boolean", "default": false}, "endpoint": {"type": "string", "minLength": 1}, "timeout_seconds": {"type": "integer", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:38.285744+00', '对象存储', 'MinIO object storage resource with unified Direct/Agent access.', 'lucide:Database');
-INSERT INTO resource_schemas VALUES ('97eaf9fc-7736-45d8-94ff-2d6e5d1aa5a9', 'Repository', 2, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "Git 仓库 URL"}, "path": {"type": "string", "title": "Bundle 工作副本路径", "readOnly": true}, "endpoint": {"type": "string", "title": "仓库端点（分支:commit ID）", "readOnly": true}, "provider": {"type": "string", "title": "代码托管平台"}, "s3_bucket": {"type": "string", "title": "S3 Bucket", "readOnly": true}, "s3_prefix": {"type": "string", "title": "S3 Prefix", "readOnly": true}, "s3_endpoint": {"type": "string", "title": "S3 Endpoint", "readOnly": true}, "storage_key": {"type": "string", "title": "Bundle 存储键", "readOnly": true}, "default_branch": {"type": "string", "title": "默认分支"}, "storage_backend": {"enum": ["local", "postgres", "s3"], "type": "string", "title": "Bundle 存储后端", "readOnly": true}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '代码仓库', '支持实时 Git 仓库和上传 Bundle 仓库的代码上下文资源。', 'lucide:FolderGit2');
-INSERT INTO resource_schemas VALUES ('85ec4ec7-01f5-4b66-b7f4-8f08697c7c3a', 'Skywalking', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-11-16 05:39:31.517241+00', 'Skywalking', 'Skywalking distributed tracing resource.', 'lucide:Route');
-INSERT INTO resource_schemas VALUES ('a2b641d9-1e8b-4f21-965d-8b4c01ad7a7c', 'Alertmanager', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务 URL", "format": "uri"}, "token": {"type": "string", "title": "访问 Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-11-26 00:00:00+00', 'Alertmanager', 'Alertmanager 告警服务连接配置。', 'lucide:Siren');
-INSERT INTO resource_schemas VALUES ('27625acc-687a-447c-9169-68982682b1cb', 'KnowledgeBase', 2, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["source_type"], "properties": {"top_k": {"type": "integer", "title": "返回片段数", "default": 5, "maximum": 20, "minimum": 1}, "api_key": {"type": "string", "title": "Dify Dataset API Key", "sensitive": true}, "base_url": {"type": "string", "title": "Dify API 根地址", "format": "uri", "description": "例如 https://api.dify.ai/v1。"}, "documents": {"type": "array", "items": {"type": "object", "required": ["id", "content"], "properties": {"id": {"type": "string", "maxLength": 200, "minLength": 1}, "title": {"type": "string", "maxLength": 500}, "content": {"type": "string", "maxLength": 200000, "minLength": 1}, "metadata": {"type": "object"}, "source_uri": {"type": "string", "maxLength": 2000}, "updated_at": {"type": "string", "format": "date-time"}}, "additionalProperties": false}, "title": "托管文档", "maxItems": 10000}, "dataset_id": {"type": "string", "title": "Dify Dataset ID"}, "source_type": {"enum": ["local", "dify"], "type": "string", "title": "知识来源", "default": "local"}, "search_method": {"enum": ["hybrid_search", "semantic_search", "keyword_search", "full_text_search"], "type": "string", "title": "检索方式", "default": "hybrid_search"}, "embedding_model": {"type": "string", "title": "向量模型", "description": "模型需声明 embedding 能力并支持 1536 维输出。"}, "score_threshold": {"type": "number", "title": "相关度阈值", "default": 0.5, "maximum": 1, "minimum": 0}, "embedding_provider_id": {"type": "string", "title": "向量模型 Provider ID", "description": "本地托管文档使用的 embedding Provider。"}, "score_threshold_enabled": {"type": "boolean", "title": "启用相关度阈值", "default": false}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:35.732849+00', '知识库', '按 Scope 管理、可索引并提供可追溯片段的知识文档集合。', 'lucide:BookOpen');
+INSERT INTO resource_schemas VALUES ('7f42fbf3-244e-465d-a2ad-110751231b31', 'Nginx', 1, '{"type": "object", "properties": {"port": {"type": "integer", "maximum": 65535, "minimum": 1}, "hosts": {"type": "array", "items": {"type": "string", "minLength": 1}, "maxItems": 16, "minItems": 1, "uniqueItems": true}, "stub_url": {"type": "string"}, "username": {"type": "string"}, "error_log": {"type": "string"}, "access_log": {"type": "string"}, "auth_method": {"enum": ["key", "password"]}, "config_path": {"type": "string"}, "replica_refs": {"type": "array", "items": {"type": "string", "minLength": 1}, "maxItems": 15, "uniqueItems": true}, "service_name": {"type": "string"}, "timeout_seconds": {"type": "integer", "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-12-25 00:00:00+00', 'Nginx', '通过 SSH 或本机 MCP 只读采集服务状态、配置、日志和 stub_status。', 'iconify:simple-icons:nginx');
+INSERT INTO resource_schemas VALUES ('9fe57350-a502-49c5-a610-4071329e3f3b', 'Node', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '', '', 'lucide:Circle');
+INSERT INTO resource_schemas VALUES ('19f2e289-a042-4071-81bb-581e7a30ad50', 'NotificationChannel', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:31.617466+00', '通知渠道', 'Webhook、邮件或其他通知目标。', 'lucide:Bell');
+INSERT INTO resource_schemas VALUES ('733f64fd-8296-4002-98a3-f938c1c5d081', 'OceanBase', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "主机", "minLength": 1}, "mode": {"enum": ["mysql", "oracle"], "type": "string", "title": "兼容模式", "default": "mysql"}, "port": {"type": "integer", "title": "端口", "default": 2883, "maximum": 65535, "minimum": 1}, "database": {"type": "string", "title": "数据库名"}, "service_name": {"type": "string", "title": "Service Name"}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:36.368656+00', 'OceanBase', 'OceanBase database resource with unified MySQL and Oracle mode access.', 'lucide:Database');
+INSERT INTO resource_schemas VALUES ('455d7d3f-53a2-4dfc-8214-ec60815edaf0', 'Oracle', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"sid": {"type": "string", "title": "SID"}, "tls": {"type": "boolean", "title": "启用 TCPS", "default": false}, "host": {"type": "string", "title": "主机", "minLength": 1}, "port": {"type": "integer", "title": "端口", "default": 1521, "maximum": 65535, "minimum": 1}, "service_name": {"type": "string", "title": "Service Name"}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:36.368656+00', 'Oracle', 'Oracle database resource with unified Direct/Agent access.', 'lucide:Database');
+INSERT INTO resource_schemas VALUES ('70bfed51-bd3a-4bf2-8b43-30fb68054868', 'Pod', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '', '', 'lucide:Circle');
+INSERT INTO resource_schemas VALUES ('d4af3cce-4312-449d-9a63-45a2986e45a9', 'PostgreSQL', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "主机", "minLength": 1}, "port": {"type": "integer", "title": "端口", "default": 5432, "maximum": 65535, "minimum": 1}, "database": {"type": "string", "title": "数据库", "minLength": 1}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'PostgreSQL', 'PostgreSQL database resource with Direct/Agent access.', 'iconify:simple-icons:postgresql');
+INSERT INTO resource_schemas VALUES ('52de74a8-a528-41cb-ad07-117ab1a28559', 'Prometheus', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务地址", "format": "uri"}, "token": {"type": "string", "title": "Access Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Prometheus', 'Prometheus 指标查询和告警来源。', 'lucide:Activity');
+INSERT INTO resource_schemas VALUES ('b03332f0-36e8-4e1d-93b7-8ddac0ceb302', 'RabbitMQ', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "Management API 地址", "minLength": 1}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:36.368656+00', '消息队列', 'RabbitMQ Management API resource with unified Direct/Agent access.', 'iconify:simple-icons:rabbitmq');
+INSERT INTO resource_schemas VALUES ('9e58deb0-bb72-4a72-9873-eb6828f2b90c', 'Redis', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"host": {"type": "string", "title": "主机", "minLength": 1}, "port": {"type": "integer", "title": "端口", "default": 6379, "maximum": 65535, "minimum": 1}, "database": {"type": "integer", "title": "数据库编号", "default": 0, "minimum": 0}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Redis', 'Redis resource with unified Direct/Agent read-only tools.', 'iconify:simple-icons:redis');
+INSERT INTO resource_schemas VALUES ('97eaf9fc-7736-45d8-94ff-2d6e5d1aa5a9', 'Repository', 2, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "仓库地址"}, "path": {"type": "string", "title": "Bundle 工作副本路径", "readOnly": true}, "endpoint": {"type": "string", "title": "仓库端点（分支:commit ID）", "readOnly": true}, "provider": {"type": "string", "title": "代码托管平台"}, "s3_bucket": {"type": "string", "title": "S3 Bucket", "readOnly": true}, "s3_prefix": {"type": "string", "title": "S3 Prefix", "readOnly": true}, "s3_endpoint": {"type": "string", "title": "S3 Endpoint", "readOnly": true}, "storage_key": {"type": "string", "title": "Bundle 存储键", "readOnly": true}, "default_branch": {"type": "string", "title": "默认分支"}, "storage_backend": {"enum": ["local", "postgres", "s3"], "type": "string", "title": "Bundle 存储后端", "readOnly": true}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', '代码仓库', '支持实时 Git 仓库和上传 Bundle 仓库的代码上下文资源。', 'lucide:FolderGit2');
+INSERT INTO resource_schemas VALUES ('d641d0a1-bef4-4cb8-b078-2cb1364b01db', 'RocketMQ', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"namespace": {"type": "string", "title": "Namespace"}, "broker_addr": {"type": "string", "title": "Broker 地址"}, "namesrv_addrs": {"type": "array", "items": {"type": "string", "minLength": 1}, "title": "NameServer 地址", "minItems": 1}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 10, "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-12-04 00:00:00+00', '消息队列', 'RocketMQ resource with unified Direct/Agent read-only tools.', 'iconify:simple-icons:apache');
+INSERT INTO resource_schemas VALUES ('de85d322-5744-4ae6-a843-30dd3106fab5', 'Runbook', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:31.617466+00', '运行手册', '可供运维流程引用的运行手册。', 'lucide:BookOpen');
+INSERT INTO resource_schemas VALUES ('46ee0a19-3759-4650-a31c-245d9f0f2edc', 'Service', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '', '', 'lucide:Circle');
+INSERT INTO resource_schemas VALUES ('85ec4ec7-01f5-4b66-b7f4-8f08697c7c3a', 'Skywalking', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务地址", "format": "uri"}, "token": {"type": "string", "title": "Access Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-11-16 05:39:31.517241+00', 'Skywalking', 'Skywalking distributed tracing resource.', 'lucide:Route');
+INSERT INTO resource_schemas VALUES ('700df82f-4aca-4624-a6ea-138881c1863b', 'Tempo', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "properties": {"url": {"type": "string", "title": "服务地址", "format": "uri"}, "token": {"type": "string", "title": "Access Token", "sensitive": true}, "password": {"type": "string", "title": "密码", "sensitive": true}, "username": {"type": "string", "title": "用户名", "sensitive": true}, "tls_insecure": {"type": "boolean", "title": "跳过 TLS 校验", "default": false}, "timeout_seconds": {"type": "integer", "title": "超时时间（秒）", "default": 60, "maximum": 600, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:31.617466+00', 'Tempo', 'Tempo 链路追踪服务连接配置。', 'lucide:Activity');
+INSERT INTO resource_schemas VALUES ('7f42fbf3-244e-465d-a2ad-110751231b32', 'TongHttpServer', 1, '{"type": "object", "properties": {"port": {"type": "integer", "maximum": 65535, "minimum": 1}, "hosts": {"type": "array", "items": {"type": "string", "minLength": 1}, "maxItems": 16, "minItems": 1, "uniqueItems": true}, "stub_url": {"type": "string"}, "username": {"type": "string"}, "error_log": {"type": "string"}, "access_log": {"type": "string"}, "auth_method": {"enum": ["key", "password"]}, "config_path": {"type": "string"}, "replica_refs": {"type": "array", "items": {"type": "string", "minLength": 1}, "maxItems": 15, "uniqueItems": true}, "service_name": {"type": "string"}, "timeout_seconds": {"type": "integer", "maximum": 300, "minimum": 1}}, "additionalProperties": false}', 'active', '2026-12-25 00:00:00+00', 'TongHttpServer', '通过 SSH 或本机 MCP 只读采集服务状态、配置、日志和 stub_status。', 'lucide:Server');
+INSERT INTO resource_schemas VALUES ('0409542e-5b66-446a-b282-60f5a9f2046c', 'TongRDS', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'active', '2026-10-22 01:22:36.368656+00', 'TongRDS', 'TongRDS database resource.', 'lucide:Database');
 INSERT INTO resource_schemas VALUES ('61fc92cd-9c8e-42f5-b09e-26cf2448cd39', 'Workflow', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "required": ["version", "nodes", "edges", "enabled"], "properties": {"edges": {"type": "array", "items": {"type": "object", "required": ["from", "to"], "properties": {"to": {"type": "string"}, "from": {"type": "string"}}, "additionalProperties": false}, "maxItems": 1000}, "nodes": {"type": "array", "items": {"type": "object", "required": ["id", "type", "name"], "properties": {"id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,119}$"}, "name": {"type": "string", "maxLength": 200, "minLength": 1}, "type": {"enum": ["agent", "skill", "tool", "retrieval", "parallel", "approval"], "type": "string"}, "retry": {"type": "object", "properties": {"max_attempts": {"type": "integer", "maximum": 10, "minimum": 0}, "backoff_seconds": {"type": "integer", "maximum": 3600, "minimum": 0}}, "additionalProperties": false}, "config": {"type": "object"}, "timeout_seconds": {"type": "integer", "maximum": 3600, "minimum": 0}}, "additionalProperties": false}, "maxItems": 200, "minItems": 1}, "enabled": {"type": "boolean"}, "version": {"type": "integer", "minimum": 1}, "description": {"type": "string", "maxLength": 2000}}, "additionalProperties": false}', 'active', '2026-10-22 01:22:35.732849+00', 'AI 工作流', '由 Agent、Skill、Tool、检索、并行和审批节点组成的版本化 DAG。', 'lucide:Circle');
+INSERT INTO resource_schemas VALUES ('2c7f38be-a5b9-4d61-aa90-98859aebb4a6', 'Workload', 1, '{"type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "additionalProperties": true}', 'disabled', '2026-10-22 01:22:31.617466+00', '', '', 'lucide:Circle');
 
 INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'audit:read');
 INSERT INTO role_permissions VALUES ('a6448a92-25b1-4191-84e3-86e8a013d59a', 'inspection:execute');
@@ -2557,7 +2504,7 @@ ALTER TABLE ONLY inspection_run_notifications
     ADD CONSTRAINT inspection_run_notifications_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY inspection_run_notifications
-    ADD CONSTRAINT inspection_run_notifications_run_channel_unique UNIQUE (run_id, channel_id);
+    ADD CONSTRAINT inspection_run_notifications_run_rule_channel_unique UNIQUE (run_id, rule_id, channel_id);
 
 ALTER TABLE ONLY inspection_run_targets
     ADD CONSTRAINT inspection_run_targets_pkey PRIMARY KEY (run_id, resource_id);
@@ -2703,9 +2650,6 @@ ALTER TABLE ONLY sessions
 ALTER TABLE ONLY skill_files
     ADD CONSTRAINT skill_files_pkey PRIMARY KEY (version_id, path);
 
-ALTER TABLE ONLY skill_scope_defaults
-    ADD CONSTRAINT skill_scope_defaults_pkey PRIMARY KEY (scope_id);
-
 ALTER TABLE ONLY skill_versions
     ADD CONSTRAINT skill_versions_pkey PRIMARY KEY (id);
 
@@ -2781,7 +2725,9 @@ CREATE INDEX diagnosis_session_reports ON diagnosis_reports USING btree (session
 
 CREATE INDEX diagnosis_sessions_actor_idx ON diagnosis_sessions USING btree (actor_user_id, created_at DESC);
 
-CREATE INDEX diagnosis_sessions_application_idx ON diagnosis_sessions USING btree (application_id) WHERE (application_id IS NOT NULL);
+CREATE UNIQUE INDEX skill_versions_label_unique
+    ON skill_versions (skill_id, btrim(document #>> '{frontmatter,metadata,version}'))
+    WHERE deleted_at IS NULL;
 
 CREATE INDEX diagnosis_sessions_recoverable_idx ON diagnosis_sessions USING btree (status, lease_expires_at, updated_at) WHERE (status = ANY (ARRAY['queued'::text, 'planning'::text, 'collecting'::text, 'analyzing'::text]));
 
@@ -2997,8 +2943,6 @@ CREATE TRIGGER capability_bindings_validate BEFORE INSERT OR UPDATE ON inspectio
 
 CREATE TRIGGER capability_bindings_validate BEFORE INSERT OR UPDATE ON resources FOR EACH ROW EXECUTE FUNCTION validate_capability_references();
 
-CREATE TRIGGER capability_bindings_validate BEFORE INSERT OR UPDATE ON skill_scope_defaults FOR EACH ROW EXECUTE FUNCTION validate_capability_references();
-
 CREATE TRIGGER capability_lock BEFORE INSERT OR DELETE OR UPDATE ON capability_uses FOR EACH STATEMENT EXECUTE FUNCTION lock_capability_catalog();
 
 CREATE TRIGGER capability_lock BEFORE INSERT OR DELETE OR UPDATE ON diagnosis_messages FOR EACH STATEMENT EXECUTE FUNCTION lock_capability_catalog();
@@ -3020,8 +2964,6 @@ CREATE TRIGGER capability_lock BEFORE INSERT OR DELETE OR UPDATE ON inspection_t
 CREATE TRIGGER capability_lock BEFORE INSERT OR DELETE OR UPDATE ON resources FOR EACH STATEMENT EXECUTE FUNCTION lock_capability_catalog();
 
 CREATE TRIGGER capability_lock BEFORE INSERT OR DELETE OR UPDATE ON skill_files FOR EACH STATEMENT EXECUTE FUNCTION lock_capability_catalog();
-
-CREATE TRIGGER capability_lock BEFORE INSERT OR DELETE OR UPDATE ON skill_scope_defaults FOR EACH STATEMENT EXECUTE FUNCTION lock_capability_catalog();
 
 CREATE TRIGGER capability_lock BEFORE INSERT OR DELETE OR UPDATE ON skill_versions FOR EACH STATEMENT EXECUTE FUNCTION lock_capability_catalog();
 
@@ -3106,8 +3048,6 @@ CREATE TRIGGER scopes_authorization_revision_write AFTER INSERT OR DELETE ON sco
 CREATE TRIGGER scopes_validate_parent BEFORE INSERT OR UPDATE OF tenant_id, scope_type, parent_scope_id ON scopes FOR EACH ROW EXECUTE FUNCTION validate_scope_parent();
 
 CREATE TRIGGER skill_files_validate BEFORE INSERT OR DELETE OR UPDATE ON skill_files FOR EACH ROW EXECUTE FUNCTION validate_skill_file();
-
-CREATE TRIGGER skill_scope_defaults_validate BEFORE INSERT OR UPDATE ON skill_scope_defaults FOR EACH ROW EXECUTE FUNCTION validate_skill_scope_default();
 
 CREATE TRIGGER skill_versions_delete_guard BEFORE UPDATE ON skill_versions FOR EACH ROW EXECUTE FUNCTION guard_capability_delete('skill', 'skill_id');
 
@@ -3213,9 +3153,6 @@ ALTER TABLE ONLY diagnosis_runs
 
 ALTER TABLE ONLY diagnosis_sessions
     ADD CONSTRAINT diagnosis_sessions_actor_user_id_fkey FOREIGN KEY (actor_user_id) REFERENCES users(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY diagnosis_sessions
-    ADD CONSTRAINT diagnosis_sessions_application_id_fkey FOREIGN KEY (application_id) REFERENCES applications(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY diagnosis_sessions
     ADD CONSTRAINT diagnosis_sessions_provider_id_fkey FOREIGN KEY (provider_id) REFERENCES providers(id) ON DELETE SET NULL;
@@ -3588,21 +3525,6 @@ ALTER TABLE ONLY sessions
 
 ALTER TABLE ONLY skill_files
     ADD CONSTRAINT skill_files_version_fkey FOREIGN KEY (version_id) REFERENCES skill_versions(id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY skill_scope_defaults
-    ADD CONSTRAINT skill_scope_defaults_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY skill_scope_defaults
-    ADD CONSTRAINT skill_scope_defaults_scope_id_fkey FOREIGN KEY (scope_id) REFERENCES scopes(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY skill_scope_defaults
-    ADD CONSTRAINT skill_scope_defaults_skill_id_fkey FOREIGN KEY (skill_id) REFERENCES skills(id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY skill_scope_defaults
-    ADD CONSTRAINT skill_scope_defaults_skill_version_id_fkey FOREIGN KEY (skill_version_id) REFERENCES skill_versions(id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY skill_scope_defaults
-    ADD CONSTRAINT skill_scope_defaults_updated_by_fkey FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY skill_versions
     ADD CONSTRAINT skill_versions_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL;

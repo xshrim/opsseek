@@ -44,7 +44,6 @@ func InputSchema(extra map[string]any) map[string]any {
 		"host":            map[string]any{"type": "string", "minLength": 1},
 		"port":            map[string]any{"type": "integer", "minimum": 1, "maximum": 65535},
 		"database":        map[string]any{"type": "string"},
-		"auth_source":     map[string]any{"type": "string"},
 		"username":        map[string]any{"type": "string"},
 		"password":        map[string]any{"type": "string"},
 		"timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 300},

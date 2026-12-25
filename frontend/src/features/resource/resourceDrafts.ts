@@ -214,7 +214,7 @@ export type MongoDBState = {
   accessMode: 'direct' | 'agent';
   host: string;
   port: number;
-  authSource: string;
+  database: string;
   username: string;
   password: string;
   timeoutSeconds: number;
@@ -228,7 +228,7 @@ export function createMongoDBState(): MongoDBState {
     accessMode: 'direct',
     host: '',
     port: 27017,
-    authSource: 'admin',
+    database: 'admin',
     username: '',
     password: '',
     timeoutSeconds: 10,

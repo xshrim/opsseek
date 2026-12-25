@@ -13,7 +13,7 @@ allowed-tools: ""
 
 # MongoDB 运维
 
-此技能用于 MongoDB 的数据库和集合元数据调查。`auth_source` 是认证库，不等于待分析的业务 database；应用绑定提供业务库和集合等目标范围。
+此技能用于 MongoDB 的数据库和集合元数据调查。资源中的“数据库名”用于 MongoDB 用户认证，不等于待分析的业务 database。应用绑定提供业务库和集合等目标范围。
 
 ## 适用范围
 

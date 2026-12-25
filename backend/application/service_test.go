@@ -633,7 +633,7 @@ func TestPrepareCreateInputNormalizesRepositoryDirectory(t *testing.T) {
 	prepared, err := PrepareCreateInput(CreateInput{
 		ProjectID: "project-1", Name: "Orders", ID: "orders-api", RuntimeKind: RuntimeHost,
 		Instances:    []CreateInstanceInput{{Name: "primary", RuntimeKind: RuntimeHost, TargetResourceID: "host-1", Selector: map[string]any{"process_command_line": "orders"}}},
-		Dependencies: []CreateDependencyInput{{TargetResourceID: "repo-1", DependencyKind: "repository", Binding: map[string]any{"path": "services\\orders\\"}}},
+		Dependencies: []CreateDependencyInput{{TargetResourceID: "repo-1", DependencyKind: "repository", Binding: map[string]any{"directory": "services\\orders\\"}}},
 	})
 	if err != nil {
 		t.Fatalf("PrepareCreateInput() error = %v", err)
@@ -641,8 +641,8 @@ func TestPrepareCreateInputNormalizesRepositoryDirectory(t *testing.T) {
 	if got := prepared.Dependencies[0].Binding["directory"]; got != "services/orders" {
 		t.Fatalf("repository directory = %#v, want services/orders", got)
 	}
-	if _, exists := prepared.Dependencies[0].Binding["path"]; exists {
-		t.Fatal("legacy repository path should be canonicalized to directory")
+	if allowedDependencyBindingField("repository", "path") {
+		t.Fatal("unexpected repository path alias")
 	}
 	for _, directory := range []string{"/services/orders", "../orders", "services/../../orders", "services\x00orders"} {
 		_, err := PrepareCreateInput(CreateInput{

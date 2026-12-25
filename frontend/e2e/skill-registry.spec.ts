@@ -21,7 +21,7 @@ function version(id: string, status = 'published') {
     origin: 'test.zip',
     created_at: '2026-01-01T00:00:00Z',
     published_at: '2026-01-02T00:00:00Z',
-    published_by_name: old ? '张三' : '李四',
+    published_by: old ? '张三' : '李四',
     release_note: old ? '首次发布' : '增强巡检能力',
     content_sha256: 'a'.repeat(64),
     document: {
@@ -228,8 +228,22 @@ test('package viewer supports binary information, proportional images and read-o
     page.locator('.skill-detail-footer [aria-label="删除技能"]')
   ).toHaveCount(0);
   await expect(
-    page.getByRole('button', { name: '复制', exact: true })
-  ).toBeVisible();
+    page.getByRole('button', { name: /复制|设为范围默认/ })
+  ).toHaveCount(0);
+  const clone = page.getByRole('button', { name: '克隆技能 内置示例' });
+  await expect(clone).toHaveAttribute('data-tooltip', '克隆技能');
+  await clone.click();
+  const dialog = page.getByRole('dialog', { name: '克隆技能' });
+  await expect(dialog.getByLabel('克隆后的技能标识')).toHaveValue(
+    'builtin-clone'
+  );
+  const request = page.waitForRequest('**/skill-versions/builtin-v1/copy');
+  await dialog.getByRole('button', { name: '克隆技能' }).click();
+  expect((await request).postDataJSON()).toEqual({
+    scope_id: 'platform',
+    name: 'builtin-clone'
+  });
+  await expect(page.locator('#notice')).toContainText('已克隆为可编辑草稿');
   await page.goto('skill-registry.html?readonly');
   await expect(
     page.getByRole('button', { name: '新增技能', exact: true })

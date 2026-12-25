@@ -79,10 +79,8 @@ type channelRequest struct {
 	Name               string            `json:"name"`
 	Kind               string            `json:"kind"`
 	Config             map[string]string `json:"config"`
-	WebhookURL         string            `json:"webhook_url"`
 	Status             string            `json:"status"`
 	RateLimitPerMinute int               `json:"rate_limit_per_minute"`
-	ShareWithChildren  *bool             `json:"share_with_children,omitempty"`
 }
 type notificationRuleRequest struct {
 	ScopeID          string                           `json:"scope_id"`
@@ -351,12 +349,7 @@ func (h inspectionHandler) createConfiguredChannel(w http.ResponseWriter, r *htt
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	if body.Kind == "" && body.WebhookURL != "" {
-		body.Kind = "webhook"
-		body.Config = map[string]string{"url": body.WebhookURL}
-	}
-	share := body.ShareWithChildren != nil && *body.ShareWithChildren
-	item, err := h.service.(notificationAdminService).CreateConfiguredChannel(r.Context(), inspection.NotificationChannel{ScopeID: body.ScopeID, Name: body.Name, Kind: body.Kind, Status: body.Status, RateLimitPerMinute: body.RateLimitPerMinute, ShareWithChildren: share}, body.Config)
+	item, err := h.service.(notificationAdminService).CreateConfiguredChannel(r.Context(), inspection.NotificationChannel{ScopeID: body.ScopeID, Name: body.Name, Kind: body.Kind, Status: body.Status, RateLimitPerMinute: body.RateLimitPerMinute}, body.Config)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return

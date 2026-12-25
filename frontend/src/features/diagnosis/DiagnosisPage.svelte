@@ -34,9 +34,7 @@
     DiagnosisSnapshot,
     Application,
     Resource,
-    SkillCatalogItem,
-    ExpertCatalogItem,
-    ExpertGroupCatalogItem,
+    DiagnosisCapabilityOption,
     DiagnosisAttachment,
     Project,
     Team
@@ -151,6 +149,7 @@
   let diagnosisInterruptedReason = '';
   let diagnosisEditingMessageId = '';
   let diagnosisEditDraft = '';
+  let draftRevision = 0;
   let diagnosisQueuedEditMessageId = '';
   let diagnosisProcessExpanded: Record<string, boolean> = {};
   let diagnosisActionExpanded: Record<string, boolean> = {};
@@ -184,9 +183,9 @@
   let diagnosisAvailableModelCount = 0;
   let diagnosisSessionModelUnavailable = false;
   export let onNotice: (message: string) => void;
-  export let skills: SkillCatalogItem[] = [];
-  export let experts: ExpertCatalogItem[] = [];
-  export let expertGroups: ExpertGroupCatalogItem[] = [];
+  let skills: DiagnosisCapabilityOption[] = [];
+  let experts: DiagnosisCapabilityOption[] = [];
+  let expertGroups: DiagnosisCapabilityOption[] = [];
   export let currentUserId = '';
   export let canManageProvider = false;
   export let onOpenModels: () => void = () => {};
@@ -354,6 +353,8 @@
   function getDiagnosisCommandState(): DiagnosisCommandState {
     return {
       scopeID: scopeId,
+      selectionToken: diagnosisSessionSelectionToken,
+      draftRevision,
       applicationID: applicationId,
       applicationIDs: diagnosisApplicationIds,
       sessions: diagnosisSessions,
@@ -442,6 +443,21 @@
   ) {
     const targetScopeId = scopeId;
     if (!targetScopeId) return;
+    skills = [];
+    experts = [];
+    expertGroups = [];
+    void api
+      .diagnosisOptions(targetScopeId)
+      .then((items) => {
+        if (token !== diagnosisLoadToken || targetScopeId !== scopeId) return;
+        skills = items.skills ?? [];
+        experts = items.experts ?? [];
+        expertGroups = items.expert_groups ?? [];
+      })
+      .catch((error) => {
+        if (token === diagnosisLoadToken && targetScopeId === scopeId)
+          onError(describeError(error, '诊断技能和专家加载失败'));
+      });
     diagnosisModelsLoading = true;
     try {
       const applications = await api.diagnosisApplications(targetScopeId);
@@ -518,9 +534,46 @@
     }
   }
 
+  let forking = false;
+  async function forkAnswer(answerID: string) {
+    const source = selectedDiagnosisId;
+    if (forking || !source || diagnosisSnapshot?.session.id !== source) return;
+    const token = diagnosisLoadToken;
+    const selection = diagnosisSessionSelectionToken;
+    forking = true;
+    try {
+      const branch = await api.forkDiagnosis(source, answerID);
+      if (token !== diagnosisLoadToken) return;
+      diagnosisSessions = [
+        branch,
+        ...diagnosisSessions.filter((item) => item.id !== branch.id)
+      ];
+      onNotice('已创建分叉会话。');
+      if (
+        selection !== diagnosisSessionSelectionToken ||
+        selectedDiagnosisId !== source
+      )
+        return;
+      diagnosisQueuedEditMessageId = '';
+      await openDiagnosis(branch.id);
+    } catch (error) {
+      if (token === diagnosisLoadToken)
+        onError(describeError(error, '分叉失败，请刷新会话后重试。'));
+    } finally {
+      forking = false;
+    }
+  }
+
   async function openDiagnosis(id: string) {
+    diagnosisSessionSelectionToken++;
     diagnosisSessionController.close();
     diagnosisGenerating = false;
+    if (selectedDiagnosisId !== id) {
+      diagnosisSnapshot = null;
+      diagnosisQueuedEditMessageId = '';
+      diagnosisSubmissionPending = false;
+      diagnosisStopRequested = false;
+    }
     selectedDiagnosisId = id;
     diagnosisEditingMessageId = '';
     diagnosisEditDraft = '';
@@ -535,17 +588,12 @@
       diagnosisTargetIds = diagnosisSnapshot.targets.map(
         (target) => target.resource_id
       );
-      diagnosisApplicationIds = diagnosisSnapshot.session.application_ids
-        ?.length
-        ? diagnosisSnapshot.session.application_ids
-        : diagnosisSnapshot.session.application_id
-          ? [diagnosisSnapshot.session.application_id]
-          : [];
+      diagnosisApplicationIds = diagnosisSnapshot.session.application_ids ?? [];
       if (diagnosisSnapshot.session.provider_id)
         selectedProviderId = diagnosisSnapshot.session.provider_id;
       if (diagnosisSnapshot.session.model_name)
         llmModelName = diagnosisSnapshot.session.model_name;
-      applicationId = diagnosisSnapshot.session.application_id ?? '';
+      applicationId = diagnosisApplicationIds[0] ?? '';
       diagnosisGenerating = isDiagnosisRunning(
         diagnosisSnapshot.session.status
       );
@@ -565,12 +613,22 @@
     const cursor = snapshot?.evidence_next;
     if (!snapshot || !cursor || diagnosisEvidenceLoading) return;
     const sessionID = snapshot.session.id;
+    const selection = diagnosisSessionSelectionToken;
     diagnosisEvidenceLoading = true;
     try {
       const page = await api.diagnosisEvidenceHistory(sessionID, cursor);
       if (
         selectedDiagnosisId !== sessionID ||
-        diagnosisSnapshot?.session.id !== sessionID
+        diagnosisSnapshot?.session.id !== sessionID ||
+        selection !== diagnosisSessionSelectionToken ||
+        diagnosisSnapshot.evidence_next !== cursor ||
+        diagnosisSnapshot.history_revision !== snapshot.history_revision ||
+        snapshot.runs.some((run) =>
+          diagnosisSnapshot?.runs.some(
+            (current) =>
+              current.id === run.id && current.attempt !== run.attempt
+          )
+        )
       )
         return;
       const existing = new Set(
@@ -614,6 +672,27 @@
     value: string,
     element: HTMLTextAreaElement
   ) {
+    draftRevision++;
+    if (
+      diagnosisComposerSkillID &&
+      value.indexOf('/' + diagnosisComposerSkillID + '(') < 0 &&
+      diagnosisComposerText.includes('/' + diagnosisComposerSkillID + '(')
+    )
+      diagnosisComposerSkillID = '';
+    if (
+      diagnosisComposerExpertID &&
+      !value.includes('@' + diagnosisComposerExpertID + '(') &&
+      diagnosisComposerText.includes('@' + diagnosisComposerExpertID + '(')
+    )
+      diagnosisComposerExpertID = '';
+    if (
+      diagnosisComposerExpertGroupID &&
+      !value.includes('@group:' + diagnosisComposerExpertGroupID + '(') &&
+      diagnosisComposerText.includes(
+        '@group:' + diagnosisComposerExpertGroupID + '('
+      )
+    )
+      diagnosisComposerExpertGroupID = '';
     diagnosisComposerText = value;
     const before = value.slice(0, element.selectionStart);
     const match = before.match(/(?:^|\s)([\/@])([^\s]*)$/);
@@ -633,15 +712,15 @@
 
   function chooseComposerItem(
     kind: 'skill' | 'expert' | 'expert-group',
-    item: SkillCatalogItem | ExpertCatalogItem | ExpertGroupCatalogItem
+    item: DiagnosisCapabilityOption
   ) {
+    draftRevision++;
     const textarea = diagnosisComposerTextarea;
     const start = diagnosisComposerTokenStart;
     if (!textarea || start < 0) return;
-    const skill = kind === 'skill' ? (item as SkillCatalogItem) : null;
-    const expert = kind === 'expert' ? (item as ExpertCatalogItem) : null;
-    const expertGroup =
-      kind === 'expert-group' ? (item as ExpertGroupCatalogItem) : null;
+    const skill = kind === 'skill' ? item : null;
+    const expert = kind === 'expert' ? item : null;
+    const expertGroup = kind === 'expert-group' ? item : null;
     const tokenValue = skill?.id ?? expert?.id ?? '';
     const tokenName = skill?.name ?? expert?.name ?? '';
     const groupTokenValue = expertGroup?.id ?? '';
@@ -668,14 +747,14 @@
     const previousToken =
       kind === 'skill'
         ? previous
-          ? `/${(previous as SkillCatalogItem).id}(${(previous as SkillCatalogItem).name})`
+          ? `/${previous.id}(${previous.name})`
           : ''
         : kind === 'expert-group'
           ? previous
-            ? `@group:${(previous as ExpertGroupCatalogItem).id}(${(previous as ExpertGroupCatalogItem).name})`
+            ? `@group:${previous.id}(${previous.name})`
             : ''
           : previous
-            ? `@${(previous as ExpertCatalogItem).id}(${(previous as ExpertCatalogItem).name})`
+            ? `@${previous.id}(${previous.name})`
             : '';
     const otherToken =
       kind === 'expert'
@@ -922,14 +1001,26 @@
       selectDiagnosisModel(name);
       return;
     }
+    const selection = diagnosisSessionSelectionToken;
     modelSaving = true;
     try {
       const session = await api.setDiagnosisModel(id, provider, name);
-      if (id !== selectedDiagnosisId) return;
+      if (
+        id !== selectedDiagnosisId ||
+        selection !== diagnosisSessionSelectionToken
+      )
+        return;
       selectedProviderId = provider;
       llmModelName = name;
-      if (diagnosisSnapshot)
-        diagnosisSnapshot = { ...diagnosisSnapshot, session };
+      if (diagnosisSnapshot?.session.id === id)
+        diagnosisSnapshot = {
+          ...diagnosisSnapshot,
+          session: {
+            ...diagnosisSnapshot.session,
+            provider_id: session.provider_id,
+            model_name: session.model_name
+          }
+        };
     } catch (error) {
       onError(describeError(error, '模型保存失败'));
     } finally {
@@ -1056,10 +1147,18 @@
         !session.scope_shared
       );
       diagnosisSessions = diagnosisSessions.map((item) =>
-        item.id === updated.id ? updated : item
+        item.id === updated.id
+          ? { ...item, scope_shared: updated.scope_shared }
+          : item
       );
       if (diagnosisSnapshot?.session.id === updated.id)
-        diagnosisSnapshot = { ...diagnosisSnapshot, session: updated };
+        diagnosisSnapshot = {
+          ...diagnosisSnapshot,
+          session: {
+            ...diagnosisSnapshot.session,
+            scope_shared: updated.scope_shared
+          }
+        };
       onNotice(
         updated.scope_shared
           ? '会话已按当前范围共享。'
@@ -1198,12 +1297,12 @@
       .replace(/^[/@#]/, '')
       .split('(')
       .filter(Boolean);
-    const searchable = [id, name, ...tags].join(' ').toLowerCase();
+    const searchable = [id, name, ...(tags ?? [])].join(' ').toLowerCase();
     return !parts.length || parts.some((part) => searchable.includes(part));
   }
   $: filteredComposerSkills = skills.filter((item) =>
     composerReferenceMatches(
-      item.name,
+      item.id,
       item.name,
       item.tags,
       diagnosisComposerMenuSearch
@@ -1294,6 +1393,7 @@
   }
 
   onDestroy(() => {
+    diagnosisLoadToken++;
     diagnosisSessionController.close();
     diagnosisScrollListenerCleanup?.();
   });
@@ -1450,10 +1550,28 @@
     diagnosisSnapshot?.session.id === selectedDiagnosisId
       ? diagnosisSnapshot.session
       : diagnosisSessions.find((session) => session.id === selectedDiagnosisId);
+  function latestOutputType(snapshot: DiagnosisSnapshot | null) {
+    const run = snapshot?.runs.find((item) => item.status === 'running');
+    const events = snapshot?.events;
+    if (!run || !events) return;
+    for (let i = events.length - 1; i >= 0; i--) {
+      const { type, payload } = events[i];
+      if (payload?.run_id !== run.id || payload.attempt !== run.attempt)
+        continue;
+      if (
+        /^(assistant\.delta|phase\.changed|model\.resumed|tool\.|investigation\.|knowledge\.)/.test(
+          type
+        )
+      )
+        return type;
+    }
+  }
+  $: latestOutput = latestOutputType(diagnosisSnapshot);
   $: currentStatus =
     diagnosisGenerating &&
     !diagnosisAnswerCompleted &&
-    diagnosisStreamingText.trim()
+    diagnosisStreamingText.trim() &&
+    (!latestOutput || latestOutput === 'assistant.delta')
       ? 'answering'
       : diagnosisGenerating && !isDiagnosisRunning(currentSession?.status ?? '')
         ? 'generating'
@@ -1633,6 +1751,11 @@
       {isLastDiagnosisUser}
       {beginDiagnosisEdit}
       {saveDiagnosisEdit}
+      {forking}
+      forkAnswer={currentUserId &&
+      diagnosisSnapshot?.session.actor_user_id === currentUserId
+        ? forkAnswer
+        : undefined}
       {copyDiagnosisMessage}
       {copyStreamingAnswer}
       copyDiagnosisAction={(content) =>
@@ -1659,6 +1782,8 @@
         onEdit={(message) => diagnosisCommands.beginQueuedMessageEdit(message)}
         onDelete={(message) =>
           diagnosisCommands.deleteQueuedMessage(message.id)}
+        onReorder={(messageIDs) =>
+          diagnosisCommands.reorderQueuedMessages(messageIDs)}
       />
       <div class="diagnosis-composer-shell">
         {#if diagnosisQueuedEditMessageId}
@@ -1669,6 +1794,12 @@
               on:click={() => {
                 diagnosisQueuedEditMessageId = '';
                 diagnosisComposerText = '';
+                diagnosisComposerLinks = [];
+                diagnosisComposerAttachments = [];
+                diagnosisComposerSkillID =
+                  diagnosisComposerExpertID =
+                  diagnosisComposerExpertGroupID =
+                    '';
               }}>取消</button
             >
           </div>
@@ -1725,7 +1856,7 @@
                     ><strong>/{item.id}({item.name})</strong><span
                       >{diagnosisComposerSkillID === item.id
                         ? '已选择'
-                        : item.tags.join(' · ')}</span
+                        : item.tags?.join(' · ')}</span
                     ></button
                   >{:else}<span>暂无可用技能</span>{/each}
               {:else}

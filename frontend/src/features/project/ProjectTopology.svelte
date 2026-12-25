@@ -439,7 +439,6 @@
         'Tempo',
         'Jaeger',
         'Skywalking',
-        'Elastic',
         'Datadog',
         'Alertmanager'
       ].includes(kind ?? '')

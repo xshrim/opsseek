@@ -275,7 +275,7 @@ func (g *PolicyGateway) Invoke(ctx context.Context, call ToolCall) (ToolResult, 
 		return ToolResult{}, err
 	}
 	definition := tool.Definition()
-	if err := emitToolEvent(call.EventSink, Event{Type: "tool.requested", Status: StatusRunning, Payload: toolEventPayload(call, definition.Name, map[string]any{"arguments": redactValue(call.Arguments)})}); err != nil {
+	if err := emitToolEvent(call.EventSink, Event{Type: "tool.requested", Status: StatusRunning, Payload: toolEventPayload(call, definition.Name, map[string]any{"arguments": redactValue(call.Arguments), "purpose": toolPurpose(definition, call.Arguments)})}); err != nil {
 		return ToolResult{}, err
 	}
 	if g.Authorize != nil {
@@ -309,7 +309,7 @@ func (g *PolicyGateway) Invoke(ctx context.Context, call ToolCall) (ToolResult, 
 		return ToolResult{}, ctx.Err()
 	}
 	started := time.Now().UTC()
-	if err := emitToolEvent(call.EventSink, Event{Type: "tool.started", Status: StatusRunning, Payload: toolEventPayload(call, definition.Name, map[string]any{"arguments": redactValue(call.Arguments)})}); err != nil {
+	if err := emitToolEvent(call.EventSink, Event{Type: "tool.started", Status: StatusRunning, Payload: toolEventPayload(call, definition.Name, map[string]any{"arguments": redactValue(call.Arguments), "purpose": toolPurpose(definition, call.Arguments)})}); err != nil {
 		return ToolResult{}, err
 	}
 	runCtx, cancel := context.WithTimeout(ctx, g.Timeout)
@@ -353,6 +353,27 @@ func (g *PolicyGateway) Invoke(ctx context.Context, call ToolCall) (ToolResult, 
 		return ToolResult{}, err
 	}
 	return result, nil
+}
+
+// Keep the live label independent of raw queries, credentials and model prompts.
+func toolPurpose(def ToolDefinition, args map[string]any) string {
+	switch def.Source {
+	case "expert-knowledge":
+		if ids, ok := args["knowledge_base_ids"].([]any); ok && len(ids) > 0 {
+			return fmt.Sprintf("检索 %d 个知识库", len(ids))
+		}
+		return "检索关联知识库"
+	case "diagnosis-investigation":
+		if tasks, ok := args["tasks"].([]any); ok && len(tasks) > 0 {
+			return fmt.Sprintf("分派 %d 项调查任务", len(tasks))
+		}
+		return "分派调查任务"
+	}
+	description := strings.Join(strings.Fields(scrubVisibleText(def.ShortDescription)), " ")
+	if i := strings.IndexAny(description, "。；;"); i >= 0 {
+		description = description[:i]
+	}
+	return safeProgressText(description, 64)
 }
 
 func toolEventPayload(call ToolCall, name string, extra map[string]any) map[string]any {

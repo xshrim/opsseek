@@ -28,7 +28,7 @@
   <MongoDBConnectionStep
     bind:host={editor.state.host}
     bind:port={editor.state.port}
-    bind:authSource={editor.state.authSource}
+    bind:database={editor.state.database}
     bind:username={editor.state.username}
     bind:password={editor.state.password}
     bind:timeoutSeconds={editor.state.timeoutSeconds}

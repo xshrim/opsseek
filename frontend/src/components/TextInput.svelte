@@ -1,6 +1,6 @@
 <script lang="ts">
   import { X } from 'lucide-svelte';
-  import { createEventDispatcher } from 'svelte';
+  import { createEventDispatcher, tick } from 'svelte';
 
   export let value: string | number = '';
   export let type: 'text' | 'email' | 'url' | 'number' | 'password' | 'tel' =
@@ -45,6 +45,7 @@
   let tags: string[] = [];
   let tagDraft = '';
   let lastPublishedTags = '';
+  let suggestionsStyle = '';
 
   $: if (tagged && typeof value === 'string' && value !== lastPublishedTags) {
     tags = splitTags(value);
@@ -96,6 +97,7 @@
     dispatch('value', value);
     dispatch('change', event);
     suggestionsOpen = false;
+    suggestionsStyle = '';
   }
 
   function selectSuggestion(suggestion: string, event: Event) {
@@ -104,10 +106,38 @@
     tagDraft = '';
     publishTags(event);
     suggestionsOpen = true;
+    void positionSuggestions();
   }
 
   function closeSuggestions(event: MouseEvent) {
-    if (root && !root.contains(event.target as Node)) suggestionsOpen = false;
+    if (root && !root.contains(event.target as Node)) {
+      suggestionsOpen = false;
+      suggestionsStyle = '';
+    }
+  }
+
+  async function positionSuggestions() {
+    await tick();
+    if (!suggestionsOpen || !root) return;
+    const rect = root.getBoundingClientRect();
+    const gap = 5;
+    const margin = 8;
+    const width = Math.min(rect.width, window.innerWidth - margin * 2);
+    const left = Math.max(
+      margin,
+      Math.min(rect.left, window.innerWidth - width - margin)
+    );
+    const below = window.innerHeight - rect.bottom - gap - margin;
+    const above = rect.top - gap - margin;
+    const openAbove = below < 150 && above > below;
+    const vertical = openAbove
+      ? `bottom:${Math.round(window.innerHeight - rect.top + gap)}px`
+      : `top:${Math.round(rect.bottom + gap)}px`;
+    suggestionsStyle = `position:fixed;inset:auto;${vertical};left:${Math.round(left)}px;width:${Math.round(width)}px;max-height:${Math.round(Math.max(0, Math.min(190, openAbove ? above : below)))}px`;
+  }
+
+  function handleViewportChange() {
+    if (suggestionsOpen) void positionSuggestions();
   }
 
   function removeTag(index: number) {
@@ -142,7 +172,11 @@
   }
 </script>
 
-<svelte:window on:click={closeSuggestions} />
+<svelte:window
+  on:click={closeSuggestions}
+  on:resize={handleViewportChange}
+  on:scroll={handleViewportChange}
+/>
 <span
   class={`text-input-wrap ${className}`.trim()}
   class:invalid
@@ -178,6 +212,7 @@
         aria-invalid={invalid || undefined}
         on:focus={() => {
           suggestionsOpen = suggestions.length > 0;
+          void positionSuggestions();
         }}
         on:input={(event) => dispatch('input', event)}
         on:keydown={(event) => {
@@ -192,6 +227,7 @@
     {#if suggestionsOpen && suggestions.length > 0 && filteredSuggestions.length > 0}
       <span
         class="text-input-suggestions"
+        style={suggestionsStyle}
         role="listbox"
         aria-label={suggestionPlaceholder}
       >
@@ -319,7 +355,7 @@
     box-shadow: none;
   }
   .text-input-suggestions {
-    position: absolute;
+    position: fixed;
     z-index: 1000;
     top: calc(100% + 5px);
     left: 0;

@@ -707,18 +707,6 @@
         expert_id: expertId || undefined,
         expert_group_id: expertGroupId || undefined,
         skill_id: skillId || undefined,
-        skill_version_id:
-          editingTask?.skill_id === skillId
-            ? editingTask.skill_version_id
-            : undefined,
-        expert_version_id:
-          editingTask?.expert_id === expertId
-            ? editingTask.expert_version_id
-            : undefined,
-        expert_group_version_id:
-          editingTask?.expert_group_id === expertGroupId
-            ? editingTask.expert_group_version_id
-            : undefined,
         timeout_seconds: timeoutSeconds,
         retries,
         max_tool_calls: maxToolCalls,

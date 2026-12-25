@@ -50,7 +50,10 @@
   export let menuClass = '';
   export let tooltip = '';
   export let placement: 'top' | 'bottom' = 'bottom';
-  export let floating = false;
+  // Menus are rendered in the popover top layer so they cannot be clipped by
+  // modal content overflow or contribute to the dialog's measured height.
+  // Keep the prop for callers that need to opt out in non-modal layouts.
+  export let floating = true;
   export let menuWidth = '';
   export let groups: {
     value: string;
@@ -75,6 +78,7 @@
   let draggedValue = '';
   let selectedValues: string[] = [];
   let activeGroup = '';
+  let menuAbove = false;
 
   $: allOptions = groups.length
     ? groups.flatMap((item) => item.options)
@@ -189,6 +193,7 @@
       positionMenu();
     } else {
       menuStyle = '';
+      menuAbove = false;
     }
   }
 
@@ -210,10 +215,12 @@
     const below = window.innerHeight - rect.bottom - gap - padding;
     const overhead = 12 + (searchable ? 35 : 0);
     const preferred = placement === 'top' ? above : below;
-    const upward =
-      floating && preferred < 240 + overhead
+    const upward = floating
+      ? preferred < 240 + overhead
         ? above > below
-        : placement === 'top';
+        : placement === 'top'
+      : placement === 'top';
+    menuAbove = upward;
     const availableHeight = Math.max(0, upward ? above : below);
     const optionsHeight = Math.max(0, availableHeight - overhead);
     menuStyle = `max-height: ${Math.round(availableHeight)}px; --dropdown-select-options-height: ${Math.round(optionsHeight)}px;${menuWidth ? ` --dropdown-select-menu-width: ${menuWidth};` : ''}`;
@@ -222,6 +229,8 @@
         ? `bottom:${window.innerHeight - rect.top + gap}px`
         : `top:${rect.bottom + gap}px`;
       menuStyle += `position:fixed;inset:auto;margin:0;left:${rect.left}px;width:${rect.width}px;${edge};`;
+    } else {
+      menuStyle += `position:absolute;top:${upward ? 'auto' : 'calc(100% + 5px)'};bottom:${upward ? 'calc(100% + 5px)' : 'auto'};left:0;width:100%;`;
     }
   }
 
@@ -236,6 +245,7 @@
       if (!root.contains(event.target as Node)) {
         open = false;
         menuStyle = '';
+        menuAbove = false;
       }
     }
     document.addEventListener('pointerdown', dismissOnMove, true);
@@ -254,6 +264,7 @@
     if (root && !root.contains(event.target as Node)) {
       open = false;
       menuStyle = '';
+      menuAbove = false;
     }
   }
 
@@ -487,7 +498,7 @@
       use:mountMenu
       class:has-footer={Boolean($$slots.footer)}
       class:grouped-select-menu={groups.length > 0}
-      class:above={placement === 'top'}
+      class:above={menuAbove}
       class:field-searchable={fieldSearchable}
       style={menuStyle}
       role={$$slots.footer ? 'group' : 'listbox'}
@@ -801,9 +812,8 @@
   }
   .dropdown-select-menu {
     box-sizing: border-box;
-    position: absolute;
-    top: calc(100% + 5px);
-    left: 0;
+    position: fixed;
+    inset: auto;
     z-index: 1000;
     width: 100%;
     max-width: min(var(--dropdown-select-menu-width, 100%), calc(100vw - 16px));

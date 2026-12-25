@@ -24,6 +24,16 @@ func TestConnectionCredentialPatch(t *testing.T) {
 	if _, err = ConnectionSecret(context.Background(), testConnectionReader{}, item, item.Config, nil, map[string]any{"tls_key": "only"}); err == nil {
 		t.Fatal("accepted incomplete key pair")
 	}
+	databaseItem := Resource{Kind: "PostgreSQL", CredentialConfigured: true, Config: map[string]any{"host": "db", "database": "orders"}}
+	result, err = ConnectionSecret(context.Background(), testConnectionReader{}, databaseItem, map[string]any{"host": "db", "database": "analytics"}, nil, map[string]any{})
+	if err != nil || result["password"] != nil {
+		t.Fatal("old secret crossed database target")
+	}
+	artifactItem := Resource{Kind: "Artifact", CredentialConfigured: true, Config: map[string]any{"url": "https://registry.example", "provider": "docker", "namespace": "team"}}
+	result, err = ConnectionSecret(context.Background(), testConnectionReader{}, artifactItem, map[string]any{"url": "https://registry.example", "provider": "npm", "namespace": "team"}, nil, map[string]any{})
+	if err != nil || result["password"] != nil {
+		t.Fatal("old Artifact secret crossed provider change")
+	}
 }
 func TestProxyNodeSelection(t *testing.T) {
 	id := "one"

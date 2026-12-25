@@ -14,8 +14,7 @@ func newMongoDBAdapter(target Target, _ Limits) (Adapter, error) {
 	in := mt.ConnectionInput{
 		Host:           stringValue(target.Resource.Config, "host"),
 		Port:           configPort(target.Resource.Config, 27017),
-		Database:       stringValue(target.Resource.Config, "database"),
-		AuthSource:     stringValue(target.Resource.Config, "auth_source"),
+		AuthSource:     stringValue(target.Resource.Config, "database"),
 		TimeoutSeconds: configInt(target.Resource.Config, "timeout_seconds"),
 	}
 	secret := secretFields(target.Secret)

@@ -18,11 +18,11 @@ const (
 )
 
 type Session struct {
-	activeRun          Run
-	Collaboration      int             `json:"collaboration"`
-	ID                 string          `json:"id"`
-	ScopeID            string          `json:"scope_id"`
-	ApplicationID      string          `json:"application_id,omitempty"`
+	activeRun     Run
+	Collaboration int    `json:"collaboration"`
+	ID            string `json:"id"`
+	ScopeID       string `json:"scope_id"`
+
 	ApplicationIDs     []string        `json:"application_ids,omitempty"`
 	ProviderID         string          `json:"provider_id,omitempty"`
 	ModelName          string          `json:"model_name,omitempty"`
@@ -37,7 +37,6 @@ type Session struct {
 	CreatedAt          time.Time       `json:"created_at"`
 	UpdatedAt          time.Time       `json:"updated_at"`
 	ApplicationContext json.RawMessage `json:"-"`
-	SkillSnapshot      json.RawMessage `json:"-"`
 }
 
 type Target struct {
@@ -47,24 +46,21 @@ type Target struct {
 }
 
 type Message struct {
-	GuidanceFor               string       `json:"guidance_for,omitempty"`
-	Partial                   bool         `json:"partial,omitempty"`
-	ID                        string       `json:"id"`
-	SessionID                 string       `json:"session_id"`
-	Role                      string       `json:"role"`
-	Content                   string       `json:"content"`
-	SkillID                   string       `json:"skill_id,omitempty"`
-	SkillVersionID            string       `json:"skill_version_id,omitempty"`
-	SkillVersionDefault       bool         `json:"skill_version_default,omitempty"`
-	ExpertVersionDefault      bool         `json:"expert_version_default,omitempty"`
-	ExpertGroupVersionDefault bool         `json:"expert_group_version_default,omitempty"`
-	ExpertID                  string       `json:"expert_id,omitempty"`
-	ExpertVersionID           string       `json:"expert_version_id,omitempty"`
-	ExpertGroupID             string       `json:"expert_group_id,omitempty"`
-	ExpertGroupVersionID      string       `json:"expert_group_version_id,omitempty"`
-	Links                     []string     `json:"links,omitempty"`
-	Attachments               []Attachment `json:"attachments,omitempty"`
-	CreatedAt                 time.Time    `json:"created_at"`
+	GuidanceFor          string       `json:"guidance_for,omitempty"`
+	Partial              bool         `json:"partial,omitempty"`
+	ID                   string       `json:"id"`
+	SessionID            string       `json:"session_id"`
+	Role                 string       `json:"role"`
+	Content              string       `json:"content"`
+	SkillID              string       `json:"skill_id,omitempty"`
+	SkillVersionID       string       `json:"skill_version_id,omitempty"`
+	ExpertID             string       `json:"expert_id,omitempty"`
+	ExpertVersionID      string       `json:"expert_version_id,omitempty"`
+	ExpertGroupID        string       `json:"expert_group_id,omitempty"`
+	ExpertGroupVersionID string       `json:"expert_group_version_id,omitempty"`
+	Links                []string     `json:"links,omitempty"`
+	Attachments          []Attachment `json:"attachments,omitempty"`
+	CreatedAt            time.Time    `json:"created_at"`
 }
 
 type Attachment struct {
@@ -182,42 +178,41 @@ type Report struct {
 }
 
 type Snapshot struct {
-	BeforeSequence int           `json:"before_sequence,omitempty"`
-	EvidenceNext   *string       `json:"evidence_next,omitempty"`
-	Session        Session       `json:"session"`
-	Targets        []Target      `json:"targets"`
-	Messages       []Message     `json:"messages"`
-	QueuedMessages []Message     `json:"queued_messages,omitempty"`
-	Evidence       []Evidence    `json:"evidence"`
-	Runs           []Run         `json:"runs"`
-	CausalChains   []CausalChain `json:"causal_chains"`
-	Report         *Report       `json:"report,omitempty"`
-	Events         []Event       `json:"events,omitempty"`
+	HistoryRevision int           `json:"history_revision"`
+	BeforeSequence  int           `json:"before_sequence,omitempty"`
+	EvidenceNext    *string       `json:"evidence_next,omitempty"`
+	Session         Session       `json:"session"`
+	Targets         []Target      `json:"targets"`
+	Messages        []Message     `json:"messages"`
+	QueuedMessages  []Message     `json:"queued_messages,omitempty"`
+	Evidence        []Evidence    `json:"evidence"`
+	Runs            []Run         `json:"runs"`
+	CausalChains    []CausalChain `json:"causal_chains"`
+	Report          *Report       `json:"report,omitempty"`
+	Events          []Event       `json:"events,omitempty"`
 }
 
 type StartInput struct {
-	Collaboration                                                                           int
-	ScopeID, ActorUserID, Title, Question                                                   string
-	ApplicationID                                                                           string
-	ApplicationIDs                                                                          []string
-	ProviderID, ModelName                                                                   string
-	TargetResourceIDs                                                                       []string
-	SkillID, SkillVersionID, ExpertID, ExpertVersionID, ExpertGroupID, ExpertGroupVersionID string
-	SkillVersionDefault, ExpertVersionDefault, ExpertGroupVersionDefault                    bool
-	Links                                                                                   []string
-	Attachments                                                                             []Attachment
-	ApplicationContext                                                                      json.RawMessage
-	ScopeShared                                                                             bool
+	Collaboration                         int
+	ScopeID, ActorUserID, Title, Question string
+
+	ApplicationIDs                   []string
+	ProviderID, ModelName            string
+	TargetResourceIDs                []string
+	SkillID, ExpertID, ExpertGroupID string
+	Links                            []string
+	Attachments                      []Attachment
+	ApplicationContext               json.RawMessage
+	ScopeShared                      bool
 }
 
 type AppendMessageInput struct {
-	ReplaceMessageID                                                                        string
-	Guide                                                                                   bool
-	Role, Content                                                                           string
-	SkillID, SkillVersionID, ExpertID, ExpertVersionID, ExpertGroupID, ExpertGroupVersionID string
-	SkillVersionDefault, ExpertVersionDefault, ExpertGroupVersionDefault                    bool
-	Links                                                                                   []string
-	Attachments                                                                             []Attachment
+	ReplaceMessageID                 string
+	Guide                            bool
+	Role, Content                    string
+	SkillID, ExpertID, ExpertGroupID string
+	Links                            []string
+	Attachments                      []Attachment
 }
 
 type CreateEventInput struct {
@@ -232,4 +227,8 @@ type CreateEvidenceInput struct {
 	WindowStart, WindowEnd                         *time.Time
 	Summary, Content                               json.RawMessage
 	Partial, Untrusted                             bool
+}
+
+type ExecutionVersions struct {
+	SkillID, SkillVersionID, ExpertID, ExpertVersionID, ExpertGroupID, ExpertGroupVersionID string
 }

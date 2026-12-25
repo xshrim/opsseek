@@ -531,15 +531,6 @@ func emitModelResumed(sink EventSink, executionID string, iteration int, observa
 		"observations": observations,
 		"outcome":      outcome,
 	}
-	if len(observations) == 1 {
-		for _, key := range []string{"tool", "model_tool", "resource_id", "call_id", "observation"} {
-			if value, ok := observations[0][key]; ok {
-				payload[key] = value
-			}
-		}
-	} else {
-		payload["observation"] = map[string]any{"tools": observations, "count": len(observations)}
-	}
 	_ = sink(Event{ExecutionID: executionID, Type: "model.resumed", Status: StatusRunning, Payload: payload})
 	return outcome
 }

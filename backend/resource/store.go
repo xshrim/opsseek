@@ -224,7 +224,7 @@ func (s *store) attachConnectionChecks(ctx context.Context, items []Resource) er
 	return rows.Err()
 }
 
-const resourceFormExpression = `COALESCE(NULLIF(resource.form, ''), NULLIF(resource.config->>'form', ''), CASE
+const resourceFormExpression = `COALESCE(NULLIF(resource.form, ''), CASE
     WHEN resource.kind IN ('Host', 'KnowledgeBase', 'Docker', 'Kubernetes', 'Nacos', 'Nginx', 'TongHttpServer', 'MongoDB', 'Redis', 'TongRDS', 'Kafka', 'RocketMQ', 'RabbitMQ', 'NATS', 'Elasticsearch', 'OceanBase', 'Oracle', 'MySQL', 'PostgreSQL', 'MinIO', 'Prometheus', 'Loki', 'Tempo', 'Jaeger', 'Skywalking', 'Alertmanager') THEN 'Direct'
     ELSE COALESCE(NULLIF(resource.config->>'provider', ''), CASE resource.kind
     WHEN 'Artifact' THEN 'Generic'

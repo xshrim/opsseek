@@ -26,6 +26,55 @@ func catalogSkill(items []Skill, id string) (Skill, bool) {
 	return Skill{}, false
 }
 
+func TestInstallBuiltinsRefreshesUnusedVersion(t *testing.T) {
+	pool, ctx := skillTestPool(t)
+	store := NewStore(pool)
+	const id = "unused-builtin"
+	build := func(body, file string) Package {
+		packages, err := ParsePackages("skill.zip", zipSkills(t,
+			archiveEntry{id + "/SKILL.md", "---\nname: " + id + "\ndescription: " + body + "\nmetadata:\n  version: 1.0.0\n---\n" + body, 0},
+			archiveEntry{id + "/references/" + file, body, 0}))
+		if err != nil || len(packages) != 1 || packages[0].HasErrors() {
+			t.Fatalf("parse: %v %v", packages, err)
+		}
+		return packages[0]
+	}
+	original, update := build("original", "old.md"), build("changed", "new.md")
+	var versionID string
+	for i, pkg := range []Package{original, update, update} {
+		n, err := store.InstallBuiltins(ctx, []Package{pkg})
+		if err != nil || (n == 1) != (i < 2) {
+			t.Fatalf("install %d: %d %v", i, n, err)
+		}
+		versions, err := store.ListVersions(ctx, id)
+		if err != nil || len(versions) != 1 {
+			t.Fatalf("versions: %+v %v", versions, err)
+		}
+		if i == 0 {
+			versionID = versions[0].ID
+		}
+		if versions[0].ID != versionID || versions[0].ContentSHA256 != pkg.SHA256 || versions[0].Document.FrontMatter.Metadata["version"] != "1.0.0" {
+			t.Fatalf("unexpected version: %+v", versions[0])
+		}
+		for _, file := range pkg.Files {
+			f, err := store.ReadFile(ctx, versionID, file.Path)
+			if err != nil || !bytes.Equal(f.Content, file.Content) {
+				t.Fatalf("changed file %s: %v", file.Path, err)
+			}
+		}
+	}
+	if _, err := store.ReadFile(ctx, versionID, "references/old.md"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("stale file: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE skill_versions SET document='{}' WHERE id=$1`, versionID); err == nil {
+		t.Fatal("allowed direct built-in update")
+	}
+	item, err := NewCatalog(pool, update).GetSkill(ctx, id)
+	if err != nil || item.Description != "changed" || item.DefaultVersionID != versionID {
+		t.Fatalf("catalog: %+v %v", item, err)
+	}
+}
+
 func skillTestPool(t *testing.T) (*pgxpool.Pool, context.Context) {
 	t.Helper()
 	url := os.Getenv("OPSK_TEST_DATABASE_URL")
@@ -98,7 +147,7 @@ func TestSkillPublicationHistory(t *testing.T) {
 	if err != nil || len(history) != 1 || history[0].PublishedBy == nil || *history[0].PublishedBy != publisher || history[0].ReleaseNote != "首次发布" {
 		t.Fatalf("publication history: %+v %v", history, err)
 	}
-	if _, err = service.SetDefault(ctx, "", scope, v.SkillID, v.ID); err != nil {
+	if _, err = service.Resolve(ctx, scope, "", ""); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
 	if _, err = pool.Exec(ctx, `DELETE FROM users WHERE id=$1::text`, publisher); err != nil {
@@ -189,7 +238,7 @@ func TestSkillPackageLifecycle(t *testing.T) {
 	if err != nil || len(items) != 1 || len(items[0].Tags) != 1 || items[0].Tags[0] != "published" {
 		t.Fatalf("published catalog tags: %+v %v", items, err)
 	}
-	if _, err = service.SetDefault(ctx, "", scope, v.SkillID, v.ID); err != nil {
+	if _, err = pool.Exec(ctx, `INSERT INTO capability_uses(kind,object_id,version_id,execution_id) VALUES('skill',$1,$2,'test')`, v.SkillID, v.ID); err != nil {
 		t.Fatal(err)
 	}
 	resolved, err := service.Resolve(ctx, scope, v.SkillID, "")
@@ -220,6 +269,10 @@ func TestSkillPackageLifecycle(t *testing.T) {
 	}
 	input.Selections[0].SkillID = v.SkillID
 	input.Selections[0].Tags = []string{"draft"}
+	if _, err = service.Import(ctx, "", input); !errors.Is(err, ErrVersionConflict) {
+		t.Fatalf("same version import: %v", err)
+	}
+	input.Selections[0].Version = new("1.1.0")
 	updated, err := service.Import(ctx, "", input)
 	if err != nil || updated[0].Version != 2 {
 		t.Fatalf("update: %+v %v", updated, err)
@@ -232,6 +285,9 @@ func TestSkillPackageLifecycle(t *testing.T) {
 	original, found := catalogSkill(items, v.SkillID)
 	if err != nil || len(items) != 2 || !found || len(original.Tags) != 1 || original.Tags[0] != "published" {
 		t.Fatalf("draft changed published catalog tags: %+v %v", items, err)
+	}
+	if _, err = service.UpdateVersion(ctx, "", VersionPatch{SkillID: v.SkillID, VersionID: updated[0].ID, Files: []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}}}); !errors.Is(err, ErrVersionConflict) {
+		t.Fatalf("same version edit: %v", err)
 	}
 	editedDocument := []byte(strings.NewReplacer("Inspect application evidence.", "Inspect updated evidence.", "1.0.0", "1.1.0", "metadata:\n", "license: MIT\nmetadata:\n  tags: draft\n").Replace(testSkillDocument))
 	edited, err := service.UpdateVersion(ctx, "", VersionPatch{SkillID: v.SkillID, VersionID: updated[0].ID, SourceVersionID: v.ID, ReleaseNote: new("补充调查边界"), Files: []FileInput{{Path: "SKILL.md", Content: editedDocument}}})
@@ -254,7 +310,7 @@ func TestSkillPackageLifecycle(t *testing.T) {
 		SkillID:         v.SkillID,
 		SourceVersionID: edited.ID,
 		ReleaseNote:     "补充调查边界",
-		Files:           []FileInput{{Path: "SKILL.md", Content: []byte(testSkillDocument)}},
+		Files:           []FileInput{{Path: "SKILL.md", Content: []byte(strings.Replace(testSkillDocument, "1.0.0", "1.2.0", 1))}},
 	})
 	if err != nil || derived.SourceVersionID != edited.ID || derived.ReleaseNote != "补充调查边界" {
 		t.Fatalf("derived version: %+v %v", derived, err)
@@ -350,7 +406,7 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 		t.Fatalf("first install: %d %v", installed, err)
 	}
 	displayNamePackage := builtinTestPackage(t, "display-name-check-builtin", "display name without suffix")
-	displayNamePackage.Document.FrontMatter.Metadata = map[string]string{"display": "Kafka诊断"}
+	displayNamePackage.Document.FrontMatter.Metadata["display"] = "Kafka诊断"
 	if installed, err := store.InstallBuiltins(ctx, []Package{displayNamePackage}); err != nil || installed != 1 {
 		t.Fatalf("built-in display name without suffix: %d %v", installed, err)
 	}
@@ -362,22 +418,32 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 	if installed, err := store.InstallBuiltins(ctx, []Package{pkg}); err != nil || installed != 0 {
 		t.Fatalf("same install: %d %v", installed, err)
 	}
-	updated := builtinTestPackage(t, "builtin-example-builtin", "changed")
-	updated.Document.FrontMatter.Metadata["display"] = "changed title"
-	updated.Document.FrontMatter.Metadata["tags"] = "newtag"
-	updated.Document.FrontMatter.Description = "new description"
+	if _, err = pool.Exec(ctx, `INSERT INTO capability_uses(kind,object_id,version_id,execution_id) SELECT 'skill',skill_id,id,'test' FROM skill_versions WHERE skill_id=$1`, pkg.Document.FrontMatter.Name); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := applyImportSelection(builtinTestPackage(t, "builtin-example-builtin", "changed"), ImportSelection{Name: new("changed title"), Tags: []string{"newtag"}, Description: new("new description")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adjusted, err := rewritePackage(updated, ImportSelection{Version: new("1.0.1")}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if installed, err := store.InstallBuiltins(ctx, []Package{updated}); err != nil || installed != 1 {
 		t.Fatalf("changed install: %d %v", installed, err)
 	}
 	if installed, err := store.InstallBuiltins(ctx, []Package{pkg}); err != nil || installed != 0 {
 		t.Fatalf("existing built-in source should reuse its version: %d %v", installed, err)
 	}
+	if installed, err := store.InstallBuiltins(ctx, []Package{updated}); err != nil || installed != 0 {
+		t.Fatalf("reinstall adjusted version: %d %v", installed, err)
+	}
 	var source, currentHash string
 	var versions, published int
-	if err = pool.QueryRow(ctx, `SELECT source,(SELECT content_sha256 FROM skill_versions v WHERE v.skill_id=s.id AND v.status='published' ORDER BY v.version DESC LIMIT 1),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id AND v.status='published') FROM skills s WHERE name='builtin-example-builtin'`).Scan(&source, &currentHash, &versions, &published); err != nil {
+	if err = pool.QueryRow(ctx, `SELECT source,(SELECT content_sha256 FROM skill_versions v WHERE v.skill_id=s.id AND v.status='published' ORDER BY v.version DESC LIMIT 1),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id),(SELECT count(*) FROM skill_versions v WHERE v.skill_id=s.id AND v.status='published') FROM skills s WHERE id='builtin-example-builtin'`).Scan(&source, &currentHash, &versions, &published); err != nil {
 		t.Fatal(err)
 	}
-	if source != "built-in" || currentHash != updated.SHA256 || versions != 2 || published != 2 {
+	if source != "built-in" || currentHash != adjusted.SHA256 || versions != 2 || published != 2 {
 		t.Fatalf("unexpected built-in persistence: source=%q hash=%q versions=%d published=%d", source, currentHash, versions, published)
 	}
 	var scopeID string
@@ -392,7 +458,11 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 			t.Fatal(err)
 		}
 		resolved, err := store.GetVersion(ctx, item.DefaultVersionID)
-		if err != nil || resolved.ContentSHA256 != build.SHA256 {
+		expected := build
+		if build.SHA256 == updated.SHA256 {
+			expected = adjusted
+		}
+		if err != nil || resolved.ContentSHA256 != expected.SHA256 || resolved.Document.FrontMatter.Metadata["version"] != expected.Document.FrontMatter.Metadata["version"] {
 			t.Fatalf("build default %s = %s: %v", build.SHA256, resolved.ContentSHA256, err)
 		}
 		svc := NewService(store, catalog, nil)
@@ -417,7 +487,7 @@ func TestInstallBuiltinsIsIdempotentAndProtectsUserSkills(t *testing.T) {
 	}
 	service := NewService(store, NewCatalog(pool, pkg), nil)
 	var builtInID, builtInVersionID string
-	if err = pool.QueryRow(ctx, `SELECT s.id::text,v.id::text FROM skills s JOIN skill_versions v ON v.skill_id=s.id WHERE s.name='builtin-example-builtin' ORDER BY v.version DESC LIMIT 1`).Scan(&builtInID, &builtInVersionID); err != nil {
+	if err = pool.QueryRow(ctx, `SELECT s.id::text,v.id::text FROM skills s JOIN skill_versions v ON v.skill_id=s.id WHERE s.id='builtin-example-builtin' ORDER BY v.version DESC LIMIT 1`).Scan(&builtInID, &builtInVersionID); err != nil {
 		t.Fatal(err)
 	}
 	if err = service.Delete(ctx, builtInID); !errors.Is(err, authorization.ErrForbidden) {
@@ -446,4 +516,45 @@ func builtinTestPackage(t *testing.T, name, body string) Package {
 		t.Fatalf("build package: %#v %v", packages, err)
 	}
 	return packages[0]
+}
+
+func TestDiagnosticSkillScopeAndExecutionPermission(t *testing.T) {
+	pool, ctx := skillTestPool(t)
+	var platform string
+	if err := pool.QueryRow(ctx, `SELECT id FROM scopes WHERE scope_type='platform'`).Scan(&platform); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO scopes(id,scope_type,parent_scope_id) VALUES('team-a','team',$1),('team-b','team',$1),('project-a','project','team-a')`, platform); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(NewStore(pool), NewCatalog(pool), nil)
+	author := authorization.WithScopeFilter(ctx, authorization.ScopeFilter{ScopeIDs: []string{"team-a"}})
+	versions, err := svc.Import(author, "", ImportInput{ScopeID: "team-a", Filename: "SKILL.md", Content: []byte(testSkillDocument), Selections: []ImportSelection{{Root: "."}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := versions[0]
+	if _, err = svc.Publish(author, "", v.SkillID, v.ID, "scope test"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		scope              string
+		permitted, visible bool
+	}{
+		{"team-a", true, true}, {"project-a", true, true}, {"team-b", true, false}, {platform, true, false}, {"project-a", false, false},
+	} {
+		filter := authorization.ScopeFilter{ScopeIDs: []string{tc.scope}}
+		exec := authorization.WithScopeFilter(ctx, filter)
+		filter.Permission = authorization.SkillExecute
+		if !tc.permitted {
+			filter.ScopeIDs = nil
+		}
+		exec = authorization.WithCapabilityFilter(exec, filter)
+		for _, version := range []string{"", v.ID} {
+			plan, err := svc.ResolvePlan(exec, tc.scope, v.SkillID, version)
+			if tc.visible && (err != nil || plan.SourceVersionID != v.ID) || !tc.visible && !errors.Is(err, authorization.ErrForbidden) {
+				t.Errorf("%+v version %q: %+v %v", tc, version, plan, err)
+			}
+		}
+	}
 }

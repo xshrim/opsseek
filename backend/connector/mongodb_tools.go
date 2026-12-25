@@ -74,7 +74,7 @@ func mongodbCollectionInput(args map[string]any) mt.CollectionInput {
 	return mt.CollectionInput{Collection: value}
 }
 func (s *Service) mongoDBConnection(ctx context.Context, item engine.ContextResource) (mt.ConnectionInput, error) {
-	in := mt.ConnectionInput{Host: stringValue(item.Config, "host"), Port: intValue(item.Config, "port"), Database: stringValue(item.Config, "database"), AuthSource: stringValue(item.Config, "auth_source"), TimeoutSeconds: intValue(item.Config, "timeout_seconds")}
+	in := mt.ConnectionInput{Host: stringValue(item.Config, "host"), Port: intValue(item.Config, "port"), AuthSource: stringValue(item.Config, "database"), TimeoutSeconds: intValue(item.Config, "timeout_seconds")}
 	secret, configured, err := s.resourceSecret(ctx, item.ID)
 	if err != nil {
 		return in, err

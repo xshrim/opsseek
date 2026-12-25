@@ -1,3 +1,4 @@
+import { currentDiagnosisEvents } from './diagnosisSession';
 import type {
   DiagnosisEvent,
   DiagnosisInvestigationTask,
@@ -10,7 +11,9 @@ import {
 } from './diagnosisUtils';
 
 const sortedDiagnosisEvents = (snapshot: DiagnosisSnapshot) =>
-  [...(snapshot.events ?? [])].sort((left, right) => left.id - right.id);
+  [...currentDiagnosisEvents(snapshot)].sort(
+    (left, right) => left.id - right.id
+  );
 
 const latestExecutionIndex = (events: DiagnosisEvent[]) =>
   events.reduce(
@@ -202,7 +205,7 @@ export function diagnosisEvidenceTimeline(
       currentToolGroup = null;
       currentKnowledgeGroup = null;
       tools.clear();
-      const observation = payload.observation ?? payload.observations;
+      const observation = payload.observations;
       if (observation !== undefined)
         addChild({
           id: `event-${event.id}`,
@@ -390,6 +393,8 @@ export type DiagnosisLiveTimelineItem = {
   id: number;
   kind: 'analysis' | 'action' | 'investigation';
   text?: string;
+  purpose?: string;
+  startedAt?: string;
   tool?: string;
   label?: string;
   detail?: string;
@@ -403,6 +408,23 @@ export type DiagnosisLiveTimelineItem = {
   createdAt?: string;
   updatedAt?: string;
 };
+
+export function actionPending(item: DiagnosisLiveTimelineItem) {
+  return (
+    item.status === '执行中' ||
+    item.status === '等待执行' ||
+    item.status === '排队中'
+  );
+}
+
+function groupStatus(actions: DiagnosisLiveTimelineItem[]) {
+  if (actions.some(actionPending)) return '执行中';
+  if (actions.some((action) => action.status?.startsWith('失败')))
+    return '失败';
+  return (
+    actions.find((action) => action.status !== '已完成')?.status ?? '已完成'
+  );
+}
 
 export function diagnosisLiveTimeline(snapshot: DiagnosisSnapshot | null) {
   return diagnosisAnswerView(snapshot, '').timeline;
@@ -428,7 +450,7 @@ export function diagnosisAnswerView(
   if (run) {
     snapshot = {
       ...snapshot,
-      events: (snapshot.events ?? []).filter(
+      events: currentDiagnosisEvents(snapshot).filter(
         (event) =>
           event.payload?.run_id === run.id &&
           event.payload.attempt === run.attempt &&
@@ -493,8 +515,6 @@ export function diagnosisAnswerView(
     string,
     { group: DiagnosisLiveTimelineItem; action: DiagnosisLiveTimelineItem }
   >();
-  const toolStarted = new Map<string, string>();
-  const toolRequested = new Map<string, string>();
   let currentGroup: DiagnosisLiveTimelineItem | null = null;
   let currentKnowledgeActivity: boolean | null = null;
   const investigations = new Map<string, DiagnosisLiveTimelineItem>();
@@ -560,6 +580,50 @@ export function diagnosisAnswerView(
       suggestions: task.result?.suggestions ?? []
     });
   };
+  function updateAction(
+    action: DiagnosisLiveTimelineItem,
+    lifecycle: string,
+    detail: Record<string, unknown>,
+    at: string,
+    nested = false
+  ) {
+    action.updatedAt = at;
+    if (typeof detail.purpose === 'string' && detail.purpose.trim())
+      action.purpose = detail.purpose.trim();
+    if (detail.arguments !== undefined)
+      action.input = jsonText(detail.arguments);
+    if (lifecycle === 'tool.started') {
+      action.startedAt = at;
+      action.status = '执行中';
+    } else if (lifecycle === 'tool.completed' || lifecycle === 'tool.failed') {
+      const start = action.startedAt ?? action.createdAt ?? at;
+      action.duration = diagnosisDurationMilliseconds(
+        diagnosisMilliseconds(
+          detail.duration_ms,
+          Math.max(0, Date.parse(at) - Date.parse(start))
+        )
+      );
+      action.status =
+        lifecycle === 'tool.completed'
+          ? '已完成'
+          : detail.error_code === 'cancelled'
+            ? '已取消'
+            : nested
+              ? '失败'
+              : '失败，正在重新评估';
+      action.output =
+        detail.output === undefined
+          ? jsonText(detail.error ? { error: detail.error } : {})
+          : jsonText(detail.output);
+      if (!nested)
+        action.elapsed = diagnosisDurationMilliseconds(
+          diagnosisMilliseconds(
+            detail.elapsed_ms,
+            startedAt ? Math.max(0, Date.parse(at) - Date.parse(startedAt)) : 0
+          )
+        );
+    }
+  }
   const ensureGroup = (event: DiagnosisEvent) => {
     const iteration = Number(event.payload?.iteration) || undefined;
     if (currentGroup && currentGroup.iteration === iteration)
@@ -660,6 +724,15 @@ export function diagnosisAnswerView(
       };
       item.label = `子智能体 · ${task.objective || '未命名任务'}`;
       item.status = labels[task.status] ?? '未知';
+      if (task.status === 'running') item.startedAt ??= event.created_at;
+      if (!actionPending(item))
+        item.duration = diagnosisDurationMilliseconds(
+          Math.max(
+            0,
+            Date.parse(event.created_at) -
+              Date.parse(item.startedAt ?? item.createdAt ?? event.created_at)
+          )
+        );
       item.detail = investigationFailureDetail(task);
       item.input = jsonText({
         reason: task.reason,
@@ -697,7 +770,11 @@ export function diagnosisAnswerView(
       if (!lifecycle.startsWith('tool.')) continue;
       const tool = String(detail.tool ?? '').trim();
       if (!tool) continue;
-      const key = String(detail.call_id ?? detail.call_sequence ?? event.id);
+      const key = [
+        detail.iteration,
+        tool,
+        detail.call_id || detail.call_sequence || ''
+      ].join(':');
       const taskActions = investigationActions.get(ref) ?? new Map();
       investigationActions.set(ref, taskActions);
       let action = taskActions.get(key);
@@ -722,32 +799,7 @@ export function diagnosisAnswerView(
         taskActions.set(key, action);
         actions.push(action);
       }
-      action.updatedAt = event.created_at;
-      if (detail.arguments !== undefined)
-        action.input = jsonText(detail.arguments);
-      if (lifecycle === 'tool.requested') {
-        action.status = '等待执行';
-      } else if (lifecycle === 'tool.started') {
-        action.status = '执行中';
-      } else if (
-        lifecycle === 'tool.completed' ||
-        lifecycle === 'tool.failed'
-      ) {
-        const duration = diagnosisMilliseconds(
-          detail.duration_ms,
-          Math.max(
-            0,
-            new Date(event.created_at).getTime() -
-              new Date(action.createdAt ?? event.created_at).getTime()
-          )
-        );
-        action.status = lifecycle === 'tool.completed' ? '已完成' : '失败';
-        action.duration = diagnosisDurationMilliseconds(duration);
-        action.output =
-          detail.output === undefined
-            ? jsonText(detail.error ? { error: detail.error } : {})
-            : jsonText(detail.output);
-      }
+      updateAction(action, lifecycle, detail, event.created_at, true);
       task.updatedAt = event.created_at;
       continue;
     }
@@ -797,52 +849,9 @@ export function diagnosisAnswerView(
       actions.push(action);
       calls.set(key, { group, action });
     }
-    action.updatedAt = event.created_at;
-    if (payload.arguments !== undefined)
-      action.input = jsonText(payload.arguments);
-    if (lifecycle === 'tool.requested') {
-      toolRequested.set(key, event.created_at);
-      action.status = '等待执行';
-    } else if (lifecycle === 'tool.started') {
-      toolStarted.set(key, event.created_at);
-      action.status = '执行中';
-    } else if (lifecycle === 'tool.completed' || lifecycle === 'tool.failed') {
-      const started =
-        toolStarted.get(key) ?? toolRequested.get(key) ?? event.created_at;
-      const inferredDuration = Math.max(
-        0,
-        new Date(event.created_at).getTime() - new Date(started).getTime()
-      );
-      const duration = diagnosisMilliseconds(
-        payload.duration_ms,
-        inferredDuration
-      );
-      const elapsedFallback = startedAt
-        ? Math.max(
-            0,
-            new Date(event.created_at).getTime() - new Date(startedAt).getTime()
-          )
-        : 0;
-      action.status =
-        lifecycle === 'tool.completed' ? '已完成' : '失败，正在重新评估';
-      action.duration = diagnosisDurationMilliseconds(duration);
-      action.elapsed = diagnosisDurationMilliseconds(
-        diagnosisMilliseconds(payload.elapsed_ms, elapsedFallback)
-      );
-      action.output =
-        payload.output === undefined
-          ? jsonText(payload.error ? { error: payload.error } : {})
-          : jsonText(payload.output);
-    }
+    updateAction(action, lifecycle, payload, event.created_at);
     group.tool = actions.length === 1 ? tool : undefined;
-    group.status = actions.some((item) => item.status === '失败，正在重新评估')
-      ? '失败'
-      : actions.every(
-            (item) =>
-              item.status === '已完成' || item.status === '失败，正在重新评估'
-          )
-        ? '已完成'
-        : '执行中';
+    group.status = groupStatus(actions);
     group.duration = diagnosisDurationMilliseconds(
       Math.max(
         0,
@@ -860,34 +869,30 @@ export function diagnosisAnswerView(
     );
     group.updatedAt = event.created_at;
   }
-  // A terminal session can be observed before the final tool lifecycle event
-  // reaches the client. Do not leave stale requested actions labelled as
-  // "等待执行" next to an already persisted answer.
-  const terminal = diagnosisRunIsTerminal(snapshot, events, executionIndex);
-  if (!terminal) return { timeline: items, answer, interruption };
-  const timeline = items.flatMap((item) => {
-    if (
-      item.kind === 'analysis' ||
-      item.kind === 'investigation' ||
-      item.tool === 'context.compacted'
-    )
-      return [item];
-    const actions = (item.actions ?? []).filter(
-      (action) => action.status !== '等待执行' && action.status !== '执行中'
-    );
-    if (!actions.length) return [];
-    return [
-      {
-        ...item,
-        actions,
-        tool: actions.length === 1 ? actions[0].tool : undefined,
-        status: actions.some((action) => action.status === '失败，正在重新评估')
-          ? '失败'
-          : '已完成'
-      }
-    ];
-  });
-  return { timeline, answer, interruption };
+  // A terminal snapshot can arrive without a final lifecycle event, e.g. after a stop.
+  const terminal =
+    !!answerID || diagnosisRunIsTerminal(snapshot, events, executionIndex);
+  const cancelled =
+    run?.status === 'cancelled' ||
+    activeEvents.some((event) => event.type === 'diagnosis.cancelled');
+  for (const item of items) {
+    if (item.kind === 'analysis') continue;
+    const taskEnded = item.kind === 'investigation' && !actionPending(item);
+    if (!terminal && !taskEnded) continue;
+    for (const action of [item, ...(item.actions ?? [])]) {
+      if (!actionPending(action)) continue;
+      action.status =
+        cancelled || item.status === '已取消'
+          ? '已取消'
+          : action.status === '执行中'
+            ? '已中断'
+            : '未执行';
+      action.output = action.status;
+    }
+    if (item.kind === 'action' && item.actions?.length)
+      item.status = groupStatus(item.actions);
+  }
+  return { timeline: items, answer, interruption };
 }
 
 export function diagnosisAssistantTimeline(

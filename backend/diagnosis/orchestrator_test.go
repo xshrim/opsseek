@@ -350,7 +350,6 @@ func TestOrchestratorContinuesWhenCurrentScopeContextIsUnavailable(t *testing.T)
 
 func TestOrchestratorIncludesApplicationContextInEngineInput(t *testing.T) {
 	store := newRecordingStore()
-	store.session.ApplicationID = "app-primary"
 	store.session.ApplicationIDs = []string{"app-primary", "app-secondary"}
 	store.session.ApplicationContext = json.RawMessage(`{"applications":[{"application":{"id":"app-primary","name":"Orders"},"resources":[{"id":"db-1","type":"数据库","kind":"Oracle","relation":"association","binding":{"database":"orders"},"log_binding":{"path":"/var/log/orders.log"}}]},{"application":{"id":"app-secondary","name":"Billing"}}]}`)
 	var captured engine.Request
@@ -489,7 +488,7 @@ func TestOrchestratorDoesNotPinAutomaticSkillToUserMessage(t *testing.T) {
 
 func TestOrchestratorDoesNotInjectDefaultProjectExpert(t *testing.T) {
 	store := newRecordingStore()
-	store.session.ApplicationID = "app-primary"
+	store.session.ApplicationIDs = []string{"app-primary"}
 	store.session.ApplicationContext = json.RawMessage(`{"applications":[{"application":{"name":"Orders"}}]}`)
 	var captured engine.Request
 	orchestrator := NewOrchestrator(&Service{store: store, applications: scopeToolApplications{}}, fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
@@ -999,12 +998,12 @@ func (s *recordingStore) Messages(context.Context, string, int) ([]Message, erro
 func (s *recordingStore) AppendMessage(_ context.Context, sessionID string, input AppendMessageInput) (Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	message := Message{ID: fmt.Sprintf("message-%d", len(s.messages)+1), SessionID: sessionID, Role: input.Role, Content: input.Content, SkillID: input.SkillID, SkillVersionID: input.SkillVersionID, ExpertID: input.ExpertID, ExpertGroupID: input.ExpertGroupID, CreatedAt: time.Now()}
+	message := Message{ID: fmt.Sprintf("message-%d", len(s.messages)+1), SessionID: sessionID, Role: input.Role, Content: input.Content, SkillID: input.SkillID, ExpertID: input.ExpertID, ExpertGroupID: input.ExpertGroupID, CreatedAt: time.Now()}
 	s.messages = append(s.messages, message)
 	s.log = append(s.log, "message:"+input.Role)
 	return message, nil
 }
-func (s *recordingStore) PinMessageExecutionVersions(_ context.Context, sessionID, messageID string, input AppendMessageInput) (Message, error) {
+func (s *recordingStore) PinMessageExecutionVersions(_ context.Context, sessionID, messageID string, input ExecutionVersions) (Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for index := range s.messages {
@@ -1017,10 +1016,6 @@ func (s *recordingStore) PinMessageExecutionVersions(_ context.Context, sessionI
 		}
 	}
 	return Message{}, ErrNotFound
-}
-func (s *recordingStore) PinSessionSkillSnapshot(_ context.Context, _ string, versions map[string]string) (Session, error) {
-	s.session.SkillSnapshot = mustJSON(versions)
-	return s.session, nil
 }
 func (s *recordingStore) AppendEvent(_ context.Context, sessionID string, input CreateEventInput) (Event, error) {
 	s.mu.Lock()

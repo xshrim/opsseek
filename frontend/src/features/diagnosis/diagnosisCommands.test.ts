@@ -23,21 +23,27 @@ function sessionCommands(validationMessage = '') {
   const clear = vi.fn();
   const updateDiagnosisQueuedMessage = vi.fn();
   const followQuestion = vi.fn();
+  const setDiagnosisCollaboration = vi.fn();
   const commands = createDiagnosisCommands({
     session: {
+      setDiagnosisCollaboration,
+      submit: async (operation: () => Promise<unknown>) => ({
+        result: await operation(),
+        stopRequested: false
+      }),
       askDiagnosis,
       updateDiagnosisQueuedMessage,
       followQuestion,
       replaceDiagnosisTargets,
       refresh: vi.fn()
     } as unknown as DiagnosisCommandOptions['session'],
-    getState: () => state,
+    getState: () => ({ ...state }),
     updateState: (patch) => Object.assign(state, patch),
     runAction: (operation) => operation(),
     refreshDiagnosis: vi.fn(),
     openDiagnosis: vi.fn(),
     scrollToQuestion: vi.fn(),
-    confirm: vi.fn(),
+    confirm: vi.fn(() => true),
     prompt: vi.fn(),
     resetStreamState: vi.fn(),
     onError,
@@ -46,6 +52,7 @@ function sessionCommands(validationMessage = '') {
   });
   return {
     commands,
+    setDiagnosisCollaboration,
     updateDiagnosisQueuedMessage,
     followQuestion,
     state,
@@ -130,9 +137,109 @@ it('edits and prioritizes a queued message in one request', async () => {
   expect(updateDiagnosisQueuedMessage).toHaveBeenCalledExactlyOnceWith(
     's',
     'queued',
-    '新内容',
-    true
+    expect.objectContaining({ content: '新内容', guide: true })
   );
   expect(askDiagnosis).not.toHaveBeenCalled();
   expect(followQuestion).toHaveBeenCalledWith('s', 'queued');
+});
+
+it.each(['same', 'other'])(
+  'preserves a newer draft in the %s session',
+  async (where) => {
+    const h = sessionCommands();
+    let release!: () => void;
+    h.askDiagnosis.mockReturnValueOnce(
+      new Promise(
+        (resolve) =>
+          (release = () => resolve({ id: 'm', guidance_for: 'active' }))
+      )
+    );
+    const sending = h.commands.submitDiagnosisMessage('first', h.clear);
+    await vi.waitFor(() => expect(h.askDiagnosis).toHaveBeenCalled());
+    if (where === 'other') h.state.selectedSessionID = 'b';
+    h.state.composerText = 'second';
+    h.state.links = ['https://example.org'];
+    release();
+    await sending;
+    expect(h.state.links).toEqual(['https://example.org']);
+    expect(h.clear).not.toHaveBeenCalled();
+  }
+);
+it.each(['same', 'other'])(
+  'applies collaboration only to the live %s session',
+  async (where) => {
+    const h = sessionCommands();
+    const session = { id: 's', collaboration: 1 };
+    h.state.sessions = [];
+    h.state.snapshot = {
+      session,
+      messages: []
+    } as unknown as DiagnosisCommandState['snapshot'];
+    h.setDiagnosisCollaboration.mockResolvedValue({
+      ...session,
+      collaboration: 4
+    });
+    const saving = h.commands.setCollaboration(4);
+    const id = where === 'other' ? 'b' : 's';
+    h.state.selectedSessionID = id;
+    h.state.snapshot = {
+      session: { id, collaboration: 2 },
+      messages: [{ id: 'new' }]
+    } as unknown as DiagnosisCommandState['snapshot'];
+    await saving;
+    expect(h.state.snapshot?.messages).toEqual([{ id: 'new' }]);
+    expect(h.state.snapshot?.session).toEqual({
+      id,
+      collaboration: where === 'other' ? 2 : 4
+    });
+  }
+);
+const original = {
+  id: 'old',
+  session_id: 's',
+  role: 'user' as const,
+  created_at: '',
+  content: '日志',
+  links: ['https://example.org'],
+  attachments: [{ name: 'a.log', content: 'error' }],
+  skill_id: 'db',
+  expert_id: 'e',
+  skill_version_id: 'old-version'
+};
+it('round trips edited queue metadata without pinning a version', async () => {
+  const h = sessionCommands();
+  h.commands.beginQueuedMessageEdit(original);
+  expect(h.state.attachments).toEqual(original.attachments);
+  h.state.skillID = 'new';
+  await h.commands.submitDiagnosisMessage('更新', h.clear);
+  const body = h.updateDiagnosisQueuedMessage.mock.calls[0][2];
+  expect(body).toMatchObject({
+    content: '更新',
+    links: original.links,
+    attachments: original.attachments,
+    skill_id: 'new',
+    expert_id: 'e'
+  });
+  expect(body).not.toHaveProperty('skill_version_id');
+});
+it('resubmits the original extras and capability IDs on history edit', async () => {
+  const h = sessionCommands();
+  h.state.snapshot = {
+    session: { id: 's', status: 'succeeded' },
+    messages: [original],
+    runs: []
+  } as unknown as DiagnosisCommandState['snapshot'];
+  h.commands.beginDiagnosisEdit(original);
+  h.state.editDraft = '改写';
+  await h.commands.saveDiagnosisEdit();
+  const body = h.askDiagnosis.mock.calls[0][1];
+  expect(body).toMatchObject({
+    content: '改写',
+    replace_message_id: 'old',
+    links: original.links,
+    attachments: original.attachments,
+    skill_id: 'db',
+    expert_id: 'e'
+  });
+  expect(body).not.toHaveProperty('skill_version_id');
 });

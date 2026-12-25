@@ -156,7 +156,7 @@ flowchart LR
 | `/opsseek/api/v1/inspection-tasks`、`/opsseek/api/v1/inspection-runs` | 已实现，I009 |
 | `/opsseek/api/v1/engines`、`/opsseek/api/v1/engine-bindings` | 已实现，Engine 独立管理和场景绑定 |
 | `/opsseek/api/v1/providers`、`/opsseek/api/v1/providers/{id}/test` | 已实现，Provider 渠道和模型配置、异步连接测试 |
-| `/opsseek/api/v1/skills/{id}/versions`、`/opsseek/api/v1/skill-defaults` | 已实现；精确版本可作为诊断和巡检能力增强 |
+| `/opsseek/api/v1/skills/{id}/versions` | 已实现；精确版本可作为诊断和巡检能力增强 |
 | `/opsseek/api/v1/experts`、`/opsseek/api/v1/experts/{id}/versions` | 已实现，Expert 独立管理和版本接口 |
 | `/opsseek/api/v1/providers/{id}/test` | Provider 与指定模型的连接测试 |
 

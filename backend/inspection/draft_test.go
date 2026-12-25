@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"opsseek/backend/authorization"
+	"opsseek/backend/engine"
 	"opsseek/backend/pagination"
 	"opsseek/backend/resource"
 )
@@ -125,6 +126,130 @@ func TestUpdateTaskReadsOnlyTheTaskBeingUpdated(t *testing.T) {
 	}
 	if updated.Name != task.Name || store.getReads != 1 || store.listReads != 0 {
 		t.Fatalf("updated=%+v direct reads=%d list reads=%d", updated, store.getReads, store.listReads)
+	}
+}
+
+type inspectionVersionResolver struct {
+	planVersions   []string
+	expertVersions []string
+	groupVersions  []string
+}
+
+func (r *inspectionVersionResolver) ResolvePlan(_ context.Context, _ string, skillID, versionID string) (engine.ExecutionPlan, error) {
+	r.planVersions = append(r.planVersions, versionID)
+	resolvedVersion := versionID
+	if resolvedVersion == "" {
+		resolvedVersion = "skill-current"
+	}
+	return engine.ExecutionPlan{SourceSkillID: skillID, SourceVersionID: resolvedVersion}, nil
+}
+
+func (r *inspectionVersionResolver) Resolve(_ context.Context, _ string, expertID string) (engine.Expert, error) {
+	r.expertVersions = append(r.expertVersions, "latest")
+	return engine.Expert{ExpertID: expertID, ExpertVersionID: "expert-current"}, nil
+}
+
+func (r *inspectionVersionResolver) ResolveVersion(_ context.Context, _, _, versionID string) (engine.Expert, error) {
+	r.expertVersions = append(r.expertVersions, versionID)
+	return engine.Expert{ExpertVersionID: versionID}, nil
+}
+
+func (r *inspectionVersionResolver) ResolveGroup(_ context.Context, _ string, groupID string) (engine.ExpertGroup, error) {
+	r.groupVersions = append(r.groupVersions, "latest")
+	return engine.ExpertGroup{GroupID: groupID, ExpertGroupVersionID: "group-current"}, nil
+}
+
+func (r *inspectionVersionResolver) ResolveGroupVersion(_ context.Context, _, _, versionID string) (engine.ExpertGroup, error) {
+	r.groupVersions = append(r.groupVersions, versionID)
+	return engine.ExpertGroup{ExpertGroupVersionID: versionID}, nil
+}
+
+func TestUpdateTaskKeepsFrozenVersionUntilObjectChanges(t *testing.T) {
+	resolver := &inspectionVersionResolver{}
+	existing := validTask()
+	existing.ID = "task-versions"
+	existing.SkillID, existing.SkillVersionID = "skill-old", "skill-frozen"
+	store := &draftStore{task: existing}
+	service := NewService(store, draftResources{}).
+		WithExecutionResolver(resolver).
+		WithPlanResolver(resolver)
+
+	newSkill := "skill-old"
+	oldVersion := "history-version"
+	if _, err := service.UpdateTask(context.Background(), existing.ID, TaskPatch{
+		ScopeID: existing.ScopeID, SkillID: &newSkill, SkillVersionID: &oldVersion,
+	}, "actor"); err != nil {
+		t.Fatal(err)
+	}
+	if len(resolver.planVersions) != 1 || resolver.planVersions[0] != existing.SkillVersionID {
+		t.Fatalf("same skill must keep frozen version, resolver calls = %#v", resolver.planVersions)
+	}
+	if store.task.SkillVersionID != existing.SkillVersionID {
+		t.Fatalf("same skill changed version: %q", store.task.SkillVersionID)
+	}
+
+	changedSkill := "skill-new"
+	if _, err := service.UpdateTask(context.Background(), existing.ID, TaskPatch{
+		ScopeID: existing.ScopeID, SkillID: &changedSkill, SkillVersionID: &oldVersion,
+	}, "actor"); err != nil {
+		t.Fatal(err)
+	}
+	if len(resolver.planVersions) != 2 || resolver.planVersions[1] != "" {
+		t.Fatalf("changed skill must resolve latest version, resolver calls = %#v", resolver.planVersions)
+	}
+	if store.task.SkillVersionID != "skill-current" {
+		t.Fatalf("changed skill did not resolve current version: %q", store.task.SkillVersionID)
+	}
+}
+
+func TestUpdateTaskKeepsExpertAndGroupVersionsUntilObjectChanges(t *testing.T) {
+	resolver := &inspectionVersionResolver{}
+	existing := validTask()
+	existing.ID = "task-expert-versions"
+	existing.ExpertID, existing.ExpertVersionID = "expert-old", "expert-frozen"
+	store := &draftStore{task: existing}
+	service := NewService(store, draftResources{}).WithExecutionResolver(resolver)
+
+	expertID, history := existing.ExpertID, "expert-history"
+	if _, err := service.UpdateTask(context.Background(), existing.ID, TaskPatch{
+		ScopeID: existing.ScopeID, ExpertID: &expertID, ExpertVersionID: &history,
+	}, "actor"); err != nil {
+		t.Fatal(err)
+	}
+	if len(resolver.expertVersions) != 1 || resolver.expertVersions[0] != existing.ExpertVersionID || store.task.ExpertVersionID != existing.ExpertVersionID {
+		t.Fatalf("same expert did not keep frozen version: calls=%#v task=%q", resolver.expertVersions, store.task.ExpertVersionID)
+	}
+	changedExpert := "expert-new"
+	if _, err := service.UpdateTask(context.Background(), existing.ID, TaskPatch{
+		ScopeID: existing.ScopeID, ExpertID: &changedExpert, ExpertVersionID: &history,
+	}, "actor"); err != nil {
+		t.Fatal(err)
+	}
+	if len(resolver.expertVersions) != 2 || resolver.expertVersions[1] != "latest" || store.task.ExpertVersionID != "expert-current" {
+		t.Fatalf("changed expert did not resolve latest version: calls=%#v task=%q", resolver.expertVersions, store.task.ExpertVersionID)
+	}
+
+	groupID, groupHistory := "group-old", "group-history"
+	existing = store.task
+	existing.ExpertID, existing.ExpertVersionID = "", ""
+	existing.ExpertGroupID, existing.ExpertGroupVersionID = groupID, "group-frozen"
+	store.task = existing
+	if _, err := service.UpdateTask(context.Background(), existing.ID, TaskPatch{
+		ScopeID: existing.ScopeID, ExpertGroupID: &groupID, ExpertGroupVersionID: &groupHistory,
+	}, "actor"); err != nil {
+		t.Fatal(err)
+	}
+	if len(resolver.groupVersions) != 1 || resolver.groupVersions[0] != "group-frozen" || store.task.ExpertGroupVersionID != "group-frozen" {
+		t.Fatalf("same expert group did not keep frozen version: calls=%#v task=%q", resolver.groupVersions, store.task.ExpertGroupVersionID)
+	}
+	changedGroup := "group-new"
+	if _, err := service.UpdateTask(context.Background(), existing.ID, TaskPatch{
+		ScopeID: existing.ScopeID, ExpertGroupID: &changedGroup, ExpertGroupVersionID: &groupHistory,
+	}, "actor"); err != nil {
+		t.Fatal(err)
+	}
+	if len(resolver.groupVersions) != 2 || resolver.groupVersions[1] != "latest" || store.task.ExpertGroupVersionID != "group-current" {
+		t.Fatalf("changed expert group did not resolve latest version: calls=%#v task=%q", resolver.groupVersions, store.task.ExpertGroupVersionID)
 	}
 }
 

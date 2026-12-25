@@ -39,6 +39,8 @@ export const diagnosisEventTypes = [
   'session.created',
   'phase.changed',
   'execution.started',
+  'execution.skill.activated',
+  'execution.skill.skipped',
   'execution.completed',
   'execution.cancelled',
   'execution.failed',
@@ -70,6 +72,9 @@ export const diagnosisEventTypes = [
   'message.updated',
   'message.deleted',
   'diagnosis.guided',
+  'messages.reordered',
+  'target.removed',
+  'targets.replaced',
   'target.added'
 ] as const;
 
@@ -94,18 +99,11 @@ export function endsDiagnosisStream(
 export function openDiagnosisEventStream(
   sessionID: string,
   after: number,
-  eventsURL: (
-    sessionID: string,
-    after?: number,
-    runID?: string,
-    attempt?: number
-  ) => string | URL,
+  eventsURL: (sessionID: string, after?: number) => string | URL,
   onEvent: (event: MessageEvent) => void,
-  onError: (error: Error) => void = () => {},
-  runID = '',
-  attempt = 0
+  onError: (error: Error) => void = () => {}
 ): DiagnosisEventStream {
-  const stream = new EventSource(eventsURL(sessionID, after, runID, attempt));
+  const stream = new EventSource(eventsURL(sessionID, after));
   let reportedError = false;
   let closed = false;
   let terminalSeen = false;
@@ -144,6 +142,20 @@ export function openDiagnosisEventStream(
   };
 }
 
+export function currentDiagnosisEvents(snapshot: DiagnosisSnapshot) {
+  const attempts = new Map(
+    (snapshot.runs ?? []).map((run) => [run.id, run.attempt])
+  );
+  return (snapshot.events ?? []).filter(({ payload }) => {
+    const attempt = attempts.get(String(payload?.run_id));
+    return (
+      attempt === undefined ||
+      payload?.attempt == null ||
+      Number(payload.attempt) === attempt
+    );
+  });
+}
+
 export function appendDiagnosisEvent(
   snapshot: DiagnosisSnapshot | null,
   type: string,
@@ -162,6 +174,13 @@ export function appendDiagnosisEvent(
     payload,
     created_at: createdAt
   };
+  const run = snapshot.runs.find((item) => item.id === payload.run_id);
+  const attempt = Number(payload.attempt);
+  if (attempt && attempt < (run?.attempt ?? 0)) return snapshot;
+  const retry = run && attempt > (run.attempt ?? 0);
+  const retained = retry
+    ? current.filter((e) => e.payload?.run_id !== run.id || !e.payload.attempt)
+    : current;
   const phase = type === 'phase.changed' ? payload.phase : undefined;
   const session =
     phase === 'planning' || phase === 'collecting' || phase === 'analyzing'
@@ -171,13 +190,13 @@ export function appendDiagnosisEvent(
         } satisfies DiagnosisSnapshot['session'])
       : snapshot.session;
   const runs =
-    phase === 'planning'
+    phase === 'planning' || type === 'execution.started'
       ? snapshot.runs.map((run) =>
           run.id === payload.run_id
             ? {
                 ...run,
                 status: 'running' as const,
-                attempt: Number(payload.attempt)
+                attempt: attempt || run.attempt
               }
             : run
         )
@@ -186,11 +205,12 @@ export function appendDiagnosisEvent(
     ...snapshot,
     session,
     runs,
+    evidence: retry
+      ? snapshot.evidence.filter((e) => e.run_id !== run.id)
+      : snapshot.evidence,
     events: ordered
-      ? [...(current.length >= 5000 ? current.slice(-4999) : current), item]
-      : [...current, item]
-          .sort((left, right) => left.id - right.id)
-          .slice(-5000)
+      ? [...retained, item]
+      : [...retained, item].sort((a, b) => a.id - b.id)
   };
 }
 
@@ -198,18 +218,37 @@ export function mergeDiagnosisSnapshot(
   snapshot: DiagnosisSnapshot,
   localSnapshot: DiagnosisSnapshot | null
 ) {
-  const localEvents =
-    localSnapshot?.session.id === snapshot.session.id
-      ? (localSnapshot.events ?? [])
-      : [];
-  const mergedByID = new Map<number, DiagnosisEvent>();
-  for (const event of snapshot.events ?? []) mergedByID.set(event.id, event);
-  // SSE events can arrive before the database-backed snapshot catches up.
-  // Keep the locally received payload when both sides have the same ID.
-  for (const event of localEvents) mergedByID.set(event.id, event);
-  const events = [...mergedByID.values()].sort(
-    (left, right) => left.id - right.id
-  );
+  if (
+    localSnapshot?.session.id !== snapshot.session.id ||
+    localSnapshot.history_revision !== snapshot.history_revision
+  )
+    localSnapshot = null;
+  const localEvents = localSnapshot?.events ?? [];
+  const remote = currentDiagnosisEvents(snapshot);
+  const cursor = remote.at(-1)?.id ?? 0;
+  const runs = new Map(snapshot.runs.map((run) => [run.id, run]));
+  const events = [
+    ...remote,
+    ...localEvents.filter((event) => {
+      if (event.id <= cursor) return false;
+      const id = event.payload?.run_id;
+      if (!id) return true;
+      const run = runs.get(String(id));
+      return (
+        !!run &&
+        (!event.payload?.attempt || run.attempt === event.payload.attempt)
+      );
+    })
+  ];
+  const latestPhase = events
+    .slice(remote.length)
+    .reverse()
+    .find(
+      (e) =>
+        e.type === 'phase.changed' &&
+        e.payload?.run_id &&
+        runs.get(String(e.payload.run_id))?.status === 'running'
+    )?.payload?.phase;
   const mergedMessages = new Map(
     snapshot.messages.map((message) => [message.id, message])
   );
@@ -219,10 +258,23 @@ export function mergeDiagnosisSnapshot(
   const mergedEvidence = new Map(
     snapshot.evidence.map((item) => [item.id, item])
   );
-  if (localSnapshot?.session.id === snapshot.session.id) {
+  let evidenceNext = snapshot.evidence_next;
+  if (localSnapshot) {
+    // A page of evidence can include turns outside the current conversation page.
+    const overlap = localSnapshot.evidence.some((item) =>
+      mergedEvidence.has(item.id)
+    );
+    const previous = new Map(localSnapshot.runs.map((run) => [run.id, run]));
     for (const item of localSnapshot.evidence) {
-      if (!mergedEvidence.has(item.id)) mergedEvidence.set(item.id, item);
+      const run = runs.get(item.run_id ?? '');
+      if (
+        (!run || previous.get(run.id)?.attempt === run.attempt) &&
+        !mergedEvidence.has(item.id)
+      )
+        mergedEvidence.set(item.id, item);
     }
+    if (overlap && mergedEvidence.size > snapshot.evidence.length)
+      evidenceNext = localSnapshot.evidence_next;
     // Preserve only optimistic questions. Older turns that have left the
     // server window must never reappear below the newest answer.
     const committed = new Set(
@@ -234,6 +286,7 @@ export function mergeDiagnosisSnapshot(
       if (
         message.role === 'user' &&
         !committed.has(message.id) &&
+        !mergedQueuedMessages.has(message.id) &&
         !mergedMessages.has(message.id)
       )
         mergedMessages.set(message.id, message);
@@ -242,12 +295,17 @@ export function mergeDiagnosisSnapshot(
   return {
     snapshot: {
       ...snapshot,
-      evidence_next:
-        localSnapshot?.session.id === snapshot.session.id &&
-        mergedEvidence.size > snapshot.evidence.length
-          ? localSnapshot.evidence_next
-          : snapshot.evidence_next,
-      events: events.slice(-5000),
+      session:
+        latestPhase === 'planning' ||
+        latestPhase === 'collecting' ||
+        latestPhase === 'analyzing'
+          ? {
+              ...snapshot.session,
+              status: latestPhase as DiagnosisSnapshot['session']['status']
+            }
+          : snapshot.session,
+      evidence_next: evidenceNext,
+      events,
       evidence: [...mergedEvidence.values()].sort(
         (left, right) =>
           Date.parse(right.created_at) - Date.parse(left.created_at) ||
@@ -256,7 +314,7 @@ export function mergeDiagnosisSnapshot(
       messages: [...mergedMessages.values()],
       queued_messages: [...mergedQueuedMessages.values()]
     },
-    eventCursor: Math.max(0, ...events.map((event) => Number(event.id) || 0))
+    eventCursor: events.at(-1)?.id ?? 0
   };
 }
 
@@ -447,7 +505,22 @@ export function prependDiagnosisHistory(
   const unique = <T extends { id: string | number }>(items: T[]) => [
     ...new Map(items.map((item) => [item.id, item])).values()
   ];
-  const runs = unique([...older.runs, ...current.runs]).sort(
+  if (
+    !current.before_sequence ||
+    current.session.id !== older.session.id ||
+    current.history_revision !== older.history_revision
+  )
+    return current;
+  const boundary = current.before_sequence;
+  const history = older.runs.filter(
+    (run) =>
+      run.sequence < boundary &&
+      run.status !== 'running' &&
+      run.status !== 'queued' &&
+      !current.runs.some((r) => r.id === run.id)
+  );
+  const historyIDs = new Set(history.map((run) => run.id));
+  const runs = unique([...history, ...current.runs]).sort(
     (a, b) => a.sequence - b.sequence
   );
   const sequence = new Map<string, number>();
@@ -461,14 +534,23 @@ export function prependDiagnosisHistory(
     ...current,
     before_sequence: older.before_sequence,
     runs,
-    messages: unique([...older.messages, ...current.messages]).sort(
+    messages: unique([
+      ...older.messages.filter((m) => sequence.has(m.id)),
+      ...current.messages
+    ]).sort(
       (a, b) =>
         (sequence.get(a.id) ?? Infinity) - (sequence.get(b.id) ?? Infinity)
     ),
-    evidence: unique([...older.evidence, ...current.evidence]),
-    causal_chains: unique([...current.causal_chains, ...older.causal_chains]),
-    events: unique([...(older.events ?? []), ...(current.events ?? [])]).sort(
-      (a, b) => a.id - b.id
-    )
+    evidence: current.evidence,
+    causal_chains: unique([
+      ...older.causal_chains.filter((item) => historyIDs.has(item.run_id)),
+      ...current.causal_chains
+    ]),
+    events: unique([
+      ...currentDiagnosisEvents(older).filter((event) =>
+        historyIDs.has(String(event.payload?.run_id))
+      ),
+      ...(current.events ?? [])
+    ]).sort((a, b) => a.id - b.id)
   };
 }

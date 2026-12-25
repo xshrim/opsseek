@@ -151,6 +151,9 @@ func TestMongoDBResourceSchema(t *testing.T) {
 			t.Errorf("MongoDB schema missing %q", expected)
 		}
 	}
+	if strings.Contains(mongo, "auth_source") || !strings.Contains(mongo, `"database": {"type": "string", "title": "数据库名", "default": "admin"}`) {
+		t.Error("expected only database with admin default")
+	}
 	if strings.Contains(mongo, "\"required\"") {
 		t.Error("MongoDB schema still requires host")
 	}

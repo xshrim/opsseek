@@ -273,7 +273,7 @@ func TestPublishRequiresIncreasingSemanticVersion(t *testing.T) {
 		valid   bool
 	}{
 		"higher patch":   {version: "1.2.4", valid: true},
-		"same version":   {version: "1.2.3", valid: true},
+		"same version":   {version: "1.2.3"},
 		"lower minor":    {version: "1.1.9"},
 		"invalid format": {version: "1.2"},
 	} {

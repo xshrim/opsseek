@@ -1009,3 +1009,41 @@ describe('diagnosis session event handling', () => {
     ).toBe(false);
   });
 });
+
+it('retains paged evidence beyond the run window and invalidates it after replacement', () => {
+  const evidence = Array.from({ length: 52 }, (_, i) => ({
+    id: String(i),
+    run_id: i === 51 ? 'older' : 'active',
+    created_at: ''
+  })) as DiagnosisSnapshot['evidence'];
+  const runs = [
+    {
+      id: 'active',
+      session_id: 'session-1',
+      sequence: 52,
+      attempt: 1,
+      status: 'running' as const
+    }
+  ];
+  const local = snapshot({
+    runs,
+    evidence,
+    evidence_next: 'second',
+    history_revision: 0
+  });
+  const remote = snapshot({
+    runs,
+    evidence: evidence.slice(0, 50),
+    evidence_next: 'first',
+    history_revision: 0
+  });
+  const merged = mergeDiagnosisSnapshot(remote, local).snapshot;
+  expect(merged.evidence.length).toBe(52);
+  expect(merged.evidence_next).toBe('second');
+  const replaced = mergeDiagnosisSnapshot(
+    { ...remote, history_revision: 1 },
+    local
+  ).snapshot;
+  expect(replaced.evidence.length).toBe(50);
+  expect(replaced.evidence_next).toBe('first');
+});

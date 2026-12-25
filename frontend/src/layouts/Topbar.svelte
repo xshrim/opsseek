@@ -34,6 +34,7 @@
   let pickerElement: HTMLDivElement;
   let scopeTriggerButton: HTMLButtonElement;
   let scopeMenuOpen = false;
+  let scopeMenuStyle = '';
   let scopeQuery = '';
   let expandedTeamId = '';
   let collapsedAutoTeamId = '';
@@ -63,6 +64,7 @@
         !pickerElement?.contains(event.target)
       ) {
         scopeMenuOpen = false;
+        scopeMenuStyle = '';
       }
     };
     document.addEventListener('pointerdown', closeWhenOutside);
@@ -71,11 +73,15 @@
 
   async function toggleScopeMenu() {
     scopeMenuOpen = !scopeMenuOpen;
-    if (!scopeMenuOpen) return;
+    if (!scopeMenuOpen) {
+      scopeMenuStyle = '';
+      return;
+    }
     expandedTeamId = selectedTeamId;
     collapsedAutoTeamId = '';
     scopeQuery = '';
     await tick();
+    positionScopeMenu();
     pickerElement
       ?.querySelector<HTMLInputElement>('.global-scope-search input')
       ?.focus();
@@ -83,6 +89,7 @@
 
   async function closeScopeMenu() {
     scopeMenuOpen = false;
+    scopeMenuStyle = '';
     scopeQuery = '';
     collapsedAutoTeamId = '';
     await tick();
@@ -91,6 +98,29 @@
 
   function handleKeydown(event: KeyboardEvent) {
     if (event.key === 'Escape' && scopeMenuOpen) closeScopeMenu();
+  }
+
+  function positionScopeMenu() {
+    if (!scopeMenuOpen || !scopeTriggerButton) return;
+    const rect = scopeTriggerButton.getBoundingClientRect();
+    const margin = 8;
+    const gap = 8;
+    const width = Math.min(250, window.innerWidth - margin * 2);
+    const left = Math.max(
+      margin,
+      Math.min(rect.right - width, window.innerWidth - width - margin)
+    );
+    const below = window.innerHeight - rect.bottom - gap - margin;
+    const above = rect.top - gap - margin;
+    const openAbove = below < 300 && above > below;
+    const vertical = openAbove
+      ? `bottom:${Math.round(window.innerHeight - rect.top + gap)}px`
+      : `top:${Math.round(rect.bottom + gap)}px`;
+    scopeMenuStyle = `position:fixed;inset:auto;${vertical};left:${Math.round(left)}px;width:${Math.round(width)}px;max-height:${Math.round(Math.max(0, Math.min(560, openAbove ? above : below)))}px`;
+  }
+
+  function handleViewportChange() {
+    if (scopeMenuOpen) positionScopeMenu();
   }
 
   function teamProjects(teamID: string) {
@@ -132,7 +162,11 @@
   }
 </script>
 
-<svelte:window on:keydown={handleKeydown} />
+<svelte:window
+  on:keydown={handleKeydown}
+  on:resize={handleViewportChange}
+  on:scroll={handleViewportChange}
+/>
 
 <header class="topbar">
   <div>
@@ -175,6 +209,7 @@
           class="global-scope-menu"
           id="global-scope-menu"
           aria-label="选择团队和项目"
+          style={scopeMenuStyle}
         >
           <SearchInput
             className="global-scope-search"

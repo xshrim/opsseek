@@ -60,8 +60,6 @@ type skillService interface {
 	ListVersions(context.Context, string) ([]skill.Version, error)
 	Publish(context.Context, string, string, string, string) (skill.Version, error)
 	Disable(context.Context, string, string) (skill.Version, error)
-	SetDefault(context.Context, string, string, string, string) (skill.Default, error)
-	Resolve(context.Context, string, string, string) (skill.Version, error)
 }
 
 type expertService interface {
@@ -133,11 +131,6 @@ type publishSkillVersionRequest struct {
 }
 type updateSkillRequest struct {
 	Status *string `json:"status"`
-}
-type setSkillDefaultRequest struct {
-	ScopeID        string `json:"scope_id"`
-	SkillID        string `json:"skill_id"`
-	SkillVersionID string `json:"skill_version_id"`
 }
 type createExpertVersionRequest struct {
 	Config map[string]any `json:"config"`
@@ -288,8 +281,6 @@ func registerAIRoutes(router chi.Router, llms llmService, skills skillService, e
 		router.With(guard(authorization.SkillRead)).Get("/skills/{skillID}/versions", h.listVersions)
 		router.With(guard(authorization.SkillManage)).Post("/skills/{skillID}/versions/{versionID}/publish", h.publishVersion)
 		router.With(guard(authorization.SkillManage)).Post("/skills/{skillID}/versions/{versionID}/disable", h.disableVersion)
-		router.With(guard(authorization.SkillManage)).Put("/skill-defaults", h.setSkillDefault)
-		router.With(guard(authorization.SkillRead)).Get("/skill-defaults", h.resolveSkillDefault)
 	}
 	if experts != nil {
 		router.With(guard(authorization.ExpertManage)).Post("/experts/{expertID}/versions", h.createExpertVersion)
@@ -637,27 +628,6 @@ func (h aiHandler) disableVersion(w http.ResponseWriter, r *http.Request) {
 	h.record(r, "skill.version.disable", "skill_version", item.ID, "")
 	writeJSON(w, http.StatusOK, item)
 }
-func (h aiHandler) setSkillDefault(w http.ResponseWriter, r *http.Request) {
-	var body setSkillDefaultRequest
-	if !decodeRequest(w, r, &body) {
-		return
-	}
-	item, err := h.skills.SetDefault(r.Context(), currentUser(r).ID, body.ScopeID, body.SkillID, body.SkillVersionID)
-	if err != nil {
-		writeAIError(w, r, err)
-		return
-	}
-	h.record(r, "skill.default.set", "scope", body.ScopeID, body.ScopeID)
-	writeJSON(w, http.StatusOK, item)
-}
-func (h aiHandler) resolveSkillDefault(w http.ResponseWriter, r *http.Request) {
-	item, err := h.skills.Resolve(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("skill_id"), r.URL.Query().Get("skill_version_id"))
-	if err != nil {
-		writeAIError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, item)
-}
 func (h aiHandler) record(r *http.Request, action, targetType, targetID, scopeID string) {
 	if h.auditor == nil {
 		return
@@ -686,6 +656,8 @@ func writeAIError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, r, http.StatusForbidden, "forbidden", "You do not have permission for this operation")
 	case errors.Is(err, llm.ErrNotFound), errors.Is(err, skill.ErrNotFound), errors.Is(err, resource.ErrNotFound), errors.Is(err, expert.ErrNotFound):
 		writeError(w, r, http.StatusNotFound, "not_found", "Requested AI configuration was not found")
+	case errors.Is(err, skill.ErrVersionConflict):
+		writeError(w, r, http.StatusConflict, "conflict", skill.ErrVersionConflict.Error())
 	case errors.Is(err, llm.ErrConflict), errors.Is(err, skill.ErrConflict):
 		writeError(w, r, http.StatusConflict, "conflict", "AI configuration conflicts with existing data")
 	case errors.Is(err, context.DeadlineExceeded):

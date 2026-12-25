@@ -43,7 +43,7 @@ func TestRedisInfoParserAndAuthenticationClassification(t *testing.T) {
 
 func TestKafkaAdapterValidatesAuthenticationModesWithoutDroppingThem(t *testing.T) {
 	secret, _ := json.Marshal(map[string]string{"username": "diagnostic", "password": "secret"})
-	adapter, err := newKafkaAdapter(Target{Resource: resource.Resource{Config: map[string]any{"brokers": []any{"kafka:9092"}, "tls": true}}, Secret: secret}, DefaultLimits())
+	adapter, err := newKafkaAdapter(Target{Resource: resource.Resource{Config: map[string]any{"brokers": []any{"kafka:9092"}}}, Secret: secret}, DefaultLimits())
 	if err != nil || adapter == nil {
 		t.Fatalf("authenticated Kafka adapter = %v, %v", adapter, err)
 	}

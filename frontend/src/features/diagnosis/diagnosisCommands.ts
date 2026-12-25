@@ -1,6 +1,7 @@
 import { diagnosisActivity } from './diagnosisSession';
 import type {
   DiagnosisMessage,
+  DiagnosisMessageInput,
   DiagnosisSession,
   DiagnosisSnapshot,
   DiagnosisAttachment
@@ -14,25 +15,12 @@ type DiagnosisSessionActions = {
   ) => Promise<unknown>;
   askDiagnosis: (
     sessionID: string,
-    body: {
-      content: string;
-      guide?: boolean;
-      replace_message_id?: string;
-      skill_id?: string;
-      skill_version_id?: string;
-      expert_id?: string;
-      expert_version_id?: string;
-      expert_group_id?: string;
-      expert_group_version_id?: string;
-      links?: string[];
-      attachments?: DiagnosisAttachment[];
-    }
+    body: DiagnosisMessageInput & { replace_message_id?: string }
   ) => Promise<DiagnosisMessage>;
   updateDiagnosisQueuedMessage: (
     sessionID: string,
     messageID: string,
-    content: string,
-    guide: boolean
+    body: DiagnosisMessageInput
   ) => Promise<DiagnosisMessage>;
   deleteDiagnosisQueuedMessage: (
     sessionID: string,
@@ -42,6 +30,10 @@ type DiagnosisSessionActions = {
     sessionID: string,
     messageID: string
   ) => Promise<void>;
+  reorderDiagnosisQueuedMessages: (
+    sessionID: string,
+    messageIDs: string[]
+  ) => Promise<void>;
   deleteDiagnosis: (sessionID: string) => Promise<void>;
   deleteDiagnosisSessions: (sessionIDs: string[]) => Promise<unknown>;
   submit: <T>(
@@ -49,18 +41,14 @@ type DiagnosisSessionActions = {
   ) => Promise<{ result: T; stopRequested: boolean }>;
   startDiagnosis: (body: {
     scope_id: string;
-    application_id?: string;
     application_ids?: string[];
     question: string;
     target_resource_ids: string[];
     provider_id?: string;
     model_name?: string;
     skill_id?: string;
-    skill_version_id?: string;
     expert_id?: string;
-    expert_version_id?: string;
     expert_group_id?: string;
-    expert_group_version_id?: string;
     links?: string[];
     attachments?: DiagnosisAttachment[];
     scope_shared?: boolean;
@@ -79,6 +67,8 @@ type DiagnosisSessionActions = {
 
 export type DiagnosisCommandState = {
   scopeID: string;
+  selectionToken?: number;
+  draftRevision?: number;
   applicationID: string;
   applicationIDs: string[];
   sessions: DiagnosisSession[];
@@ -143,11 +133,40 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
     return options.getState().selectedSessionID === sessionID;
   }
 
-  async function startDiagnosis(question: string) {
+  let collaborationRequest = 0;
+  function sameSession(state: DiagnosisCommandState) {
+    const current = options.getState();
+    return (
+      current.scopeID === state.scopeID &&
+      current.selectedSessionID === state.selectedSessionID &&
+      current.selectionToken === state.selectionToken
+    );
+  }
+
+  function messageInput(
+    state: DiagnosisCommandState,
+    content: string,
+    guide: boolean
+  ): DiagnosisMessageInput {
+    return {
+      content,
+      guide,
+      skill_id: state.skillID || undefined,
+      expert_id: state.expertID || undefined,
+      expert_group_id: state.expertGroupID || undefined,
+      links: state.links,
+      attachments: state.attachments
+    };
+  }
+
+  async function startDiagnosis(
+    question: string,
+    opened?: (id: string) => void
+  ) {
     const state = options.getState();
     if (!state.scopeID) {
       options.onError('请先选择一个可用级别。');
-      return;
+      return false;
     }
     const content = question.trim();
     if (!content) return;
@@ -156,8 +175,11 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
         () =>
           options.session.startDiagnosis({
             scope_id: state.scopeID,
-            application_id: state.applicationID || undefined,
-            application_ids: state.applicationIDs,
+            application_ids: state.applicationIDs.length
+              ? state.applicationIDs
+              : state.applicationID
+                ? [state.applicationID]
+                : [],
             question: content,
             target_resource_ids: state.targetIDs,
             provider_id: state.providerID || undefined,
@@ -172,12 +194,15 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
               : undefined
           })
       );
+      if (!sameSession(state)) return;
+      opened?.(session.id);
       options.updateState({
         sessions: [session, ...options.getState().sessions],
         targetIDs: [],
         interruptedReason: ''
       });
       await options.openDiagnosis(session.id);
+      if (options.getState().selectedSessionID !== session.id) return;
       await options.scrollToQuestion('', content);
       if (stopRequested) {
         options.updateState({ stopRequested: false });
@@ -188,6 +213,7 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
 
   async function setCollaboration(value: number) {
     const state = options.getState();
+    const request = ++collaborationRequest;
     if (!Number.isInteger(value) || value < 1 || value > 5) return;
     if (!state.selectedSessionID) {
       options.updateState({
@@ -201,26 +227,33 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
         state.selectedSessionID,
         value
       );
+      if (request !== collaborationRequest || !sameSession(state)) return;
+      const current = options.getState();
+      const patch = (item: DiagnosisSession) =>
+        item.id === session.id
+          ? { ...item, collaboration: session.collaboration }
+          : item;
       options.updateState({
         collaboration: session.collaboration,
         collaborationExplicit: true,
-        sessions: state.sessions.map((item) =>
-          item.id === session.id ? session : item
-        ),
-        snapshot:
-          state.snapshot?.session.id === session.id
-            ? { ...state.snapshot, session }
-            : state.snapshot
+        sessions: current.sessions.map(patch),
+        snapshot: current.snapshot
+          ? { ...current.snapshot, session: patch(current.snapshot.session) }
+          : null
       });
     } catch (error) {
+      if (request !== collaborationRequest || !sameSession(state)) return;
       options.onError(
         error instanceof Error ? error.message : '协同度保存失败'
       );
     }
   }
 
-  async function sendDiagnosisFollowup(question: string, forceGuide = false) {
-    const state = options.getState();
+  async function sendDiagnosisFollowup(
+    question: string,
+    forceGuide = false,
+    state = options.getState()
+  ) {
     const content = question.trim();
     if (!state.selectedSessionID || !content) return;
     const { active, paused } = diagnosisActivity(state.snapshot);
@@ -228,15 +261,10 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       paused || active || (!state.snapshot && state.generating);
     return options.runAction(async () => {
       const ask = () =>
-        options.session.askDiagnosis(state.selectedSessionID, {
-          content,
-          guide: forceGuide,
-          skill_id: state.skillID || undefined,
-          expert_id: state.expertID || undefined,
-          expert_group_id: state.expertGroupID || undefined,
-          links: state.links,
-          attachments: state.attachments
-        });
+        options.session.askDiagnosis(
+          state.selectedSessionID,
+          messageInput(state, content, forceGuide)
+        );
       let created: DiagnosisMessage;
       let stopRequested = false;
       if (activeExecution) {
@@ -305,17 +333,18 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       !(await selectionReady(state.selectedSessionID))
     )
       return;
+    if (!sameSession(state)) return;
+    let createdID = '';
     let succeeded: boolean | void;
     if (!state.selectedSessionID) {
-      succeeded = await startDiagnosis(content);
+      succeeded = await startDiagnosis(content, (id) => (createdID = id));
     } else if (state.queuedEditMessageID) {
       const messageID = state.queuedEditMessageID;
       succeeded = await options.runAction(async () => {
         await options.session.updateDiagnosisQueuedMessage(
           state.selectedSessionID,
           messageID,
-          content,
-          forceGuide
+          messageInput(state, content, forceGuide)
         );
         if (forceGuide) {
           await options.session.followQuestion(
@@ -327,9 +356,28 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
         }
       });
     } else {
-      succeeded = await sendDiagnosisFollowup(content, forceGuide);
+      succeeded = await sendDiagnosisFollowup(content, forceGuide, state);
     }
     if (succeeded === false) return;
+    const current = options.getState();
+    if (
+      createdID
+        ? current.selectedSessionID !== createdID ||
+          current.scopeID !== state.scopeID
+        : !sameSession(state)
+    )
+      return;
+    if (
+      current.draftRevision !== state.draftRevision ||
+      current.composerText !== state.composerText ||
+      current.queuedEditMessageID !== state.queuedEditMessageID ||
+      current.skillID !== state.skillID ||
+      current.expertID !== state.expertID ||
+      current.expertGroupID !== state.expertGroupID ||
+      current.links !== state.links ||
+      current.attachments !== state.attachments
+    )
+      return;
     if (state.queuedEditMessageID)
       options.updateState({ queuedEditMessageID: '' });
     setComposerText('');
@@ -345,7 +393,12 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
   function beginQueuedMessageEdit(message: DiagnosisMessage) {
     options.updateState({
       queuedEditMessageID: message.id,
-      composerText: message.content
+      composerText: message.content,
+      skillID: message.skill_id ?? '',
+      expertID: message.expert_id ?? '',
+      expertGroupID: message.expert_group_id ?? '',
+      links: [...(message.links ?? [])],
+      attachments: [...(message.attachments ?? [])]
     });
   }
 
@@ -375,6 +428,18 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
         messageID
       );
       await options.session.followQuestion(state.selectedSessionID, messageID);
+    });
+  }
+
+  async function reorderQueuedMessages(messageIDs: string[]) {
+    const state = options.getState();
+    if (!state.selectedSessionID || messageIDs.length < 2) return;
+    await options.runAction(async () => {
+      await options.session.reorderDiagnosisQueuedMessages(
+        state.selectedSessionID,
+        messageIDs
+      );
+      await options.refreshDiagnosis(state.selectedSessionID);
     });
   }
 
@@ -535,6 +600,10 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
     if (!ensureModelAvailable()) return;
     if (!(await selectionReady(state.selectedSessionID))) return;
     const originalID = state.editingMessageID;
+    const original = state.snapshot.messages.find(
+      (m) => m.id === originalID && m.role === 'user'
+    );
+    if (!original || !sameSession(state)) return;
     if (!diagnosisActivity(state.snapshot).canEdit || state.submissionPending) {
       options.onError('请在当前回答和队列完成后编辑历史问题。');
       return;
@@ -550,7 +619,12 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
         () =>
           options.session.askDiagnosis(state.selectedSessionID, {
             content,
-            replace_message_id: originalID
+            replace_message_id: originalID,
+            skill_id: original.skill_id,
+            expert_id: original.expert_id,
+            expert_group_id: original.expert_group_id,
+            links: original.links,
+            attachments: original.attachments
           })
       );
       const current = options.getState();
@@ -560,6 +634,8 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       )
         return;
       await options.openDiagnosis(state.selectedSessionID);
+      if (options.getState().selectedSessionID !== state.selectedSessionID)
+        return;
       options.updateState({
         editingMessageID: '',
         editDraft: '',
@@ -587,6 +663,7 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
     deleteDiagnosisSession,
     deleteQueuedMessage,
     guideQueuedMessage,
+    reorderQueuedMessages,
     newDiagnosisSession,
     renameDiagnosisSession,
     saveDiagnosisEdit,

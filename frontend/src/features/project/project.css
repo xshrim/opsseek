@@ -411,9 +411,6 @@
   color: var(--theme-fg-muted);
   font-size: 10px;
 }
-.application-candidate-search .search-input-clear.invisible {
-  display: none;
-}
 .application-candidate-pane-actions {
   display: inline-flex;
   align-items: center;

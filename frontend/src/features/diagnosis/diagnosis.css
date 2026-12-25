@@ -1414,7 +1414,8 @@
   color: var(--diagnosis-muted);
   background: transparent;
   border: 0;
-  border-radius: 0;
+  border-radius: 4px;
+  transition: background-color 120ms ease;
   font-size: 10px;
   width: 100%;
   justify-content: flex-start;
@@ -1488,8 +1489,31 @@
 .diagnosis-process + .diagnosis-bubble-f {
   margin-top: 0;
 }
-.diagnosis-live-action:hover {
-  border-color: var(--diagnosis-teal);
+.diagnosis-live-action:is(:hover, :focus-visible) {
+  background: var(--diagnosis-teal-soft);
+  color: var(--diagnosis-teal);
+}
+@keyframes diagnosis-action-shine {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .diagnosis-live-action.running .diagnosis-live-action-label {
+    background: linear-gradient(
+        105deg,
+        var(--diagnosis-ink) 40%,
+        var(--diagnosis-teal) 50%,
+        var(--diagnosis-ink) 60%
+      )
+      100% 0 / 250% 100%;
+    background-clip: text;
+    color: transparent;
+    animation: diagnosis-action-shine 1.8s linear infinite;
+  }
 }
 .diagnosis-live-action-chevron {
   width: 10px;
@@ -1546,7 +1570,7 @@
 .diagnosis-live-action-label {
   min-width: 0;
   flex: 0 1 auto;
-  max-width: min(58ch, 100%);
+  max-width: 100%;
   overflow: hidden;
   color: var(--diagnosis-ink);
   text-overflow: ellipsis;
@@ -1640,29 +1664,8 @@
   .diagnosis-message-f.user .diagnosis-edit-box {
     width: 100% !important;
   }
-  .diagnosis-live-action {
-    flex-wrap: wrap;
-  }
-  .diagnosis-live-action small {
+  .diagnosis-live-action .action-total {
     display: none;
-  }
-  .diagnosis-live-action small:last-child {
-    display: inline;
-  }
-  .diagnosis-live-action-group > .diagnosis-live-action {
-    flex-wrap: wrap;
-  }
-  .diagnosis-live-action-group
-    > .diagnosis-live-action
-    .diagnosis-live-action-count {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .diagnosis-live-action.child {
-    flex-wrap: wrap;
-  }
-  .diagnosis-live-action.child small {
-    display: inline;
   }
   .diagnosis-live-action-detail {
     grid-template-columns: minmax(0, 1fr);
@@ -1731,6 +1734,10 @@
   border: 0;
   border-radius: 4px;
   font-size: 10px;
+}
+.diagnosis-answer-copy:disabled {
+  cursor: progress;
+  opacity: 0.55;
 }
 .diagnosis-answer-copy:hover {
   color: var(--diagnosis-accent);
@@ -1959,6 +1966,26 @@
   padding: 4px 6px;
   background: var(--diagnosis-surface);
   border: 1px solid var(--diagnosis-line);
+}
+.diagnosis-guidance-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 20px;
+  width: 20px;
+  height: 24px;
+  padding: 0;
+  color: var(--diagnosis-muted);
+  background: transparent;
+  border: 0;
+  cursor: grab;
+  touch-action: none;
+}
+.diagnosis-guidance-drag-handle:active {
+  cursor: grabbing;
+}
+.diagnosis-guidance-item.dragging {
+  opacity: 0.55;
 }
 .diagnosis-guidance-content {
   min-width: 0;

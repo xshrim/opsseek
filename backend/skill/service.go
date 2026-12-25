@@ -109,6 +109,10 @@ func (s *Service) Import(ctx context.Context, actorID string, input ImportInput)
 }
 
 func applyImportSelection(pkg Package, selection ImportSelection) (Package, error) {
+	return rewritePackage(pkg, selection, true)
+}
+
+func rewritePackage(pkg Package, selection ImportSelection, fillDefaults bool) (Package, error) {
 	files := make(map[string][]byte, len(pkg.Files))
 	for _, file := range pkg.Files {
 		files[file.Path] = file.Content
@@ -146,17 +150,17 @@ func applyImportSelection(pkg Package, selection ImportSelection) (Package, erro
 	}
 	if selection.Compatibility != nil {
 		fields["compatibility"] = strings.TrimSpace(*selection.Compatibility)
-	} else if _, exists := fields["compatibility"]; !exists {
+	} else if _, exists := fields["compatibility"]; !exists && fillDefaults {
 		fields["compatibility"] = ""
 	}
 	if selection.License != nil {
 		fields["license"] = strings.TrimSpace(*selection.License)
-	} else if _, exists := fields["license"]; !exists {
+	} else if _, exists := fields["license"]; !exists && fillDefaults {
 		fields["license"] = "MIT"
 	}
 	if selection.AllowedTools != nil {
 		fields["allowed-tools"] = strings.TrimSpace(*selection.AllowedTools)
-	} else if _, exists := fields["allowed-tools"]; !exists {
+	} else if _, exists := fields["allowed-tools"]; !exists && fillDefaults {
 		fields["allowed-tools"] = ""
 	}
 	if selection.Version != nil {
@@ -244,14 +248,6 @@ func (v skillVersion) greaterThan(other skillVersion) bool {
 	return false
 }
 
-func publishedSkillVersion(version Version) (skillVersion, error) {
-	value := strings.TrimSpace(version.Document.FrontMatter.Metadata["version"])
-	if value == "" {
-		return skillVersion{0, 0, uint64(version.Version)}, nil
-	}
-	return parseSkillVersion(value)
-}
-
 func (s *Service) CreateVersion(ctx context.Context, actorID string, input CreateVersionInput) (Version, error) {
 	item, err := s.mutableSkill(ctx, input.SkillID)
 	if err != nil {
@@ -262,7 +258,7 @@ func (s *Service) CreateVersion(ctx context.Context, actorID string, input Creat
 		return Version{}, err
 	}
 	if p.Document.FrontMatter.Name != item.ID {
-		return Version{}, invalid("skill name is immutable; copy the skill to create a new name")
+		return Version{}, invalid("skill name is immutable; clone the skill to create a new name")
 	}
 	if err = validateUserSkillName(p.Document.FrontMatter.Name); err != nil {
 		return Version{}, err
@@ -327,7 +323,7 @@ func (s *Service) UpdateVersion(ctx context.Context, actorID string, input Versi
 		return Version{}, err
 	}
 	if p.Document.FrontMatter.Name != item.ID {
-		return Version{}, invalid("skill name is immutable; copy the skill to create a new name")
+		return Version{}, invalid("skill name is immutable; clone the skill to create a new name")
 	}
 	if err = validateUserSkillName(p.Document.FrontMatter.Name); err != nil {
 		return Version{}, err
@@ -518,15 +514,15 @@ func (s *Service) Publish(ctx context.Context, actorID, id, versionID, releaseNo
 		return Version{}, err
 	}
 	for _, previous := range versions {
-		if previous.ID == version.ID || previous.Status != "published" {
+		if previous.ID == version.ID || previous.Status == "draft" {
 			continue
 		}
-		published, err := publishedSkillVersion(previous)
+		published, err := requiredSkillVersion(previous.Document)
 		if err != nil {
 			return Version{}, err
 		}
-		if candidate != published && !candidate.greaterThan(published) {
-			return Version{}, invalid("metadata.version must be greater than every published skill version")
+		if !candidate.greaterThan(published) {
+			return Version{}, invalid("新版本号必须高于所有已发布和已停用的版本号")
 		}
 	}
 	return s.store.PublishVersion(ctx, id, versionID, strings.TrimSpace(releaseNote), strings.TrimSpace(actorID))
@@ -592,38 +588,25 @@ func renamePackage(pkg Package, name string) (Package, error) {
 	}
 	return packageFromInput(files)
 }
-func (s *Service) SetDefault(ctx context.Context, actorID, scopeID, id, versionID string) (Default, error) {
-	if scopeID == "" || !allowsScope(ctx, scopeID) {
-		return Default{}, authorization.ErrForbidden
-	}
-	v, err := s.GetVersion(ctx, versionID)
-	if err != nil {
-		return Default{}, err
-	}
-	if v.SkillID != id || v.Status != "published" {
-		return Default{}, invalid("default version must be published and belong to the skill")
-	}
-	return s.store.SetDefault(ctx, Default{ScopeID: scopeID, SkillID: id, SkillVersionID: versionID}, actorID)
-}
 func (s *Service) Resolve(ctx context.Context, scopeID, id, versionID string) (Version, error) {
 	if scopeID == "" || !allowsScope(ctx, scopeID) {
 		return Version{}, authorization.ErrForbidden
 	}
-	if versionID == "" && id != "" {
-		item, err := s.visibleSkill(ctx, scopeID, id)
+	var item Skill
+	var err error
+	if id != "" {
+		item, err = s.visibleSkill(ctx, scopeID, id)
 		if err != nil {
 			return Version{}, err
 		}
-		versionID = item.DefaultVersionID
+		if versionID == "" {
+			versionID = item.DefaultVersionID
+		}
 		if versionID == "" {
 			return Version{}, ErrNotFound
 		}
 	} else if versionID == "" {
-		binding, err := s.store.ResolveDefault(ctx, scopeID)
-		if err != nil {
-			return Version{}, err
-		}
-		versionID = binding.SkillVersionID
+		return Version{}, ErrNotFound
 	}
 	v, err := s.store.GetVersion(ctx, versionID)
 	if err != nil {
@@ -632,22 +615,16 @@ func (s *Service) Resolve(ctx context.Context, scopeID, id, versionID string) (V
 	if id != "" && v.SkillID != id {
 		return Version{}, ErrNotFound
 	}
-	item, err := s.visibleSkill(ctx, scopeID, v.SkillID)
-	if err != nil {
-		return Version{}, err
+	if id == "" {
+		item, err = s.visibleSkill(ctx, scopeID, v.SkillID)
+		if err != nil {
+			return Version{}, err
+		}
 	}
 	if v.Status != "published" || item.Status != "active" {
 		return Version{}, invalid("skill version is not available")
 	}
 	if item.Source != "built-in" && !authorization.CapabilityAllowed(ctx, authorization.SkillExecute, scopeID) {
-		return Version{}, authorization.ErrForbidden
-	}
-	// Visibility from the execution scope is independent of management permission.
-	visible, err := s.catalog.ListSkills(ctx, scopeID)
-	if err != nil {
-		return Version{}, err
-	}
-	if !slices.ContainsFunc(visible, func(s Skill) bool { return s.ID == v.SkillID }) {
 		return Version{}, authorization.ErrForbidden
 	}
 	return v, nil
@@ -656,6 +633,11 @@ func (s *Service) Resolve(ctx context.Context, scopeID, id, versionID string) (V
 func (s *Service) visibleSkill(ctx context.Context, scopeID, id string) (Skill, error) {
 	if s.catalog == nil || strings.TrimSpace(id) == "" {
 		return Skill{}, invalid("skill_id is required")
+	}
+	if finder, ok := s.catalog.(interface {
+		FindVisibleSkill(context.Context, string, string) (Skill, error)
+	}); ok {
+		return finder.FindVisibleSkill(ctx, scopeID, id)
 	}
 	items, err := s.catalog.ListSkills(ctx, scopeID)
 	if err != nil {

@@ -98,10 +98,10 @@ func (o *Orchestrator) GuideQueuedMessage(ctx context.Context, sessionID, messag
 	return nil
 }
 
-func (o *Orchestrator) UpdateQueuedMessage(ctx context.Context, id, messageID, content string, guide bool) (Message, error) {
+func (o *Orchestrator) UpdateQueuedMessage(ctx context.Context, id, messageID string, input AppendMessageInput) (Message, error) {
 	cancel, local := o.pending.Load(strings.TrimSpace(id))
-	item, err := o.Service.UpdateQueuedMessage(ctx, id, messageID, content, guide)
-	if err == nil && guide && local {
+	item, err := o.Service.UpdateQueuedMessage(ctx, id, messageID, input)
+	if err == nil && input.Guide && local {
 		cancel.(context.CancelFunc)()
 	}
 	return item, err
@@ -116,41 +116,6 @@ func (o *Orchestrator) AskMessage(ctx context.Context, id string, input AppendMe
 		}
 	}
 	return item, err
-}
-
-func effectiveUserSkillSelection(messages []Message) (string, string) {
-	if len(messages) == 0 {
-		return "", ""
-	}
-	latest := messages[len(messages)-1]
-	skillID := strings.TrimSpace(latest.SkillID)
-	skillVersionID := strings.TrimSpace(latest.SkillVersionID)
-	if latest.SkillVersionDefault {
-		return skillID, ""
-	}
-	return skillID, skillVersionID
-}
-
-func effectiveExpertSelection(messages []Message) (string, string, string, string) {
-	if len(messages) > 0 {
-		message := messages[len(messages)-1]
-		if message.ExpertID != "" || message.ExpertGroupID != "" {
-			if message.ExpertVersionDefault {
-				message.ExpertVersionID = ""
-			}
-			if message.ExpertGroupVersionDefault {
-				message.ExpertGroupVersionID = ""
-			}
-			return message.ExpertID, message.ExpertVersionID, message.ExpertGroupID, message.ExpertGroupVersionID
-		}
-	}
-	return "", "", "", ""
-}
-
-func automaticSkillSnapshot(raw json.RawMessage) map[string]string {
-	versions := map[string]string{}
-	_ = json.Unmarshal(raw, &versions)
-	return versions
 }
 
 // Process executes one queue reference. Queue consumers may already hold the
@@ -391,7 +356,7 @@ func (o *Orchestrator) buildDiagnosisRequest(
 	if len(targetIDs) > 0 {
 		instruction = "用户选择了受控资源，仅在本轮问题需要时调用已授权的只读工具。"
 	}
-	hasApplicationContext := session.ApplicationID != "" || len(session.ApplicationIDs) > 0 || len(session.ApplicationContext) > 0 && string(session.ApplicationContext) != "{}" && string(session.ApplicationContext) != "null"
+	hasApplicationContext := len(session.ApplicationIDs) > 0 || len(session.ApplicationContext) > 0 && string(session.ApplicationContext) != "{}" && string(session.ApplicationContext) != "null"
 	if hasApplicationContext {
 		instruction += " 当前选择了应用，问题涉及该应用时可参考 application_context 和关联关系。"
 	}
@@ -405,7 +370,7 @@ func (o *Orchestrator) buildDiagnosisRequest(
 		return
 	}
 	latestMessage := profile.latestMessage
-	effectiveSkillID, effectiveSkillVersionID := profile.skillID, profile.skillVersionID
+	effectiveSkillID := profile.skillID
 	effectiveExpertID, effectiveExpertVersionID := profile.expertID, profile.expertVersionID
 	effectiveExpertGroupID, effectiveExpertGroupVersionID := profile.expertGroupID, profile.expertGroupVersionID
 	resolvedExpert, resolvedExpertGroup := profile.resolvedExpert, profile.resolvedExpertGroup
@@ -460,7 +425,7 @@ func (o *Orchestrator) buildDiagnosisRequest(
 	if hasApplicationContext {
 		objectKinds = append(objectKinds, "application")
 	}
-	selection := &engine.SkillSelectionContext{ResourceIDs: targetIDs, ObjectKinds: objectKinds, Purpose: engine.PurposeDiagnosis, Question: diagnosisMessageContent(latestMessage), Versions: automaticSkillSnapshot(session.SkillSnapshot)}
+	selection := &engine.SkillSelectionContext{ResourceIDs: targetIDs, ObjectKinds: objectKinds, Purpose: engine.PurposeDiagnosis, Question: diagnosisMessageContent(latestMessage)}
 	events = newExecutionEventCoordinator(o, session.ID, func(event engine.Event) error {
 		activation, ok := event.SkillActivation()
 		if !ok {
@@ -471,27 +436,15 @@ func (o *Orchestrator) buildDiagnosisRequest(
 			if skillID == "" || skillVersionID == "" {
 				return errors.New("resolved user skill is missing its identifier or version")
 			}
-			pinned, pinErr := o.store.PinMessageExecutionVersions(ctx, session.ID, latestMessage.ID, AppendMessageInput{SkillID: skillID, SkillVersionID: skillVersionID, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID})
+			pinned, pinErr := o.store.PinMessageExecutionVersions(ctx, session.ID, latestMessage.ID, ExecutionVersions{SkillID: skillID, SkillVersionID: skillVersionID, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID})
 			if pinErr != nil {
 				return pinErr
 			}
 			latestMessage = pinned
 		}
-		if activation.Source == "context" {
-			identifier, versionID := activation.Identifier, activation.VersionID
-			if identifier != "" && versionID != "" {
-				versions := automaticSkillSnapshot(session.SkillSnapshot)
-				versions[identifier] = versionID
-				updated, snapshotErr := o.store.PinSessionSkillSnapshot(context.WithoutCancel(ctx), session.ID, versions)
-				if snapshotErr != nil {
-					return snapshotErr
-				}
-				session.SkillSnapshot = updated.SkillSnapshot
-			}
-		}
 		return nil
 	})
-	request = engine.Request{ExecutionID: run.executionID("main"), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, BindingOptions: applicationBindings(session.ApplicationContext), DynamicResources: true, TrackTargetStates: true}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillVersionID: effectiveSkillVersionID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error { return events.Handle(ctx, event) }, EvidenceSink: func(evidenceCtx context.Context, observed engine.ToolObservation) (string, error) {
+	request = engine.Request{ExecutionID: run.executionID("main"), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, BindingOptions: applicationBindings(session.ApplicationContext), DynamicResources: true, TrackTargetStates: true}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error { return events.Handle(ctx, event) }, EvidenceSink: func(evidenceCtx context.Context, observed engine.ToolObservation) (string, error) {
 		return o.captureObservation(evidenceCtx, session.ID, run.ID, observed)
 	}, EvidenceAccess: o.canUseEvidence}
 	return request, events, true

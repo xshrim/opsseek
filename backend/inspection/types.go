@@ -253,7 +253,6 @@ type NotificationChannelPatch struct {
 	Name               *string           `json:"name"`
 	Status             *string           `json:"status"`
 	RateLimitPerMinute *int              `json:"rate_limit_per_minute"`
-	ShareWithChildren  *bool             `json:"share_with_children"`
 	Config             map[string]string `json:"config"`
 }
 type NotificationChannel struct {
@@ -265,18 +264,16 @@ type NotificationChannel struct {
 	ConfigVersion      int               `json:"config_version"`
 	Status             string            `json:"status"`
 	RateLimitPerMinute int               `json:"rate_limit_per_minute"`
-	ShareWithChildren  bool              `json:"share_with_children"`
 	Inherited          bool              `json:"inherited,omitempty"`
 
-	WebhookURL string `json:"-"`
-	CreatedBy  string `json:"created_by,omitempty"`
-	UpdatedBy  string `json:"updated_by,omitempty"`
+	CreatedBy string `json:"created_by,omitempty"`
+	UpdatedBy string `json:"updated_by,omitempty"`
 }
 
 type NotificationProvider = notification.ProviderDescriptor
 
-// NotificationRule routes requested inspection notifications. The most specific
-// matching rule wins, preventing one run from being sent by several scopes.
+// NotificationRule routes requested inspection notifications. Every matching
+// rule contributes its own notifications to the run.
 type NotificationRulePatch struct {
 	ScopeID          string                 `json:"scope_id"`
 	Name             *string                `json:"name"`
@@ -356,6 +353,7 @@ type NotificationRule struct {
 	BodyTemplate     string                `json:"body_template"`
 	ChannelIDs       []string              `json:"channel_ids"`
 	ChannelTemplates []RuleChannelTemplate `json:"channel_templates"`
+	Inherited        bool                  `json:"inherited,omitempty"`
 	CreatedBy        string                `json:"created_by,omitempty"`
 	UpdatedBy        string                `json:"updated_by,omitempty"`
 }

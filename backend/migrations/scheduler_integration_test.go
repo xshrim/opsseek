@@ -103,7 +103,7 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 	if err != nil || len(runs) != 1 {
 		t.Fatalf("run count: %d %v", len(runs), err)
 	}
-	if err := pool.QueryRow(ctx, `INSERT INTO notification_channels(scope_id,name,kind,webhook_url) VALUES($1::text,'role-test','webhook','https://example.test') RETURNING id::text`, scope).Scan(&channel); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO notification_channels(scope_id,name,kind) VALUES($1::text,'role-test','webhook') RETURNING id::text`, scope).Scan(&channel); err != nil {
 		t.Fatal(err)
 	}
 	var notificationID string

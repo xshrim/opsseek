@@ -318,7 +318,7 @@ export function resourceEndpointFor(resource: ResourceShape) {
       return 'MCP 代理';
     const host = String(resource.config?.host ?? '').trim();
     const port = Number(resource.config?.port ?? 27017);
-    const database = String(resource.config?.auth_source ?? '').trim();
+    const database = String(resource.config?.database ?? '').trim();
     return host
       ? `${host}:${port}/${database || '未设置数据库'}`
       : '未设置 MongoDB 地址';

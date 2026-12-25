@@ -7,7 +7,7 @@
 </script>
 
 <script lang="ts">
-  import { createEventDispatcher } from 'svelte';
+  import { createEventDispatcher, tick } from 'svelte';
   import { ListFilter, Search, X } from 'lucide-svelte';
   import { expandKeyword, parseSearchFields } from './searchInput';
 
@@ -19,6 +19,7 @@
   export let iconSize = 14;
   export let className = '';
   export let disabled = false;
+  export let literal = false;
   export let fieldSearchable = false;
   export let fieldOptions: SearchFieldOption[] = [];
   export let fieldValues: Record<string, string> = {};
@@ -31,16 +32,22 @@
     search: string;
   }>();
   let inputElement: HTMLInputElement;
+  let shell: HTMLDivElement;
   let fieldPanel: HTMLDivElement;
   let fieldOpen = false;
   let draft = value;
-  $: if (expandKeyword(draft) !== value) draft = value;
+  let fieldPanelStyle = '';
+  $: if ((literal ? draft : expandKeyword(draft)) !== value) draft = value;
 
   $: resolvedAriaLabel = ariaLabel || placeholder;
 
+  export function focus() {
+    inputElement?.focus();
+  }
+
   function updateQuery(text: string) {
     draft = text;
-    value = expandKeyword(text);
+    value = literal ? text : expandKeyword(text);
     fieldValues = parseSearchFields(value, fieldOptions);
     dispatch('value', value);
     dispatch('fields', fieldValues);
@@ -54,45 +61,82 @@
   function clearValue() {
     updateQuery('');
     dispatch('clear');
-    inputElement?.focus();
+    focus();
   }
 
   function selectField(key: string) {
     const prefix = draft.trim();
     updateQuery(`${prefix}${prefix ? ' ' : ''}${key}:`);
-    inputElement?.focus();
+    focus();
     fieldOpen = false;
+    fieldPanelStyle = '';
   }
 
   function handleKeydown(event: KeyboardEvent) {
     if (event.key !== 'Enter') return;
     dispatch('search', value.trim());
     fieldOpen = false;
+    fieldPanelStyle = '';
   }
 
   function openFieldSearch() {
     fieldOpen = true;
+    void positionFieldPanel();
+  }
+
+  function toggleFieldSearch() {
+    fieldOpen = !fieldOpen;
+    if (fieldOpen) void positionFieldPanel();
+    else fieldPanelStyle = '';
   }
 
   function closeFields(event: MouseEvent) {
-    if (fieldPanel && !fieldPanel.parentElement?.contains(event.target as Node))
+    if (shell && !shell.contains(event.target as Node)) {
       fieldOpen = false;
+      fieldPanelStyle = '';
+    }
+  }
+
+  async function positionFieldPanel() {
+    await tick();
+    if (!fieldOpen || !shell) return;
+    const rect = shell.getBoundingClientRect();
+    const gap = 6;
+    const margin = 8;
+    const width = Math.min(rect.width, window.innerWidth - margin * 2);
+    const left = Math.max(
+      margin,
+      Math.min(rect.left, window.innerWidth - width - margin)
+    );
+    const below = window.innerHeight - rect.bottom - gap - margin;
+    const above = rect.top - gap - margin;
+    const openAbove = below < 180 && above > below;
+    const vertical = openAbove
+      ? `bottom:${Math.round(window.innerHeight - rect.top + gap)}px`
+      : `top:${Math.round(rect.bottom + gap)}px`;
+    fieldPanelStyle = `position:fixed;inset:auto;${vertical};left:${Math.round(left)}px;width:${Math.round(width)}px;max-height:${Math.round(Math.max(0, Math.min(300, openAbove ? above : below)))}px`;
+  }
+
+  function handleViewportChange() {
+    if (fieldOpen) void positionFieldPanel();
   }
 </script>
 
-<svelte:window on:click={closeFields} />
+<svelte:window
+  on:click={closeFields}
+  on:resize={handleViewportChange}
+  on:scroll={handleViewportChange}
+/>
 
 <div
   class="search-input-shell"
   style={`--search-input-width:${width};--search-input-height:${height}`}
+  bind:this={shell}
 >
   <label class={`search-input ${className}`}>
-    <span class="search-input-prefix"
-      ><Search size={iconSize} aria-hidden="true" /><slot name="prefix" /></span
-    >
     <input
       bind:this={inputElement}
-      type="text"
+      type={literal ? 'search' : 'text'}
       value={draft}
       {placeholder}
       {disabled}
@@ -100,39 +144,48 @@
       on:input={handleInput}
       on:focus={openFieldSearch}
       on:keydown={handleKeydown}
+      on:keydown
     />
-    <span class="search-input-suffix">
-      <button
-        class="search-input-clear"
-        class:invisible={!draft}
-        type="button"
-        aria-label="清空搜索"
-        aria-hidden={!draft}
-        tabindex={draft ? 0 : -1}
-        data-tooltip="清空搜索"
-        on:click|preventDefault|stopPropagation={clearValue}
-        ><X size={iconSize} aria-hidden="true" /></button
-      >
-      {#if fieldSearchable && fieldOptions.length > 0}
-        <button
-          class:active={fieldOpen}
-          class="search-input-fields"
-          type="button"
-          aria-label="字段筛选"
-          aria-expanded={fieldOpen}
-          data-tooltip="字段筛选"
-          on:click|preventDefault|stopPropagation={() =>
-            (fieldOpen = !fieldOpen)}
-          ><ListFilter size={iconSize} aria-hidden="true" /></button
-        >
-      {/if}
-      <slot name="suffix" />
+    <span class="search-input-prefix">
+      <span class="search-input-icon" style:width={`${iconSize}px`}>
+        {#if draft && !disabled}
+          <button
+            class="search-input-clear"
+            type="button"
+            aria-label="清空搜索"
+            data-tooltip="清空搜索"
+            on:click|preventDefault|stopPropagation={clearValue}
+            ><X size={iconSize} aria-hidden="true" /></button
+          >
+        {:else}
+          <Search size={iconSize} aria-hidden="true" />
+        {/if}
+      </span>
+      <slot name="prefix" />
     </span>
+    {#if (fieldSearchable && fieldOptions.length > 0) || $$slots.suffix}
+      <span class="search-input-suffix">
+        {#if fieldSearchable && fieldOptions.length > 0}
+          <button
+            class:active={fieldOpen}
+            class="search-input-fields"
+            type="button"
+            aria-label="字段筛选"
+            aria-expanded={fieldOpen}
+            data-tooltip="字段筛选"
+            on:click|preventDefault|stopPropagation={toggleFieldSearch}
+            ><ListFilter size={iconSize} aria-hidden="true" /></button
+          >
+        {/if}
+        <slot name="suffix" />
+      </span>
+    {/if}
   </label>
   {#if fieldSearchable && fieldOpen && fieldOptions.length > 0}
     <div
       class="search-input-field-panel"
       bind:this={fieldPanel}
+      style={fieldPanelStyle}
       role="listbox"
       aria-label="字段搜索"
     >
@@ -185,6 +238,17 @@
     gap: 2px;
     min-width: 0;
   }
+  .search-input-prefix {
+    order: -1;
+  }
+  .search-input-icon {
+    position: relative;
+    display: grid;
+    place-items: center;
+  }
+  .search-input input::-webkit-search-cancel-button {
+    display: none;
+  }
   .search-input input {
     flex: 1 1 auto;
     width: 100%;
@@ -218,11 +282,11 @@
     pointer-events: none;
   }
   .search-input-clear {
+    position: absolute;
     display: grid;
     place-items: center;
     width: 24px;
     height: 24px;
-    flex: 0 0 24px;
     padding: 0;
     color: var(--theme-fg-subtle);
     background: transparent;
@@ -233,10 +297,6 @@
   .search-input-clear:hover {
     color: var(--theme-fg);
     background: var(--theme-bg-hover);
-  }
-  .search-input-clear.invisible {
-    visibility: hidden;
-    pointer-events: none;
   }
   .search-input-fields {
     display: grid;
@@ -257,7 +317,7 @@
     background: var(--theme-bg-hover);
   }
   .search-input-field-panel {
-    position: absolute;
+    position: fixed;
     z-index: 50;
     top: calc(100% + 6px);
     left: 0;

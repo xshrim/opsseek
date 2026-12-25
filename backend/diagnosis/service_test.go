@@ -10,6 +10,7 @@ import (
 
 	appdomain "opsseek/backend/application"
 	"opsseek/backend/authorization"
+	"opsseek/backend/engine"
 	"opsseek/backend/pagination"
 	"opsseek/backend/resource"
 )
@@ -108,7 +109,7 @@ func TestServiceAskReopensCompletedSession(t *testing.T) {
 	store := &memoryStore{session: Session{ID: "session-1", ScopeID: "scope-1", ActorUserID: testActor("actor-1"), Status: StatusSucceeded}}
 	service := NewService(store, fakeResources{}, nil)
 	ctx := authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{SubjectID: "actor-1", ScopeIDs: []string{"scope-1"}})
-	message, err := service.Ask(ctx, "session-1", "continue")
+	message, err := service.AskMessage(ctx, "session-1", AppendMessageInput{Content: "continue"})
 	if err != nil || !store.reopened || message.Role != "user" || message.Content != "continue" {
 		t.Fatalf("Ask() = %#v, %v; reopened=%v", message, err, store.reopened)
 	}
@@ -124,26 +125,41 @@ func TestServiceAskRequiresResourceUseForExistingTargets(t *testing.T) {
 	}}, nil)
 	ctx := authorization.WithResourceFilter(context.Background(), authorization.ResourceFilter{ScopeIDs: []string{"scope-1"}})
 	ctx = authorization.WithResourceUseFilter(ctx, authorization.ResourceFilter{ScopeIDs: []string{"scope-2"}})
-	if _, err := service.Ask(ctx, "session-1", "continue"); !errors.Is(err, authorization.ErrForbidden) {
+	if _, err := service.AskMessage(ctx, "session-1", AppendMessageInput{Content: "continue"}); !errors.Is(err, authorization.ErrForbidden) {
 		t.Fatalf("Ask() without resource use error = %v, want ErrForbidden", err)
 	}
 }
 
+type composerResolver struct{ executionResolver }
+
+func (composerResolver) ResolvePlan(_ context.Context, scope, id, version string) (engine.ExecutionPlan, error) {
+	if scope != "scope-1" || id != "skill-1" || version != "" {
+		return engine.ExecutionPlan{}, authorization.ErrForbidden
+	}
+	return engine.ExecutionPlan{SourceSkillID: id, SourceVersionID: "skill-version-2"}, nil
+}
+func (composerResolver) Resolve(context.Context, string, string) (engine.Expert, error) {
+	return engine.Expert{ExpertVersionID: "current"}, nil
+}
+
 func TestServiceAskMessagePersistsComposerMetadata(t *testing.T) {
 	store := &memoryStore{session: Session{ID: "session-1", ScopeID: "scope-1", ActorUserID: testActor("actor-1"), Status: StatusSucceeded}}
-	service := NewService(store, fakeResources{}, nil)
+	service := NewService(store, fakeResources{}, nil).WithCapabilities(composerResolver{}, composerResolver{})
 	ctx := authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{SubjectID: "actor-1", ScopeIDs: []string{"scope-1"}})
 	input := AppendMessageInput{
-		Content:        "investigate",
-		SkillID:        "skill-1",
-		SkillVersionID: "skill-version-2",
-		ExpertID:       "expert-1",
-		Links:          []string{"https://example.test/runbook"},
-		Attachments:    []Attachment{{Name: "app.log", MediaType: "text/plain", Content: "failed to connect"}},
+		Content:     "investigate",
+		SkillID:     "skill-1",
+		ExpertID:    "expert-1",
+		Links:       []string{"https://example.test/runbook"},
+		Attachments: []Attachment{{Name: "app.log", MediaType: "text/plain", Content: "failed to connect"}},
 	}
 	message, err := service.AskMessage(ctx, "session-1", input)
-	if err != nil || message.Content != input.Content || store.appended.SkillID != input.SkillID || store.appended.SkillVersionID != "" || !store.appended.SkillVersionDefault || store.appended.ExpertID != input.ExpertID || store.appended.ExpertVersionID != "" || !store.appended.ExpertVersionDefault || len(store.appended.Links) != 1 || len(store.appended.Attachments) != 1 {
+	if err != nil || message.Content != input.Content || store.appended.SkillID != input.SkillID || store.appended.ExpertID != input.ExpertID || len(store.appended.Links) != 1 || len(store.appended.Attachments) != 1 {
 		t.Fatalf("AskMessage() = %#v, %v; stored=%#v", message, err, store.appended)
+	}
+	input.SkillID = "skill-out-of-scope"
+	if _, err := service.AskMessage(ctx, "session-1", input); !errors.Is(err, authorization.ErrForbidden) {
+		t.Fatalf("scope mismatch error: %v", err)
 	}
 }
 
@@ -165,7 +181,7 @@ func TestServiceAskRejectsUnavailableSessionModel(t *testing.T) {
 		SubjectID: "actor-1",
 		ScopeIDs:  []string{"scope-1"},
 	})
-	if _, err := service.Ask(ctx, "session-1", "continue"); err == nil || !strings.Contains(err.Error(), "unavailable") {
+	if _, err := service.AskMessage(ctx, "session-1", AppendMessageInput{Content: "continue"}); err == nil || !strings.Contains(err.Error(), "unavailable") {
 		t.Fatalf("Ask() error = %v, want unavailable model error", err)
 	}
 	if store.appended.Content != "" {
@@ -244,7 +260,7 @@ func TestServiceKeepsPrivateSessionsWithTheirCreator(t *testing.T) {
 	if _, err := service.Get(other, "session-1", 0); err != nil {
 		t.Fatalf("shared session Get() error = %v", err)
 	}
-	if _, err := service.Ask(other, "session-1", "continue"); !errors.Is(err, authorization.ErrForbidden) {
+	if _, err := service.AskMessage(other, "session-1", AppendMessageInput{Content: "continue"}); !errors.Is(err, authorization.ErrForbidden) {
 		t.Fatalf("shared session Ask() error = %v, want ErrForbidden", err)
 	}
 	if _, err := service.SetScopeShared(other, "session-1", false); !errors.Is(err, authorization.ErrForbidden) {
@@ -338,8 +354,8 @@ func TestServiceStartAddsApplicationContextResources(t *testing.T) {
 	if len(store.started.TargetResourceIDs) != len(want) {
 		t.Fatalf("context resources = %v, want %v", store.started.TargetResourceIDs, want)
 	}
-	if len(store.started.ApplicationIDs) != 2 || store.started.ApplicationID != "app-1" {
-		t.Fatalf("stored application ids = %v / %q", store.started.ApplicationIDs, store.started.ApplicationID)
+	if len(store.started.ApplicationIDs) != 2 || store.started.ApplicationIDs[0] != "app-1" {
+		t.Fatalf("stored application ids = %v", store.started.ApplicationIDs)
 	}
 	for index, id := range want {
 		if store.started.TargetResourceIDs[index] != id {
@@ -470,12 +486,8 @@ func (m *memoryStore) AppendMessage(_ context.Context, id string, input AppendMe
 	}
 	return Message{ID: "message-1", SessionID: id, Role: input.Role, Content: input.Content, CreatedAt: time.Now()}, nil
 }
-func (*memoryStore) PinMessageExecutionVersions(context.Context, string, string, AppendMessageInput) (Message, error) {
+func (*memoryStore) PinMessageExecutionVersions(context.Context, string, string, ExecutionVersions) (Message, error) {
 	return Message{}, nil
-}
-func (m *memoryStore) PinSessionSkillSnapshot(_ context.Context, _ string, versions map[string]string) (Session, error) {
-	m.session.SkillSnapshot = mustJSON(versions)
-	return m.session, nil
 }
 func (*memoryStore) AppendEvent(context.Context, string, CreateEventInput) (Event, error) {
 	return Event{}, nil
@@ -519,7 +531,7 @@ func TestInvalidFollowUpDoesNotReopenSession(t *testing.T) {
 	store := &memoryStore{session: Session{ID: "session-1", ScopeID: "scope-1", ActorUserID: testActor("actor-1"), Status: StatusSucceeded}}
 	service := NewService(store, fakeResources{}, nil)
 	ctx := authorization.WithScopeFilter(context.Background(), authorization.ScopeFilter{SubjectID: "actor-1", ScopeIDs: []string{"scope-1"}})
-	if _, err := service.Ask(ctx, "session-1", " "); err == nil {
+	if _, err := service.AskMessage(ctx, "session-1", AppendMessageInput{Content: " "}); err == nil {
 		t.Fatal("invalid question accepted")
 	}
 	if store.reopened || store.session.Status != StatusSucceeded {

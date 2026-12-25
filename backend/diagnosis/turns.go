@@ -55,7 +55,7 @@ func (s *store) ClaimRunLease(ctx context.Context, id, token string, lease time.
 	err = tx.QueryRow(ctx, `UPDATE diagnosis_runs SET status='running',attempt=attempt+1,started_at=coalesce(started_at,now()),target_states='[]',
  collaboration=CASE WHEN attempt=0 THEN $2 ELSE collaboration END,
  execution_config=coalesce(execution_config,(SELECT jsonb_build_object(
- 'provider_id',provider_id,'model_name',model_name,'application_id',application_id,
+ 'provider_id',provider_id,'model_name',model_name,
  'application_ids',application_ids,'context',application_context) FROM diagnosis_sessions WHERE id=$1)),
  target_ids=CASE WHEN attempt=0 THEN ARRAY(SELECT resource_id FROM diagnosis_targets WHERE session_id=$1 ORDER BY created_at,resource_id) ELSE target_ids END
  WHERE id=(SELECT id FROM diagnosis_runs WHERE session_id=$1 AND status IN ('queued','running') ORDER BY sequence LIMIT 1)
@@ -81,7 +81,6 @@ func (s *Session) applyExecutionConfig(config []byte) error {
 	var saved struct {
 		ProviderID     string          `json:"provider_id"`
 		ModelName      string          `json:"model_name"`
-		ApplicationID  string          `json:"application_id"`
 		ApplicationIDs []string        `json:"application_ids"`
 		Context        json.RawMessage `json:"context"`
 	}
@@ -89,8 +88,15 @@ func (s *Session) applyExecutionConfig(config []byte) error {
 		return err
 	}
 	s.ProviderID, s.ModelName = saved.ProviderID, saved.ModelName
-	s.ApplicationID, s.ApplicationIDs, s.ApplicationContext = saved.ApplicationID, saved.ApplicationIDs, saved.Context
+	s.ApplicationIDs, s.ApplicationContext = saved.ApplicationIDs, saved.Context
 	return nil
+}
+
+// Acquire locks in the same order as turn completion. The session serializes
+// both chain versions and event IDs before either becomes visible to readers.
+func lockChainSession(ctx context.Context, tx pgx.Tx, runID string) error {
+	_, err := tx.Exec(ctx, `SELECT 1 FROM diagnosis_sessions WHERE id=(SELECT session_id FROM diagnosis_runs WHERE id=$1) FOR UPDATE`, runID)
+	return err
 }
 
 func (s *store) ClaimCausalChain(ctx context.Context, id, owner string, lease time.Duration) (CausalChainWork, bool, error) {
@@ -99,6 +105,9 @@ func (s *store) ClaimCausalChain(ctx context.Context, id, owner string, lease ti
 		return CausalChainWork{}, false, err
 	}
 	defer tx.Rollback(context.WithoutCancel(ctx))
+	if err = lockChainSession(ctx, tx, id); err != nil {
+		return CausalChainWork{}, false, err
+	}
 	var sessionID string
 	var attempts, runAttempt int
 	err = tx.QueryRow(ctx, `SELECT session_id,causal_chain_attempt,attempt
@@ -181,6 +190,9 @@ func (s *store) FinishCausalChain(ctx context.Context, id, owner string, chain *
 		return err
 	}
 	defer tx.Rollback(context.WithoutCancel(ctx))
+	if err = lockChainSession(ctx, tx, id); err != nil {
+		return err
+	}
 	var sessionID string
 	var attempt int
 	err = tx.QueryRow(ctx, `SELECT session_id,attempt FROM diagnosis_runs WHERE id=$1 AND NOT superseded AND causal_chain_status='running'
@@ -333,9 +345,11 @@ func (s *store) Finish(ctx context.Context, id string, c Completion) error {
 		if c.Status != StatusCancelled || c.Answer != "" || len(c.Events) > 0 {
 			return ErrConflict
 		}
+		if err = tx.QueryRow(ctx, `SELECT id FROM diagnosis_sessions WHERE id=$1 AND status IN ('queued','planning','collecting','analyzing') FOR UPDATE`, id).Scan(&r.SessionID); err != nil {
+			return mapStoreError(err)
+		}
 		var active bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM diagnosis_runs WHERE session_id=$1 AND status='running')
-		FROM diagnosis_sessions WHERE id=$1 AND status IN ('queued','planning','collecting','analyzing') FOR UPDATE`, id).Scan(&active); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT id,attempt,status='running' FROM diagnosis_runs WHERE session_id=$1 AND status IN ('running','queued') ORDER BY sequence LIMIT 1 FOR UPDATE`, id).Scan(&r.ID, &r.Attempt, &active); err != nil {
 			return mapStoreError(err)
 		}
 		tag, err := tx.Exec(ctx, `UPDATE diagnosis_sessions SET
@@ -348,6 +362,7 @@ func (s *store) Finish(ctx context.Context, id string, c Completion) error {
 		if tag.RowsAffected() != 1 {
 			return ErrConflict
 		}
+		ctx = context.WithValue(ctx, claimedRunKey{}, r)
 		if err = interruptTurn(ctx, tx, id, true); err != nil {
 			return err
 		}

@@ -805,7 +805,7 @@ nav {
   transform: rotate(180deg);
 }
 .global-scope-menu {
-  position: absolute;
+  position: fixed;
   top: calc(100% + 8px);
   right: 0;
   left: auto;

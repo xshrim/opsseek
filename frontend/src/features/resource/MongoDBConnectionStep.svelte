@@ -5,7 +5,7 @@
 
   export let host = '';
   export let port = 27017;
-  export let authSource = 'admin';
+  export let database = 'admin';
   export let username = '';
   export let password = '';
   export let timeoutSeconds = 10;
@@ -46,7 +46,7 @@
     labelNote="该数据库用于 MongoDB 用户认证，通常是 admin。"
   >
     <TextInput
-      bind:value={authSource}
+      bind:value={database}
       on:input={onConfigurationChange}
       placeholder="admin"
     />

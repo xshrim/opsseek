@@ -104,6 +104,7 @@
         on:value={(event) => onCatalogQuery(event.detail)}
         width="100%"
         height="28px"
+        iconSize={13}
         placeholder="搜索资源类型或标签"
         ariaLabel="搜索资源类型或标签"
       >

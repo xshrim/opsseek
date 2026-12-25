@@ -111,7 +111,7 @@ func TestStorePersistsTraceableEvidenceAndRejectsCrossSessionReference(t *testin
 	if err != nil || !claimed {
 		t.Fatalf("ClaimRunLease() claimed=%v err=%v", claimed, err)
 	}
-	if claimedLease.ID != third.ID || claimedLease.SkillSnapshot == nil {
+	if claimedLease.ID != third.ID {
 		t.Fatalf("ClaimRunLease() session = %#v, want session with skill snapshot", claimedLease)
 	}
 	if err := store.Finish(claimedWithoutProvider.executionContext(ctx, "second"), second.ID, c); !IsInvalid(err) {

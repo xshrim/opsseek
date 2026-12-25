@@ -1,42 +1,31 @@
 package diagnosis
 
-import "testing"
+import (
+	"context"
+	"opsseek/backend/engine"
+	"testing"
+)
 
-func TestDefaultCapabilitySelectionResolvesAgain(t *testing.T) {
-	messages := []Message{{Role: "user", SkillID: "skill", SkillVersionID: "old", SkillVersionDefault: true, ExpertID: "expert", ExpertVersionID: "old-expert", ExpertVersionDefault: true}, {Role: "assistant"}, {Role: "user", Content: "继续"}}
-	if id, _ := effectiveUserSkillSelection(messages); id != "" {
-		t.Fatal("inherited previous skill")
-	}
-	if id, _, _, _ := effectiveExpertSelection(messages); id != "" {
-		t.Fatal("inherited previous expert")
-	}
-	messages = messages[:1]
-	if id, version := effectiveUserSkillSelection(messages); id != "skill" || version != "" {
-		t.Fatalf("default pinned stale version: %s %s", id, version)
-	}
-	if id, version, _, _ := effectiveExpertSelection(messages); id != "expert" || version != "" {
-		t.Fatalf("default expert pinned: %s %s", id, version)
-	}
-	messages[0].SkillVersionDefault = false
-	messages[0].ExpertVersionDefault = false
-	if _, version := effectiveUserSkillSelection(messages); version != "old" {
-		t.Fatal("explicit skill version lost")
-	}
-	if _, version, _, _ := effectiveExpertSelection(messages); version != "old-expert" {
-		t.Fatal("explicit expert version lost")
-	}
+type latestExpertEngine struct{ fakeEngine }
+
+func (latestExpertEngine) ResolveExpert(context.Context, string, string) (engine.Expert, error) {
+	return engine.Expert{ExpertVersionID: "latest"}, nil
 }
-
-func TestReselectingSameCapabilityUsesLatest(t *testing.T) {
-	messages := []Message{
-		{Role: "user", SkillID: "skill", SkillVersionID: "old", ExpertID: "expert", ExpertVersionID: "old-expert"},
-		{Role: "assistant"},
-		{Role: "user", SkillID: "skill", SkillVersionDefault: true, ExpertID: "expert", ExpertVersionDefault: true},
-	}
-	if id, version := effectiveUserSkillSelection(messages); id != "skill" || version != "" {
-		t.Fatalf("reselected skill should resolve latest, got %q/%q", id, version)
-	}
-	if id, version, _, _ := effectiveExpertSelection(messages); id != "expert" || version != "" {
-		t.Fatalf("reselected expert should resolve latest, got %q/%q", id, version)
+func (latestExpertEngine) ResolveExpertGroup(context.Context, string, string) (engine.ExpertGroup, error) {
+	return engine.ExpertGroup{ExpertGroupVersionID: "latest"}, nil
+}
+func TestDiagnosisResolvesLatestPublishedSelection(t *testing.T) {
+	for _, question := range []Message{
+		{Role: "user", ID: "q", SkillID: "skill", SkillVersionID: "old", ExpertID: "e", ExpertVersionID: "old"},
+		{Role: "user", ID: "q", ExpertGroupID: "g", ExpertGroupVersionID: "old"},
+	} {
+		store := newRecordingStore()
+		question.SessionID = store.session.ID
+		store.messages = []Message{question}
+		o := NewOrchestrator(&Service{store: store}, latestExpertEngine{}, 0)
+		profile, ok := o.resolveDiagnosisProfile(context.Background(), store.session, store.messages)
+		if !ok || profile.skillID != question.SkillID || question.ExpertID != "" && profile.expertVersionID != "latest" || question.ExpertGroupID != "" && profile.expertGroupVersionID != "latest" {
+			t.Fatalf("selection = %+v", profile)
+		}
 	}
 }

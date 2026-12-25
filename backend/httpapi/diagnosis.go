@@ -25,8 +25,12 @@ type diagnosisService interface {
 	Get(context.Context, string, int) (diagnosis.Snapshot, error)
 	List(context.Context, string, int, *pagination.Position) ([]diagnosis.Session, error)
 	AddTarget(context.Context, string, string) (diagnosis.Target, error)
-	Ask(context.Context, string, string) (diagnosis.Message, error)
+	AskMessage(context.Context, string, diagnosis.AppendMessageInput) (diagnosis.Message, error)
 	EventsAfter(context.Context, string, int64, int) ([]diagnosis.Event, error)
+}
+
+type diagnosisForker interface {
+	Fork(context.Context, string, string) (diagnosis.Session, error)
 }
 
 type diagnosisEventNotifier interface {
@@ -41,12 +45,8 @@ type diagnosisEvidenceHistory interface {
 	EvidenceHistory(context.Context, string, int, *pagination.Position) (pagination.Result[diagnosis.Evidence], error)
 }
 
-type diagnosisMessageAsker interface {
-	AskMessage(context.Context, string, diagnosis.AppendMessageInput) (diagnosis.Message, error)
-}
-
 type diagnosisQueuedMessageEditor interface {
-	UpdateQueuedMessage(context.Context, string, string, string, bool) (diagnosis.Message, error)
+	UpdateQueuedMessage(context.Context, string, string, diagnosis.AppendMessageInput) (diagnosis.Message, error)
 }
 
 type diagnosisQueuedMessageDeleter interface {
@@ -55,6 +55,10 @@ type diagnosisQueuedMessageDeleter interface {
 
 type diagnosisQueuedMessageGuider interface {
 	GuideQueuedMessage(context.Context, string, string) error
+}
+
+type diagnosisQueuedMessageReorderer interface {
+	ReorderQueuedMessages(context.Context, string, []string) error
 }
 
 type diagnosisTargetRemover interface {
@@ -88,24 +92,20 @@ type diagnosisHandler struct {
 }
 
 type startDiagnosisRequest struct {
-	Collaboration        int                    `json:"collaboration,omitempty"`
-	ScopeID              string                 `json:"scope_id"`
-	ApplicationID        string                 `json:"application_id,omitempty"`
-	ApplicationIDs       []string               `json:"application_ids,omitempty"`
-	Title                string                 `json:"title"`
-	Question             string                 `json:"question"`
-	TargetResourceIDs    []string               `json:"target_resource_ids"`
-	ProviderID           string                 `json:"provider_id,omitempty"`
-	ModelName            string                 `json:"model_name,omitempty"`
-	SkillID              string                 `json:"skill_id,omitempty"`
-	SkillVersionID       string                 `json:"skill_version_id,omitempty"`
-	ExpertID             string                 `json:"expert_id,omitempty"`
-	ExpertVersionID      string                 `json:"expert_version_id,omitempty"`
-	ExpertGroupID        string                 `json:"expert_group_id,omitempty"`
-	ExpertGroupVersionID string                 `json:"expert_group_version_id,omitempty"`
-	Links                []string               `json:"links,omitempty"`
-	Attachments          []diagnosis.Attachment `json:"attachments,omitempty"`
-	ScopeShared          bool                   `json:"scope_shared"`
+	Collaboration     int                    `json:"collaboration,omitempty"`
+	ScopeID           string                 `json:"scope_id"`
+	ApplicationIDs    []string               `json:"application_ids,omitempty"`
+	Title             string                 `json:"title"`
+	Question          string                 `json:"question"`
+	TargetResourceIDs []string               `json:"target_resource_ids"`
+	ProviderID        string                 `json:"provider_id,omitempty"`
+	ModelName         string                 `json:"model_name,omitempty"`
+	SkillID           string                 `json:"skill_id,omitempty"`
+	ExpertID          string                 `json:"expert_id,omitempty"`
+	ExpertGroupID     string                 `json:"expert_group_id,omitempty"`
+	Links             []string               `json:"links,omitempty"`
+	Attachments       []diagnosis.Attachment `json:"attachments,omitempty"`
+	ScopeShared       bool                   `json:"scope_shared"`
 }
 
 type updateDiagnosisSharingRequest struct {
@@ -121,22 +121,18 @@ type replaceDiagnosisTargetsRequest struct {
 	ApplicationIDs []string `json:"application_ids"`
 }
 type askDiagnosisRequest struct {
-	ReplaceMessageID     string                 `json:"replace_message_id"`
-	Guide                bool                   `json:"guide"`
-	Content              string                 `json:"content"`
-	SkillID              string                 `json:"skill_id,omitempty"`
-	SkillVersionID       string                 `json:"skill_version_id,omitempty"`
-	ExpertID             string                 `json:"expert_id,omitempty"`
-	ExpertVersionID      string                 `json:"expert_version_id,omitempty"`
-	ExpertGroupID        string                 `json:"expert_group_id,omitempty"`
-	ExpertGroupVersionID string                 `json:"expert_group_version_id,omitempty"`
-	Links                []string               `json:"links,omitempty"`
-	Attachments          []diagnosis.Attachment `json:"attachments,omitempty"`
+	ReplaceMessageID string                 `json:"replace_message_id"`
+	Guide            bool                   `json:"guide"`
+	Content          string                 `json:"content"`
+	SkillID          string                 `json:"skill_id,omitempty"`
+	ExpertID         string                 `json:"expert_id,omitempty"`
+	ExpertGroupID    string                 `json:"expert_group_id,omitempty"`
+	Links            []string               `json:"links,omitempty"`
+	Attachments      []diagnosis.Attachment `json:"attachments,omitempty"`
 }
 
-type updateDiagnosisQueuedMessageRequest struct {
-	Guide   bool   `json:"guide"`
-	Content string `json:"content"`
+type reorderDiagnosisQueuedMessagesRequest struct {
+	MessageIDs []string `json:"message_ids"`
 }
 
 func registerDiagnosisRoutes(router chi.Router, service diagnosisService, auditor audit.Logger, requirePermission func(authorization.Permission) func(http.Handler) http.Handler, authorizationServices ...authorizationService) {
@@ -154,6 +150,7 @@ func registerDiagnosisRoutes(router chi.Router, service diagnosisService, audito
 		}
 		return requirePermission(permission)
 	}
+	router.With(guard(authorization.DiagnosisStart)).Get("/diagnosis-options", h.options)
 	router.With(guard(authorization.DiagnosisStart)).Post("/diagnosis-sessions", h.start)
 	router.With(guard(authorization.DiagnosisRead)).Get("/diagnosis-sessions", h.list)
 	router.Route("/diagnosis-sessions/{sessionID}", func(router chi.Router) {
@@ -165,9 +162,11 @@ func registerDiagnosisRoutes(router chi.Router, service diagnosisService, audito
 		router.With(guard(authorization.DiagnosisStart)).Delete("/targets/{resourceID}", h.removeTarget)
 		router.With(guard(authorization.DiagnosisStart)).Patch("/model", h.setModel)
 		router.With(guard(authorization.DiagnosisStart)).Post("/messages", h.ask)
+		router.With(guard(authorization.DiagnosisStart)).Post("/messages/{messageID}/fork", h.fork)
 		router.With(guard(authorization.DiagnosisStart)).Patch("/messages/{messageID}", h.updateQueuedMessage)
 		router.With(guard(authorization.DiagnosisStart)).Delete("/messages/{messageID}", h.deleteQueuedMessage)
 		router.With(guard(authorization.DiagnosisStart)).Post("/messages/{messageID}/guide", h.guideQueuedMessage)
+		router.With(guard(authorization.DiagnosisStart)).Put("/messages/order", h.reorderQueuedMessages)
 		router.With(guard(authorization.DiagnosisStart)).Post("/cancel", h.cancel)
 		router.With(guard(authorization.DiagnosisStart)).Delete("/", h.delete)
 		router.With(guard(authorization.DiagnosisStart)).Patch("/sharing", h.setSharing)
@@ -242,6 +241,40 @@ func (h diagnosisHandler) delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h diagnosisHandler) options(w http.ResponseWriter, r *http.Request) {
+	scope := strings.TrimSpace(r.URL.Query().Get("scope_id"))
+	if scope == "" {
+		writeError(w, r, http.StatusBadRequest, "invalid_request", "scope_id is required")
+		return
+	}
+	reader, ok := h.service.(interface {
+		DiagnosisOptions(context.Context, string) (diagnosis.CapabilityOptions, error)
+	})
+	if !ok {
+		writeError(w, r, http.StatusNotImplemented, "unavailable", "Diagnosis options unavailable")
+		return
+	}
+	ctx := r.Context()
+	if h.authorization != nil {
+		user := currentUser(r)
+		for _, p := range []authorization.Permission{authorization.SkillExecute, authorization.ExpertUse, authorization.ExpertGroupUse} {
+			filter, err := h.authorization.ScopeFilter(ctx, authorization.Subject{UserID: user.ID}, p)
+			if err != nil {
+				writeInternalError(w, r, "diagnosis options", err)
+				return
+			}
+			filter.Permission = p
+			ctx = authorization.WithCapabilityFilter(ctx, filter)
+		}
+	}
+	result, err := reader.DiagnosisOptions(ctx, scope)
+	if err != nil {
+		writeDiagnosisError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (h diagnosisHandler) start(w http.ResponseWriter, r *http.Request) {
 	var body startDiagnosisRequest
 	if !decodeRequest(w, r, &body) {
@@ -252,7 +285,7 @@ func (h diagnosisHandler) start(w http.ResponseWriter, r *http.Request) {
 		(body.ExpertGroupID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.ExpertGroupUse)) {
 		return
 	}
-	item, err := h.service.Start(r.Context(), diagnosis.StartInput{Collaboration: body.Collaboration, ScopeID: body.ScopeID, ApplicationID: body.ApplicationID, ApplicationIDs: body.ApplicationIDs, ActorUserID: currentUser(r).ID, Title: body.Title, Question: body.Question, TargetResourceIDs: body.TargetResourceIDs, ProviderID: body.ProviderID, ModelName: body.ModelName, SkillID: body.SkillID, SkillVersionID: body.SkillVersionID, ExpertID: body.ExpertID, ExpertVersionID: body.ExpertVersionID, ExpertGroupID: body.ExpertGroupID, ExpertGroupVersionID: body.ExpertGroupVersionID, Links: body.Links, Attachments: body.Attachments, ScopeShared: body.ScopeShared})
+	item, err := h.service.Start(r.Context(), diagnosis.StartInput{Collaboration: body.Collaboration, ScopeID: body.ScopeID, ApplicationIDs: body.ApplicationIDs, ActorUserID: currentUser(r).ID, Title: body.Title, Question: body.Question, TargetResourceIDs: body.TargetResourceIDs, ProviderID: body.ProviderID, ModelName: body.ModelName, SkillID: body.SkillID, ExpertID: body.ExpertID, ExpertGroupID: body.ExpertGroupID, Links: body.Links, Attachments: body.Attachments, ScopeShared: body.ScopeShared})
 	if err != nil {
 		writeDiagnosisError(w, r, err)
 		return
@@ -342,31 +375,33 @@ func (h diagnosisHandler) replaceTargets(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, items)
 }
 
+func (h diagnosisHandler) messageInput(w http.ResponseWriter, r *http.Request, body askDiagnosisRequest) (diagnosis.AppendMessageInput, bool) {
+	if body.SkillID != "" || body.ExpertID != "" || body.ExpertGroupID != "" {
+		snapshot, err := h.service.Get(r.Context(), chi.URLParam(r, "sessionID"), 0)
+		if err != nil {
+			writeDiagnosisError(w, r, err)
+			return diagnosis.AppendMessageInput{}, false
+		}
+		if (body.SkillID != "" && !requireScopedUse(w, r, h.authorization, snapshot.Session.ScopeID, authorization.SkillExecute)) ||
+			(body.ExpertID != "" && !requireScopedUse(w, r, h.authorization, snapshot.Session.ScopeID, authorization.ExpertUse)) ||
+			(body.ExpertGroupID != "" && !requireScopedUse(w, r, h.authorization, snapshot.Session.ScopeID, authorization.ExpertGroupUse)) {
+			return diagnosis.AppendMessageInput{}, false
+		}
+	}
+	input := diagnosis.AppendMessageInput{Guide: body.Guide, ReplaceMessageID: body.ReplaceMessageID, Content: body.Content, SkillID: body.SkillID, ExpertID: body.ExpertID, ExpertGroupID: body.ExpertGroupID, Links: body.Links, Attachments: body.Attachments}
+	return input, true
+}
+
 func (h diagnosisHandler) ask(w http.ResponseWriter, r *http.Request) {
 	var body askDiagnosisRequest
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	if body.SkillID != "" || body.ExpertID != "" || body.ExpertGroupID != "" {
-		snapshot, err := h.service.Get(r.Context(), chi.URLParam(r, "sessionID"), 0)
-		if err != nil {
-			writeDiagnosisError(w, r, err)
-			return
-		}
-		if (body.SkillID != "" && !requireScopedUse(w, r, h.authorization, snapshot.Session.ScopeID, authorization.SkillExecute)) ||
-			(body.ExpertID != "" && !requireScopedUse(w, r, h.authorization, snapshot.Session.ScopeID, authorization.ExpertUse)) ||
-			(body.ExpertGroupID != "" && !requireScopedUse(w, r, h.authorization, snapshot.Session.ScopeID, authorization.ExpertGroupUse)) {
-			return
-		}
+	input, ok := h.messageInput(w, r, body)
+	if !ok {
+		return
 	}
-	input := diagnosis.AppendMessageInput{Guide: body.Guide, ReplaceMessageID: body.ReplaceMessageID, Content: body.Content, SkillID: body.SkillID, SkillVersionID: body.SkillVersionID, ExpertID: body.ExpertID, ExpertVersionID: body.ExpertVersionID, ExpertGroupID: body.ExpertGroupID, ExpertGroupVersionID: body.ExpertGroupVersionID, Links: body.Links, Attachments: body.Attachments}
-	var item diagnosis.Message
-	var err error
-	if asker, ok := h.service.(diagnosisMessageAsker); ok {
-		item, err = asker.AskMessage(r.Context(), chi.URLParam(r, "sessionID"), input)
-	} else {
-		item, err = h.service.Ask(r.Context(), chi.URLParam(r, "sessionID"), body.Content)
-	}
+	item, err := h.service.AskMessage(r.Context(), chi.URLParam(r, "sessionID"), input)
 	if err != nil {
 		writeDiagnosisError(w, r, err)
 		return
@@ -381,11 +416,19 @@ func (h diagnosisHandler) updateQueuedMessage(w http.ResponseWriter, r *http.Req
 		writeError(w, r, http.StatusNotImplemented, "queued_message_edit_unavailable", "Queued diagnosis message editing is unavailable")
 		return
 	}
-	var body updateDiagnosisQueuedMessageRequest
+	var body askDiagnosisRequest
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := editor.UpdateQueuedMessage(r.Context(), chi.URLParam(r, "sessionID"), chi.URLParam(r, "messageID"), body.Content, body.Guide)
+	if body.ReplaceMessageID != "" {
+		writeError(w, r, http.StatusBadRequest, "invalid_request", "Queue edits cannot replace historical messages")
+		return
+	}
+	input, ok := h.messageInput(w, r, body)
+	if !ok {
+		return
+	}
+	item, err := editor.UpdateQueuedMessage(r.Context(), chi.URLParam(r, "sessionID"), chi.URLParam(r, "messageID"), input)
 	if err != nil {
 		writeDiagnosisError(w, r, err)
 		return
@@ -419,6 +462,39 @@ func (h diagnosisHandler) guideQueuedMessage(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	h.record(r, "diagnosis.message.guide", "diagnosis_session", chi.URLParam(r, "sessionID"), "")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h diagnosisHandler) fork(w http.ResponseWriter, r *http.Request) {
+	service, ok := h.service.(diagnosisForker)
+	if !ok {
+		writeError(w, r, http.StatusNotImplemented, "diagnosis_fork_unavailable", "Diagnosis fork unavailable")
+		return
+	}
+	branch, err := service.Fork(r.Context(), chi.URLParam(r, "sessionID"), chi.URLParam(r, "messageID"))
+	if err != nil {
+		writeDiagnosisError(w, r, err)
+		return
+	}
+	h.record(r, "diagnosis.fork", "diagnosis_session", branch.ID, branch.ScopeID)
+	writeJSON(w, http.StatusCreated, branch)
+}
+
+func (h diagnosisHandler) reorderQueuedMessages(w http.ResponseWriter, r *http.Request) {
+	reorderer, ok := h.service.(diagnosisQueuedMessageReorderer)
+	if !ok {
+		writeError(w, r, http.StatusNotImplemented, "queued_message_reorder_unavailable", "Queued diagnosis message reordering is unavailable")
+		return
+	}
+	var body reorderDiagnosisQueuedMessagesRequest
+	if !decodeRequest(w, r, &body) {
+		return
+	}
+	if err := reorderer.ReorderQueuedMessages(r.Context(), chi.URLParam(r, "sessionID"), body.MessageIDs); err != nil {
+		writeDiagnosisError(w, r, err)
+		return
+	}
+	h.record(r, "diagnosis.message.reorder", "diagnosis_session", chi.URLParam(r, "sessionID"), "")
 	w.WriteHeader(http.StatusNoContent)
 }
 

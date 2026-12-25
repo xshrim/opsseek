@@ -341,8 +341,19 @@ func (s *Service) prepareUpdate(ctx context.Context, id string, input UpdateInpu
 	if input.Config != nil {
 		effectiveConfig = *input.Config
 	}
-	if err := validateAccessConfig(current.Kind, accessMode, effectiveConfig); err != nil {
-		return Resource{}, UpdateInput{}, err
+	if IsProxy(current.Kind) && (input.Config != nil || input.Form != nil || input.AgentRef != nil) {
+		effectiveConfig = proxyConfigForMode(effectiveConfig, accessMode)
+		input.Config = &effectiveConfig
+		if accessMode == AccessModeAgent && !strings.EqualFold(strings.TrimSpace(current.Form), AccessModeAgent) {
+			// SSH credentials belong to Direct proxy access and must not survive
+			// a switch to an MCP-backed Agent resource.
+			input.ClearCredential = true
+		}
+	}
+	if input.Config != nil || input.Form != nil || input.AgentRef != nil {
+		if err := validateAccessConfig(current.Kind, accessMode, effectiveConfig); err != nil {
+			return Resource{}, UpdateInput{}, err
+		}
 	}
 	if err := s.validateProxy(ctx, current.Kind, effectiveConfig, normalizedAgentRef); err != nil {
 		return Resource{}, UpdateInput{}, err
@@ -401,15 +412,130 @@ func validateAccessConfig(kind, accessMode string, config map[string]any) error 
 			return invalid("KnowledgeBase source_type must be local or dify")
 		}
 	}
-	if accessMode != AccessModeDirect {
+	if accessMode != AccessModeDirect && kind != "Artifact" {
 		return nil
 	}
-	if kind != "Prometheus" && kind != "Loki" && kind != "NATS" && kind != "Tempo" && kind != "Jaeger" && kind != "Skywalking" && kind != "Alertmanager" {
+	// Direct resources must carry the connection target in their own config.
+	// Agent resources intentionally skip these checks because the associated
+	// MCP server owns the target and credentials.
+	requireString := func(key, label string) error {
+		value, _ := config[key].(string)
+		if strings.TrimSpace(value) == "" {
+			return invalid(fmt.Sprintf("%s Direct resources require config.%s", kind, label))
+		}
 		return nil
 	}
-	url, _ := config["url"].(string)
-	if strings.TrimSpace(url) == "" {
-		return invalid(fmt.Sprintf("%s Direct resources require config.url", kind))
+	requireHTTPURL := func(key string) error {
+		value, _ := config[key].(string)
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return invalid(fmt.Sprintf("%s Direct resources require config.%s", kind, key))
+		}
+		if !strings.Contains(value, "://") {
+			value = "http://" + value
+		}
+		parsed, err := url.Parse(value)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil {
+			return invalid(fmt.Sprintf("%s config.%s must be an HTTP(S) address without embedded credentials", kind, key))
+		}
+		return nil
+	}
+	requireNATSURL := func(key string) error {
+		value, _ := config[key].(string)
+		parsed, err := url.Parse(strings.TrimSpace(value))
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "nats" && parsed.Scheme != "tls") || parsed.User != nil {
+			return invalid(fmt.Sprintf("%s config.%s must be an absolute nats:// or tls:// address without embedded credentials", kind, key))
+		}
+		return nil
+	}
+	requireMinIOEndpoint := func() error {
+		if err := requireHTTPURL("endpoint"); err != nil {
+			return err
+		}
+		value, _ := config["endpoint"].(string)
+		if !strings.Contains(value, "://") {
+			value = "http://" + strings.TrimSpace(value)
+		}
+		parsed, _ := url.Parse(value)
+		if parsed.Path != "" && parsed.Path != "/" || parsed.RawQuery != "" || parsed.Fragment != "" {
+			return invalid(fmt.Sprintf("%s config.endpoint must not include a path or query", kind))
+		}
+		return nil
+	}
+	requireArray := func(key string) error {
+		var values []string
+		switch raw := config[key].(type) {
+		case []any:
+			values = make([]string, len(raw))
+			for index, item := range raw {
+				text, ok := item.(string)
+				if !ok {
+					return invalid(fmt.Sprintf("%s config.%s must contain non-empty addresses", kind, key))
+				}
+				values[index] = text
+			}
+		case []string:
+			values = raw
+		default:
+			return invalid(fmt.Sprintf("%s Direct resources require at least one config.%s", kind, key))
+		}
+		if len(values) == 0 {
+			return invalid(fmt.Sprintf("%s Direct resources require at least one config.%s", kind, key))
+		}
+		for _, text := range values {
+			if strings.TrimSpace(text) == "" {
+				return invalid(fmt.Sprintf("%s config.%s must contain non-empty addresses", kind, key))
+			}
+		}
+		return nil
+	}
+
+	switch kind {
+	case "Artifact":
+		if err := requireHTTPURL("url"); err != nil {
+			return err
+		}
+		if err := requireString("provider", "provider"); err != nil {
+			return err
+		}
+		return requireString("namespace", "namespace")
+	case "Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager", "Elasticsearch", "RabbitMQ":
+		return requireHTTPURL("url")
+	case "Nacos":
+		return requireHTTPURL("host")
+	case "MinIO":
+		return requireMinIOEndpoint()
+	case "NATS":
+		if err := requireNATSURL("url"); err != nil {
+			return err
+		}
+		if value, ok := config["monitoring_url"].(string); ok && strings.TrimSpace(value) != "" {
+			return requireHTTPURL("monitoring_url")
+		}
+	case "Kafka":
+		return requireArray("brokers")
+	case "RocketMQ":
+		return requireArray("namesrv_addrs")
+	case "Redis", "TongRDS", "PostgreSQL", "MySQL", "MongoDB", "Oracle", "OceanBase":
+		if err := requireString("host", "host"); err != nil {
+			return err
+		}
+		switch kind {
+		case "PostgreSQL", "MySQL":
+			return requireString("database", "database")
+		case "Oracle":
+			serviceName, _ := config["service_name"].(string)
+			sid, _ := config["sid"].(string)
+			if (strings.TrimSpace(serviceName) == "") == (strings.TrimSpace(sid) == "") {
+				return invalid("Oracle Direct resources require exactly one of config.service_name or config.sid")
+			}
+		case "OceanBase":
+			mode, _ := config["mode"].(string)
+			if strings.EqualFold(strings.TrimSpace(mode), "oracle") {
+				return requireString("service_name", "service_name")
+			}
+			return requireString("database", "database")
+		}
 	}
 	return nil
 }

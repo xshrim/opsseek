@@ -95,7 +95,7 @@ export function checkMongoDB(state: MongoDBState) {
   const config = {
     host: state.host.trim(),
     port: Number(state.port),
-    auth_source: state.authSource.trim(),
+    database: state.database.trim(),
     timeout_seconds: Number(state.timeoutSeconds)
   };
   const credential = {

@@ -121,13 +121,3 @@ type packageImport struct {
 	ReleaseNote     string
 	Status          string
 }
-
-type Default struct {
-	ScopeID        string    `json:"scope_id"`
-	SkillID        string    `json:"skill_id"`
-	SkillVersionID string    `json:"skill_version_id"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
-	CreatedBy      string    `json:"created_by,omitempty"`
-	UpdatedBy      string    `json:"updated_by,omitempty"`
-}

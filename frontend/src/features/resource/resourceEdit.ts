@@ -45,7 +45,7 @@ export function editMongoDB(resource: Source) {
   const state = { ...createMongoDBState(), ...connection(resource) };
   state.host = String(resource.config?.host ?? '');
   state.port = Number(resource.config?.port ?? 27017);
-  state.authSource = String(resource.config?.auth_source ?? 'admin');
+  state.database = String(resource.config?.database ?? 'admin');
   return state;
 }
 export function editOracle(resource: Source) {

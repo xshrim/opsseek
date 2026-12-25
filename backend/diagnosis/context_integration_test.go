@@ -79,10 +79,10 @@ func TestQueueAndExecutionContext(t *testing.T) {
 	if len(snap.QueuedMessages) != 3 || snap.Session.Status != StatusCancelled || len(snap.Messages) != 3 {
 		t.Fatalf("pause: %v %+v %+v", snap.Session.Status, snap.Messages, snap.QueuedMessages)
 	}
-	edited, err := s.(queuedMessageEditor).UpdateQueuedMessage(ctx, x.ID, snap.QueuedMessages[1].ID, "更新并立即执行", true)
+	edited, err := s.(queuedMessageEditor).UpdateQueuedMessage(ctx, x.ID, snap.QueuedMessages[1].ID, AppendMessageInput{Content: "更新并立即执行", Guide: true, Links: []string{"https://example.org/test"}})
 	check(err)
 	resumed, resumeCtx := claim("resumed")
-	if *resumed.activeRun.QuestionMessageID != edited.ID || edited.Content != "更新并立即执行" {
+	if *resumed.activeRun.QuestionMessageID != edited.ID || edited.Content != "更新并立即执行" || len(edited.Links) != 1 || edited.Links[0] != "https://example.org/test" || edited.GuidanceFor == "" {
 		t.Fatal("edited message did not become the head")
 	}
 	for _, queued := range snap.QueuedMessages {

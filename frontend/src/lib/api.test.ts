@@ -584,9 +584,6 @@ describe('request', () => {
     expect(String(api.diagnosisEventsURL('session-1', 42))).toBe(
       'http://localhost:5173/opsseek/api/v1/diagnosis-sessions/session-1/events?after=42'
     );
-    expect(String(api.diagnosisEventsURL('session-1', 0, 'run-1', 2))).toBe(
-      'http://localhost:5173/opsseek/api/v1/diagnosis-sessions/session-1/events?after=0&run_id=run-1&attempt=2'
-    );
     document.querySelector('base')?.remove();
   });
 

@@ -7,7 +7,7 @@
     ChevronRight,
     Eye,
     Download,
-    Copy,
+    LayersPlus,
     Pencil,
     Power,
     PowerOff,
@@ -89,12 +89,12 @@
   let editing = false;
   let editorError = '';
   let editorFiles: { path: string; content: string }[] = [];
-  let dialog: '' | 'copy' | 'delete' | 'delete-version' | 'disable' = '';
+  let dialog: '' | 'clone' | 'delete' | 'delete-version' | 'disable' = '';
   let dialogError = '';
   let selectedSkillIds: string[] = [];
   let skillDeleteTargets: SkillCatalogItem[] = [];
-  let copyScope = '';
-  let copyName = '';
+  let cloneScope = '';
+  let cloneID = '';
   let editorVersionId = '';
   let editorSourceVersionId = '';
   let configSkillId = '';
@@ -109,7 +109,6 @@
     inspection_task: '巡检任务',
     inspection_run: '巡检执行',
     diagnosis_session: '诊断会话',
-    scope_default: '范围默认',
     workflow: '工作流',
     execution: '历史执行'
   };
@@ -130,7 +129,6 @@
     { key: 'description', label: '描述', placeholder: '输入技能描述' }
   ];
   $: freeQuery = freeSearchQuery(query, searchOptions).toLocaleLowerCase();
-  $: filteredSkills = skillPageItems;
   $: skillFilterSignature = `${scopeId}|${query}|${selectedUsageTags.join('|')}|${JSON.stringify(searchFields)}|${skillPageSize}`;
   $: if (skillFilterSignature !== previousSkillFilterSignature) {
     previousSkillFilterSignature = skillFilterSignature;
@@ -149,6 +147,10 @@
     selectedSkillIds = [];
     skillDeleteTargets = [];
     void loadSkillPage();
+  }
+
+  async function reloadSkills() {
+    await Promise.all([onReload(), loadSkillPage()]);
   }
 
   async function loadSkillPage() {
@@ -247,12 +249,12 @@
   }
   async function runRowAction(
     item: SkillCatalogItem,
-    action: 'copy' | 'edit' | 'delete'
+    action: 'clone' | 'edit' | 'delete'
   ) {
     if (busy) return;
     await selectSkill(item);
     if (selectedSkillId !== item.id || !selectedVersion) return;
-    if (action === 'copy') openDialog('copy');
+    if (action === 'clone') openDialog('clone');
     else if (action === 'edit') await startEdit();
     else if (action === 'delete') openDialog('delete');
   }
@@ -262,7 +264,7 @@
     const status = item.status === 'active' ? 'disabled' : 'active';
     try {
       await api.updateSkill(item.id, { status });
-      await onReload();
+      await reloadSkills();
       onNotice(status === 'active' ? '技能已启用。' : '技能已停用。');
     } catch (error) {
       onError(errorMessage(error, '更新技能状态失败'));
@@ -302,7 +304,7 @@
       if (removed.has(selectedSkillId)) closeDetail();
       selectedSkillIds = failedIds;
       skillDeleteTargets = [];
-      await Promise.all([onReload(), loadSkillPage()]);
+      await reloadSkills();
       if (failure) onError(failure);
       else onNotice(`已删除 ${targets.length} 个技能。`);
     } catch (error) {
@@ -575,7 +577,7 @@
       );
       editing = false;
       await selectVersion(result.id);
-      await onReload();
+      await reloadSkills();
       onNotice(
         result.status === 'published'
           ? '技能已发布。'
@@ -597,27 +599,10 @@
       await api.updateSkill(selectedSkill.id, {
         status: configStatus
       });
-      await onReload();
+      await reloadSkills();
       onNotice('技能平台配置已保存。');
     } catch (e) {
       detailError = errorMessage(e, '保存技能平台配置失败');
-    } finally {
-      busy = false;
-    }
-  }
-  async function setDefault() {
-    if (!selectedVersion || busy) return;
-    busy = true;
-    detailError = '';
-    try {
-      await api.setSkillDefault({
-        scope_id: scopeId,
-        skill_id: selectedSkillId,
-        skill_version_id: selectedVersion.id
-      });
-      onNotice('当前范围默认技能已更新。');
-    } catch (e) {
-      detailError = errorMessage(e, '设置默认技能失败');
     } finally {
       busy = false;
     }
@@ -639,23 +624,23 @@
       busy = false;
     }
   }
-  function openDialog(kind: 'copy' | 'delete' | 'delete-version' | 'disable') {
+  function openDialog(kind: 'clone' | 'delete' | 'delete-version' | 'disable') {
     dialog = kind;
     dialogError = '';
-    copyScope =
+    cloneScope =
       manageScopes.find((s) => s.id === scopeId)?.id ??
       manageScopes[0]?.id ??
       '';
-    copyName = (selectedSkill?.name || 'skill') + '-copy';
+    cloneID = selectedSkillId.slice(0, 58).replace(/-+$/, '') + '-clone';
   }
   async function confirmDialog() {
     if (!selectedSkill || busy) return;
     busy = true;
     dialogError = '';
     try {
-      if (dialog === 'copy' && selectedVersion) {
-        await api.copySkill(selectedVersion.id, copyScope, copyName);
-        onNotice('已复制为可编辑草稿。');
+      if (dialog === 'clone' && selectedVersion) {
+        await api.copySkill(selectedVersion.id, cloneScope, cloneID);
+        onNotice('已克隆为可编辑草稿。');
       } else if (dialog === 'delete-version') {
         const refs = await api.capabilityReferences(
           'skills',
@@ -672,7 +657,6 @@
           selectedVersion!.id
         );
         await selectSkill(selectedSkill!);
-        await onReload();
       } else if (dialog === 'delete') {
         const refs = await api.capabilityReferences('skills', selectedSkillId);
         if (refs.length)
@@ -690,16 +674,19 @@
         onNotice('技能版本已停用。');
       }
       dialog = '';
-      await onReload();
+      await reloadSkills();
     } catch (e) {
-      dialogError = errorMessage(e, '操作失败');
+      dialogError = errorMessage(
+        e,
+        dialog === 'clone' ? '克隆技能失败' : '操作失败'
+      );
     } finally {
       busy = false;
     }
   }
   async function imported(importedVersions: SkillVersion[], scope: string) {
     uploadMode = '';
-    await onReload();
+    await reloadSkills();
     if (importedVersions.some((item) => item.status === 'draft')) {
       await startImportedEdit(importedVersions);
       onNotice(`技能已暂存到 ${scopeName(scope)}，可继续编辑后发布。`);
@@ -731,7 +718,7 @@
     <div class="skill-list-toolbar">
       <div class="skill-list-title">
         <h2>技能工坊 <small>SKILLS</small></h2>
-        <small>{filteredSkills.length} 个可见技能</small>
+        <small>{skillPageTotal} 个可见技能</small>
       </div>
       <div class="skill-list-toolbar-actions">
         <div class="skill-usage-filters" role="group" aria-label="技能用途筛选">
@@ -764,7 +751,7 @@
           aria-label="刷新技能列表"
           on:click={async () => {
             try {
-              await onReload();
+              await reloadSkills();
             } catch (e) {
               onError(errorMessage(e, '刷新失败'));
             }
@@ -845,10 +832,10 @@
             ><button
               class="icon-button"
               disabled={busy || !manageScopes.length}
-              aria-label={`复制 ${skillLabel(row)}`}
-              data-tooltip="复制"
-              on:click|stopPropagation={() => void runRowAction(row, 'copy')}
-              ><Copy size={15} /></button
+              aria-label={`克隆技能 ${skillLabel(row)}`}
+              data-tooltip="克隆技能"
+              on:click|stopPropagation={() => void runRowAction(row, 'clone')}
+              ><LayersPlus size={15} /></button
             ><button
               class="icon-button"
               disabled={busy || !canModifyRow(row)}
@@ -1116,19 +1103,8 @@
                   </section>
                 </section>
               </div>
-              <footer class="skill-detail-footer">
-                {#if selectedVersion.status === 'published' && manageScopes.some((s) => s.id === scopeId)}<button
-                    class="secondary"
-                    disabled={busy}
-                    on:click={setDefault}>设为范围默认</button
-                  >{/if}
-                {#if manageScopes.length}<button
-                    class="secondary"
-                    disabled={busy}
-                    on:click={() => openDialog('copy')}
-                    ><Copy size={14} />复制</button
-                  >{/if}
-                {#if canEdit}<button
+              {#if canEdit}<footer class="skill-detail-footer">
+                  <button
                     class="secondary"
                     disabled={busy ||
                       !canModifySkill ||
@@ -1160,8 +1136,8 @@
                     data-tooltip="删除技能"
                     on:click={() => openDialog('delete')}
                     ><Trash2 size={15} /></button
-                  >{/if}
-              </footer>
+                  >
+                </footer>{/if}
             {/if}
           </section>{/if}
       </svelte:fragment>
@@ -1369,8 +1345,8 @@
     onWorkspaceSave={saveDraft}
   />{/if}
 {#if dialog}<ModalDialog
-    title={dialog === 'copy'
-      ? '复制技能'
+    title={dialog === 'clone'
+      ? '克隆技能'
       : dialog === 'delete' || dialog === 'delete-version'
         ? dialog === 'delete'
           ? '删除技能'
@@ -1378,25 +1354,25 @@
         : '停用版本'}
     {busy}
     message={dialogError}
-    confirmLabel="确认"
-    confirmVariant={dialog === 'copy' ? 'primary' : 'danger'}
+    confirmLabel={dialog === 'clone' ? '克隆技能' : '确认'}
+    confirmVariant={dialog === 'clone' ? 'primary' : 'danger'}
     onCancel={() => (dialog = '')}
     onConfirm={confirmDialog}
   >
-    {#if dialog === 'copy'}<div class="skill-import-form">
+    {#if dialog === 'clone'}<div class="skill-import-form">
         <FormField label="目标范围" required asLabel={false}
           ><DropdownSelect
             options={scopeOptions}
-            value={copyScope}
-            ariaLabel="复制目标范围"
+            value={cloneScope}
+            ariaLabel="克隆目标范围"
             showIcons
             iconTone="scope"
-            on:change={(e) => (copyScope = String(e.detail))}
+            on:change={(e) => (cloneScope = String(e.detail))}
           /></FormField
         ><FormField label="新技能标识" required
           ><TextInput
-            bind:value={copyName}
-            ariaLabel="复制后的技能标识"
+            bind:value={cloneID}
+            ariaLabel="克隆后的技能标识"
             placeholder="例如：my-skill"
           /></FormField
         >

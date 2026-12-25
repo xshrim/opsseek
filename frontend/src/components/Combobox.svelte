@@ -61,7 +61,21 @@
     await tick();
     if (!input) return;
     const rect = input.getBoundingClientRect();
-    menuStyle = `position:fixed;top:${rect.bottom + 4}px;left:${rect.left}px;width:${rect.width}px;z-index:60`;
+    const gap = 4;
+    const margin = 8;
+    const width = Math.min(rect.width, window.innerWidth - margin * 2);
+    const left = Math.max(
+      margin,
+      Math.min(rect.left, window.innerWidth - width - margin)
+    );
+    const below = window.innerHeight - rect.bottom - gap - margin;
+    const above = rect.top - gap - margin;
+    const openAbove = below < 180 && above > below;
+    const height = Math.max(0, Math.min(240, openAbove ? above : below));
+    const vertical = openAbove
+      ? `bottom:${Math.round(window.innerHeight - rect.top + gap)}px`
+      : `top:${Math.round(rect.bottom + gap)}px`;
+    menuStyle = `position:fixed;inset:auto;${vertical};left:${Math.round(left)}px;width:${Math.round(width)}px;max-height:${Math.round(height)}px;z-index:60`;
   }
 
   function choose(option: ComboboxOption) {
@@ -107,9 +121,17 @@
     input?.focus();
     void positionMenu();
   }
+
+  function handleViewportChange() {
+    if (open) void positionMenu();
+  }
 </script>
 
-<svelte:window on:click={closeOutside} />
+<svelte:window
+  on:click={closeOutside}
+  on:resize={handleViewportChange}
+  on:scroll={handleViewportChange}
+/>
 
 <div class="combobox" bind:this={root}>
   <input
@@ -214,7 +236,7 @@
     border: 0;
   }
   .combobox-menu {
-    position: absolute;
+    position: fixed;
     z-index: 40;
     top: 0;
     left: 0;

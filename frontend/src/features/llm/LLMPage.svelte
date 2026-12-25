@@ -100,7 +100,7 @@
   };
   let capabilityMenuOpen = false;
   let capabilitySearch = '';
-  let capabilityInput: HTMLInputElement;
+  let capabilityInput: SearchInput;
   let capabilityTerms: string[] = [...fallbackCapabilityTerms];
   let providerDraft: ProviderDraft = emptyProvider();
   let engineErrors: Record<string, string> = {};
@@ -246,9 +246,7 @@
       (tag) => modelTags.find((item) => item.value === tag)?.label ?? tag
     );
   }
-  function providerMatches(provider: Provider) {
-    const query = providerSearch.trim().toLowerCase();
-    if (!query) return true;
+  function providerMatches(provider: Provider, query: string) {
     const modelValues = (provider.config.models ?? []).flatMap((model) => [
       model.name,
       ...modelTagsOf(model),
@@ -312,7 +310,12 @@
       sourceProviders.find((item) => item.id === providerDraft.id)
         ?.last_connection_test)
     : undefined;
-  $: filteredProviders = sourceProviders.filter(providerMatches);
+  $: providerQuery = providerSearch.trim().toLowerCase();
+  $: filteredProviders = providerQuery
+    ? sourceProviders.filter((provider) =>
+        providerMatches(provider, providerQuery)
+      )
+    : sourceProviders;
   $: selectedEngine =
     engines.find((item) => item.id === selectedEngineId) ?? engines[0];
   $: if (scopeId && scopeId !== loadedScopeId) {
@@ -1149,17 +1152,15 @@
                     role="listbox"
                     aria-label="新增能力词条"
                   >
-                    <input
+                    <SearchInput
                       bind:this={capabilityInput}
-                      value={capabilitySearch}
-                      on:input={(event) => {
-                        capabilitySearch = (
-                          event.currentTarget as HTMLInputElement
-                        ).value;
-                      }}
+                      bind:value={capabilitySearch}
+                      literal
+                      width="100%"
+                      height="28px"
                       on:keydown={handleCapabilityKeydown}
                       placeholder="筛选或输入"
-                      aria-label="筛选或输入新能力词条"
+                      ariaLabel="筛选或输入新能力词条"
                     />
                     <div class="capability-inline-options">
                       {#each filteredCapabilityTerms as term}<button
@@ -3373,16 +3374,6 @@
     display: grid;
     width: 180px;
     flex: 0 0 180px;
-  }
-  .capability-inline-add > input {
-    width: 100%;
-    min-height: 24px;
-    padding: 6px 8px;
-    color: var(--theme-fg);
-    background: var(--theme-bg-input);
-    border: 1px solid var(--theme-border);
-    border-radius: 4px;
-    font-size: 11px;
   }
   .capability-inline-options {
     position: absolute;

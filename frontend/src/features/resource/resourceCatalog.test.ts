@@ -28,13 +28,13 @@ describe('resource catalog types and tags', () => {
     expect(
       resourceEndpointFor({
         kind: 'MongoDB',
-        config: { host: 'mongo', auth_source: 'orders' }
+        config: { host: 'mongo', database: 'orders' }
       })
     ).toBe('mongo:27017/orders');
     expect(
       resourceEndpointFor({
         kind: 'MongoDB',
-        config: { host: 'mongo', port: 27018, auth_source: 'orders' }
+        config: { host: 'mongo', port: 27018, database: 'orders' }
       })
     ).toBe('mongo:27018/orders');
   });

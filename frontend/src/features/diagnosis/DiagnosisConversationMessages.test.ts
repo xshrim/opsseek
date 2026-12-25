@@ -310,7 +310,44 @@ it('only shows individual guidance controls', async () => {
       [...target.querySelectorAll('button')].map((b) =>
         b.getAttribute('aria-label')
       )
-    ).toEqual(['立即引导', '编辑引导消息', '删除引导消息']);
+    ).toEqual([
+      '拖动以调整队列顺序',
+      '立即引导',
+      '编辑引导消息',
+      '删除引导消息'
+    ]);
+  } finally {
+    await unmount(component);
+  }
+});
+
+it('reorders guidance messages by dragging the handle', async () => {
+  const target = document.createElement('div');
+  const onReorder = vi.fn();
+  const component = mount(DiagnosisGuidanceQueue, {
+    target,
+    props: {
+      messages: [
+        { id: 'first', session_id: 's', role: 'user', content: '第一条', created_at: '' },
+        { id: 'second', session_id: 's', role: 'user', content: '第二条', created_at: '' }
+      ],
+      onEdit: vi.fn(),
+      onDelete: vi.fn(),
+      onGuide: vi.fn(),
+      onReorder
+    }
+  });
+  try {
+    flushSync();
+    const handles = target.querySelectorAll<HTMLButtonElement>('.diagnosis-guidance-drag-handle');
+    const transfer = { effectAllowed: '', setData: vi.fn() } as unknown as DataTransfer;
+    const start = new Event('dragstart', { bubbles: true }) as DragEvent;
+    Object.defineProperty(start, 'dataTransfer', { value: transfer });
+    handles[0].dispatchEvent(start);
+    const drop = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+    Object.defineProperty(drop, 'clientY', { value: 1 });
+    target.querySelectorAll<HTMLElement>('.diagnosis-guidance-item')[1].dispatchEvent(drop);
+    expect(onReorder).toHaveBeenCalledExactlyOnceWith(['second', 'first']);
   } finally {
     await unmount(component);
   }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { createEventDispatcher } from 'svelte';
+  import { createEventDispatcher, tick } from 'svelte';
   import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-svelte';
   import {
     presets,
@@ -15,6 +15,7 @@
   let root: HTMLDivElement;
   let trigger: HTMLButtonElement;
   let open = false;
+  let popoverStyle = '';
   let mode: 'recent' | 'fixed' = 'recent';
   let count = 1;
   let unit: TimeUnit = '小时';
@@ -42,7 +43,10 @@
   }
   function toggle() {
     open = !open;
-    if (!open) return;
+    if (!open) {
+      popoverStyle = '';
+      return;
+    }
     mode = value?.mode ?? 'recent';
     count = value?.mode === 'recent' ? value.count : 1;
     unit = value?.mode === 'recent' ? value.unit : '小时';
@@ -54,12 +58,14 @@
       value?.mode === 'fixed' ? value.to : today + 'T23:59:59'
     ).split('T');
     showMonth(startDay);
+    void positionPopover();
   }
   function showMonth(day: string) {
     if (day) calendarMonth = new Date(day.slice(0, 7) + '-01T12:00:00');
   }
   function close() {
     open = false;
+    popoverStyle = '';
     trigger.focus();
   }
   function apply(range: TimeRange) {
@@ -68,7 +74,35 @@
     dispatch('change', range);
   }
   function outside(event: Event) {
-    if (open && !event.composedPath().includes(root)) open = false;
+    if (open && !event.composedPath().includes(root)) {
+      open = false;
+      popoverStyle = '';
+    }
+  }
+
+  async function positionPopover() {
+    await tick();
+    if (!open || !root) return;
+    const rect = root.getBoundingClientRect();
+    const margin = 8;
+    const gap = 5;
+    const width = Math.min(540, window.innerWidth - margin * 2);
+    const left = Math.max(
+      margin,
+      Math.min(rect.right - width, window.innerWidth - width - margin)
+    );
+    const below = window.innerHeight - rect.bottom - gap - margin;
+    const above = rect.top - gap - margin;
+    const openAbove = below < 420 && above > below;
+    const vertical = openAbove
+      ? `bottom:${Math.round(window.innerHeight - rect.top + gap)}px`
+      : `top:${Math.round(rect.bottom + gap)}px`;
+    const maxHeight = Math.max(0, Math.min(640, openAbove ? above : below));
+    popoverStyle = `position:fixed;inset:auto;${vertical};left:${Math.round(left)}px;width:${Math.round(width)}px;max-height:${Math.round(maxHeight)}px`;
+  }
+
+  function handleViewportChange() {
+    if (open) void positionPopover();
   }
   function chooseCalendarDate(day: string) {
     mode = 'fixed';
@@ -124,6 +158,8 @@
 <svelte:window
   on:pointerdown={outside}
   on:focusin={outside}
+  on:resize={handleViewportChange}
+  on:scroll={handleViewportChange}
   on:keydown={(event) => {
     if (open && event.key === 'Escape') close();
   }}
@@ -143,7 +179,12 @@
     <CalendarDays size={14} /><span>{label}</span>
   </button>
   {#if open}
-    <div class="date-range-popover" role="dialog" aria-label={ariaLabel}>
+    <div
+      class="date-range-popover"
+      role="dialog"
+      aria-label={ariaLabel}
+      style={popoverStyle}
+    >
       <label class="section"
         ><input type="radio" bind:group={mode} value="recent" />最近时间</label
       >
@@ -313,7 +354,7 @@
     text-overflow: ellipsis;
   }
   .date-range-popover {
-    position: absolute;
+    position: fixed;
     z-index: 20;
     top: calc(100% + 5px);
     right: 0;

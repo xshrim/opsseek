@@ -11,6 +11,26 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+it('uses a floating menu by default', async () => {
+  component = mount(DropdownSelect, {
+    target: document.body,
+    props: {
+      options: [{ value: 'first', label: 'First' }]
+    }
+  });
+  flushSync();
+
+  document.querySelector<HTMLElement>('.dropdown-select-trigger')?.click();
+  flushSync();
+  await tick();
+  await tick();
+  flushSync();
+
+  const menu = document.querySelector<HTMLElement>('.dropdown-select-menu');
+  expect(menu).not.toBeNull();
+  expect(menu?.style.position).toBe('fixed');
+});
+
 it('keeps a floating menu open when the selected option scrolls into view', async () => {
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
     configurable: true,

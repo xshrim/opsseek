@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import SearchInput from '../../components/SearchInput.svelte';
   import {
     api,
     type SkillToolCatalogGroup,
@@ -155,11 +156,13 @@
 </script>
 
 <aside class="skill-tool-catalog" aria-label="工具速览">
-  <input
-    class="skill-tool-search"
-    type="search"
+  <SearchInput
+    className="skill-tool-search"
+    literal
+    width="100%"
+    height="30px"
     bind:value={query}
-    aria-label="筛选工具目录"
+    ariaLabel="筛选工具目录"
     placeholder="按工具名或说明筛选"
   />
   {#if loading}<p class="skill-hint">正在加载工具目录…</p>
@@ -274,16 +277,6 @@
   .skill-tool-error {
     padding: 6px;
     border-radius: 4px;
-  }
-  .skill-tool-search {
-    width: 100%;
-    min-width: 0;
-    padding: 7px 9px;
-    border: 1px solid var(--theme-border);
-    border-radius: 4px;
-    color: var(--theme-fg);
-    background: var(--theme-bg-surface);
-    font-size: 11px;
   }
   .skill-tool-groups {
     display: grid;

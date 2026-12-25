@@ -473,7 +473,7 @@ func normalizeDependencyBinding(kind string, binding map[string]any) (map[string
 		if !allowedDependencyBindingField(kind, key) {
 			return nil, ErrInvalid
 		}
-		if kind == "repository" && (key == "directory" || key == "path") {
+		if kind == "repository" && key == "directory" {
 			text, ok := value.(string)
 			if !ok {
 				return nil, ErrInvalid
@@ -481,12 +481,6 @@ func normalizeDependencyBinding(kind string, binding map[string]any) (map[string
 			text, err := normalizeRepositoryDirectory(text)
 			if err != nil {
 				return nil, err
-			}
-			if key == "path" {
-				if _, exists := result["directory"]; exists {
-					continue
-				}
-				key = "directory"
 			}
 			result[key] = text
 			continue
@@ -542,7 +536,7 @@ func allowedDependencyBindingField(kind, key string) bool {
 	case "storage":
 		return oneOf(key, "bucket", "prefix")
 	case "repository":
-		return oneOf(key, "directory", "path", "revision", "branch", "commit_id")
+		return oneOf(key, "directory", "revision", "branch", "commit_id")
 	case "observability":
 		return oneOf(key, "target", "metric", "namespace")
 	case "other":

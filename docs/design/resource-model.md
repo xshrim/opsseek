@@ -211,7 +211,6 @@ skill_versions
 expert_versions
 inspection_tasks (可选 skill_id、expert_id、expert_group_id)
 provider_scope_bindings
-skill_scope_defaults
 scope_defaults（仅保留资源默认项）
 ```
 

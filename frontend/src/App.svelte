@@ -557,7 +557,7 @@
   $: if (
     currentUser &&
     selectedScopeId &&
-    ['skill', 'expert', 'diagnosis', 'inspection'].includes(view) &&
+    ['skill', 'expert', 'inspection'].includes(view) &&
     selectedScopeId !== skillOptionsScopeID
   ) {
     void loadSkillOptions(selectedScopeId);
@@ -565,7 +565,7 @@
   $: if (
     currentUser &&
     selectedScopeId &&
-    (view === 'diagnosis' || view === 'inspection') &&
+    view === 'inspection' &&
     selectedScopeId !== expertOptionsScopeID
   ) {
     void loadExpertOptions(selectedScopeId);
@@ -1590,9 +1590,6 @@
             {resourceSchemaName}
             {scopeName}
             {scopeType}
-            {skills}
-            {experts}
-            {expertGroups}
             currentUserId={currentUser?.id ?? ''}
             canManageProvider={providerManage}
             onOpenModels={() => chooseView('llm')}

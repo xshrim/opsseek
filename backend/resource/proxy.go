@@ -9,6 +9,26 @@ import (
 
 func IsProxy(kind string) bool { return kind == "Nginx" || kind == "TongHttpServer" }
 
+// proxyConfigForMode removes configuration owned by the other access mode.
+// Resource updates use JSON merge patch semantics, so an explicit cleanup is
+// required when a proxy switches between SSH Direct and MCP Agent access.
+func proxyConfigForMode(config map[string]any, accessMode string) map[string]any {
+	if accessMode == AccessModeAgent {
+		result := map[string]any{}
+		if replicas, ok := config["replica_refs"]; ok {
+			result["replica_refs"] = replicas
+		}
+		return result
+	}
+	result := make(map[string]any, len(config))
+	for key, value := range config {
+		if key != "replica_refs" {
+			result[key] = value
+		}
+	}
+	return result
+}
+
 func ProxyNodes(config map[string]any, agentRef *string) ([]string, error) {
 	key := "hosts"
 	if agentRef != nil {

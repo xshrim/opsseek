@@ -1,3 +1,4 @@
+import { api } from '../../src/lib/api';
 import { mount } from 'svelte';
 import SkillRegistryPage from '../../src/features/skill/SkillRegistryPage.svelte';
 
@@ -6,8 +7,7 @@ const skills = [
   {
     id: 'builtin',
     scope_id: scope.id,
-    name: 'builtin-skill',
-    display: '内置示例',
+    name: '内置示例',
     description: '只读的标准技能',
     source: 'built-in',
     default_version_id: 'builtin-v1',
@@ -18,8 +18,7 @@ const skills = [
   {
     id: 'custom',
     scope_id: scope.id,
-    name: 'custom-skill',
-    display: '自建示例',
+    name: '自建示例',
     description: '可编辑的标准技能',
     source: 'imported',
     default_version_id: 'custom-v1',
@@ -28,6 +27,12 @@ const skills = [
     status: 'active'
   }
 ] as const;
+api.skills = async () => ({
+  items: skills.map((s) => ({ ...s, tags: [] })),
+  total: skills.length,
+  has_more: false,
+  next: null
+});
 mount(SkillRegistryPage, {
   target: document.getElementById('fixture')!,
   props: {

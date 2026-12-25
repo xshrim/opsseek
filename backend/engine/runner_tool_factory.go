@@ -71,8 +71,10 @@ func (factory *agentToolFactory) observationTools() ([]tool.Tool, error) {
 				return map[string]any{"error": "tool call budget exceeded", "error_code": "tool_budget"}, nil
 			}
 			if request.EventSink != nil {
-				if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: "tool.requested", Status: StatusRunning, Payload: map[string]any{"tool": "read_observation", "call_id": callID, "iteration": iteration.Load()}}); err != nil {
-					return nil, err
+				for _, phase := range []string{"tool.requested", "tool.started"} {
+					if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: phase, Status: StatusRunning, Payload: map[string]any{"tool": "read_observation", "purpose": "分页读取先前的工具结果", "call_id": callID, "call_sequence": count, "iteration": iteration.Load()}}); err != nil {
+						return nil, err
+					}
 				}
 			}
 			id, _ := args["observation_id"].(string)
@@ -94,14 +96,14 @@ func (factory *agentToolFactory) observationTools() ([]tool.Tool, error) {
 			value, ok := state.read(id, offset, limit)
 			if !ok {
 				if request.EventSink != nil {
-					if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: "tool.failed", Status: StatusFailed, Payload: map[string]any{"tool": "read_observation", "call_id": callID, "error": "observation not found", "error_code": "observation_not_found", "iteration": iteration.Load()}}); err != nil {
+					if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: "tool.failed", Status: StatusFailed, Payload: map[string]any{"tool": "read_observation", "call_id": callID, "call_sequence": count, "error": "observation not found", "error_code": "observation_not_found", "iteration": iteration.Load()}}); err != nil {
 						return nil, err
 					}
 				}
 				return map[string]any{"error": "observation not found"}, nil
 			}
 			if request.EventSink != nil {
-				if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: "tool.completed", Status: StatusSucceeded, Payload: map[string]any{"tool": "read_observation", "call_id": callID, "iteration": iteration.Load(), "output": value}}); err != nil {
+				if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: "tool.completed", Status: StatusSucceeded, Payload: map[string]any{"tool": "read_observation", "call_id": callID, "call_sequence": count, "iteration": iteration.Load(), "output": value}}); err != nil {
 					return nil, err
 				}
 			}
@@ -312,8 +314,14 @@ func (factory *agentToolFactory) internalTools() ([]tool.Tool, error) {
 				return map[string]any{"error": "tool call budget exceeded", "error_code": "tool_budget"}, nil
 			}
 			if request.EventSink != nil {
-				if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: activityEventType(def.Source, "tool.requested"), Status: StatusRunning, Payload: toolEventPayload(call, def.Name, map[string]any{"arguments": redactValue(args), "activity": def.Source})}); err != nil {
-					return nil, err
+				for _, phase := range []string{"tool.requested", "tool.started"} {
+					payload := toolEventPayload(call, def.Name, map[string]any{"activity": def.Source, "purpose": toolPurpose(def, args)})
+					if phase == "tool.requested" {
+						payload["arguments"] = redactValue(args)
+					}
+					if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: activityEventType(def.Source, phase), Status: StatusRunning, Payload: payload}); err != nil {
+						return nil, err
+					}
 				}
 			}
 			started := time.Now()

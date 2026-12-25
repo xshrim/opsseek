@@ -17,7 +17,7 @@ export type DatabaseResourceDraft =
     })
   | (DatabaseDraftBase & {
       kind: 'MongoDB';
-      authSource: string;
+      database: string;
     })
   | (DatabaseDraftBase & {
       kind: 'Oracle';
@@ -114,7 +114,7 @@ export function buildDatabaseResourceBody(
         config = {
           host,
           port: Number(draft.port),
-          auth_source: draft.authSource.trim(),
+          database: draft.database.trim(),
           timeout_seconds: Number(draft.timeoutSeconds)
         };
         break;

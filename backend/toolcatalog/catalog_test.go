@@ -52,13 +52,25 @@ func TestMCPInputSchemaCombinesCanonicalArgumentsWithConnectionFields(t *testing
 }
 
 func TestHealthToolNamesHaveRegisteredContracts(t *testing.T) {
-	for _, kind := range []string{"Host", "Docker", "Kubernetes", "Nacos", "PostgreSQL", "MySQL", "Oracle", "OceanBase", "Redis", "TongRDS", "MongoDB", "Kafka", "RocketMQ", "RabbitMQ", "NATS", "Elasticsearch", "MinIO", "Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager"} {
+	for _, kind := range []string{"Artifact", "Nginx", "TongHttpServer", "Host", "Docker", "Kubernetes", "Nacos", "PostgreSQL", "MySQL", "Oracle", "OceanBase", "Redis", "TongRDS", "MongoDB", "Kafka", "RocketMQ", "RabbitMQ", "NATS", "Elasticsearch", "MinIO", "Prometheus", "Loki", "Tempo", "Jaeger", "Skywalking", "Alertmanager"} {
 		name, ok := HealthToolName(kind)
 		if !ok {
 			t.Fatalf("%s has no health tool", kind)
 		}
 		if _, ok := LookupObject(kind, name); !ok {
 			t.Fatalf("%s health tool %q has no registered contract", kind, name)
+		}
+	}
+}
+
+func TestCatalogToolNamesAreGloballyUnique(t *testing.T) {
+	seen := map[string]string{}
+	for _, group := range List() {
+		for _, tool := range group.Tools {
+			if previous, ok := seen[tool.Name]; ok {
+				t.Fatalf("tool %q is registered for both %s and %s", tool.Name, previous, group.Object)
+			}
+			seen[tool.Name] = group.Object
 		}
 	}
 }

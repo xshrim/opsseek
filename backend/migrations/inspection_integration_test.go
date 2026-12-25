@@ -63,7 +63,7 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	if err := pool.QueryRow(ctx, `INSERT INTO resources(scope_id,kind,name) VALUES($1::text,'PostgreSQL','test-db') RETURNING id::text`, scope).Scan(&resource); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(ctx, `INSERT INTO notification_channels(scope_id,name,kind,webhook_url) VALUES($1::text,'test-channel','webhook','https://example.test') RETURNING id::text`, scope).Scan(&channel); err != nil {
+	if err := pool.QueryRow(ctx, `INSERT INTO notification_channels(scope_id,name,kind) VALUES($1::text,'test-channel','webhook') RETURNING id::text`, scope).Scan(&channel); err != nil {
 		t.Fatal(err)
 	}
 	store := inspection.NewStore(pool)

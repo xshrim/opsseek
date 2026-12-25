@@ -288,6 +288,58 @@ it('keeps imported package tags when selecting an existing skill target', async 
   expect(tags?.textContent).not.toContain('stale');
 });
 
+it('keeps the total visible skill count on a partial last page', async () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const skills: SkillCatalogItem[] = Array.from({ length: 21 }, (_, i) => ({
+    id: `skill-${i}`,
+    name: `技能 ${i}`,
+    scope_id: 'scope',
+    description: '',
+    source: 'user',
+    status: 'active',
+    default_version_id: '',
+    maintainer: '',
+    tags: []
+  }));
+  mockSkillPages(skills);
+  component = mount(SkillRegistryPage, {
+    target: document.body,
+    props: {
+      skills,
+      scopeId: 'scope',
+      scopeName: () => '平台',
+      manageScopes: [],
+      onNotice: vi.fn(),
+      onError: vi.fn()
+    }
+  });
+  const title = () =>
+    document.querySelector('.skill-list-title > small')?.textContent;
+  await vi.waitFor(() => expect(title()).toBe('21 个可见技能'));
+  Array.from(document.querySelectorAll('button'))
+    .find((button) => button.textContent?.trim() === '下一页')
+    ?.click();
+  await vi.waitFor(() =>
+    expect(document.querySelector('tbody')?.textContent).toContain('技能 20')
+  );
+  expect(title()).toBe('21 个可见技能');
+  skills.pop();
+  document
+    .querySelector<HTMLButtonElement>('[aria-label="刷新技能列表"]')
+    ?.click();
+  await vi.waitFor(() => expect(title()).toBe('20 个可见技能'));
+  await vi.waitFor(() =>
+    expect(document.querySelector('tbody')?.textContent).toContain('技能 19')
+  );
+});
+
 it('confirms eligible skills only and retains failed selections for retry', async () => {
   vi.stubGlobal(
     'ResizeObserver',

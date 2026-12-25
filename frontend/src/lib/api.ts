@@ -755,6 +755,7 @@ export interface InspectionNotificationRule {
     body_template: string;
     body_format: 'plain' | 'markdown' | 'html';
   }[];
+  inherited?: boolean;
   created_by?: string;
   updated_by?: string;
 }
@@ -784,12 +785,10 @@ export interface NotificationChannel {
   scope_id: string;
   name: string;
   kind: string;
-  webhook_url?: string;
   config?: Record<string, string>;
   config_version?: number;
   status: string;
   rate_limit_per_minute: number;
-  share_with_children?: boolean;
   inherited?: boolean;
   created_by?: string;
   updated_by?: string;
@@ -846,7 +845,6 @@ export interface DiagnosisSession {
   scope_id: string;
   provider_id?: string;
   model_name?: string;
-  application_id?: string;
   application_ids?: string[];
   actor_user_id?: string;
   scope_shared?: boolean;
@@ -865,6 +863,22 @@ export interface DiagnosisTarget {
   resource_id: string;
   created_at: string;
 }
+
+export type DiagnosisCapabilityOption = {
+  id: string;
+  name: string;
+  description: string;
+  tags: string[];
+};
+export type DiagnosisMessageInput = Pick<
+  DiagnosisMessage,
+  | 'content'
+  | 'skill_id'
+  | 'expert_id'
+  | 'expert_group_id'
+  | 'links'
+  | 'attachments'
+> & { guide?: boolean };
 
 export interface DiagnosisMessage {
   guidance_for?: string;
@@ -994,6 +1008,7 @@ export interface DiagnosisReport {
 }
 
 export interface DiagnosisSnapshot {
+  history_revision?: number;
   before_sequence?: number;
   evidence_next?: string;
   session: DiagnosisSession;
@@ -1048,16 +1063,6 @@ export interface Group {
   name: string;
   description: string;
   status: string;
-  created_at: string;
-  updated_at: string;
-  created_by?: string;
-  updated_by?: string;
-}
-
-export interface SkillDefaultBinding {
-  scope_id: string;
-  skill_id: string;
-  skill_version_id: string;
   created_at: string;
   updated_at: string;
   created_by?: string;
@@ -1456,7 +1461,6 @@ interface DraftConnectionInputs {
     host: string;
     port: number;
     database?: string;
-    auth_source?: string;
     username: string;
     password: string;
     timeout_seconds?: number;
@@ -2194,6 +2198,12 @@ export const api = {
       `api/v1/scopes/${encodeURIComponent(scopeId)}/engine-bindings/${encodeURIComponent(tag)}/${encodeURIComponent(engineId)}`,
       { method: 'DELETE' }
     ),
+  diagnosisOptions: (scopeId: string) =>
+    request<{
+      skills: DiagnosisCapabilityOption[];
+      experts: DiagnosisCapabilityOption[];
+      expert_groups: DiagnosisCapabilityOption[];
+    }>(`api/v1/diagnosis-options?scope_id=${encodeURIComponent(scopeId)}`),
   skillOptions: (scopeId: string): Promise<SkillCatalogItem[]> =>
     fetchAllPages((page, size) => api.skills(scopeId, '', [], page, size)),
   expertOptions: (scopeId: string): Promise<ExpertCatalogItem[]> =>
@@ -2315,11 +2325,6 @@ export const api = {
       `api/v1/expert-groups/${encodeURIComponent(groupId)}/versions/${encodeURIComponent(versionId)}/publish`,
       { method: 'POST' }
     ),
-  setSkillDefault: (body: {
-    scope_id: string;
-    skill_id: string;
-    skill_version_id: string;
-  }) => request('api/v1/skill-defaults', { ...json(body), method: 'PUT' }),
   diagnosisSessions: (scopeId: string) =>
     requestItems<DiagnosisSession>(
       `api/v1/diagnosis-sessions?scope_id=${encodeURIComponent(scopeId)}&limit=50`
@@ -2338,9 +2343,13 @@ export const api = {
     request<DiagnosisSnapshot>(
       `api/v1/diagnosis-sessions/${id}/${before ? '?before_sequence=' + before : ''}`
     ),
+  forkDiagnosis: (sessionID: string, answerID: string) =>
+    request<DiagnosisSession>(
+      `api/v1/diagnosis-sessions/${encodeURIComponent(sessionID)}/messages/${encodeURIComponent(answerID)}/fork`,
+      json({})
+    ),
   startDiagnosis: (body: {
     scope_id: string;
-    application_id?: string;
     application_ids?: string[];
     title?: string;
     question: string;
@@ -2348,11 +2357,8 @@ export const api = {
     provider_id?: string;
     model_name?: string;
     skill_id?: string;
-    skill_version_id?: string;
     expert_id?: string;
-    expert_version_id?: string;
     expert_group_id?: string;
-    expert_group_version_id?: string;
     links?: string[];
     attachments?: DiagnosisAttachment[];
     scope_shared?: boolean;
@@ -2401,19 +2407,7 @@ export const api = {
     ),
   askDiagnosis: (
     sessionId: string,
-    body: {
-      content: string;
-      guide?: boolean;
-      replace_message_id?: string;
-      skill_id?: string;
-      skill_version_id?: string;
-      expert_id?: string;
-      expert_version_id?: string;
-      expert_group_id?: string;
-      expert_group_version_id?: string;
-      links?: string[];
-      attachments?: DiagnosisAttachment[];
-    }
+    body: DiagnosisMessageInput & { replace_message_id?: string }
   ) =>
     request<DiagnosisMessage>(
       `api/v1/diagnosis-sessions/${sessionId}/messages`,
@@ -2422,12 +2416,11 @@ export const api = {
   updateDiagnosisQueuedMessage: (
     sessionId: string,
     messageId: string,
-    content: string,
-    guide = false
+    body: DiagnosisMessageInput
   ) =>
     request<DiagnosisMessage>(
       `api/v1/diagnosis-sessions/${sessionId}/messages/${encodeURIComponent(messageId)}`,
-      patch({ content, guide })
+      patch(body)
     ),
   deleteDiagnosisQueuedMessage: (sessionId: string, messageId: string) =>
     request<void>(
@@ -2439,6 +2432,12 @@ export const api = {
       `api/v1/diagnosis-sessions/${sessionId}/messages/${encodeURIComponent(messageId)}/guide`,
       { method: 'POST' }
     ),
+  reorderDiagnosisQueuedMessages: (sessionId: string, messageIds: string[]) =>
+    request<void>(`api/v1/diagnosis-sessions/${sessionId}/messages/order`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message_ids: messageIds })
+    }),
   cancelDiagnosis: (sessionId: string) =>
     request<void>(`api/v1/diagnosis-sessions/${sessionId}/cancel`, {
       method: 'POST'
@@ -2447,17 +2446,8 @@ export const api = {
     request<void>(`api/v1/diagnosis-sessions/${sessionId}/`, {
       method: 'DELETE'
     }),
-  diagnosisEventsURL: (
-    sessionId: string,
-    after = 0,
-    runID = '',
-    attempt = 0
-  ) => {
+  diagnosisEventsURL: (sessionId: string, after = 0) => {
     const params = new URLSearchParams({ after: String(after) });
-    if (runID && attempt > 0) {
-      params.set('run_id', runID);
-      params.set('attempt', String(attempt));
-    }
     return appURL(
       `api/v1/diagnosis-sessions/${sessionId}/events?${params.toString()}`
     );

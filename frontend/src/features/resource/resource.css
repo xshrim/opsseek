@@ -377,14 +377,9 @@
 .resource-catalog-search-wrap .search-input-prefix {
   gap: 3px;
 }
-.resource-catalog-search-wrap .search-input-prefix > svg {
-  width: 13px;
-  height: 13px;
-}
 .resource-catalog-search-wrap .search-input-clear {
   width: 22px;
   height: 22px;
-  flex-basis: 22px;
 }
 .resource-catalog-search-wrap input {
   min-width: 64px;

@@ -271,13 +271,23 @@ func (s *Service) UpdateTask(ctx context.Context, id string, patch TaskPatch, ac
 		return Task{}, err
 	}
 	input := patch.apply(existing)
-	if input.SkillID != existing.SkillID && patch.SkillVersionID == nil {
+	// Version fields are execution snapshots, not editable selectors. Preserve
+	// the frozen version while the selected object stays the same. A changed
+	// object always resolves its current published version in prepareTask,
+	// regardless of any version ID supplied by the caller.
+	if input.SkillID == existing.SkillID {
+		input.SkillVersionID = existing.SkillVersionID
+	} else {
 		input.SkillVersionID = ""
 	}
-	if input.ExpertID != existing.ExpertID && patch.ExpertVersionID == nil {
+	if input.ExpertID == existing.ExpertID {
+		input.ExpertVersionID = existing.ExpertVersionID
+	} else {
 		input.ExpertVersionID = ""
 	}
-	if input.ExpertGroupID != existing.ExpertGroupID && patch.ExpertGroupVersionID == nil {
+	if input.ExpertGroupID == existing.ExpertGroupID {
+		input.ExpertGroupVersionID = existing.ExpertGroupVersionID
+	} else {
 		input.ExpertGroupVersionID = ""
 	}
 	task, err := s.prepareTask(ctx, input)
@@ -651,10 +661,6 @@ func (s *Service) UpdateConfiguredChannel(ctx context.Context, id string, patch 
 		}
 		current.Channel.RateLimitPerMinute = *patch.RateLimitPerMinute
 	}
-	if patch.ShareWithChildren != nil {
-		current.Channel.ShareWithChildren = *patch.ShareWithChildren
-	}
-
 	ciphertext, keyVersion, hash, err := s.encryptConfig(merged)
 	if err != nil {
 		return NotificationChannel{}, err
@@ -735,9 +741,6 @@ func (s *Service) encryptConfig(config map[string]string) ([]byte, string, strin
 }
 
 func (s *Service) decryptConfig(item encryptedChannel) (map[string]string, error) {
-	if len(item.Ciphertext) == 0 && item.Channel.WebhookURL != "" {
-		return map[string]string{"url": item.Channel.WebhookURL}, nil
-	}
 	encoded, err := s.cipher.Decrypt(item.Ciphertext, item.KeyVersion)
 	if err != nil {
 		return nil, err

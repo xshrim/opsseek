@@ -59,7 +59,7 @@ describe('database resource workflow', () => {
     ).toBe(true);
     expect(
       databaseConfigurationComplete(
-        { ...baseDraft, kind: 'MongoDB', authSource: 'admin' },
+        { ...baseDraft, kind: 'MongoDB', database: 'admin' },
         false,
         false
       )
@@ -161,7 +161,7 @@ describe('database resource workflow', () => {
       {
         ...baseDraft,
         kind: 'MongoDB',
-        authSource: 'admin'
+        database: 'admin'
       },
       'mongo',
       {},
@@ -170,7 +170,7 @@ describe('database resource workflow', () => {
     expect(body.config).toEqual({
       host: 'database.internal',
       port: 5432,
-      auth_source: 'admin',
+      database: 'admin',
       timeout_seconds: 12
     });
   });

@@ -771,8 +771,8 @@ func (s *store) createRunNotifications(ctx context.Context, tx pgx.Tx, runID str
 			return err
 		}
 	}
-	rule, channelTemplates, scopeType, err := s.matchNotificationRule(ctx, tx, task, result.NotificationLevel)
-	if err != nil || rule.ID == "" {
+	rules, err := s.matchNotificationRules(ctx, tx, task, result.NotificationLevel)
+	if err != nil {
 		return err
 	}
 	run := Run{
@@ -784,16 +784,18 @@ func (s *store) createRunNotifications(ctx context.Context, tx pgx.Tx, runID str
 		Partial: partial, ErrorCode: errorCode(runErr), ErrorMessage: errorText(runErr),
 		StartedAt: startedAt, CompletedAt: completedAt,
 	}
-	for _, channel := range channelTemplates {
-		channelRule := rule
-		channelRule.SubjectTemplate = channel.SubjectTemplate
-		channelRule.BodyTemplate = channel.BodyTemplate
-		subject, message := renderNotificationTemplate(channelRule, task, run, scopeType, targets, events)
-		if result.NotificationContent == "" {
-			message += fmt.Sprintf("\n\n目标覆盖：%d / %d", checked, len(targets))
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO inspection_run_notifications(run_id,scope_id,rule_id,channel_id,subject,message,body_format,max_attempts) VALUES($1::text,$2::text,$3::text,$4::text,$5,$6,$7,3) ON CONFLICT(run_id,channel_id) DO NOTHING`, runID, task.ScopeID, rule.ID, channel.ChannelID, subject, message, channel.BodyFormat); err != nil {
-			return mapError(err)
+	for _, matched := range rules {
+		for _, channel := range matched.Templates {
+			channelRule := matched.Rule
+			channelRule.SubjectTemplate = channel.SubjectTemplate
+			channelRule.BodyTemplate = channel.BodyTemplate
+			subject, message := renderNotificationTemplate(channelRule, task, run, matched.ScopeType, targets, events)
+			if result.NotificationContent == "" {
+				message += fmt.Sprintf("\n\n目标覆盖：%d / %d", checked, len(targets))
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO inspection_run_notifications(run_id,scope_id,rule_id,channel_id,subject,message,body_format,max_attempts) VALUES($1::text,$2::text,$3::text,$4::text,$5,$6,$7,3) ON CONFLICT(run_id,rule_id,channel_id) DO NOTHING`, runID, task.ScopeID, matched.Rule.ID, channel.ChannelID, subject, message, channel.BodyFormat); err != nil {
+				return mapError(err)
+			}
 		}
 	}
 	return nil

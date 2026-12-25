@@ -32,8 +32,7 @@ type Store interface {
 	ReplaceTargets(context.Context, string, []string, []string, json.RawMessage) ([]Target, error)
 	Messages(context.Context, string, int) ([]Message, error)
 	AppendMessage(context.Context, string, AppendMessageInput) (Message, error)
-	PinMessageExecutionVersions(context.Context, string, string, AppendMessageInput) (Message, error)
-	PinSessionSkillSnapshot(context.Context, string, map[string]string) (Session, error)
+	PinMessageExecutionVersions(context.Context, string, string, ExecutionVersions) (Message, error)
 	AppendEvent(context.Context, string, CreateEventInput) (Event, error)
 	EventsAfter(context.Context, string, int64, int) ([]Event, error)
 	EventsAfterRun(context.Context, string, string, int, int64, int) ([]Event, error)
@@ -132,6 +131,9 @@ func (s *store) Snapshot(ctx context.Context, id string, before int) (Snapshot, 
 	rows.Close()
 	snapshot, err := readSnapshot(ctx, reader, session)
 	snapshot.BeforeSequence = next
+	if err == nil {
+		err = tx.QueryRow(ctx, `SELECT count(*) FROM diagnosis_runs WHERE session_id=$1 AND superseded`, id).Scan(&snapshot.HistoryRevision)
+	}
 	return snapshot, err
 }
 
@@ -162,17 +164,11 @@ func (s *store) Start(ctx context.Context, input StartInput) (Session, error) {
 	defer func() { _ = tx.Rollback(ctx) }()
 	var id string
 	applicationIDs := append([]string{}, input.ApplicationIDs...)
-	if len(applicationIDs) == 0 && input.ApplicationID != "" {
-		applicationIDs = []string{input.ApplicationID}
-	}
 	contextJSON := input.ApplicationContext
 	if len(contextJSON) == 0 {
 		contextJSON = json.RawMessage(`{}`)
 	}
-	if len(applicationIDs) > 0 {
-		input.ApplicationID = applicationIDs[0]
-	}
-	err = tx.QueryRow(ctx, `INSERT INTO diagnosis_sessions (scope_id, application_id, application_ids, actor_user_id, scope_shared, provider_id, model_name, application_context, status, title, collaboration) VALUES ($1::text, NULLIF($2, '')::text, $3::text[], NULLIF($4, '')::text, $5, NULLIF($6, '')::text, NULLIF($7, ''), $8::jsonb, 'queued', $9, $10) RETURNING id::text`, input.ScopeID, input.ApplicationID, applicationIDs, input.ActorUserID, input.ScopeShared, input.ProviderID, input.ModelName, contextJSON, input.Title, collaborationOrDefault(input.Collaboration)).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO diagnosis_sessions (scope_id, application_ids, actor_user_id, scope_shared, provider_id, model_name, application_context, status, title, collaboration) VALUES ($1::text, $2::text[], NULLIF($3, '')::text, $4, NULLIF($5, '')::text, NULLIF($6, ''), $7::jsonb, 'queued', $8, $9) RETURNING id::text`, input.ScopeID, applicationIDs, input.ActorUserID, input.ScopeShared, input.ProviderID, input.ModelName, contextJSON, input.Title, collaborationOrDefault(input.Collaboration)).Scan(&id)
 	if err != nil {
 		return Session{}, mapStoreError(err)
 	}
@@ -182,7 +178,7 @@ func (s *store) Start(ctx context.Context, input StartInput) (Session, error) {
 			return Session{}, mapStoreError(err)
 		}
 	}
-	metadata, err := marshalMessageMetadata(AppendMessageInput{SkillID: input.SkillID, SkillVersionID: input.SkillVersionID, ExpertID: input.ExpertID, ExpertVersionID: input.ExpertVersionID, ExpertGroupID: input.ExpertGroupID, ExpertGroupVersionID: input.ExpertGroupVersionID, SkillVersionDefault: input.SkillVersionDefault, ExpertVersionDefault: input.ExpertVersionDefault, ExpertGroupVersionDefault: input.ExpertGroupVersionDefault, Links: input.Links, Attachments: input.Attachments})
+	metadata, err := marshalMessageMetadata(AppendMessageInput{SkillID: input.SkillID, ExpertID: input.ExpertID, ExpertGroupID: input.ExpertGroupID, Links: input.Links, Attachments: input.Attachments})
 	if err != nil {
 		return Session{}, fmt.Errorf("encode diagnosis message metadata: %w", err)
 	}
@@ -314,7 +310,7 @@ func (s *store) ReplaceTargets(ctx context.Context, sessionID string, resourceID
 	defer tx.Rollback(context.WithoutCancel(ctx))
 	// A resource-only API call leaves the current application selection intact.
 	if _, err = tx.Exec(ctx, `UPDATE diagnosis_sessions SET
-	 application_id=CASE WHEN $2::text[] IS NULL THEN application_id ELSE ($2::text[])[1] END,
+
 	 application_ids=coalesce($2::text[],application_ids),
 	 application_context=CASE WHEN $2::text[] IS NULL THEN application_context ELSE $3::jsonb END,
 	 updated_at=now() WHERE id=$1`, sessionID, applicationIDs, applicationContext); err != nil {
@@ -427,7 +423,7 @@ ORDER BY r.sequence`, sessionID)
 	return items, rows.Err()
 }
 
-func (s *store) UpdateQueuedMessage(ctx context.Context, sessionID, messageID, content string, guide bool) (Message, error) {
+func (s *store) UpdateQueuedMessage(ctx context.Context, sessionID, messageID string, input AppendMessageInput) (Message, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Message{}, err
@@ -437,11 +433,14 @@ func (s *store) UpdateQueuedMessage(ctx context.Context, sessionID, messageID, c
 		return Message{}, mapStoreError(err)
 	}
 	var item Message
-	var metadata []byte
-	err = tx.QueryRow(ctx, `UPDATE diagnosis_messages m SET content=$3
+	metadata, err := marshalMessageMetadata(input)
+	if err != nil {
+		return Message{}, err
+	}
+	err = tx.QueryRow(ctx, `UPDATE diagnosis_messages m SET content=$3,metadata=$4::jsonb || jsonb_strip_nulls(jsonb_build_object('guidance_for',m.metadata->'guidance_for'))
 FROM diagnosis_runs r
 WHERE r.session_id=$1 AND r.question_message_id=m.id AND m.id=$2 AND r.status='queued'
-RETURNING m.id,m.session_id,m.role,m.content,m.metadata,m.created_at`, sessionID, messageID, content).
+RETURNING m.id,m.session_id,m.role,m.content,m.metadata,m.created_at`, sessionID, messageID, input.Content, metadata).
 		Scan(&item.ID, &item.SessionID, &item.Role, &item.Content, &metadata, &item.CreatedAt)
 	if err != nil {
 		return Message{}, mapStoreError(err)
@@ -449,7 +448,7 @@ RETURNING m.id,m.session_id,m.role,m.content,m.metadata,m.created_at`, sessionID
 	if err = json.Unmarshal(metadata, &item); err != nil {
 		return Message{}, fmt.Errorf("decode queued diagnosis message metadata: %w", err)
 	}
-	if guide {
+	if input.Guide {
 		if err = guideInTx(ctx, tx, sessionID, messageID); err != nil {
 			return Message{}, err
 		}
@@ -497,6 +496,65 @@ WHERE r.session_id=$1 AND r.question_message_id=$2 AND r.status='queued' FOR UPD
  completed_at=CASE WHEN NOT EXISTS(SELECT 1 FROM diagnosis_runs WHERE session_id=$1 AND status IN ('queued','running')) THEN now() ELSE NULL END,
  updated_at=now() WHERE id=$1`, sessionID); err != nil {
 		return mapStoreError(err)
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *store) ReorderQueuedMessages(ctx context.Context, sessionID string, messageIDs []string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	if _, err = tx.Exec(ctx, `SELECT id FROM diagnosis_sessions WHERE id=$1 FOR UPDATE`, sessionID); err != nil {
+		return mapStoreError(err)
+	}
+	rows, err := tx.Query(ctx, `SELECT question_message_id FROM diagnosis_runs
+WHERE session_id=$1 AND status='queued' AND ((SELECT status FROM diagnosis_sessions WHERE id=$1)='cancelled' OR sequence > (SELECT min(sequence) FROM diagnosis_runs
+                   WHERE session_id=$1 AND status IN ('running','queued')))
+ORDER BY sequence FOR UPDATE`, sessionID)
+	if err != nil {
+		return err
+	}
+	queued := make([]string, 0, len(messageIDs))
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		queued = append(queued, id)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if len(messageIDs) != len(queued) {
+		return ErrConflict
+	}
+	positions := make(map[string]int, len(messageIDs))
+	for index, id := range messageIDs {
+		if _, exists := positions[id]; exists {
+			return ErrConflict
+		}
+		positions[id] = index
+	}
+	for _, id := range queued {
+		if _, exists := positions[id]; !exists {
+			return ErrConflict
+		}
+	}
+	var base int
+	if err = tx.QueryRow(ctx, `SELECT coalesce(max(sequence),0) FROM diagnosis_runs WHERE session_id=$1`, sessionID).Scan(&base); err != nil {
+		return err
+	}
+	for index, id := range messageIDs {
+		if _, err = tx.Exec(ctx, `UPDATE diagnosis_runs SET sequence=$2 WHERE session_id=$1 AND question_message_id=$3 AND status='queued'`, sessionID, base+index+1, id); err != nil {
+			return mapStoreError(err)
+		}
+	}
+	if _, err = insertEvent(ctx, tx, sessionID, "", CreateEventInput{Type: "messages.reordered", Payload: map[string]any{"message_ids": messageIDs}}); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }
@@ -633,7 +691,7 @@ RETURNING id,session_id,role,content,created_at,metadata`, sessionID, input.Role
 	return item, nil
 }
 
-func (s *store) PinMessageExecutionVersions(ctx context.Context, sessionID, messageID string, input AppendMessageInput) (Message, error) {
+func (s *store) PinMessageExecutionVersions(ctx context.Context, sessionID, messageID string, input ExecutionVersions) (Message, error) {
 	if dereference(currentRun(ctx).QuestionMessageID) != messageID {
 		return Message{}, ErrConflict
 	}
@@ -645,7 +703,7 @@ func (s *store) PinMessageExecutionVersions(ctx context.Context, sessionID, mess
 	}
 	defer tx.Rollback(context.WithoutCancel(ctx))
 	err = tx.QueryRow(ctx, `UPDATE diagnosis_messages
-SET metadata=(metadata - 'skill_version_default' - 'expert_version_default' - 'expert_group_version_default') || jsonb_strip_nulls(jsonb_build_object(
+SET metadata=metadata || jsonb_strip_nulls(jsonb_build_object(
  'skill_id',nullif($3::text,''),'skill_version_id',nullif($4::text,''),
  'expert_id',nullif($5::text,''),'expert_version_id',nullif($6::text,''),
  'expert_group_id',nullif($7::text,''),'expert_group_version_id',nullif($8::text,'')))
@@ -660,27 +718,9 @@ RETURNING id::text, session_id::text, role, content, metadata, created_at`, sess
 	return item, tx.Commit(ctx)
 }
 
-func (s *store) PinSessionSkillSnapshot(ctx context.Context, sessionID string, versions map[string]string) (Session, error) {
-	encoded, err := json.Marshal(versions)
-	if err != nil {
-		return Session{}, fmt.Errorf("encode diagnosis skill snapshot: %w", err)
-	}
-	tx, err := s.executionTx(ctx, sessionID, false)
-	if err != nil {
-		return Session{}, err
-	}
-	defer tx.Rollback(context.WithoutCancel(ctx))
-	item, err := scanSession(tx.QueryRow(ctx, `UPDATE diagnosis_sessions SET skill_snapshot=$2::jsonb,updated_at=now() WHERE id=$1::text RETURNING `+sessionFields, sessionID, encoded))
-	if err != nil {
-		return Session{}, err
-	}
-	return item, tx.Commit(ctx)
-}
-
 func marshalMessageMetadata(input AppendMessageInput) ([]byte, error) {
 	return json.Marshal(map[string]any{
-		"skill_id": input.SkillID, "skill_version_id": input.SkillVersionID, "expert_id": input.ExpertID, "expert_version_id": input.ExpertVersionID, "expert_group_id": input.ExpertGroupID, "expert_group_version_id": input.ExpertGroupVersionID,
-		"skill_version_default": input.SkillVersionDefault, "expert_version_default": input.ExpertVersionDefault, "expert_group_version_default": input.ExpertGroupVersionDefault,
+		"skill_id": input.SkillID, "expert_id": input.ExpertID, "expert_group_id": input.ExpertGroupID,
 		"links": input.Links, "attachments": input.Attachments,
 	})
 }
@@ -719,7 +759,7 @@ func (s *store) EventsAfterRun(ctx context.Context, id, runID string, attempt in
 func (s *store) eventsAfter(ctx context.Context, id, runID string, attempt int, after int64, limit int) ([]Event, error) {
 	rows, err := s.pool.Query(ctx, `SELECT s.scope_id,s.actor_user_id,s.scope_shared,e.id,e.event_type,e.payload,e.created_at
  FROM diagnosis_sessions s LEFT JOIN LATERAL (
- SELECT id,event_type,payload,created_at FROM diagnosis_events WHERE session_id=s.id AND id>$2 AND NOT EXISTS(SELECT 1 FROM diagnosis_runs r WHERE r.id=diagnosis_events.run_id AND r.superseded)
+ SELECT id,event_type,payload,created_at FROM diagnosis_events WHERE session_id=s.id AND id>$2 AND NOT EXISTS(SELECT 1 FROM diagnosis_runs r WHERE r.id=diagnosis_events.run_id AND (r.superseded OR diagnosis_events.payload->>'attempt' <> r.attempt::text))
  AND ($4::text='' OR (run_id=$4 AND payload->>'attempt'=$5::text)) ORDER BY id LIMIT $3
  ) e ON true WHERE s.id=$1 ORDER BY e.id`, id, after, limit, runID, strconv.Itoa(attempt))
 	if err != nil {
@@ -761,7 +801,28 @@ func (s *store) RecentEvents(ctx context.Context, sessionID, runID string, limit
 			WHERE session_id=$1 AND run_id=$2 AND payload->>'attempt'=$3 AND event_type='assistant.progress' AND payload->>'kind'='analysis'
 			ORDER BY id DESC LIMIT $4) latest ORDER BY id`, sessionID, runID, strconv.Itoa(currentRun(ctx).Attempt), limit)
 	}
-	return s.readEvents(ctx, `SELECT * FROM (SELECT id,session_id,event_type,payload,created_at FROM diagnosis_events WHERE session_id=$1 AND NOT EXISTS(SELECT 1 FROM diagnosis_runs r WHERE r.id=diagnosis_events.run_id AND r.superseded) AND ($3::text[] IS NULL OR run_id=ANY($3) OR run_id IS NULL) ORDER BY id DESC LIMIT $2) latest ORDER BY id`, sessionID, limit, s.window)
+	// Only compact consecutive text in finished answers. Preserve action boundaries
+	// and the last event ID of each block so SSE resumes at the correct cursor.
+	return s.readEvents(ctx, `WITH visible AS (
+      SELECT e.*, r.status IN ('succeeded','failed','cancelled') AND r.answer_message_id IS NOT NULL AS finished
+      FROM diagnosis_events e LEFT JOIN diagnosis_runs r ON r.id=e.run_id
+      WHERE e.session_id=$1 AND (r.id IS NULL OR (NOT r.superseded AND
+        (e.payload->>'attempt' IS NULL OR e.payload->>'attempt'=r.attempt::text)))
+      AND ($3::text[] IS NULL OR e.run_id=ANY($3) OR e.id IN (
+        SELECT id FROM diagnosis_events WHERE session_id=$1 AND run_id IS NULL ORDER BY id DESC LIMIT 100))
+    ), blocks AS (
+      SELECT *, count(*) FILTER (WHERE event_type<>'assistant.delta') OVER (ORDER BY id) AS block
+      FROM visible
+    ), compact AS (
+      SELECT id,session_id,event_type,
+        CASE WHEN finished AND event_type IN ('assistant.completed','assistant.partial') THEN payload-'text' ELSE payload END AS payload,created_at
+      FROM blocks WHERE NOT (coalesce(finished,false) AND event_type='assistant.delta')
+      UNION ALL
+      SELECT max(id),session_id,'assistant.delta',jsonb_set(payload-'text','{text}',to_jsonb(string_agg(payload->>'text','' ORDER BY id))),min(created_at)
+      FROM blocks WHERE finished AND event_type='assistant.delta'
+      GROUP BY block,session_id,run_id,payload-'text'
+    )
+    SELECT * FROM (SELECT * FROM compact ORDER BY id DESC LIMIT NULLIF($2::int,0)) latest ORDER BY id`, sessionID, limit, s.window)
 }
 func (s *store) readEvents(ctx context.Context, query string, args ...any) ([]Event, error) {
 	rows, err := s.pool.Query(ctx, query, args...)
@@ -1005,21 +1066,18 @@ func (s *store) SetStatus(ctx context.Context, sessionID string, status Status) 
 	return nil
 }
 
-const sessionFields = `id::text, scope_id::text, COALESCE(application_id::text, ''), application_ids::text[], actor_user_id::text, scope_shared, COALESCE(provider_id::text, ''), COALESCE(model_name, ''), application_context, skill_snapshot, status, title, error_code, error_message, started_at, completed_at, created_at, updated_at, collaboration`
+const sessionFields = `id::text, scope_id::text, application_ids::text[], actor_user_id::text, scope_shared, COALESCE(provider_id::text, ''), COALESCE(model_name, ''), application_context, status, title, error_code, error_message, started_at, completed_at, created_at, updated_at, collaboration`
 const sessionSelect = `SELECT ` + sessionFields + ` FROM diagnosis_sessions`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanSession(row rowScanner) (Session, error) {
 	var item Session
-	if err := row.Scan(&item.ID, &item.ScopeID, &item.ApplicationID, &item.ApplicationIDs, &item.ActorUserID, &item.ScopeShared, &item.ProviderID, &item.ModelName, &item.ApplicationContext, &item.SkillSnapshot, &item.Status, &item.Title, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.CreatedAt, &item.UpdatedAt, &item.Collaboration); err != nil {
+	if err := row.Scan(&item.ID, &item.ScopeID, &item.ApplicationIDs, &item.ActorUserID, &item.ScopeShared, &item.ProviderID, &item.ModelName, &item.ApplicationContext, &item.Status, &item.Title, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.CreatedAt, &item.UpdatedAt, &item.Collaboration); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Session{}, ErrNotFound
 		}
 		return Session{}, fmt.Errorf("scan diagnosis session: %w", err)
-	}
-	if len(item.ApplicationIDs) == 0 && item.ApplicationID != "" {
-		item.ApplicationIDs = []string{item.ApplicationID}
 	}
 	return item, nil
 }
@@ -1044,7 +1102,7 @@ func mapStoreError(err error) error {
 }
 
 func readSnapshot(ctx context.Context, store Store, session Session) (Snapshot, error) {
-	events, err := store.RecentEvents(ctx, session.ID, "", 5000)
+	events, err := store.RecentEvents(ctx, session.ID, "", 0)
 	if err != nil {
 		return Snapshot{}, err
 	}

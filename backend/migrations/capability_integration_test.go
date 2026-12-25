@@ -48,7 +48,9 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 	if refs, err := skills.References(ctx, v.SkillID, v.ID); err != nil || len(refs) != 0 {
 		t.Fatalf("copy locked original: %v %v", refs, err)
 	}
-	v2, err := skills.CreateVersion(ctx, "", skill.CreateVersionInput{SkillID: v.SkillID, Files: doc("第二版")})
+	second := doc("第二版")
+	second[0].Content = []byte(strings.Replace(string(second[0].Content), "0.1.0", "0.2.0", 1))
+	v2, err := skills.CreateVersion(ctx, "", skill.CreateVersionInput{SkillID: v.SkillID, Files: second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,9 +78,9 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 	if err = pool.QueryRow(ctx, `INSERT INTO diagnosis_messages(session_id,role,content) VALUES($1::text,'user','继续') RETURNING id::text`, session).Scan(&followup); err != nil {
 		t.Fatal(err)
 	}
-	var inherited bool
-	if err = pool.QueryRow(ctx, `UPDATE diagnosis_messages SET metadata=metadata||jsonb_build_object('skill_id',$2::text,'skill_version_id',$3::text) WHERE id=$1::text RETURNING (metadata->>'skill_version_default')::boolean`, followup, v.SkillID, v2.ID).Scan(&inherited); err != nil || !inherited {
-		t.Fatalf("default mode lost in followup: %v %v", inherited, err)
+	var pinnedVersion string
+	if err = pool.QueryRow(ctx, `UPDATE diagnosis_messages SET metadata=metadata||jsonb_build_object('skill_id',$2::text,'skill_version_id',$3::text) WHERE id=$1::text RETURNING metadata->>'skill_version_id'`, followup, v.SkillID, v2.ID).Scan(&pinnedVersion); err != nil || pinnedVersion != v2.ID {
+		t.Fatalf("execution version lost in followup: %v %v", pinnedVersion, err)
 	}
 	if err = skills.DeleteVersion(ctx, v.SkillID, v2.ID); err == nil {
 		t.Fatal("deleted configured version")
@@ -153,7 +155,7 @@ func TestCapabilityVersionLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `INSERT INTO skill_scope_defaults(scope_id,skill_id,skill_version_id) VALUES($1::text,$2::text,$3::text)`, scope, copy.SkillID, copy.ID); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO capability_uses(kind,object_id,version_id,execution_id) VALUES('skill',$1,$2,'concurrent')`, copy.SkillID, copy.ID); err != nil {
 		t.Fatal(err)
 	}
 	deleted := make(chan error, 1)

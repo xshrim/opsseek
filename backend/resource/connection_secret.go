@@ -13,7 +13,12 @@ func SameConnection(item Resource, config map[string]any, agentRef *string) bool
 	if !reflect.DeepEqual(item.AgentRef, agentRef) {
 		return false
 	}
-	for _, key := range []string{"hosts", "host", "port", "url", "base_url", "monitoring_url", "endpoint", "server", "brokers", "namesrv_addrs", "broker_addr", "connection_mode", "auth_method", "username", "tls_server_name"} {
+	for _, key := range []string{
+		"hosts", "host", "port", "url", "base_url", "monitoring_url", "endpoint", "server",
+		"brokers", "namesrv_addrs", "broker_addr", "connection_mode", "auth_method", "username",
+		"tls_server_name", "daemon_type", "namespace", "provider",
+		"database", "mode", "service_name", "sid",
+	} {
 		a, _ := json.Marshal(item.Config[key])
 		b, _ := json.Marshal(config[key])
 		if string(a) != string(b) {

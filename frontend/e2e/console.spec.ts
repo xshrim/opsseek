@@ -191,6 +191,12 @@ async function pageData(
         next: null
       });
     if (path.endsWith('/resources/schemas')) return json(collection([]));
+    if (
+      path.endsWith('/engines') ||
+      path.endsWith('/engine-bindings') ||
+      path.endsWith('/engine-capability-terms')
+    )
+      return json(collection([]));
     if (path.includes('/connection-tests/latest'))
       return json({ code: 'not_found' }, 404);
     if (path.endsWith('/resources'))
@@ -206,10 +212,18 @@ async function pageData(
             config: {
               provider_type: 'openai_compatible',
               base_url: 'https://llm.test',
-              models: [{ name: 'test-model', context_window: 8192 }]
+              models: [{ name: 'test-model', context_window: 8192, tags: [] }]
             }
           }
         ]
+      });
+    if (path.endsWith('/diagnosis-options'))
+      return json({
+        skills: [
+          { id: 'db', name: '数据库核查', tags: [], description: '检查数据库' }
+        ],
+        experts: [],
+        expert_groups: []
       });
     if (path.endsWith('/providers/available')) return json(collection([]));
     if (path.endsWith('/skills'))
@@ -1373,6 +1387,44 @@ test.describe('T07 console', () => {
 });
 
 test.describe('T10 and T11 workbenches', () => {
+  test('keeps search text width when the clear button appears', async ({
+    page
+  }) => {
+    await pageData(page);
+    await page.goto('/');
+    for (const [view, name] of [
+      ['模型', '搜索渠道'],
+      ['技能', '搜索技能']
+    ]) {
+      await page.getByRole('button', { name: view, exact: true }).click();
+      const input = page.getByRole('textbox', { name, exact: true });
+      const search = page.locator('.search-input').filter({ has: input });
+      const clear = search.getByRole('button', { name: '清空搜索' });
+      await expect(input).toBeVisible();
+      await expect(clear).toHaveCount(0);
+      const width = () => input.evaluate((el) => el.clientWidth);
+      const initial = await width();
+      const channelCount = page.locator('.provider-list .list-toolbar strong');
+      if (view === '模型') await expect(channelCount).toHaveText('1 个渠道');
+      await input.fill('查询较长的搜索内容'.repeat(6));
+      if (view === '模型') await expect(channelCount).toHaveText('0 个渠道');
+      await expect(clear).toBeVisible();
+      await expect(clear).toHaveCSS('position', 'absolute');
+      expect(await width()).toBe(initial);
+      const edge = await clear.evaluate(
+        (el) => el.getBoundingClientRect().right
+      );
+      expect(edge).toBeLessThanOrEqual(
+        await input.evaluate((el) => el.getBoundingClientRect().left)
+      );
+      await clear.click();
+      await expect(input).toHaveValue('');
+      await expect(input).toBeFocused();
+      if (view === '模型') await expect(channelCount).toHaveText('1 个渠道');
+      expect(await width()).toBe(initial);
+    }
+  });
+
   test('shows provider and Skill versions', async ({ page }) => {
     await pageData(page);
     await page.goto('/');
@@ -1399,6 +1451,17 @@ test.describe('T10 and T11 workbenches', () => {
     ).toBeVisible();
   });
 
+  test('loads diagnosis options independently of management lists', async ({
+    page
+  }) => {
+    await pageData(page);
+    await page.goto('/');
+    await page.getByRole('button', { name: '诊断', exact: true }).click();
+    const composer = page.getByRole('textbox', { name: '输入诊断问题' });
+    await composer.fill('/');
+    await page.getByRole('option', { name: /数据库核查/ }).click();
+    await expect(composer).toHaveValue(/\/db\(数据库核查\)/);
+  });
   test('keeps the active history row in sync with the live diagnosis phase', async ({
     page
   }) => {
@@ -1471,7 +1534,27 @@ test.describe('T10 and T11 workbenches', () => {
       ['phase.changed', { phase: 'planning' }, '规划中'],
       ['phase.changed', { phase: 'collecting' }, '采集中'],
       ['assistant.delta', { text: '正在分析结果' }, '回答中'],
-      ['tool.requested', {}, '采集中'],
+      [
+        'tool.requested',
+        { tool: 'mysql_query', call_id: 'a', purpose: '查询活跃连接' },
+        '采集中'
+      ],
+      ['tool.started', { tool: 'mysql_query', call_id: 'a' }, '采集中'],
+      [
+        'tool.started',
+        { tool: 'mysql_query', call_id: 'b', purpose: '查询锁等待' },
+        '采集中'
+      ],
+      [
+        'tool.completed',
+        { tool: 'mysql_query', call_id: 'a', duration_ms: 420 },
+        '采集中'
+      ],
+      [
+        'tool.completed',
+        { tool: 'mysql_query', call_id: 'b', duration_ms: 560 },
+        '采集中'
+      ],
       ['phase.changed', { phase: 'analyzing' }, '分析中']
     ] as const) {
       await page.evaluate(
@@ -1487,7 +1570,109 @@ test.describe('T10 and T11 workbenches', () => {
       );
       await expect(header).toHaveText(label);
       await expect(history).toHaveText(label);
+      const active = page.locator('.diagnosis-live-action.running');
+      if (type === 'tool.started' && payload.call_id === 'b') {
+        await expect(active).toHaveCount(2);
+        await expect(active.first()).toContainText(
+          'mysql_query · 查询活跃连接'
+        );
+        await expect(
+          active.first().locator('.diagnosis-live-action-label')
+        ).toHaveCSS('animation-name', 'diagnosis-action-shine');
+        await active.first().hover();
+        await expect(active.first()).not.toHaveCSS(
+          'background-color',
+          'rgba(0, 0, 0, 0)'
+        );
+        await expect(active.last()).toHaveCSS(
+          'background-color',
+          'rgba(0, 0, 0, 0)'
+        );
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await expect(
+          active.first().locator('.diagnosis-live-action-label')
+        ).toHaveCSS('animation-name', 'none');
+      }
+      if (type === 'tool.completed' && payload.call_id === 'a') {
+        await expect(active).toHaveCount(1);
+        await expect(active).toContainText('查询锁等待');
+        await expect(page.getByText('420ms', { exact: true })).toBeVisible();
+      }
+      if (type === 'tool.completed' && payload.call_id === 'b') {
+        await expect(active).toHaveCount(0);
+        await expect(
+          page.locator('.diagnosis-live-action.summary')
+        ).toContainText('2 个动作');
+      }
     }
+  });
+
+  test('forks a saved diagnosis answer and opens the private branch', async ({
+    page
+  }) => {
+    await pageData(page);
+    const source = {
+      id: ids.session,
+      scope_id: ids.project,
+      actor_user_id: user.id,
+      title: '支付服务诊断',
+      status: 'succeeded',
+      created_at: user.created_at,
+      updated_at: user.updated_at
+    };
+    const branch = {
+      ...source,
+      id: 'new-session',
+      title: '分叉 · 支付服务诊断'
+    };
+    for (const session of [source, branch]) {
+      await page.route(
+        '**/api/v1/diagnosis-sessions/' + session.id + '/',
+        (route) =>
+          route.fulfill({
+            json: {
+              session,
+              targets: [],
+              evidence: [],
+              causal_chains: [],
+              events: [],
+              messages: [
+                {
+                  id: 'answer',
+                  session_id: session.id,
+                  role: 'assistant',
+                  content: '服务运行正常',
+                  created_at: new Date().toISOString()
+                }
+              ],
+              runs: [
+                {
+                  id: 'first',
+                  session_id: session.id,
+                  sequence: 1,
+                  answer_message_id: 'answer',
+                  status: 'succeeded'
+                }
+              ]
+            }
+          })
+      );
+    }
+    await page.route(
+      '**/api/v1/diagnosis-sessions/' + source.id + '/messages/answer/fork',
+      (route) => {
+        expect(route.request().method()).toBe('POST');
+        return route.fulfill({ status: 201, json: branch });
+      }
+    );
+    await page.goto('/');
+    await page.getByRole('button', { name: '诊断', exact: true }).click();
+    await page.getByText('服务运行正常').hover();
+    await page.getByRole('button', { name: '从此回答分叉' }).click();
+    await expect(
+      page.getByRole('heading', { name: branch.title })
+    ).toBeVisible();
+    await expect(page.locator('.diagnosis-session-row-f')).toHaveCount(2);
   });
 
   for (const guidance of [false, true]) {
@@ -1495,6 +1680,17 @@ test.describe('T10 and T11 workbenches', () => {
       page
     }) => {
       await pageData(page);
+      await page.route('**/api/v1/providers/available**', (route) =>
+        route.fulfill({
+          json: collection([
+            {
+              provider_id: ids.provider,
+              provider_name: 'Test Provider',
+              models: [{ name: 'test-model', context_window: 8192 }]
+            }
+          ])
+        })
+      );
       let sent = false;
       let release = () => {};
       const refreshed = new Promise<void>((resolve) => {
@@ -1525,6 +1721,8 @@ test.describe('T10 and T11 workbenches', () => {
                 scope_id: ids.project,
                 title: '支付服务诊断',
                 status: 'collecting',
+                provider_id: ids.provider,
+                model_name: 'test-model',
                 created_at: user.created_at,
                 updated_at: user.created_at
               },

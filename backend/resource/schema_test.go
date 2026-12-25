@@ -124,18 +124,20 @@ func TestAppendResourceSearchUsesFieldSpecificParameterizedFilters(t *testing.T)
 	}
 }
 
-func TestResourceFormExpressionIncludesLegacyDefaultForms(t *testing.T) {
+func TestResourceFormExpressionIncludesDefaultForms(t *testing.T) {
 	for _, fragment := range []string{
 		"WHEN 'Artifact' THEN 'Generic'",
 		"WHEN 'Repository' THEN 'Git'",
 		"WHEN 'MCP' THEN 'StreamHTTP'",
 		"'RocketMQ'",
 		"THEN 'Direct'",
-		"resource.config->>'form'",
 	} {
 		if !strings.Contains(resourceFormExpression, fragment) {
 			t.Errorf("form expression missing %q", fragment)
 		}
+	}
+	if strings.Contains(resourceFormExpression, "resource.config->>'form'") {
+		t.Fatal("resource form query still contains the removed config.form compatibility fallback")
 	}
 }
 

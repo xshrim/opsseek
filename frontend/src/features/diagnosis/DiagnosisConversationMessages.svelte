@@ -5,6 +5,7 @@
     BookOpen,
     Check,
     Copy,
+    GitFork,
     Pencil,
     SearchCheck,
     Stethoscope,
@@ -21,6 +22,7 @@
   } from './diagnosisConversation';
 
   import {
+    actionPending,
     diagnosisAnswerView,
     type DiagnosisLiveTimelineItem
   } from './diagnosisTimelines';
@@ -69,6 +71,29 @@
   ) => void;
   export let copyStreamingAnswer: (onCopied: () => void) => void;
   export let copyDiagnosisAction: (content: string) => void;
+
+  export let forkAnswer: ((id: string) => Promise<void>) | undefined =
+    undefined;
+  export let forking = false;
+  let now = Date.now();
+  let clock: ReturnType<typeof setInterval> | undefined;
+  $: if (diagnosisGenerating && !diagnosisAnswerCompleted) {
+    if (!clock) {
+      now = Date.now();
+      clock = setInterval(() => (now = Date.now()), 250);
+    }
+  } else if (clock) {
+    clearInterval(clock);
+    clock = undefined;
+  }
+
+  function duration(action: DiagnosisLiveTimelineItem, time: number) {
+    if (action.status !== '执行中') return action.duration;
+    const start = Date.parse(action.startedAt ?? action.createdAt ?? '');
+    return Number.isFinite(start)
+      ? (Math.max(0, time - start) / 1000).toFixed(1) + 's'
+      : '—';
+  }
 
   export let loadOlder: () => Promise<void>;
   let loadingHistory = false;
@@ -302,9 +327,64 @@
   });
 
   onDestroy(() => {
+    clearInterval(clock);
     if (copiedMessageTimer) clearTimeout(copiedMessageTimer);
   });
 </script>
+
+{#snippet toolRow(action: DiagnosisLiveTimelineItem, child: boolean)}
+  {@const key = `process-action-${action.id}`}
+  {@const label = diagnosisActionLabel(action)}
+  <div class="diagnosis-live-action-wrap">
+    <button
+      type="button"
+      class="diagnosis-live-action"
+      class:child
+      class:running={action.status === '执行中'}
+      data-tooltip={label}
+      aria-expanded={Boolean(diagnosisActionExpanded[key])}
+      on:click={() => toggleExpanded(key)}
+    >
+      <span class="diagnosis-live-action-chevron" aria-hidden="true"
+        >{diagnosisActionExpanded[key] ? '⌄' : '›'}</span
+      >
+      <span class="diagnosis-live-action-icon" aria-hidden="true"
+        >{#if action.label === '检索知识'}<BookOpen size={13} />{:else}<Wrench
+            size={13}
+          />{/if}</span
+      >
+      <span class="diagnosis-live-action-label">{label}</span>
+      <span
+        class="diagnosis-live-action-status"
+        class:error={action.status?.startsWith('失败')}>{action.status}</span
+      >
+      <small>{duration(action, now)}</small>
+      {#if !child && action.elapsed && action.elapsed !== '—'}<small
+          class="action-total">总耗时 {action.elapsed}</small
+        >{/if}
+    </button>
+    {#if diagnosisActionExpanded[key]}
+      <div class="diagnosis-live-action-detail" class:child-detail={child}>
+        {#each [['入参', action.input ?? '暂无入参'], ['出参', action.output ?? '暂无出参']] as [title, value]}
+          <div>
+            <small>{title}</small>
+            <div class="diagnosis-live-action-value">
+              <button
+                type="button"
+                class="diagnosis-live-action-copy"
+                aria-label={'复制' + title}
+                data-tooltip={'复制' + title}
+                on:click={() => copyDiagnosisAction(value)}
+                ><Copy size={13} /></button
+              >
+              <pre>{value}</pre>
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  </div>
+{/snippet}
 
 <div class="diagnosis-message-list-f" bind:this={diagnosisMessageListElement}>
   {#if !diagnosisSnapshot && !displayMessages.length}
@@ -465,6 +545,8 @@
                           <div class="diagnosis-investigation-wrap">
                             <button
                               class="diagnosis-live-action diagnosis-investigation"
+                              class:running={item.status === '执行中'}
+                              data-tooltip={item.label}
                               aria-expanded={Boolean(
                                 diagnosisActionExpanded[investigationKey]
                               )}
@@ -491,7 +573,7 @@
                                 class="diagnosis-live-action-status"
                                 class:error={item.status === '失败'}
                                 >{item.status}</span
-                              >
+                              ><small>{duration(item, now)}</small>
                             </button>
                             {#if item.detail}
                               <p class="diagnosis-investigation-detail error">
@@ -535,112 +617,27 @@
                                   </div>
                                 </div>
                               </div>
-                              {#if item.actions?.length}
-                                <div class="diagnosis-investigation-progress">
-                                  <small>内部执行</small>
-                                  {#each item.actions as progress (progress.id)}
-                                    {#if progress.kind === 'analysis'}
-                                      <div
-                                        class="diagnosis-investigation-progress-note"
-                                      >
-                                        {progress.text}
-                                      </div>
-                                    {:else}
-                                      {@const progressKey = `process-investigation-action-${item.id}-${progress.id}`}
-                                      <div class="diagnosis-live-action-wrap">
-                                        <button
-                                          class="diagnosis-live-action child"
-                                          aria-expanded={Boolean(
-                                            diagnosisActionExpanded[progressKey]
-                                          )}
-                                          on:click={() =>
-                                            toggleExpanded(progressKey)}
-                                        >
-                                          <span
-                                            class="diagnosis-live-action-chevron"
-                                            aria-hidden="true"
-                                            >{diagnosisActionExpanded[
-                                              progressKey
-                                            ]
-                                              ? '⌄'
-                                              : '›'}</span
-                                          ><span
-                                            class="diagnosis-live-action-icon"
-                                            aria-hidden="true"
-                                            >{#if progress.label === '检索知识'}<BookOpen
-                                                size={12}
-                                              />{:else}<Wrench
-                                                size={12}
-                                              />{/if}</span
-                                          ><span
-                                            class="diagnosis-live-action-label"
-                                            >{diagnosisActionLabel(
-                                              progress
-                                            )}</span
-                                          ><span
-                                            class="diagnosis-live-action-status"
-                                            class:error={progress.status !==
-                                              '已完成'}>{progress.status}</span
-                                          ><small>{progress.duration}</small>
-                                        </button>
-                                        {#if diagnosisActionExpanded[progressKey]}
-                                          <div
-                                            class="diagnosis-live-action-detail child-detail"
-                                          >
-                                            <div>
-                                              <small>入参</small>
-                                              <div
-                                                class="diagnosis-live-action-value"
-                                              >
-                                                <button
-                                                  class="diagnosis-live-action-copy"
-                                                  type="button"
-                                                  aria-label="复制入参"
-                                                  data-tooltip="复制入参"
-                                                  on:click|stopPropagation={() =>
-                                                    copyDiagnosisAction(
-                                                      progress.input ??
-                                                        '暂无入参'
-                                                    )}
-                                                  ><Copy size={13} /></button
-                                                >
-                                                <pre>{progress.input ??
-                                                    '暂无入参'}</pre>
-                                              </div>
-                                            </div>
-                                            <div>
-                                              <small>出参</small>
-                                              <div
-                                                class="diagnosis-live-action-value"
-                                              >
-                                                <button
-                                                  class="diagnosis-live-action-copy"
-                                                  type="button"
-                                                  aria-label="复制出参"
-                                                  data-tooltip="复制出参"
-                                                  on:click|stopPropagation={() =>
-                                                    copyDiagnosisAction(
-                                                      progress.output ??
-                                                        '暂无出参'
-                                                    )}
-                                                  ><Copy size={13} /></button
-                                                >
-                                                <pre>{progress.output ??
-                                                    '暂无出参'}</pre>
-                                              </div>
-                                            </div>
-                                          </div>
-                                        {/if}
-                                      </div>
-                                    {/if}
-                                  {/each}
-                                </div>
-                              {/if}
+                            {/if}
+                            {#if item.actions?.length && (diagnosisActionExpanded[investigationKey] || item.status === '执行中')}
+                              <div class="diagnosis-investigation-progress">
+                                <small>内部执行</small>
+                                {#each item.actions as progress (progress.id)}
+                                  {#if progress.kind === 'analysis'}
+                                    <div
+                                      class="diagnosis-investigation-progress-note"
+                                    >
+                                      {progress.text}
+                                    </div>
+                                  {:else}
+                                    {@render toolRow(progress, true)}
+                                  {/if}
+                                {/each}
+                              </div>
                             {/if}
                           </div>
                         {:else}
                           {@const actions = item.actions ?? [item]}
-                          {#if actions.length > 1}
+                          {#if actions.length > 1 && !actions.some(actionPending)}
                             <div class="diagnosis-live-action-wrap">
                               <button
                                 class="diagnosis-live-action summary"
@@ -670,166 +667,24 @@
                                   >{item.label ?? '调用工具'} · {actions.length} 个动作</span
                                 ><span
                                   class="diagnosis-live-action-status"
-                                  class:error={item.status !== '已完成'}
+                                  class:error={item.status === '失败'}
                                   >{item.status}</span
                                 ><small>{item.duration}</small><small
+                                  class="action-total"
                                   >总耗时 {item.elapsed}</small
                                 >
                               </button>
                               {#if diagnosisActionExpanded[`process-action-${item.id}`]}
                                 <div class="diagnosis-live-action-children">
                                   {#each actions as action (action.id)}
-                                    {@const actionKey = `process-action-child-${action.id}`}
-                                    <div
-                                      class="diagnosis-live-action-child-wrap"
-                                    >
-                                      <button
-                                        class="diagnosis-live-action child"
-                                        aria-expanded={Boolean(
-                                          diagnosisActionExpanded[actionKey]
-                                        )}
-                                        on:click={() =>
-                                          toggleExpanded(actionKey)}
-                                      >
-                                        <span
-                                          class="diagnosis-live-action-chevron"
-                                          aria-hidden="true"
-                                          >{diagnosisActionExpanded[actionKey]
-                                            ? '⌄'
-                                            : '›'}</span
-                                        ><span
-                                          class="diagnosis-live-action-icon"
-                                          aria-hidden="true"
-                                          >{#if action.label === '检索知识'}<BookOpen
-                                              size={12}
-                                            />{:else}<Wrench
-                                              size={12}
-                                            />{/if}</span
-                                        ><span
-                                          class="diagnosis-live-action-label"
-                                          >{diagnosisActionLabel(action)}</span
-                                        ><span
-                                          class="diagnosis-live-action-status"
-                                          class:error={action.status !==
-                                            '已完成'}>{action.status}</span
-                                        ><small>{action.duration}</small>
-                                      </button>
-                                      {#if diagnosisActionExpanded[actionKey]}<div
-                                          class="diagnosis-live-action-detail child-detail"
-                                        >
-                                          <div>
-                                            <small>入参</small>
-                                            <div
-                                              class="diagnosis-live-action-value"
-                                            >
-                                              <button
-                                                class="diagnosis-live-action-copy"
-                                                type="button"
-                                                aria-label="复制入参"
-                                                data-tooltip="复制入参"
-                                                on:click|stopPropagation={() =>
-                                                  copyDiagnosisAction(
-                                                    action.input ?? '暂无入参'
-                                                  )}><Copy size={13} /></button
-                                              >
-                                              <pre>{action.input ??
-                                                  '暂无入参'}</pre>
-                                            </div>
-                                          </div>
-                                          <div>
-                                            <small>出参</small>
-                                            <div
-                                              class="diagnosis-live-action-value"
-                                            >
-                                              <button
-                                                class="diagnosis-live-action-copy"
-                                                type="button"
-                                                aria-label="复制出参"
-                                                data-tooltip="复制出参"
-                                                on:click|stopPropagation={() =>
-                                                  copyDiagnosisAction(
-                                                    action.output ?? '暂无出参'
-                                                  )}><Copy size={13} /></button
-                                              >
-                                              <pre>{action.output ??
-                                                  '暂无出参'}</pre>
-                                            </div>
-                                          </div>
-                                        </div>{/if}
-                                    </div>
+                                    {@render toolRow(action, true)}
                                   {/each}
                                 </div>
                               {/if}
                             </div>
                           {:else}
                             {#each actions as action (action.id)}
-                              {@const actionKey = `process-action-${action.id}`}
-                              <div class="diagnosis-live-action-wrap">
-                                <button
-                                  class="diagnosis-live-action"
-                                  aria-expanded={Boolean(
-                                    diagnosisActionExpanded[actionKey]
-                                  )}
-                                  on:click={() => toggleExpanded(actionKey)}
-                                  ><span
-                                    class="diagnosis-live-action-chevron"
-                                    aria-hidden="true"
-                                    >{diagnosisActionExpanded[actionKey]
-                                      ? '⌄'
-                                      : '›'}</span
-                                  ><span
-                                    class="diagnosis-live-action-icon"
-                                    aria-hidden="true"
-                                    >{#if action.label === '检索知识'}<BookOpen
-                                        size={13}
-                                      />{:else}<Wrench size={13} />{/if}</span
-                                  ><span class="diagnosis-live-action-label"
-                                    >{diagnosisActionLabel(action)}</span
-                                  ><span
-                                    class="diagnosis-live-action-status"
-                                    class:error={action.status !== '已完成'}
-                                    >{action.status}</span
-                                  ><small>{action.duration}</small><small
-                                    >总耗时 {action.elapsed}</small
-                                  ></button
-                                >
-                                {#if diagnosisActionExpanded[actionKey]}<div
-                                    class="diagnosis-live-action-detail"
-                                  >
-                                    <div>
-                                      <small>入参</small>
-                                      <div class="diagnosis-live-action-value">
-                                        <button
-                                          class="diagnosis-live-action-copy"
-                                          type="button"
-                                          aria-label="复制入参"
-                                          data-tooltip="复制入参"
-                                          on:click|stopPropagation={() =>
-                                            copyDiagnosisAction(
-                                              action.input ?? '暂无入参'
-                                            )}><Copy size={13} /></button
-                                        >
-                                        <pre>{action.input ?? '暂无入参'}</pre>
-                                      </div>
-                                    </div>
-                                    <div>
-                                      <small>出参</small>
-                                      <div class="diagnosis-live-action-value">
-                                        <button
-                                          class="diagnosis-live-action-copy"
-                                          type="button"
-                                          aria-label="复制出参"
-                                          data-tooltip="复制出参"
-                                          on:click|stopPropagation={() =>
-                                            copyDiagnosisAction(
-                                              action.output ?? '暂无出参'
-                                            )}><Copy size={13} /></button
-                                        >
-                                        <pre>{action.output ?? '暂无出参'}</pre>
-                                      </div>
-                                    </div>
-                                  </div>{/if}
-                              </div>
+                              {@render toolRow(action, false)}
                             {/each}
                           {/if}
                         {/if}
@@ -909,9 +764,20 @@
                         size={14}
                       />{:else}<Copy size={14} />{/if}</button
                   >
+                  {#if forkAnswer && !isStreaming && !message.partial && diagnosisSnapshot?.runs.some((run) => run.answer_message_id === message.id && run.status === 'succeeded')}
+                    <button
+                      type="button"
+                      class="diagnosis-answer-copy"
+                      aria-label="从此回答分叉"
+                      data-tooltip="从此回答分叉到新会话"
+                      disabled={busy || forking}
+                      on:click={() => forkAnswer?.(message.id)}
+                      ><GitFork size={14} /></button
+                    >
+                  {/if}
                 </div>
               {/if}
-              {#if isStreaming && (diagnosisGenerating || (!diagnosisAnswerCompleted && diagnosisHasRunningActions(diagnosisSnapshot)))}
+              {#if isStreaming && diagnosisGenerating && !diagnosisAnswerCompleted && !processTimeline.some(actionPending)}
                 <span
                   class="diagnosis-thinking diagnosis-thinking-inline"
                   aria-live="polite"

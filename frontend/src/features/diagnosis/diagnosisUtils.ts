@@ -1,3 +1,4 @@
+import { currentDiagnosisEvents } from './diagnosisSession';
 export function diagnosisStatusLabel(status: string) {
   const labels: Record<string, string> = {
     queued: '排队中',
@@ -59,22 +60,26 @@ export function diagnosisDurationMilliseconds(milliseconds: number) {
         .replace(/(\.\d)0$/, '$1')}s`;
 }
 
-export function diagnosisActionLabel(item: { label?: string; tool?: string }) {
-  return (
+export function diagnosisActionLabel(item: {
+  label?: string;
+  tool?: string;
+  purpose?: string;
+}) {
+  const label =
     item.label ||
     (item.tool === 'diagnosis_investigate'
       ? '并行调查任务'
       : item.tool
         ? `调用工具 ${item.tool}`
-        : '执行动作')
-  );
+        : '执行动作');
+  return item.purpose ? `${label} · ${item.purpose}` : label;
 }
 
 export function diagnosisProcessActionCount(
   snapshot: DiagnosisSnapshot | null
 ) {
   if (!snapshot) return 0;
-  return (snapshot.events ?? []).filter(
+  return currentDiagnosisEvents(snapshot).filter(
     (event) =>
       event.type === 'tool.completed' ||
       event.type === 'tool.failed' ||
@@ -85,7 +90,9 @@ export function diagnosisProcessActionCount(
 
 export function diagnosisProcessDuration(snapshot: DiagnosisSnapshot | null) {
   if (!snapshot) return '—';
-  const events = [...(snapshot.events ?? [])].sort((a, b) => a.id - b.id);
+  const events = [...currentDiagnosisEvents(snapshot)].sort(
+    (a, b) => a.id - b.id
+  );
   const started = events.find((event) => event.type === 'execution.started');
   if (!started) return '—';
   const finished = [...events]
@@ -162,12 +169,14 @@ export type DiagnosisActionGroup = {
 export function diagnosisActionData(
   snapshot: DiagnosisSnapshot
 ): DiagnosisActionGroup[] {
-  const events = [...(snapshot.events ?? [])].sort((a, b) => a.id - b.id);
+  const events = [...currentDiagnosisEvents(snapshot)].sort(
+    (a, b) => a.id - b.id
+  );
   const titleForTool = (name: string) => {
     const titles: Record<string, string> = {
-      'prometheus_query_metrics': '查询监控指标',
-      'prometheus_get_alerts': '查询告警',
-      'loki_query_logs': '查询日志',
+      prometheus_query_metrics: '查询监控指标',
+      prometheus_get_alerts: '查询告警',
+      loki_query_logs: '查询日志',
       'connector.inspect_postgresql': '检查 PostgreSQL',
       'connector.read_kubernetes': '查询 Kubernetes'
     };

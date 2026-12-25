@@ -379,7 +379,7 @@ func (o *Orchestrator) executeInvestigation(ctx context.Context, session Session
 		Task: task.Objective, Instruction: instruction,
 		Input:          map[string]any{"objective": task.Objective, "targets": task.Targets, "expected": task.Expected},
 		Context:        engine.ContextRequest{ResourceIDs: resourceIDs, BindingOptions: bindings, DynamicResources: true},
-		SkillSelection: &engine.SkillSelectionContext{ResourceIDs: resourceIDs, ObjectKinds: objectKinds, Purpose: engine.PurposeDiagnosis, Question: task.Objective, Versions: automaticSkillSnapshot(session.SkillSnapshot)},
+		SkillSelection: &engine.SkillSelectionContext{ResourceIDs: resourceIDs, ObjectKinds: objectKinds, Purpose: engine.PurposeDiagnosis, Question: task.Objective},
 		Budget:         budget, OutputSchema: json.RawMessage(investigationOutputSchema),
 		EventSink: func(event engine.Event) error {
 			if !strings.HasPrefix(event.Type, "tool.") && !strings.HasPrefix(event.Type, "knowledge.") && !strings.HasPrefix(event.Type, "execution.skill.") && event.Type != "assistant.progress" {

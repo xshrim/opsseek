@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -949,8 +950,16 @@ func TestRuntimeDoesNotTreatProviderTimeoutAsExecutionCancellation(t *testing.T)
 
 func TestDiagnosisFlushesBufferedTextWhileProviderIsIdle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
 		var got []string
+		recorded := func() string {
+			mu.Lock()
+			defer mu.Unlock()
+			return strings.Join(got, ",")
+		}
 		req := Request{Purpose: PurposeDiagnosis, EventSink: func(e Event) error {
+			mu.Lock()
+			defer mu.Unlock()
 			if e.Type == "assistant.delta" {
 				got = append(got, e.Payload["text"].(string))
 			} else {
@@ -968,13 +977,13 @@ func TestDiagnosisFlushesBufferedTextWhileProviderIsIdle(t *testing.T) {
 		send("a")
 		send("b")
 		send("c")
-		if strings.Join(got, ",") != "a" {
-			t.Fatal(got)
+		if recorded() != "a" {
+			t.Fatal(recorded())
 		}
 		time.Sleep(51 * time.Millisecond)
 		synctest.Wait()
-		if strings.Join(got, ",") != "a,bc" {
-			t.Fatal(got)
+		if recorded() != "a,bc" {
+			t.Fatal(recorded())
 		}
 		send("d")
 		if err := l.emit(Event{Type: "tool.started"}); err != nil {
@@ -982,8 +991,8 @@ func TestDiagnosisFlushesBufferedTextWhileProviderIsIdle(t *testing.T) {
 		}
 		time.Sleep(time.Second)
 		synctest.Wait()
-		if strings.Join(got, ",") != "a,bc,d,tool.started" {
-			t.Fatal(got)
+		if recorded() != "a,bc,d,tool.started" {
+			t.Fatal(recorded())
 		}
 	})
 }
