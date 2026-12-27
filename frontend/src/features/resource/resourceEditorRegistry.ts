@@ -69,7 +69,7 @@ function record<
   body: (
     metadata: EditorMetadata
   ) => Record<string, unknown> | Promise<Record<string, unknown>>,
-  check?: () => Promise<drafts.ResourceDraftTestState>
+  check: (metadata: EditorMetadata) => Promise<drafts.ResourceDraftTestState>
 ) {
   return {
     kind,
@@ -248,7 +248,26 @@ function repository({ form, resource }: EditorInput) {
     () => ({
       form,
       ...repositoryBody(state, form, state.existingResource ?? undefined)
-    })
+    }),
+    ({ scopeId }) =>
+      checks.runDraftCheck(
+        () => {
+          const body =
+            form === 'Git'
+              ? repositoryBody(state, form, resource)
+              : { config: {} };
+          const branch =
+            state.selectedBranch || (form === 'Git' ? '' : state.defaultBranch);
+          return api.testResourceDraft('Repository', state.editingResourceId, {
+            ...body,
+            form,
+            scope_id: scopeId,
+            draft_id: state.draftId,
+            config: { ...(body.config ?? {}), default_branch: branch }
+          });
+        },
+        (error) => describeResourceError(error, '仓库连接失败')
+      )
   );
 }
 

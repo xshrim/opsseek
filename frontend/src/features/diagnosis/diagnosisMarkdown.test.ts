@@ -5,6 +5,26 @@ import {
 } from './diagnosisMarkdown';
 
 describe('diagnosis markdown rendering', () => {
+  it.each([
+    ['当前**状态：**异常', '状态：'],
+    ['出现**（连接超时）**错误', '（连接超时）'],
+    ['**CPU (90%)**超标', 'CPU (90%)']
+  ])('renders emphasis adjacent to CJK punctuation in %s', (source, label) => {
+    expect(renderDiagnosisMarkdown(source)).toContain(
+      `<strong>${label}</strong>`
+    );
+  });
+
+  it('keeps asterisks literal in inline and fenced code, including nested lists', () => {
+    const source =
+      '- **状态：**异常\n\n  ```text\n  **literal**\n  ```\n\n`**inline**`';
+    const html = renderDiagnosisMarkdown(source);
+    expect(html).toContain('<strong>状态：</strong>异常');
+    expect(html).toContain('class="diagnosis-code-block"');
+    expect(html).toContain('>**literal**</code>');
+    expect(html).toContain('<code>**inline**</code>');
+  });
+
   it.each(['', '- ', '1. ', '- 上级\n  - '])(
     'renders inline formatting with prefix %s',
     (prefix) => {

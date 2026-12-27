@@ -271,12 +271,13 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 			writeResourceError(w, r, err)
 			return
 		}
-		out, err, stream := uploadBundleResponse(w, r, service, created.ID, bundle, func(out repositorysvc.UploadResult) any {
+		response := func(out repositorysvc.UploadResult) any {
 			return struct {
-				Resource resource.Resource          `json:"resource"`
+				Resource resourceResponse           `json:"resource"`
 				Upload   repositorysvc.UploadResult `json:"upload"`
-			}{Resource: created, Upload: out}
-		})
+			}{Resource: describeResource(created), Upload: out}
+		}
+		out, err, stream := uploadBundleResponse(w, r, service, created.ID, bundle, response)
 		saved = err == nil
 		if stream != nil {
 			if err != nil {
@@ -311,10 +312,7 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 			_ = auditor.Record(r.Context(), audit.Event{ActorUserID: user.ID, Action: "resource.create", TargetType: "resource", TargetID: created.ID, ScopeID: created.ScopeID, Result: "success", RequestID: middleware.GetReqID(r.Context()), ClientIP: requestClientIP(r)})
 		}
 		w.Header().Set("Location", r.URL.Path+"/"+created.ID)
-		writeJSON(w, http.StatusCreated, struct {
-			Resource resource.Resource          `json:"resource"`
-			Upload   repositorysvc.UploadResult `json:"upload"`
-		}{Resource: created, Upload: out})
+		writeJSON(w, http.StatusCreated, response(out))
 	}
 	if require == nil {
 		require = func(authorization.Permission) func(http.Handler) http.Handler {

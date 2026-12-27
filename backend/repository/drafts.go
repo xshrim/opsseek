@@ -103,6 +103,17 @@ func (s *Service) previewBundleBytes(ctx context.Context, item resource.Resource
 
 const draftMatch = ` WHERE id=$1::uuid AND owner_id=$2 AND resource_id IS NOT DISTINCT FROM NULLIF($3,'') AND NOT claimed`
 
+func (s *Service) CheckBundleDraft(ctx context.Context, target, id, branch string) error {
+	if _, err := s.draftTarget(ctx, target); err != nil {
+		return err
+	}
+	var header []byte
+	if err := s.storage.Postgres.QueryRow(ctx, `SELECT substring(bundle from 1 for 1048576) FROM repository_bundle_drafts`+draftMatch+` AND expires_at>now()`, id, authorization.ActorID(ctx), target).Scan(&header); err != nil {
+		return errDraft
+	}
+	return gitrepo.CheckBundleBranch(bytes.NewReader(header), branch)
+}
+
 func (s *Service) PreviewBundleDraft(ctx context.Context, target, id, branch, commit, directory string) (PreviewResult, error) {
 	item, err := s.draftTarget(ctx, target)
 	if err != nil {

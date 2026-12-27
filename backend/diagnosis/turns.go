@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"opsseek/backend/engine"
 	"opsseek/backend/observability"
 )
 
@@ -52,13 +53,19 @@ func (s *store) ClaimRunLease(ctx context.Context, id, token string, lease time.
 	r := &item.activeRun
 	var config []byte
 	// Read the session selection under the same lock as the application context.
-	err = tx.QueryRow(ctx, `UPDATE diagnosis_runs SET status='running',attempt=attempt+1,started_at=coalesce(started_at,now()),target_states='[]',
+	err = tx.QueryRow(ctx, `WITH head AS (
+ SELECT id AS run_id,CASE WHEN attempt=0 THEN ARRAY(
+ SELECT resource_id FROM diagnosis_targets WHERE session_id=$1 ORDER BY created_at,resource_id
+ ) ELSE target_ids END AS selected
+ FROM diagnosis_runs WHERE session_id=$1 AND status IN ('queued','running') ORDER BY sequence LIMIT 1
+ )
+ UPDATE diagnosis_runs SET status='running',attempt=attempt+1,started_at=coalesce(started_at,now()),
+ target_ids=head.selected,target_states=coalesce((SELECT jsonb_agg(jsonb_build_object('resource_id',target,'status','pending')) FROM unnest(head.selected) target),'[]'),
  collaboration=CASE WHEN attempt=0 THEN $2 ELSE collaboration END,
  execution_config=coalesce(execution_config,(SELECT jsonb_build_object(
  'provider_id',provider_id,'model_name',model_name,
- 'application_ids',application_ids,'context',application_context) FROM diagnosis_sessions WHERE id=$1)),
- target_ids=CASE WHEN attempt=0 THEN ARRAY(SELECT resource_id FROM diagnosis_targets WHERE session_id=$1 ORDER BY created_at,resource_id) ELSE target_ids END
- WHERE id=(SELECT id FROM diagnosis_runs WHERE session_id=$1 AND status IN ('queued','running') ORDER BY sequence LIMIT 1)
+ 'application_ids',application_ids,'context',application_context) FROM diagnosis_sessions WHERE id=$1))
+ FROM head WHERE id=head.run_id
  RETURNING id,session_id,sequence,question_message_id,collaboration,target_ids,status,started_at,attempt,execution_config`, id, item.Collaboration).
 		Scan(&r.ID, &r.SessionID, &r.Sequence, &r.QuestionMessageID, &r.Collaboration, &r.TargetIDs, &r.Status, &r.StartedAt, &r.Attempt, &config)
 	if err != nil {
@@ -93,7 +100,7 @@ func (s *Session) applyExecutionConfig(config []byte) error {
 }
 
 // Acquire locks in the same order as turn completion. The session serializes
-// both chain versions and event IDs before either becomes visible to readers.
+// event IDs before either becomes visible to readers.
 func lockChainSession(ctx context.Context, tx pgx.Tx, runID string) error {
 	_, err := tx.Exec(ctx, `SELECT 1 FROM diagnosis_sessions WHERE id=(SELECT session_id FROM diagnosis_runs WHERE id=$1) FOR UPDATE`, runID)
 	return err
@@ -206,10 +213,10 @@ func (s *store) FinishCausalChain(ctx context.Context, id, owner string, chain *
 	eventType := "causal_chain.failed"
 	if chain != nil {
 		chain.normalizeSlices()
-		if err = tx.QueryRow(ctx, `INSERT INTO diagnosis_causal_chains(session_id,run_id,version,status,summary,nodes,links)
- SELECT $1,$2,coalesce(max(version),0)+1,$3,$4,$5,$6 FROM diagnosis_causal_chains WHERE session_id=$1
- RETURNING id::text,version,created_at`, sessionID, id, chain.Status, chain.Summary, chain.Nodes, chain.Links).
-			Scan(&chain.ID, &chain.Version, &chain.CreatedAt); err != nil {
+		if err = tx.QueryRow(ctx, `INSERT INTO diagnosis_causal_chains(session_id,run_id,status,summary,nodes,links)
+ VALUES ($1,$2,$3,$4,$5,$6)
+ RETURNING id::text,created_at`, sessionID, id, chain.Status, chain.Summary, chain.Nodes, chain.Links).
+			Scan(&chain.ID, &chain.CreatedAt); err != nil {
 			return mapStoreError(err)
 		}
 		chain.SessionID, chain.RunID = sessionID, id
@@ -283,6 +290,7 @@ func (s *store) executionTx(ctx context.Context, id string, post bool) (pgx.Tx, 
 }
 
 type Completion struct {
+	TargetStates    []engine.TargetExecutionState
 	Status          Status
 	Code, Message   string
 	Answer          string
@@ -326,7 +334,7 @@ func interruptTurn(ctx context.Context, tx pgx.Tx, id string, includeHead bool) 
  INSERT INTO diagnosis_messages(session_id,role,content,metadata)
  SELECT $1,'assistant',string_agg(body,E'\\n\\n' ORDER BY first_id),'{"partial":true}'::jsonb FROM paragraphs HAVING count(*)>0 RETURNING id
  )
- UPDATE diagnosis_runs SET status='cancelled',completed_at=now(),answer_message_id=(SELECT id FROM answer) WHERE id=(SELECT id FROM active)`, id, includeHead)
+ UPDATE diagnosis_runs SET status='cancelled',completed_at=now(),target_states=coalesce((SELECT jsonb_agg(state || '{"status":"cancelled"}') FROM jsonb_array_elements(target_states) state),'[]'),answer_message_id=(SELECT id FROM answer) WHERE id=(SELECT id FROM active)`, id, includeHead)
 	return err
 }
 
@@ -388,13 +396,20 @@ func (s *store) Finish(ctx context.Context, id string, c Completion) error {
 				return err
 			}
 		}
-		if _, err = tx.Exec(ctx, `UPDATE diagnosis_runs SET status=$2,completed_at=now(),answer_message_id=nullif($3,'') WHERE id=$1`, r.ID, c.Status, answerID); err != nil {
-			return err
-		}
-		if c.Report != nil && !c.SkipCausalChain {
-			if _, err = tx.Exec(ctx, `UPDATE diagnosis_runs SET causal_chain_status='queued' WHERE id=$1`, r.ID); err != nil {
-				return err
+		if len(c.TargetStates) == 0 {
+			status := "not_checked"
+			if c.Status == StatusCancelled {
+				status = "cancelled"
 			}
+			c.TargetStates = make([]engine.TargetExecutionState, len(r.TargetIDs))
+			for i, target := range r.TargetIDs {
+				c.TargetStates[i] = engine.TargetExecutionState{ResourceID: target, Status: status}
+			}
+		}
+		if _, err = tx.Exec(ctx, `UPDATE diagnosis_runs SET status=$2,completed_at=now(),answer_message_id=nullif($3,''),
+ target_states=$4,causal_chain_status=CASE WHEN $5 THEN 'queued' ELSE 'not_started' END WHERE id=$1`,
+			r.ID, c.Status, answerID, c.TargetStates, c.Report != nil && !c.SkipCausalChain); err != nil {
+			return err
 		}
 	}
 	_, err = tx.Exec(ctx, `WITH next AS (SELECT $2<>'cancelled' AND EXISTS(SELECT 1 FROM diagnosis_runs WHERE session_id=$1 AND status='queued') pending)

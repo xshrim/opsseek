@@ -99,7 +99,7 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 	if err := first.CompleteRun(ctx, job, inspection.ExecutionResult{}, nil); err == nil {
 		t.Fatal("old lease owner completed a reclaimed job")
 	}
-	runs, _, err := first.ListRunsPage(ctx, scope, "", 10, nil)
+	runs, _, err := first.ListRunsPage(ctx, scope, inspection.RunFilter{IDs: []string{job.RunID}}, 10, nil)
 	if err != nil || len(runs) != 1 {
 		t.Fatalf("run count: %d %v", len(runs), err)
 	}
@@ -123,6 +123,50 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 	wg.Wait()
 	if errs[0] != nil || errs[1] != nil || claimed[0] == claimed[1] {
 		t.Fatalf("notification must have one owner: %v %v", claimed, errs)
+	}
+	expire := func() {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE inspection_run_notifications SET lease_expires_at=now()-interval '1 second',max_attempts=3 WHERE id=$1`, notificationID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expire()
+	old, ok, err := first.ClaimNotification(ctx, notificationID, "shared", time.Minute)
+	if !ok || err != nil || old.Attempt != 2 {
+		t.Fatalf("retry: %+v %v", old, err)
+	}
+	expire()
+	last, ok, err := second.ClaimNotification(ctx, notificationID, "shared", time.Minute)
+	if !ok || err != nil || last.Attempt != 3 {
+		t.Fatalf("last: %+v %v", last, err)
+	}
+	if err := first.FinishNotification(ctx, old, "shared", nil); err != inspection.ErrConflict {
+		t.Fatalf("stale attempt: %v", err)
+	}
+	expire()
+	if err := second.FinishNotification(ctx, last, "shared", nil); err != inspection.ErrConflict {
+		t.Fatalf("expired attempt: %v", err)
+	}
+	if _, ok, err := first.ClaimNotification(ctx, notificationID, "shared", time.Minute); ok || err != nil {
+		t.Fatalf("exhausted: %t %v", ok, err)
+	}
+	var failed bool
+	if err := pool.QueryRow(ctx, `SELECT status='failed' AND attempt=max_attempts AND lease_expires_at IS NULL FROM inspection_run_notifications WHERE id=$1`, notificationID).Scan(&failed); err != nil || !failed {
+		t.Fatalf("not terminal: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE inspection_run_notifications SET status='queued',attempt=0,completed_at=NULL WHERE id=$1`, notificationID); err != nil {
+		t.Fatal(err)
+	}
+	retry, ok, err := first.ClaimNotification(ctx, notificationID, "owner", time.Minute)
+	if !ok || err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if err := first.FinishNotification(ctx, retry, "owner", fmt.Errorf("unavailable")); err != nil {
+		t.Fatal(err)
+	}
+	var delayed bool
+	if err := pool.QueryRow(ctx, `SELECT status='queued' AND available_at>updated_at AND completed_at IS NULL FROM inspection_run_notifications WHERE id=$1`, notificationID).Scan(&delayed); err != nil || !delayed {
+		t.Fatalf("backoff: %v", err)
 	}
 }
 

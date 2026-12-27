@@ -12,20 +12,17 @@ import (
 )
 
 func TestPolicyGatewayEnforcesAuthorizationAndEmitsToolEvents(t *testing.T) {
-	registry := NewToolRegistry()
-	if err := registry.Register("resource-1", ToolFunc{Def: ToolDefinition{Name: "read", Source: "test", ReadOnly: true}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
+	tool := ToolFunc{Def: ToolDefinition{Name: "read", Source: "test", ReadOnly: true}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
 		return ToolResult{Output: map[string]any{"ok": true}, Untrusted: true}, nil
-	}}); err != nil {
-		t.Fatal(err)
-	}
+	}}
 	var events []Event
-	gateway := NewPolicyGateway(registry, func(_ context.Context, call ToolCall, definition ToolDefinition) error {
+	gateway := NewPolicyGateway(func(_ context.Context, call ToolCall, definition ToolDefinition) error {
 		if call.ScopeID != "scope-1" || !definition.ReadOnly {
 			return errors.New("unexpected policy input")
 		}
 		return nil
 	}, time.Second, 1024, 1)
-	result, err := gateway.Invoke(context.Background(), ToolCall{ScopeID: "scope-1", ResourceID: "resource-1", Name: "read", Arguments: map[string]any{"query": "orders", "limit": 5}, EventSink: func(event Event) error {
+	result, err := gateway.Invoke(context.Background(), tool, ToolCall{ScopeID: "scope-1", ResourceID: "resource-1", Name: "read", Arguments: map[string]any{"query": "orders", "limit": 5}, EventSink: func(event Event) error {
 		events = append(events, event)
 		return nil
 	}})
@@ -51,9 +48,9 @@ func TestPolicyGatewayEnforcesAuthorizationAndEmitsToolEvents(t *testing.T) {
 }
 
 func TestPolicyGatewayInvalidCallEmitsRequestedAndFailed(t *testing.T) {
-	gateway := NewPolicyGateway(NewToolRegistry(), nil, time.Second, 1024, 1)
+	gateway := NewPolicyGateway(nil, time.Second, 1024, 1)
 	var events []Event
-	_, err := gateway.Invoke(context.Background(), ToolCall{
+	_, err := gateway.Invoke(context.Background(), nil, ToolCall{
 		ExecutionID: "exec-invalid", Name: "missing", EventSink: func(event Event) error {
 			events = append(events, event)
 			return nil
@@ -71,15 +68,11 @@ func TestPolicyGatewayInvalidCallEmitsRequestedAndFailed(t *testing.T) {
 }
 
 func TestPolicyGatewayIncludesDatabaseScopeInObservation(t *testing.T) {
-	registry := NewToolRegistry()
-	err := registry.Register("db", ToolFunc{Def: ToolDefinition{Name: "read", Source: "test", ReadOnly: true}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
+	tool := ToolFunc{Def: ToolDefinition{Name: "read", Source: "test", ReadOnly: true}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
 		return ToolResult{Output: map[string]any{"count": 3}, Scope: map[string]any{"database": "business"}}, nil
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	gateway := NewPolicyGateway(registry, nil, time.Second, 4096, 1)
-	result, err := gateway.Invoke(context.Background(), ToolCall{ResourceID: "db", Name: "read"})
+	}}
+	gateway := NewPolicyGateway(nil, time.Second, 4096, 1)
+	result, err := gateway.Invoke(context.Background(), tool, ToolCall{ResourceID: "db", Name: "read"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,16 +83,13 @@ func TestPolicyGatewayIncludesDatabaseScopeInObservation(t *testing.T) {
 }
 
 func TestPolicyGatewayAuditsProviderModelTimingAndErrors(t *testing.T) {
-	registry := NewToolRegistry()
-	if err := registry.Register("resource-1", ToolFunc{Def: ToolDefinition{Name: "read", Source: "test"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
+	tool := ToolFunc{Def: ToolDefinition{Name: "read", Source: "test"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
 		return ToolResult{Output: map[string]any{"password": "hidden"}}, nil
-	}}); err != nil {
-		t.Fatal(err)
-	}
+	}}
 	audit := &memoryToolCallStore{}
-	gateway := NewPolicyGateway(registry, nil, time.Second, 1024, 1)
+	gateway := NewPolicyGateway(nil, time.Second, 1024, 1)
 	gateway.AuditStore = audit
-	if _, err := gateway.Invoke(context.Background(), ToolCall{ExecutionID: "exec-1", Sequence: 2, ScopeID: "scope-1", ResourceID: "resource-1", Name: "read", ProviderID: "provider-1", ModelName: "model-a", Arguments: map[string]any{"api-key": "secret"}}); err != nil {
+	if _, err := gateway.Invoke(context.Background(), tool, ToolCall{ExecutionID: "exec-1", Sequence: 2, ScopeID: "scope-1", ResourceID: "resource-1", Name: "read", ProviderID: "provider-1", ModelName: "model-a", Arguments: map[string]any{"api-key": "secret"}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(audit.records) != 1 {
@@ -117,9 +107,9 @@ func TestPolicyGatewayAuditsProviderModelTimingAndErrors(t *testing.T) {
 func TestPolicyGatewayAuditsRejectedPlaceholderArguments(t *testing.T) {
 	audit := &memoryToolCallStore{}
 	var events []Event
-	gateway := NewPolicyGateway(NewToolRegistry(), nil, time.Second, 1024, 1)
+	gateway := NewPolicyGateway(nil, time.Second, 1024, 1)
 	gateway.AuditStore = audit
-	_, err := gateway.Invoke(context.Background(), ToolCall{
+	_, err := gateway.Invoke(context.Background(), nil, ToolCall{
 		ExecutionID: "exec-placeholder", ResourceID: "resource-1", Name: "docker_container_inspect",
 		Arguments: map[string]any{"container_id": "container_id"},
 		EventSink: func(event Event) error { events = append(events, event); return nil },
@@ -162,36 +152,29 @@ func TestNewContextToolingUsesResourceUsePolicy(t *testing.T) {
 	tooling := NewContextTooling(fakeContextResourceReader{resources: map[string]ContextResource{
 		"resource-1": {ID: "resource-1", ScopeID: "scope-1", Kind: "PostgreSQL"},
 	}})
-	if tooling.Registry == nil || tooling.Gateway == nil || tooling.Resolver.Registry != tooling.Registry {
-		t.Fatal("context tooling was not composed with shared registry")
-	}
+
 	if tooling.Gateway.Timeout != 60*time.Second {
 		t.Fatalf("context tool gateway timeout = %s, want 60s", tooling.Gateway.Timeout)
 	}
-	if err := tooling.Registry.Register("resource-1", ToolFunc{Def: ToolDefinition{Name: "read", Source: "test", ResourceID: "resource-1"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
+	tool := ToolFunc{Def: ToolDefinition{Name: "read", Source: "test", ResourceID: "resource-1"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
 		return ToolResult{Output: "ok"}, nil
-	}}); err != nil {
-		t.Fatal(err)
-	}
+	}}
 	allowed := authorization.WithResourceFilter(context.Background(), authorization.ResourceFilter{ResourceIDs: []string{"resource-1"}})
-	if _, err := tooling.Gateway.Invoke(allowed, ToolCall{ScopeID: "scope-1", ResourceID: "resource-1", Name: "read"}); err != nil {
+	if _, err := tooling.Gateway.Invoke(allowed, tool, ToolCall{ScopeID: "scope-1", ResourceID: "resource-1", Name: "read"}); err != nil {
 		t.Fatalf("allowed invocation failed: %v", err)
 	}
 	denied := authorization.WithResourceFilter(context.Background(), authorization.ResourceFilter{ResourceIDs: []string{"resource-2"}})
-	if _, err := tooling.Gateway.Invoke(denied, ToolCall{ScopeID: "scope-1", ResourceID: "resource-1", Name: "read"}); !errors.Is(err, ErrToolDenied) {
+	if _, err := tooling.Gateway.Invoke(denied, tool, ToolCall{ScopeID: "scope-1", ResourceID: "resource-1", Name: "read"}); !errors.Is(err, ErrToolDenied) {
 		t.Fatalf("denied invocation error=%v, want ErrToolDenied", err)
 	}
 }
 
 func TestPolicyGatewayRejectsOversizedOutput(t *testing.T) {
-	registry := NewToolRegistry()
-	if err := registry.Register("resource-1", ToolFunc{Def: ToolDefinition{Name: "large", Source: "test"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
+	tool := ToolFunc{Def: ToolDefinition{Name: "large", Source: "test"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
 		return ToolResult{Output: "too large"}, nil
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	gateway := NewPolicyGateway(registry, nil, time.Second, 2, 1)
-	if _, err := gateway.Invoke(context.Background(), ToolCall{ResourceID: "resource-1", Name: "large"}); !errors.Is(err, ErrToolLimited) {
+	}}
+	gateway := NewPolicyGateway(nil, time.Second, 2, 1)
+	if _, err := gateway.Invoke(context.Background(), tool, ToolCall{ResourceID: "resource-1", Name: "large"}); !errors.Is(err, ErrToolLimited) {
 		t.Fatalf("error=%v, want ErrToolLimited", err)
 	}
 }
@@ -221,26 +204,6 @@ func TestRedactValueRecursesThroughTypedJSONValues(t *testing.T) {
 	}
 	if !strings.Contains(text, "[REDACTED]") {
 		t.Fatalf("redaction marker missing: %s", text)
-	}
-}
-
-func TestToolRegistryRejectsEmptyResourceAndSupportsRefresh(t *testing.T) {
-	registry := NewToolRegistry()
-	tool := ToolFunc{Def: ToolDefinition{Name: "read", Source: "test"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
-		return ToolResult{Output: "v1"}, nil
-	}}
-	if err := registry.Register("", tool); !errors.Is(err, ErrToolInvalid) {
-		t.Fatalf("empty resource registration error=%v, want ErrToolInvalid", err)
-	}
-	if err := registry.Register("resource-1", tool); err != nil {
-		t.Fatal(err)
-	}
-	refreshed := ToolFunc{Def: ToolDefinition{Name: "read", Source: "test", Description: "refreshed"}, Fn: tool.Fn}
-	if err := registry.Upsert("resource-1", refreshed); err != nil {
-		t.Fatal(err)
-	}
-	if got := registry.List("resource-1"); len(got) != 1 || got[0].Description != "refreshed" {
-		t.Fatalf("registry after refresh=%+v", got)
 	}
 }
 
@@ -293,11 +256,9 @@ func (fakeContextProvider) Resolve(_ context.Context, resource ContextResource) 
 }
 
 func TestResourceContextResolverDeduplicatesAndAuthorizesResources(t *testing.T) {
-	registry := NewToolRegistry()
 	resolver := ResourceContextResolver{
 		Resources: fakeContextResourceReader{resources: map[string]ContextResource{"resource-1": {ID: "resource-1", ScopeID: "scope-1", Kind: "PostgreSQL"}}},
 		Providers: []ContextProvider{fakeContextProvider{}},
-		Registry:  registry,
 		Authorize: func(_ context.Context, resource ContextResource) error {
 			if resource.ScopeID != "scope-1" {
 				return errors.New("forbidden")
@@ -417,11 +378,12 @@ func TestResourceContextResolverDoesNotFallbackAgentToUnconstrainedProvider(t *t
 
 type fixedToolProvider struct {
 	accessModeContextProvider
-	value string
+	closeFn func() error
+	value   string
 }
 
 func (p fixedToolProvider) Resolve(_ context.Context, resource ContextResource) ([]Tool, []ContextFact, error) {
-	return []Tool{ToolFunc{Def: ToolDefinition{Name: "host_processes", Source: "test", ResourceID: resource.ID, ReadOnly: true}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
+	return []Tool{ToolFunc{CloseFn: p.closeFn, Def: ToolDefinition{Name: "host_processes", Source: "test", ResourceID: resource.ID, ReadOnly: true}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
 		return ToolResult{Output: p.value}, nil
 	}}}, nil, nil
 }
@@ -448,7 +410,7 @@ func TestResourceToolInvokerDoesNotFallbackAgentToDirectProvider(t *testing.T) {
 func TestResourceContextResolverAppliesRelationshipBinding(t *testing.T) {
 	resolver := NewResourceContextResolver(fakeContextResourceReader{resources: map[string]ContextResource{
 		"repo-1": {ID: "repo-1", Kind: "Repository", Name: "services"},
-	}}, nil, fixedToolProvider{})
+	}}, fixedToolProvider{})
 	resolved, err := resolver.Resolve(context.Background(), ContextRequest{
 		ResourceIDs:      []string{"repo-1"},
 		ResourceBindings: map[string]map[string]any{"repo-1": {"directory": "services/orders"}},
@@ -475,9 +437,9 @@ func TestResolvedContextKeepsExecutionLocalToolBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = second
-	gateway := NewPolicyGateway(NewToolRegistry(), nil, 0, 4096, 1)
-	result, err := gateway.Invoke(context.Background(), ToolCall{
-		ResourceID: "repo", Name: "read", implementation: first.tool("repo", "read"),
+	gateway := NewPolicyGateway(nil, 0, 4096, 1)
+	result, err := gateway.Invoke(context.Background(), first.tool("repo", "read"), ToolCall{
+		ResourceID: "repo", Name: "read",
 	})
 	if err != nil || result.Output != "orders" {
 		t.Fatalf("execution-local tool binding = %#v, err=%v", result.Output, err)

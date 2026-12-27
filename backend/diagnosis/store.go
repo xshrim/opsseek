@@ -31,11 +31,11 @@ type Store interface {
 	RemoveTarget(context.Context, string, string) error
 	ReplaceTargets(context.Context, string, []string, []string, json.RawMessage) ([]Target, error)
 	Messages(context.Context, string, int) ([]Message, error)
+	QueuedMessages(context.Context, string) ([]Message, error)
 	AppendMessage(context.Context, string, AppendMessageInput) (Message, error)
 	PinMessageExecutionVersions(context.Context, string, string, ExecutionVersions) (Message, error)
 	AppendEvent(context.Context, string, CreateEventInput) (Event, error)
 	EventsAfter(context.Context, string, int64, int) ([]Event, error)
-	EventsAfterRun(context.Context, string, string, int, int64, int) ([]Event, error)
 	SaveEvidence(context.Context, string, CreateEvidenceInput) (Evidence, error)
 	Evidence(context.Context, string, string) ([]Evidence, error)
 	EvidencePage(context.Context, string, int, *pagination.Position) ([]Evidence, bool, *pagination.Position, error)
@@ -45,7 +45,7 @@ type Store interface {
 	CausalChains(context.Context, string) ([]CausalChain, error)
 	Report(context.Context, string) (Report, error)
 	RunLeaseStore
-	RecentEvents(context.Context, string, string, int) ([]Event, error)
+	RecentEvents(context.Context, string, string, int, int) ([]Event, error)
 	SetStatus(context.Context, string, Status) error
 	Finish(context.Context, string, Completion) error
 }
@@ -66,8 +66,9 @@ type CausalChainWork struct {
 
 type store struct {
 	// Set only on the transaction-local snapshot reader.
-	window []string
-	pool   interface {
+	window  []string
+	history bool
+	pool    interface {
 		Begin(context.Context) (pgx.Tx, error)
 		Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 		Query(context.Context, string, ...any) (pgx.Rows, error)
@@ -86,7 +87,7 @@ func (s *store) Snapshot(ctx context.Context, id string, before int) (Snapshot, 
 	if _, err = tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"); err != nil {
 		return Snapshot{}, err
 	}
-	reader := &store{pool: tx}
+	reader := &store{pool: tx, history: before > 0}
 	session, err := reader.Get(ctx, id)
 	if err != nil {
 		return Snapshot{}, err
@@ -129,7 +130,7 @@ func (s *store) Snapshot(ctx context.Context, id string, before int) (Snapshot, 
 		return Snapshot{}, err
 	}
 	rows.Close()
-	snapshot, err := readSnapshot(ctx, reader, session)
+	snapshot, err := readSnapshot(ctx, reader, session, reader.history)
 	snapshot.BeforeSequence = next
 	if err == nil {
 		err = tx.QueryRow(ctx, `SELECT count(*) FROM diagnosis_runs WHERE session_id=$1 AND superseded`, id).Scan(&snapshot.HistoryRevision)
@@ -356,11 +357,11 @@ func (s *store) Messages(ctx context.Context, sessionID string, limit int) ([]Me
 	// The model receives completed turns plus exactly the claimed question.
 	run := currentRun(ctx)
 	rows, err := s.pool.Query(ctx, `SELECT m.id,m.session_id,m.role,m.content,m.metadata,m.created_at
- FROM (SELECT * FROM diagnosis_runs WHERE session_id=$1 AND NOT superseded AND ($4::text[] IS NULL OR id=ANY($4)) AND
+ FROM (SELECT * FROM diagnosis_runs WHERE session_id=$1 AND NOT superseded AND ($4::text[] IS NULL OR id=ANY($4)) AND (NOT $5 OR status<>'queued') AND
   ($3::int=0 OR sequence=$3 OR (sequence<$3 AND status IN ('succeeded','cancelled')))
   ORDER BY sequence DESC LIMIT CASE WHEN $2::int>0 THEN greatest(1,$2::int/2) END) r
  JOIN diagnosis_messages m ON m.id IN (r.question_message_id,r.answer_message_id)
- ORDER BY r.sequence DESC,(m.role='assistant') DESC LIMIT NULLIF($2,0)`, sessionID, limit, run.Sequence, s.window)
+ ORDER BY r.sequence DESC,(m.role='assistant') DESC LIMIT NULLIF($2,0)`, sessionID, limit, run.Sequence, s.window, s.history)
 	if err != nil {
 		return nil, fmt.Errorf("list diagnosis messages: %w", err)
 	}
@@ -491,7 +492,7 @@ WHERE r.session_id=$1 AND r.question_message_id=$2 AND r.status='queued' FOR UPD
    WHEN status='cancelled' THEN status
    WHEN EXISTS(SELECT 1 FROM diagnosis_runs WHERE session_id=$1 AND status='running') THEN status
    WHEN EXISTS(SELECT 1 FROM diagnosis_runs WHERE session_id=$1 AND status='queued') THEN 'queued'
-   ELSE coalesce((SELECT status FROM diagnosis_runs WHERE session_id=$1 ORDER BY sequence DESC LIMIT 1),'succeeded')
+   ELSE coalesce((SELECT status FROM diagnosis_runs WHERE session_id=$1 AND NOT superseded ORDER BY sequence DESC LIMIT 1),'succeeded')
  END,
  completed_at=CASE WHEN NOT EXISTS(SELECT 1 FROM diagnosis_runs WHERE session_id=$1 AND status IN ('queued','running')) THEN now() ELSE NULL END,
  updated_at=now() WHERE id=$1`, sessionID); err != nil {
@@ -544,19 +545,28 @@ ORDER BY sequence FOR UPDATE`, sessionID)
 			return ErrConflict
 		}
 	}
-	var base int
-	if err = tx.QueryRow(ctx, `SELECT coalesce(max(sequence),0) FROM diagnosis_runs WHERE session_id=$1`, sessionID).Scan(&base); err != nil {
+	if err = orderQuestions(ctx, tx, sessionID, messageIDs); err != nil {
 		return err
-	}
-	for index, id := range messageIDs {
-		if _, err = tx.Exec(ctx, `UPDATE diagnosis_runs SET sequence=$2 WHERE session_id=$1 AND question_message_id=$3 AND status='queued'`, sessionID, base+index+1, id); err != nil {
-			return mapStoreError(err)
-		}
 	}
 	if _, err = insertEvent(ctx, tx, sessionID, "", CreateEventInput{Type: "messages.reordered", Payload: map[string]any{"message_ids": messageIDs}}); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// The caller owns the session lock. Allocate above the previous maximum
+// so the unique sequence constraint holds throughout the reorder.
+func orderQuestions(ctx context.Context, tx pgx.Tx, sessionID string, ids []string) error {
+	tag, err := tx.Exec(ctx, `UPDATE diagnosis_runs r SET sequence=(SELECT coalesce(max(sequence),0) FROM diagnosis_runs WHERE session_id=$1)+q.position
+ FROM unnest($2::text[]) WITH ORDINALITY q(message_id,position)
+ WHERE r.session_id=$1 AND r.status='queued' AND r.question_message_id=q.message_id`, sessionID, ids)
+	if err != nil {
+		return mapStoreError(err)
+	}
+	if tag.RowsAffected() != int64(len(ids)) {
+		return ErrConflict
+	}
+	return nil
 }
 
 // GuideQueuedMessage moves a queued question to the front and cancels the
@@ -588,32 +598,12 @@ WHERE r.session_id=$1 AND r.question_message_id=$2 AND r.status='queued' FOR UPD
 	if err = interruptTurn(ctx, tx, sessionID, false); err != nil {
 		return mapStoreError(err)
 	}
-	var base int
-	if err = tx.QueryRow(ctx, `SELECT coalesce(max(sequence),0) FROM diagnosis_runs WHERE session_id=$1`, sessionID).Scan(&base); err != nil {
+	var queue []string
+	if err = tx.QueryRow(ctx, `SELECT array_agg(question_message_id ORDER BY id=$2 DESC,sequence) FROM diagnosis_runs WHERE session_id=$1 AND status='queued'`, sessionID, targetRun).Scan(&queue); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT id FROM diagnosis_runs
-WHERE session_id=$1 AND status='queued' ORDER BY CASE WHEN id=$2 THEN 0 ELSE 1 END,sequence FOR UPDATE`, sessionID, targetRun)
-	if err != nil {
+	if err = orderQuestions(ctx, tx, sessionID, queue); err != nil {
 		return err
-	}
-	var queued []string
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		queued = append(queued, id)
-	}
-	rows.Close()
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	for index, id := range queued {
-		if _, err = tx.Exec(ctx, `UPDATE diagnosis_runs SET sequence=$2 WHERE id=$1`, id, base+index+1); err != nil {
-			return mapStoreError(err)
-		}
 	}
 	if _, err = tx.Exec(ctx, `UPDATE diagnosis_sessions SET status='queued',error_code='',error_message='',completed_at=NULL,updated_at=now() WHERE id=$1`, sessionID); err != nil {
 		return mapStoreError(err)
@@ -749,19 +739,11 @@ func (s *store) AppendEvent(ctx context.Context, sessionID string, input CreateE
 // The outer row is present even for an idle session, so revocation is checked
 // before committing SSE headers and on every wake-up.
 func (s *store) EventsAfter(ctx context.Context, id string, after int64, limit int) ([]Event, error) {
-	return s.eventsAfter(ctx, id, "", 0, after, limit)
-}
-
-func (s *store) EventsAfterRun(ctx context.Context, id, runID string, attempt int, after int64, limit int) ([]Event, error) {
-	return s.eventsAfter(ctx, id, runID, attempt, after, limit)
-}
-
-func (s *store) eventsAfter(ctx context.Context, id, runID string, attempt int, after int64, limit int) ([]Event, error) {
 	rows, err := s.pool.Query(ctx, `SELECT s.scope_id,s.actor_user_id,s.scope_shared,e.id,e.event_type,e.payload,e.created_at
  FROM diagnosis_sessions s LEFT JOIN LATERAL (
  SELECT id,event_type,payload,created_at FROM diagnosis_events WHERE session_id=s.id AND id>$2 AND NOT EXISTS(SELECT 1 FROM diagnosis_runs r WHERE r.id=diagnosis_events.run_id AND (r.superseded OR diagnosis_events.payload->>'attempt' <> r.attempt::text))
- AND ($4::text='' OR (run_id=$4 AND payload->>'attempt'=$5::text)) ORDER BY id LIMIT $3
- ) e ON true WHERE s.id=$1 ORDER BY e.id`, id, after, limit, runID, strconv.Itoa(attempt))
+ ORDER BY id LIMIT $3
+ ) e ON true WHERE s.id=$1 ORDER BY e.id`, id, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -795,11 +777,11 @@ func (s *store) eventsAfter(ctx context.Context, id, runID string, attempt int, 
 	return items, nil
 }
 
-func (s *store) RecentEvents(ctx context.Context, sessionID, runID string, limit int) ([]Event, error) {
+func (s *store) RecentEvents(ctx context.Context, sessionID, runID string, attempt, limit int) ([]Event, error) {
 	if runID != "" {
 		return s.readEvents(ctx, `SELECT * FROM (SELECT id,session_id,event_type,payload,created_at FROM diagnosis_events
 			WHERE session_id=$1 AND run_id=$2 AND payload->>'attempt'=$3 AND event_type='assistant.progress' AND payload->>'kind'='analysis'
-			ORDER BY id DESC LIMIT $4) latest ORDER BY id`, sessionID, runID, strconv.Itoa(currentRun(ctx).Attempt), limit)
+			ORDER BY id DESC LIMIT $4) latest ORDER BY id`, sessionID, runID, strconv.Itoa(attempt), limit)
 	}
 	// Only compact consecutive text in finished answers. Preserve action boundaries
 	// and the last event ID of each block so SSE resumes at the correct cursor.
@@ -809,7 +791,7 @@ func (s *store) RecentEvents(ctx context.Context, sessionID, runID string, limit
       WHERE e.session_id=$1 AND (r.id IS NULL OR (NOT r.superseded AND
         (e.payload->>'attempt' IS NULL OR e.payload->>'attempt'=r.attempt::text)))
       AND ($3::text[] IS NULL OR e.run_id=ANY($3) OR e.id IN (
-        SELECT id FROM diagnosis_events WHERE session_id=$1 AND run_id IS NULL ORDER BY id DESC LIMIT 100))
+        SELECT id FROM diagnosis_events WHERE session_id=$1 AND run_id IS NULL AND NOT $4 ORDER BY id DESC LIMIT 100))
     ), blocks AS (
       SELECT *, count(*) FILTER (WHERE event_type<>'assistant.delta') OVER (ORDER BY id) AS block
       FROM visible
@@ -822,7 +804,7 @@ func (s *store) RecentEvents(ctx context.Context, sessionID, runID string, limit
       FROM blocks WHERE finished AND event_type='assistant.delta'
       GROUP BY block,session_id,run_id,payload-'text'
     )
-    SELECT * FROM (SELECT * FROM compact ORDER BY id DESC LIMIT NULLIF($2::int,0)) latest ORDER BY id`, sessionID, limit, s.window)
+    SELECT * FROM (SELECT * FROM compact ORDER BY id DESC LIMIT NULLIF($2::int,0)) latest ORDER BY id`, sessionID, limit, s.window, s.history)
 }
 func (s *store) readEvents(ctx context.Context, query string, args ...any) ([]Event, error) {
 	rows, err := s.pool.Query(ctx, query, args...)
@@ -989,24 +971,8 @@ func (s *store) Runs(ctx context.Context, sessionID string) ([]Run, error) {
 	return items, rows.Err()
 }
 
-func (s *store) saveTargetStates(ctx context.Context, runID string, states json.RawMessage) error {
-	r := currentRun(ctx)
-	if runID != r.ID {
-		return ErrConflict
-	}
-	tx, err := s.executionTx(ctx, r.SessionID, false)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(context.WithoutCancel(ctx))
-	if _, err = tx.Exec(ctx, `UPDATE diagnosis_runs SET target_states=$2::jsonb WHERE id=$1`, runID, states); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
-}
-
 func (s *store) CausalChains(ctx context.Context, sessionID string) ([]CausalChain, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text, session_id::text, run_id::text, version, status, summary, nodes, links, created_at FROM diagnosis_causal_chains WHERE session_id = $1::text AND run_id IN (SELECT id FROM diagnosis_runs WHERE session_id=$1 AND NOT superseded) AND ($2::text[] IS NULL OR run_id=ANY($2)) ORDER BY version DESC`, sessionID, s.window)
+	rows, err := s.pool.Query(ctx, `SELECT c.id,c.session_id,c.run_id,c.status,c.summary,c.nodes,c.links,c.created_at FROM diagnosis_causal_chains c JOIN diagnosis_runs r ON r.id=c.run_id WHERE c.session_id=$1 AND NOT r.superseded AND ($2::text[] IS NULL OR c.run_id=ANY($2)) ORDER BY r.sequence DESC`, sessionID, s.window)
 	if err != nil {
 		return nil, fmt.Errorf("list diagnosis causal chains: %w", err)
 	}
@@ -1014,7 +980,7 @@ func (s *store) CausalChains(ctx context.Context, sessionID string) ([]CausalCha
 	items := []CausalChain{}
 	for rows.Next() {
 		var item CausalChain
-		if err := rows.Scan(&item.ID, &item.SessionID, &item.RunID, &item.Version, &item.Status, &item.Summary, &item.Nodes, &item.Links, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.SessionID, &item.RunID, &item.Status, &item.Summary, &item.Nodes, &item.Links, &item.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan diagnosis causal chain: %w", err)
 		}
 		items = append(items, item)
@@ -1101,8 +1067,8 @@ func mapStoreError(err error) error {
 	return fmt.Errorf("store diagnosis data: %w", err)
 }
 
-func readSnapshot(ctx context.Context, store Store, session Session) (Snapshot, error) {
-	events, err := store.RecentEvents(ctx, session.ID, "", 0)
+func readSnapshot(ctx context.Context, store Store, session Session, history bool) (Snapshot, error) {
+	events, err := store.RecentEvents(ctx, session.ID, "", 0, 0)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -1114,26 +1080,6 @@ func readSnapshot(ctx context.Context, store Store, session Session) (Snapshot, 
 	if err != nil {
 		return Snapshot{}, err
 	}
-	var queuedMessages []Message
-	if queueReader, ok := store.(interface {
-		QueuedMessages(context.Context, string) ([]Message, error)
-	}); ok {
-		queuedMessages, err = queueReader.QueuedMessages(ctx, session.ID)
-		if err != nil {
-			return Snapshot{}, err
-		}
-		if len(queuedMessages) > 0 {
-			queued := make(map[string]bool, len(queuedMessages))
-			for _, message := range queuedMessages {
-				queued[message.ID] = true
-			}
-			messages = slices.DeleteFunc(messages, func(message Message) bool { return queued[message.ID] })
-		}
-	}
-	evidence, _, evidenceNext, err := store.EvidencePage(ctx, session.ID, 50, nil)
-	if err != nil {
-		return Snapshot{}, err
-	}
 	runs, err := store.Runs(ctx, session.ID)
 	if err != nil {
 		return Snapshot{}, err
@@ -1142,7 +1088,26 @@ func readSnapshot(ctx context.Context, store Store, session Session) (Snapshot, 
 	if err != nil {
 		return Snapshot{}, err
 	}
-	result := Snapshot{Session: session, Targets: targets, Messages: messages, QueuedMessages: queuedMessages, Evidence: evidence, Runs: runs, CausalChains: chains, Events: events}
+	result := Snapshot{Session: session, Targets: targets, Messages: messages, QueuedMessages: []Message{}, Evidence: []Evidence{}, Runs: runs, CausalChains: chains, Events: events}
+	if history {
+		return result, nil
+	}
+	result.QueuedMessages, err = store.QueuedMessages(ctx, session.ID)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if len(result.QueuedMessages) > 0 {
+		queued := make(map[string]bool, len(result.QueuedMessages))
+		for _, message := range result.QueuedMessages {
+			queued[message.ID] = true
+		}
+		result.Messages = slices.DeleteFunc(messages, func(message Message) bool { return queued[message.ID] })
+	}
+	evidence, _, evidenceNext, err := store.EvidencePage(ctx, session.ID, 50, nil)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	result.Evidence = evidence
 	if evidenceNext != nil {
 		cursor, cursorErr := pagination.EncodeCursor(*evidenceNext)
 		if cursorErr != nil {

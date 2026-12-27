@@ -225,15 +225,22 @@ it('shows each action immediately, even after a queued follow-up, and collapses 
       text: '查记录。',
       in_answer: true
     });
-    emit('tool.requested', action);
+    emit('tool.requested', { ...action, purpose: '核对重启前的内存峰值' });
     expect(target.textContent).toMatch(/查记录。.*read_observation.*等待执行/s);
     emit('tool.started', action);
     expect(target.textContent).toContain('执行中');
     emit('tool.completed', action);
+    expect(target.textContent).toContain(
+      'read_observation · 核对重启前的内存峰值'
+    );
     expect(target.textContent).toContain('已完成');
     emit('model.resumed', { iteration: 1 });
     emit('assistant.delta', { iteration: 2, text: '再查知识库。' });
-    emit('knowledge.requested', knowledge);
+    emit('knowledge.requested', {
+      ...knowledge,
+      purpose: '查找同类故障的处理记录'
+    });
+    expect(target.textContent).toContain('查找同类故障的处理记录');
     expect(target.textContent).toMatch(
       /read_observation.*再查知识库。.*检索知识/s
     );
@@ -328,8 +335,20 @@ it('reorders guidance messages by dragging the handle', async () => {
     target,
     props: {
       messages: [
-        { id: 'first', session_id: 's', role: 'user', content: '第一条', created_at: '' },
-        { id: 'second', session_id: 's', role: 'user', content: '第二条', created_at: '' }
+        {
+          id: 'first',
+          session_id: 's',
+          role: 'user',
+          content: '第一条',
+          created_at: ''
+        },
+        {
+          id: 'second',
+          session_id: 's',
+          role: 'user',
+          content: '第二条',
+          created_at: ''
+        }
       ],
       onEdit: vi.fn(),
       onDelete: vi.fn(),
@@ -339,14 +358,24 @@ it('reorders guidance messages by dragging the handle', async () => {
   });
   try {
     flushSync();
-    const handles = target.querySelectorAll<HTMLButtonElement>('.diagnosis-guidance-drag-handle');
-    const transfer = { effectAllowed: '', setData: vi.fn() } as unknown as DataTransfer;
+    const handles = target.querySelectorAll<HTMLButtonElement>(
+      '.diagnosis-guidance-drag-handle'
+    );
+    const transfer = {
+      effectAllowed: '',
+      setData: vi.fn()
+    } as unknown as DataTransfer;
     const start = new Event('dragstart', { bubbles: true }) as DragEvent;
     Object.defineProperty(start, 'dataTransfer', { value: transfer });
     handles[0].dispatchEvent(start);
-    const drop = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+    const drop = new Event('drop', {
+      bubbles: true,
+      cancelable: true
+    }) as DragEvent;
     Object.defineProperty(drop, 'clientY', { value: 1 });
-    target.querySelectorAll<HTMLElement>('.diagnosis-guidance-item')[1].dispatchEvent(drop);
+    target
+      .querySelectorAll<HTMLElement>('.diagnosis-guidance-item')[1]
+      .dispatchEvent(drop);
     expect(onReorder).toHaveBeenCalledExactlyOnceWith(['second', 'first']);
   } finally {
     await unmount(component);

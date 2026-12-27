@@ -304,7 +304,7 @@ func TestInspectionHistoryExcludesInactiveDescendantScopes(t *testing.T) {
 			t.Errorf("event visibility for %s scope = %t", name, found)
 		}
 	}
-	runsPage, _, err := store.ListRunsPage(ctx, root, "", 200, nil)
+	runsPage, _, err := store.ListRunsPage(ctx, root, inspection.RunFilter{}, 200, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

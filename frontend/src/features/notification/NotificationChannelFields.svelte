@@ -107,5 +107,6 @@
     on:input={() => dispatch('channelRateLimit', Number(channelRateLimit))}
   />
 </FormField>
+
 <style>
 </style>

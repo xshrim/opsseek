@@ -58,15 +58,15 @@ type TracePage struct {
 }
 
 type TraceSummary struct {
-	Total             int64 `json:"total"`
-	Succeeded         int64 `json:"succeeded"`
-	Failed            int64 `json:"failed"`
-	Active            int64 `json:"active"`
-	AverageDurationMS int64 `json:"average_duration_ms"`
+	KindCounts        map[string]int64 `json:"kind_counts"`
+	Total             int64            `json:"total"`
+	Succeeded         int64            `json:"succeeded"`
+	Failed            int64            `json:"failed"`
+	Active            int64            `json:"active"`
+	AverageDurationMS int64            `json:"average_duration_ms"`
 }
 
 type ListFilter struct {
-	ScopeID string
 	Kinds   []string
 	Status  string
 	Search  string
@@ -94,6 +94,33 @@ type Query struct {
 
 func NewQuery(pool *pgxpool.Pool) *Query { return &Query{pool: pool} }
 
+// Workspace intersects the selected subtree with the actor's grants. The
+// selected team may be a navigation parent without a grant of its own.
+func (q *Query) Workspace(ctx context.Context, filter authorization.ScopeFilter, root string) (authorization.ScopeFilter, error) {
+	if len(filter.ScopeIDs) == 0 {
+		return authorization.ScopeFilter{}, authorization.ErrForbidden
+	}
+	if root == "" {
+		return filter, nil
+	}
+	var ids []string
+	err := q.pool.QueryRow(ctx, `WITH RECURSIVE workspace(id) AS (
+		SELECT id FROM scopes WHERE id=$1 AND status='active' AND deleted_at IS NULL
+		UNION ALL
+		SELECT s.id FROM scopes s JOIN workspace w ON s.parent_scope_id=w.id
+		WHERE s.status='active' AND s.deleted_at IS NULL
+	)
+	SELECT ARRAY(SELECT id FROM workspace WHERE id=ANY($2::text[]))`, root, filter.ScopeIDs).Scan(&ids)
+	if err != nil {
+		return authorization.ScopeFilter{}, err
+	}
+	if len(ids) == 0 {
+		return authorization.ScopeFilter{}, authorization.ErrForbidden
+	}
+	filter.ScopeIDs = ids
+	return filter, nil
+}
+
 func (q *Query) List(ctx context.Context, filter authorization.ScopeFilter, actorID string, query ListFilter, after *pagination.Position, limit int) (TracePage, error) {
 	if q == nil || q.pool == nil {
 		return TracePage{}, errors.New("observability query is unavailable")
@@ -101,22 +128,17 @@ func (q *Query) List(ctx context.Context, filter authorization.ScopeFilter, acto
 	if limit < 1 || limit > pagination.MaxLimit {
 		return TracePage{}, errors.New("invalid observation limit")
 	}
-	if strings.TrimSpace(query.ScopeID) != "" && !filter.Allows(query.ScopeID) {
-		return TracePage{}, authorization.ErrForbidden
-	}
 	scopeArg := filter.ScopeIDs
 	if len(scopeArg) == 0 {
 		return TracePage{}, authorization.ErrForbidden
 	}
 	where := []string{"scope_id = ANY($1::text[])"}
 	args := []any{scopeArg, actorID}
-	if query.ScopeID != "" {
-		args = append(args, query.ScopeID)
-		where = append(where, fmt.Sprintf("scope_id = $%d", len(args)))
-	}
+	// Type counts include the other options even when a type is selected.
+	selected := "TRUE"
 	if len(query.Kinds) > 0 {
 		args = append(args, query.Kinds)
-		where = append(where, fmt.Sprintf("kind = ANY($%d::text[])", len(args)))
+		selected = fmt.Sprintf("kind = ANY($%d::text[])", len(args))
 	}
 	if strings.TrimSpace(query.Status) != "" {
 		args = append(args, strings.TrimSpace(query.Status))
@@ -171,30 +193,34 @@ func (q *Query) List(ctx context.Context, filter authorization.ScopeFilter, acto
 			COALESCE((SELECT array_agg(DISTINCT e.execution_id) FROM engine_executions e WHERE e.execution_id=r.execution_id OR (split_part(e.execution_id,':',1)='workflow' AND split_part(e.execution_id,':',2)=r.id)), ARRAY[]::text[])
 		FROM ai_workflow_runs r LEFT JOIN resources res ON res.id=r.workflow_resource_id AND res.deleted_at IS NULL
 		WHERE r.scope_id=ANY($1::text[])
-	), visible AS MATERIALIZED (SELECT kind,id,scope_id,title,status,created_at,started_at,completed_at,execution_id FROM records WHERE ` + strings.Join(where, " AND ")
+	), visible AS MATERIALIZED (SELECT kind,id,scope_id,title,status,created_at,started_at,completed_at,execution_id, ` + selected + ` AS selected FROM records WHERE ` + strings.Join(where, " AND ")
 	at, id := after.Values()
 	throughAt, throughID := query.Through.Values()
 	n := len(args)
 	args = append(args, at, id, limit, throughAt, throughID, pagination.MaxLimit)
 	stmt := base + fmt.Sprintf(`), bounds AS (
- SELECT least($%[6]d::int,greatest($%[3]d::int,count(*) FILTER(WHERE $%[4]d::timestamptz IS NOT NULL
+ SELECT least($%[6]d::int,greatest($%[3]d::int,count(*) FILTER(WHERE selected AND $%[4]d::timestamptz IS NOT NULL
  AND (created_at,id)>=($%[4]d,$%[5]d::text) AND ($%[1]d::timestamptz IS NULL OR (created_at,id)<($%[1]d,$%[2]d::text))))) AS size,
- count(*) AS total,
- count(*) FILTER(WHERE status='succeeded') AS succeeded,
- count(*) FILTER(WHERE status='failed') AS failed,
- count(*) FILTER(WHERE status IN ('queued','pending','running','planning','collecting','analyzing','waiting_approval')) AS active,
- COALESCE(AVG(EXTRACT(EPOCH FROM (completed_at-started_at))*1000),0)::bigint AS duration
+ jsonb_build_object('diagnosis',count(*) FILTER(WHERE kind='diagnosis'),
+                    'inspection',count(*) FILTER(WHERE kind='inspection'),
+                    'workflow',count(*) FILTER(WHERE kind='workflow')) AS kind_counts,
+ count(*) FILTER(WHERE selected) AS total,
+ count(*) FILTER(WHERE selected AND status='succeeded') AS succeeded,
+ count(*) FILTER(WHERE selected AND status='failed') AS failed,
+ count(*) FILTER(WHERE selected AND status IN ('queued','pending','running','planning','collecting','analyzing','waiting_approval')) AS active,
+ COALESCE(AVG(EXTRACT(EPOCH FROM (completed_at-started_at))*1000) FILTER(WHERE selected),0)::bigint AS duration
  FROM visible
  ), batch AS (
- SELECT * FROM visible WHERE $%[1]d::timestamptz IS NULL OR (created_at,id)<($%[1]d,$%[2]d::text)
+ SELECT kind,id,scope_id,title,status,created_at,started_at,completed_at,execution_id
+ FROM visible WHERE selected AND ($%[1]d::timestamptz IS NULL OR (created_at,id)<($%[1]d,$%[2]d::text))
  ORDER BY created_at DESC,id DESC LIMIT (SELECT size+1 FROM bounds)
  )
- SELECT total,succeeded,failed,active,duration,size,
+ SELECT kind_counts,total,succeeded,failed,active,duration,size,
  COALESCE((SELECT jsonb_agg(batch ORDER BY created_at DESC,id DESC) FROM batch),'[]'::jsonb) FROM bounds`, n+1, n+2, n+3, n+4, n+5, n+6)
 	var summary TraceSummary
 	var items []TraceRecord
 	var size int
-	if err := q.pool.QueryRow(ctx, stmt, args...).Scan(&summary.Total, &summary.Succeeded, &summary.Failed, &summary.Active, &summary.AverageDurationMS, &size, &items); err != nil {
+	if err := q.pool.QueryRow(ctx, stmt, args...).Scan(&summary.KindCounts, &summary.Total, &summary.Succeeded, &summary.Failed, &summary.Active, &summary.AverageDurationMS, &size, &items); err != nil {
 		return TracePage{}, err
 	}
 	var next *string
@@ -310,6 +336,7 @@ func scanEventSteps(rows pgx.Rows, err error, after map[string]int64) ([]TraceSt
 		previous[executionID] = sequence
 	}
 	states := make(map[string]*traceStepState)
+	outputs := make(map[string]*traceStepState)
 	terminalByExecution := make(map[string]struct {
 		status string
 		seq    int64
@@ -347,26 +374,26 @@ func scanEventSteps(rows pgx.Rows, err error, after map[string]int64) ([]TraceSt
 		if key == "" {
 			continue
 		}
-		state := states[key]
+		target := states
+		kind := stepKind(typ, payload)
+		if kind == "assistant" {
+			target = outputs
+			kind = "model"
+		}
+		state := target[key]
 		if state == nil {
-			state = &traceStepState{step: TraceStep{ID: key, ExecutionID: executionID, ParentID: parentID, Kind: stepKind(typ, payload), Status: "running", Metadata: map[string]any{}}}
+			state = &traceStepState{step: TraceStep{ID: key, ExecutionID: executionID, ParentID: parentID, Kind: kind, Status: "running", Metadata: map[string]any{}}}
 			if state.step.Kind == "execution" && strings.HasPrefix(executionID, "diagnosis:") && strings.Contains(executionID, ":chain:") {
 				state.step.Kind = "causal_chain"
 			}
-			states[key] = state
+			target[key] = state
 		}
 		updateTraceStep(state, typ, status, occurred, sequence, payload)
-		if typ == "model.completed" {
-			if output := states[fmt.Sprintf("%s:assistant:%d", executionID, payloadInt(payload, "iteration"))]; output != nil {
-				output.step.Status = "succeeded"
-				output.step.CompletedAt = timePtr(occurred)
-				output.lastSequence = sequence
-			}
-		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	mergeModelOutputs(states, outputs)
 	addInvestigationGroup(states, after)
 	for _, state := range states {
 		if state.step.Kind != "evidence" || state.step.CallID == "" {
@@ -423,6 +450,31 @@ func scanEventSteps(rows pgx.Rows, err error, after map[string]int64) ([]TraceSt
 		return int(a.Sequence - b.Sequence)
 	})
 	return steps, nil
+}
+
+// Assistant text may arrive after the model call ends. Only the call determines
+// its status and duration, but late text must still advance the stream cursor.
+func mergeModelOutputs(states, outputs map[string]*traceStepState) {
+	for id, output := range outputs {
+		model := states[id]
+		if model == nil {
+			states[id] = output
+			continue
+		}
+		if output.step.Output != nil {
+			model.step.Output = output.step.Output
+		}
+		if payloadString(model.step.Metadata, "model_name") == "" && payloadString(output.step.Metadata, "model_name") != "" {
+			model.step.Name = output.step.Name
+		}
+		for key, value := range output.step.Metadata {
+			if _, exists := model.step.Metadata[key]; !exists && key != "duration_ms" && key != "duration_us" {
+				model.step.Metadata[key] = value
+			}
+		}
+		model.lastSequence = max(model.lastSequence, output.lastSequence)
+		model.step.Sequence = max(model.step.Sequence, output.step.Sequence)
+	}
 }
 
 func addInvestigationGroup(states map[string]*traceStepState, after map[string]int64) {
@@ -501,6 +553,7 @@ func investigationGroup(executionID string) string {
 type traceStepState struct {
 	step         TraceStep
 	lastSequence int64
+	deltas       strings.Builder
 }
 
 func traceStepKey(executionID, typ string, payload map[string]any) (string, string) {
@@ -534,11 +587,10 @@ func traceStepKey(executionID, typ string, payload map[string]any) (string, stri
 		return executionID + ":evidence:" + evidenceID, parentID
 	}
 	if kind == "model" || kind == "assistant" {
-		parentID := fmt.Sprintf("%s:model:%d", executionID, iteration)
-		if kind == "model" || iteration == 0 {
-			parentID = executionID + ":execution"
+		if iteration > 0 {
+			kind = "model"
 		}
-		return fmt.Sprintf("%s:%s:%d", executionID, kind, iteration), parentID
+		return fmt.Sprintf("%s:%s:%d", executionID, kind, iteration), executionID + ":execution"
 	}
 	if strings.HasPrefix(typ, "workflow.node.") {
 		nodeID := payloadString(payload, "node_id")
@@ -582,7 +634,10 @@ func updateTraceStep(state *traceStepState, typ, status string, occurred time.Ti
 	if value, ok := payload["output"]; ok {
 		step.Output = value
 	}
-	if value, ok := payload["text"]; ok && (step.Output == nil || typ == "assistant.completed" || typ == "assistant.progress") {
+	if text, ok := payload["text"].(string); typ == "assistant.delta" && ok {
+		state.deltas.WriteString(text)
+		step.Output = state.deltas.String()
+	} else if value, ok := payload["text"]; ok && (step.Output == nil || typ == "assistant.completed" || typ == "assistant.progress") {
 		step.Output = value
 	}
 	if value, ok := payload["error"]; ok {
@@ -592,16 +647,20 @@ func updateTraceStep(state *traceStepState, typ, status string, occurred time.Ti
 		duration := int64(value)
 		step.DurationMS = &duration
 	}
-	if step.Kind == "causal_chain" {
+	if step.Kind == "model" {
+		if name := payloadString(payload, "model_name"); name != "" {
+			step.Name = name
+		} else if step.Name == "" {
+			step.Name = "模型决策"
+		}
+	} else if step.Kind == "causal_chain" {
 		step.Name = "因果分析"
 	} else if name := firstPayloadString(payload, "name", "node_name", "model_name", "tool", "detail", "id"); name != "" {
 		step.Name = name
 	} else if step.Name == "" {
 		step.Name = map[string]string{
 			"execution": "任务编排", "skill": "技能加载", "expert": "专家调查", "evidence": "证据处理", "knowledge": "知识库不可用", "tool": "工具调用",
-			"model":     "模型推理",
-			"assistant": "模型输出",
-			"workflow":  "工作流",
+			"workflow": "工作流",
 		}[step.Kind]
 		if step.Name == "" {
 			step.Name = typ
@@ -615,7 +674,7 @@ func updateTraceStep(state *traceStepState, typ, status string, occurred time.Ti
 	if evidenceID := payloadString(payload, "evidence_id"); evidenceID != "" {
 		step.EvidenceID = evidenceID
 	}
-	if payloadBool(payload, "parallel") && step.Kind != "model" && step.Kind != "assistant" {
+	if payloadBool(payload, "parallel") && step.Kind != "model" {
 		step.Parallel = true
 	}
 	for key, value := range payload {

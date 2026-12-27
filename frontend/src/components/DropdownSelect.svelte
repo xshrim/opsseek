@@ -204,7 +204,10 @@
       const selectedOption = root.querySelector<HTMLElement>(
         '.dropdown-select-option[aria-selected="true"], .option-list button.selected'
       );
-      if (selectedOption && typeof selectedOption.scrollIntoView === 'function') {
+      if (
+        selectedOption &&
+        typeof selectedOption.scrollIntoView === 'function'
+      ) {
         selectedOption.scrollIntoView({ block: 'nearest' });
       }
     }

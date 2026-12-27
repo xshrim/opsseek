@@ -4,9 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 	"strings"
 	"testing"
+
+	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
@@ -74,7 +75,7 @@ func (e *inspectionEngineStub) Execute(_ context.Context, request engine.Request
 		}
 		return engine.Result{ExecutionID: request.ExecutionID, Status: engine.StatusSucceeded, Output: report, Evidence: request.EvidenceReferences, TotalTokens: 10}, nil
 	}
-	return engine.Result{ExecutionID: request.ExecutionID, Status: engine.StatusSucceeded, Output: validReport, Evidence: []engine.EvidenceReference{{ID: "e1", ResourceID: "resource-1", Status: engine.StatusSucceeded}}, TargetStates: []engine.TargetExecutionState{{Ref: "target_1", ResourceID: "resource-1", Status: "succeeded", ToolCalls: 1, EvidenceIDs: []string{"e1"}}}}, nil
+	return engine.Result{ExecutionID: request.ExecutionID, Status: engine.StatusSucceeded, Output: validReport, Evidence: []engine.EvidenceReference{{ID: "e1", ResourceID: "resource-1", Status: engine.StatusSucceeded}}, TargetStates: []engine.TargetExecutionState{{Targets: []string{"target_1"}, ResourceID: "resource-1", Status: "succeeded", ToolCalls: 1, EvidenceIDs: []string{"e1"}}}}, nil
 }
 
 type inspectionTestAuthorizationStore struct{}
@@ -141,8 +142,15 @@ func TestInspectionReportInstructions(t *testing.T) {
 			t.Fatalf("expected one %q in %s", term, report)
 		}
 	}
-	if recovery := inspectionRecover + report; strings.Contains(recovery, "主动取证") || !strings.Contains(recovery, "不再调用工具") {
-		t.Fatalf("conflicting recovery instruction: %s", recovery)
+	for _, term := range []string{"单次快照", "unchecked", "不得判为 normal", "不得低于最高事件等级", "平台模板"} {
+		if !strings.Contains(report, term) {
+			t.Errorf("missing report rule %q", term)
+		}
+	}
+	for _, stage := range []string{inspectionRecover, inspectionSummarize} {
+		if strings.Contains(stage+report, "逐一检查目标") || !strings.Contains(stage, "不再调用工具") {
+			t.Errorf("conflicting read-only instruction: %s", stage)
+		}
 	}
 }
 
@@ -206,6 +214,11 @@ func TestInspectionReusesCompletedBatch(t *testing.T) {
 	if err != nil || stub.calls != 0 || result.ReportMarkdown != "原报告" || !result.NotificationRequested || result.ResultLevel != "warning" {
 		t.Fatalf("result=%+v calls=%d err=%v", result, stub.calls, err)
 	}
+	run.CompletedBatches[0].Events = []inspection.EventInput{{Title: "宕机", Level: "critical"}}
+	if _, err := runner.Run(t.Context(), run, inspection.Task{ScopeID: "scope-1", CreatedBy: "user-1"}, nil, nil); err == nil || stub.calls != 0 {
+		t.Fatal("accepted inconsistent checkpoint")
+	}
+	run.CompletedBatches[0].Events = nil
 	run.CompletedBatches[0].ExecutionIDs[0] = "invalid"
 	runner.resources = inspectionTestResources{"resource-1": {ID: "resource-1", ScopeID: "scope-1"}}
 	if _, err := runner.Run(t.Context(), run, inspection.Task{ScopeID: "scope-1", CreatedBy: "user-1"}, []string{"resource-1"}, nil); err == nil || stub.calls != 0 {
@@ -298,6 +311,33 @@ func TestInspectionAggregate(t *testing.T) {
 	out, err = r.aggregate(t.Context(), run, req, batches, errors.New("missing batch"))
 	if err == nil || !out.Partial || out.NotificationRequested || stub.calls != 2 {
 		t.Fatalf("partial %+v %v", out, err)
+	}
+}
+
+func TestInspectionSummaryChecksRetainedFindingsBeforeNotification(t *testing.T) {
+	for _, tc := range []struct {
+		name, level, summaryLevel string
+		events                    []inspection.EventInput
+		unchecked                 []string
+	}{
+		{name: "downgraded event", level: "critical", summaryLevel: "warning", events: []inspection.EventInput{{Title: "服务不可用", Level: "critical"}}},
+		{name: "omitted unchecked item", level: "notice", summaryLevel: "normal", unchecked: []string{"缺少上一周期数据"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &inspectionEngineStub{summary: strings.NewReplacer(`"level":"normal"`, `"level":"`+tc.summaryLevel+`"`, `"notify":false`, `"notify":true`).Replace(validReport)}
+			runner := inspectionRunner{engine: stub, evidence: aggregationEvidence{}}
+			batches := []inspection.ExecutionResult{
+				{ExecutionIDs: []string{"a"}, VerifiedEvidenceIDs: []string{"ea"}, ReportMarkdown: "第一批", ResultLevel: tc.level, Events: tc.events, Unchecked: tc.unchecked},
+				{ExecutionIDs: []string{"b"}, VerifiedEvidenceIDs: []string{"eb"}, ReportMarkdown: "第二批", ResultLevel: "normal"},
+			}
+			out, err := runner.aggregate(t.Context(), inspection.Run{ID: "run", Attempt: 1}, engine.Request{}, batches, nil)
+			if err == nil || !out.Partial || out.NotificationRequested || out.ResultLevel != inspection.MaxResultLevel(tc.level, inspection.ResultWarning) || out.ReportMarkdown != "第一批\n\n---\n\n第二批" || len(out.Events) != len(tc.events) || len(out.Unchecked) != len(tc.unchecked) {
+				t.Fatalf("inconsistent summary accepted or batch details lost: %+v, err=%v", out, err)
+			}
+			if stub.calls != 1 || !stub.request.RestrictTools || !strings.HasPrefix(stub.request.Instruction, inspectionSummarize) {
+				t.Fatalf("unexpected aggregation calls=%d", stub.calls)
+			}
+		})
 	}
 }
 

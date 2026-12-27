@@ -154,18 +154,8 @@ func TestOrchestratorCreatesTraceableReportFromObservedEvidence(t *testing.T) {
 }
 
 func TestOrchestratorPersistsDiagnosticTargetStatesWithoutRequiringCoverage(t *testing.T) {
-	store := &targetStateRecordingStore{recordingStore: newRecordingStore(), failAfter: 2}
+	store := newRecordingStore()
 	orchestrator := NewOrchestrator(&Service{store: store}, fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
-		if len(store.targetStateWrites) != 1 {
-			t.Fatalf("target states were not persisted before Engine execution: %d writes", len(store.targetStateWrites))
-		}
-		var initial []engine.TargetExecutionState
-		if err := json.Unmarshal(store.targetStateWrites[0], &initial); err != nil {
-			t.Fatal(err)
-		}
-		if len(initial) != 1 || initial[0].ResourceID != "target-1" || initial[0].Status != "pending" {
-			t.Fatalf("initial target state = %#v, want pending selected target", initial)
-		}
 		if request.Context.RequireCoverage || !request.Context.TrackTargetStates {
 			t.Fatalf("diagnosis context = %#v, want tracking without mandatory coverage", request.Context)
 		}
@@ -174,15 +164,9 @@ func TestOrchestratorPersistsDiagnosticTargetStatesWithoutRequiringCoverage(t *t
 	orchestrator.run(context.Background(), "session-1")
 
 	if store.session.Status != StatusSucceeded || store.report.Status != "succeeded" {
-		t.Fatalf("session/report = %#v / %#v, ancillary state persistence failure must not fail diagnosis", store.session, store.report)
+		t.Fatalf("session/report = %#v / %#v, want completed diagnosis", store.session, store.report)
 	}
-	if len(store.targetStateWrites) != 2 {
-		t.Fatalf("target state writes = %d, want initial and final state writes", len(store.targetStateWrites))
-	}
-	var final []engine.TargetExecutionState
-	if err := json.Unmarshal(store.targetStateWrites[1], &final); err != nil {
-		t.Fatal(err)
-	}
+	final := store.targetStates
 	if len(final) != 1 || final[0].Status != "observed" {
 		t.Fatalf("final target state = %#v, want observed", final)
 	}
@@ -350,6 +334,10 @@ func TestOrchestratorContinuesWhenCurrentScopeContextIsUnavailable(t *testing.T)
 
 func TestOrchestratorIncludesApplicationContextInEngineInput(t *testing.T) {
 	store := newRecordingStore()
+	for i := 1; i < 16; i++ {
+		store.targets = append(store.targets, Target{SessionID: "session-1", ResourceID: fmt.Sprintf("other-%d", i)})
+	}
+	store.targets = append(store.targets, Target{SessionID: "session-1", ResourceID: "db-1"})
 	store.session.ApplicationIDs = []string{"app-primary", "app-secondary"}
 	store.session.ApplicationContext = json.RawMessage(`{"applications":[{"application":{"id":"app-primary","name":"Orders"},"resources":[{"id":"db-1","type":"数据库","kind":"Oracle","relation":"association","binding":{"database":"orders"},"log_binding":{"path":"/var/log/orders.log"}}]},{"application":{"id":"app-secondary","name":"Billing"}}]}`)
 	var captured engine.Request
@@ -366,7 +354,13 @@ func TestOrchestratorIncludesApplicationContextInEngineInput(t *testing.T) {
 		t.Fatalf("application_ids must not be model input: %#v", captured.Input["application_ids"])
 	}
 	context, ok := captured.Input["application_context"].(map[string]any)
-	if !ok || !strings.Contains(fmt.Sprint(context), "orders") || strings.Contains(fmt.Sprint(context), "app-primary") || strings.Contains(fmt.Sprint(context), "db-1") || !strings.Contains(captured.Instruction, "参考 application_context 和关联关系") {
+	if !captured.Context.InvestigateApplication {
+		t.Fatal("application error rate inquiry should request direct observations")
+	}
+	if ids := captured.Context.ResourceIDs; len(ids) != 17 || ids[0] != "db-1" || ids[1] != "target-1" || ids[16] != "other-15" {
+		t.Fatalf("expected the selected application resource before unrelated targets, got %v", ids)
+	}
+	if !ok || !strings.Contains(fmt.Sprint(context), "orders") || strings.Contains(fmt.Sprint(context), "app-primary") || strings.Contains(fmt.Sprint(context), "db-1") || !strings.Contains(captured.Instruction, "加载关联目标并调用具体资源工具") || captured.Context.ToolCatalog == nil || len(captured.Context.ToolCatalog("Oracle")) == 0 {
 		t.Fatalf("application context/instruction missing: input=%#v instruction=%q", captured.Input, captured.Instruction)
 	}
 	currentScope, ok := captured.Input["current_scope"].(appdomain.DiagnosticScopeContext)
@@ -386,7 +380,7 @@ func TestOrchestratorIncludesApplicationContextInEngineInput(t *testing.T) {
 	if captured.SkillSelection == nil || len(captured.SkillSelection.ObjectKinds) == 0 || captured.SkillSelection.ObjectKinds[0] != "application" {
 		t.Fatalf("application context must route the standard built-in skill: %#v", captured.SkillSelection)
 	}
-	if captured.Context.BindingOptions["db-1"][0]["database"] != "orders" {
+	if captured.Context.BindingOptions["db-1"][0].Locator["database"] != "orders" {
 		t.Fatalf("resource bindings = %#v, want server-side database target", captured.Context.BindingOptions)
 	}
 	if len(captured.LocatorHints["db-1"]) != 0 {
@@ -541,8 +535,8 @@ func TestSharedApplicationBindings(t *testing.T) {
  {"resources":[{"id":"db","binding":{"database":"orders"}},{"id":"repo","binding":{"directory":"orders","branch":"release"}}]},
  {"resources":[{"id":"db","binding":{"database":"billing"}},{"id":"repo","binding":{"directory":"billing","commit_id":"abc"}}]}
  ]}`)
-	choices := applicationBindings(raw, raw)
-	if len(choices["db"]) != 2 || choices["db"][0]["database"] != "orders" || choices["db"][1]["database"] != "billing" || len(choices["repo"]) != 2 || choices["repo"][0]["branch"] != "release" || choices["repo"][1]["commit_id"] != "abc" {
+	choices := applicationBindings(raw)
+	if len(choices["db"]) != 2 || choices["db"][0].Locator["database"] != "orders" || choices["db"][1].Locator["database"] != "billing" || len(choices["repo"]) != 2 || choices["repo"][0].Locator["branch"] != "release" || choices["repo"][1].Locator["commit_id"] != "abc" {
 		t.Fatalf("bindings: %+v", choices)
 	}
 }
@@ -899,7 +893,7 @@ func TestDiagnosisInvestigationRecoveryUsesNewExecution(t *testing.T) {
 	}}}
 	for n := 1; n <= 2; n++ {
 		run := Run{ID: "r", Attempt: n}
-		o.executeInvestigation(t.Context(), Session{ID: "s"}, run, &InvestigationTask{Ref: "investigation_1"}, engine.Expert{})
+		o.executeInvestigation(t.Context(), Session{ID: "s"}, run, &InvestigationTask{Ref: "investigation_1", registry: engine.NewTargetRegistry()}, engine.Expert{})
 		ids = append(ids, run.executionID("main"), run.executionID("chain"))
 	}
 	seen := map[string]bool{}
@@ -938,31 +932,18 @@ func (f fakeEngine) Stream(context.Context, engine.Request) (<-chan engine.Event
 func (f fakeEngine) Cancel(context.Context, string) error { return nil }
 
 type recordingStore struct {
-	mu       sync.Mutex
-	session  Session
-	targets  []Target
-	messages []Message
-	evidence []Evidence
-	runs     []Run
-	chains   []CausalChain
-	report   Report
-	events   []Event
-	log      []string
-	claimed  bool
-}
-
-type targetStateRecordingStore struct {
-	*recordingStore
-	targetStateWrites [][]byte
-	failAfter         int
-}
-
-func (s *targetStateRecordingStore) saveTargetStates(_ context.Context, _ string, states json.RawMessage) error {
-	s.targetStateWrites = append(s.targetStateWrites, append([]byte(nil), states...))
-	if s.failAfter > 0 && len(s.targetStateWrites) >= s.failAfter {
-		return errors.New("target state storage unavailable")
-	}
-	return nil
+	targetStates []engine.TargetExecutionState
+	mu           sync.Mutex
+	session      Session
+	targets      []Target
+	messages     []Message
+	evidence     []Evidence
+	runs         []Run
+	chains       []CausalChain
+	report       Report
+	events       []Event
+	log          []string
+	claimed      bool
 }
 
 func newRecordingStore() *recordingStore {
@@ -1086,7 +1067,7 @@ func (s *recordingStore) Report(context.Context, string) (Report, error) {
 	}
 	return s.report, nil
 }
-func (s *recordingStore) RecentEvents(context.Context, string, string, int) ([]Event, error) {
+func (s *recordingStore) RecentEvents(context.Context, string, string, int, int) ([]Event, error) {
 	return s.events, nil
 }
 func (*recordingStore) HeartbeatRun(context.Context, string, string, time.Duration) (bool, error) {
@@ -1111,6 +1092,7 @@ func (s *recordingStore) SetStatus(_ context.Context, _ string, status Status) e
 	return nil
 }
 func (s *recordingStore) Finish(ctx context.Context, id string, c Completion) error {
+	s.targetStates = c.TargetStates
 	if c.Answer != "" {
 		_, _ = s.AppendMessage(ctx, id, AppendMessageInput{Role: "assistant", Content: c.Answer})
 	}
@@ -1186,6 +1168,8 @@ func TestFollowUpIncludesCompletedTurnBeforeClaimedQuestion(t *testing.T) {
 	}
 }
 
+func (*recordingStore) QueuedMessages(context.Context, string) ([]Message, error) { return nil, nil }
+
 func (s *recordingStore) Snapshot(ctx context.Context, id string, _ int) (Snapshot, error) {
 	session, err := s.Get(ctx, id)
 	if err != nil {
@@ -1194,16 +1178,13 @@ func (s *recordingStore) Snapshot(ctx context.Context, id string, _ int) (Snapsh
 	if err = ensureSessionAccess(ctx, session); err != nil {
 		return Snapshot{}, err
 	}
-	return readSnapshot(ctx, s, session)
+	return readSnapshot(ctx, s, session, false)
 }
 func (s *recordingStore) EventsAfter(ctx context.Context, id string, after int64, limit int) ([]Event, error) {
 	if err := ensureSessionAccess(ctx, s.session); err != nil {
 		return nil, err
 	}
 	return s.events, nil
-}
-func (s *recordingStore) EventsAfterRun(ctx context.Context, id, _ string, _ int, after int64, limit int) ([]Event, error) {
-	return s.EventsAfter(ctx, id, after, limit)
 }
 
 type completionStore struct {

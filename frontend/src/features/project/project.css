@@ -425,9 +425,20 @@
 }
 .application-candidate-list {
   display: grid;
+  align-content: start;
   gap: 4px;
   max-height: 430px;
   overflow: auto;
+}
+@container application-editor (width > 650px) {
+  .application-candidate-pane {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    contain: size;
+  }
+  .application-candidate-list {
+    max-height: none;
+  }
 }
 .application-candidate small {
   display: inline-flex;
@@ -985,6 +996,24 @@
   .project-dialog-header {
     padding-left: 16px;
     padding-right: 16px;
+  }
+}
+@media (max-height: 780px) {
+  .runtime-binding-fields {
+    margin-top: 10px;
+    padding-bottom: 10px;
+  }
+  .kubernetes-batch-layout {
+    margin-top: 10px;
+  }
+  .kubernetes-application-pane {
+    padding-block: 10px;
+  }
+  .application-config-tabs {
+    margin-bottom: 10px;
+  }
+  .application-form-grid {
+    gap: 10px;
   }
 }
 @container application-editor (max-width: 650px) {

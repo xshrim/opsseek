@@ -43,7 +43,7 @@ func newExecutionLifecycle(ctx context.Context, runtime *Runtime, request *Reque
 		originalSink: request.EventSink,
 		evidence:     append([]EvidenceReference(nil), request.EvidenceReferences...),
 	}
-	lifecycle.ctx = context.WithValue(ctx, delegatedEvidenceContextKey{}, lifecycle.addEvidence)
+	lifecycle.ctx = context.WithValue(ctx, delegatedEvidenceContextKey{}, lifecycle.addDelegatedEvidence)
 	request.EventSink = lifecycle.emit
 	lifecycle.configureEvidenceSink()
 	return lifecycle
@@ -87,6 +87,17 @@ func (l *executionLifecycle) configureEvidenceSink() {
 		l.addEvidence([]EvidenceReference{evidenceReference(id, observation)})
 		payload["evidence_id"] = id
 		return id, l.emit(Event{Type: "evidence.recorded", Status: StatusRunning, Payload: payload})
+	}
+}
+
+func (l *executionLifecycle) addDelegatedEvidence(items []EvidenceReference) {
+	l.addEvidence(items)
+	if l.request.Context.TrackTargetStates && !l.request.Context.RequireCoverage && l.request.Context.coverage != nil {
+		for _, e := range items {
+			if e.Type == "tool" && e.ResourceID != "" {
+				l.request.Context.coverage.observe(ToolObservation{Target: e.Target, ResourceID: e.ResourceID, ToolName: e.Source, Status: e.Status, EvidenceID: e.ID, ErrorCode: e.ErrorCode, Result: ToolResult{Truncated: e.Partial}})
+			}
+		}
 	}
 }
 

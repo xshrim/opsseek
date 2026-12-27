@@ -4,6 +4,8 @@ package diagnosis
 
 import (
 	"errors"
+	"fmt"
+	"opsseek/backend/engine"
 	"strings"
 	"testing"
 	"time"
@@ -56,10 +58,29 @@ func TestForkCopiesOnlySelectedHistoryWithIndependentEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := successfulTurn("answer [evidence:" + evidence.ID + "]")
+	result := successfulTurn("literal " + evidence.ID + " [evidence:" + evidence.ID + "]")
+	result.TargetStates = []engine.TargetExecutionState{{ResourceID: "db", Status: "observed", EvidenceIDs: []string{evidence.ID}}}
+	event, err := store.AppendEvent(first.executionContext(ctx, "worker"), source.ID, CreateEventInput{Type: "assistant.progress", Payload: map[string]any{"kind": "analysis", "text": "first observation"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	result.Report.EvidenceIDs = []string{evidence.ID}
 	result.Events = []CreateEventInput{{Type: "tool.completed", Payload: map[string]any{"tool": "read", "evidence_id": evidence.ID}}}
 	finish(first, result)
+	chains := store.(CausalChainStore)
+	work, ok, err := chains.ClaimCausalChain(ctx, first.activeRun.ID, "chain", time.Minute)
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	observations := causalObservationInput(ctx, store, source.ID, work.Run)
+	if len(observations) != 1 || observations[0]["id"] != fmt.Sprintf("event-%d", event.ID) {
+		t.Fatalf("missing analysis: %+v", observations)
+	}
+	chain := fallbackCausalChain(source.ID, work.Run.ID, "answer", work.Evidence)
+	chain.Nodes[0].ObservationIDs = []string{observations[0]["id"]}
+	if err = chains.FinishCausalChain(ctx, work.Run.ID, "chain", &chain); err != nil {
+		t.Fatal(err)
+	}
 	ask(source.ID, "second")
 	finish(claim(source.ID), successfulTurn("second answer"))
 	ask(source.ID, "pending")
@@ -97,7 +118,10 @@ func TestForkCopiesOnlySelectedHistoryWithIndependentEvidence(t *testing.T) {
 	if ref == evidence.ID || copy.Report.EvidenceIDs[0] != ref || copy.Messages[1].ID == answer || !strings.Contains(copy.Messages[1].Content, ref) || len(copy.Messages[0].Links) != 1 {
 		t.Fatalf("references: %+v", copy)
 	}
-	if len(copy.Events) != 3 || !strings.Contains(string(copy.Events[1].Payload), ref) || !strings.Contains(string(copy.Events[1].Payload), copy.Runs[0].ID) {
+	if !strings.Contains(copy.Messages[1].Content, "literal "+evidence.ID) || !strings.Contains(string(copy.Runs[0].TargetStates), ref) || len(copy.CausalChains) != 1 || copy.CausalChains[0].Nodes[0].ObservationIDs[0] != fmt.Sprintf("event-%d", copy.Events[1].ID) {
+		t.Fatalf("fork references: %+v", copy)
+	}
+	if len(copy.Events) != 5 || !strings.Contains(string(copy.Events[2].Payload), ref) || !strings.Contains(string(copy.Events[2].Payload), copy.Runs[0].ID) {
 		t.Fatalf("events: %+v", copy.Events)
 	}
 	if _, err = service.EvidenceDetail(owner, branch.ID, ref); err != nil {

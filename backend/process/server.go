@@ -237,14 +237,17 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 	aiStore := engine.NewPostgresStore(pool)
 	workflowRunStore := engine.NewPostgresWorkflowRunStore(pool)
 	workflowRetriever := knowledge.ResourceRetriever{
-		Resources: resourceService,
-		Sources:   resourceService,
-		Pool:      pool,
-		Embedder:  llmService,
+		Resources:      resourceService,
+		Sources:        resourceService,
+		Pool:           pool,
+		Embedder:       llmService,
+		CheckAgentTool: mcpService.CheckTool,
 		AgentCall: func(callCtx context.Context, mcpResourceID, toolName string, arguments map[string]any) (json.RawMessage, error) {
 			return mcpService.Call(callCtx, mcpResourceID, toolName, arguments)
 		},
 	}
+	connectorService.CheckKnowledge = workflowRetriever.CheckConnection
+	connectorService.CheckBundleDraft = repositoryService.CheckBundleDraft
 	contextTooling.Gateway.AuditStore = aiStore
 	modelBuilder := func(ctx context.Context, scopeID, providerID, modelName string, purpose engine.Purpose) (engine.ModelBuildResult, error) {
 		resolved, client, err := llmService.BuildModel(ctx, scopeID, providerID, modelName, llm.Purpose(purpose))
@@ -263,7 +266,7 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 	diagnosisService := diagnosis.NewOrchestrator(diagnosis.NewService(diagnosis.NewStore(pool), resourceService, applicationService).WithCapabilities(skillService, expertResolver).WithDefaultCollaboration(cfg.DiagnosisCollaboration).WithModelValidation(llmService.ValidateDiagnosisModel), engineRuntime, engine.DefaultBudget().Timeout).
 		WithAuthorization(authorizationService).
 		WithSubagentLimits(cfg.DiagnosisMaxSubagents, cfg.DiagnosisSubagentConcurrency)
-	workflowService := engine.NewWorkflowService(workflowRunStore, engineRuntime, contextTooling.Gateway, workflowRetriever, aiStore).WithAdmission(engineRuntime)
+	workflowService := engine.NewWorkflowService(workflowRunStore, engineRuntime, contextTooling, workflowRetriever, aiStore).WithAdmission(engineRuntime)
 	host, _ := os.Hostname()
 	owner := fmt.Sprintf("%s:%s:%d:%d", serviceName, host, os.Getpid(), time.Now().UnixNano())
 	kinds := []string{"diagnosis", "diagnosis-chain", "workflow"}

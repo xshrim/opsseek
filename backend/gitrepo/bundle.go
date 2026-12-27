@@ -20,6 +20,20 @@ type Bundle struct {
 	Prerequisites []plumbing.Hash
 }
 
+// CheckBundleBranch reads only the header. Upload already validated the pack.
+func CheckBundleBranch(r io.Reader, branch string) error {
+	bundle, err := readHeader(bufio.NewReader(io.LimitReader(r, 1<<20)))
+	if err != nil {
+		return err
+	}
+	for _, ref := range bundle.Refs {
+		if ref.Name().IsBranch() && (branch == "" || ref.Name().Short() == branch) {
+			return nil
+		}
+	}
+	return fmt.Errorf("Bundle branch %q not found", branch)
+}
+
 func readHeader(reader *bufio.Reader) (Bundle, error) {
 	var bundle Bundle
 	line, err := reader.ReadString('\n')

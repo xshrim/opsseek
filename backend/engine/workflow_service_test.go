@@ -61,15 +61,23 @@ func TestWorkflowServiceExecutesModelAndRetrievalNodes(t *testing.T) {
 
 func TestWorkflowServiceToolNodeUsesGateway(t *testing.T) {
 	store := &memoryWorkflowRuns{runs: map[string]WorkflowRun{"run-1": {ID: "run-1", WorkflowID: "wf-1", WorkflowVersion: 1, ExecutionID: "exec-1", ScopeID: "scope-1", Status: WorkflowRunPending, State: map[string]any{}}}}
-	registry := NewToolRegistry()
-	_ = registry.Register("resource-1", ToolFunc{Def: ToolDefinition{Name: "inspect", Source: "test", ResourceID: "resource-1"}, Fn: func(_ context.Context, args map[string]any) (ToolResult, error) { return ToolResult{Output: args}, nil }})
-	service := NewWorkflowService(store, &workflowServiceEngine{}, NewPolicyGateway(registry, nil, 0, 0, 0), nil)
-	wf := Workflow{ID: "wf-1", ScopeID: "scope-1", Name: "test", Version: 1, Enabled: true, Nodes: []WorkflowNode{{ID: "tool", Type: WorkflowNodeTool, Name: "inspect", Config: map[string]any{"resource_id": "resource-1", "name": "inspect", "arguments": map[string]any{"key": "value"}}}}}
+	var closed atomic.Int32
+	provider := fixedToolProvider{closeFn: func() error { closed.Add(1); return nil }, accessModeContextProvider: accessModeContextProvider{kinds: []string{"Host"}, modes: []string{"direct"}}, value: "ok"}
+	tooling := NewContextTooling(fakeContextResourceReader{resources: map[string]ContextResource{"resource-1": {ID: "resource-1", ScopeID: "scope-1", Kind: "Host", Form: "direct"}}}, provider)
+	service := NewWorkflowService(store, &workflowServiceEngine{}, tooling, nil)
+	wf := Workflow{ID: "wf-1", ScopeID: "scope-1", Name: "test", Version: 1, Enabled: true, Nodes: []WorkflowNode{{ID: "tool", Type: WorkflowNodeTool, Name: "inspect", Config: map[string]any{"resource_id": "resource-1", "name": "host_processes", "arguments": map[string]any{"key": "value"}}}}}
 	if _, err := service.Execute(context.Background(), wf, "run-1"); err != nil {
 		t.Fatalf("execute: %v", err)
 	}
 	if store.runs["run-1"].Status != WorkflowRunSucceeded {
 		t.Fatalf("status=%s", store.runs["run-1"].Status)
+	}
+	if closed.Load() != 1 {
+		t.Fatalf("tool cleanup count = %d", closed.Load())
+	}
+	wf.Nodes[0].Config["name"] = "unknown"
+	if _, err := service.tool(t.Context(), store.runs["run-1"], wf.Nodes[0]); err == nil || closed.Load() != 2 {
+		t.Fatalf("unknown tool: err=%v cleanups=%d", err, closed.Load())
 	}
 }
 

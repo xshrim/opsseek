@@ -55,6 +55,7 @@ it('keeps a floating menu open when the selected option scrolls into view', asyn
   flushSync();
 
   expect(document.querySelector('.dropdown-select-menu')).not.toBeNull();
-  expect(document.querySelector('.dropdown-select')?.classList.contains('open'))
-    .toBe(true);
+  expect(
+    document.querySelector('.dropdown-select')?.classList.contains('open')
+  ).toBe(true);
 });

@@ -12,9 +12,7 @@ import (
 // this context through authorization middleware; internal workers may provide
 // a narrower filter explicitly before resolving resources.
 func AuthorizeResourceUse(ctx context.Context, resource ContextResource) error {
-	if resource.Status == "disabled" {
-		return authorization.ErrForbidden
-	}
+
 	if resource.ID == "" || resource.ScopeID == "" {
 		return errors.New("context resource id and scope are required")
 	}
@@ -22,18 +20,15 @@ func AuthorizeResourceUse(ctx context.Context, resource ContextResource) error {
 		if !filter.Allows(resource.ScopeID, resource.ID) {
 			return authorization.ErrForbidden
 		}
-		return nil
-	}
-	if filter, ok := authorization.ResourceFilterFromContext(ctx); ok {
+	} else if filter, ok := authorization.ResourceFilterFromContext(ctx); ok {
 		if !filter.Allows(resource.ScopeID, resource.ID) {
 			return authorization.ErrForbidden
 		}
-		return nil
+	} else if filter, ok := authorization.ScopeFilterFromContext(ctx); ok && !filter.Allows(resource.ScopeID) {
+		return authorization.ErrForbidden
 	}
-	if filter, ok := authorization.ScopeFilterFromContext(ctx); ok {
-		if !filter.Allows(resource.ScopeID) {
-			return authorization.ErrForbidden
-		}
+	if resource.Status == "disabled" {
+		return ErrTargetDisabled
 	}
 	return nil
 }

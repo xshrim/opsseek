@@ -12,17 +12,8 @@ import (
 	"opsseek/backend/resource"
 )
 
-type scopeToolApplications struct{}
+type scopeToolApplications struct{ fakeApplications }
 
-func (scopeToolApplications) Get(context.Context, string) (appdomain.Application, error) {
-	return appdomain.Application{}, nil
-}
-func (scopeToolApplications) ContextResourceIDs(context.Context, string, string) ([]string, error) {
-	return nil, nil
-}
-func (scopeToolApplications) DiagnosticContext(context.Context, string, string) (appdomain.DiagnosticContext, error) {
-	return appdomain.DiagnosticContext{}, nil
-}
 func (scopeToolApplications) DiagnosticScopeTeams(context.Context, string, int, int) (appdomain.DiagnosticScopePage[appdomain.DiagnosticScopeTeam], error) {
 	return appdomain.DiagnosticScopePage[appdomain.DiagnosticScopeTeam]{Items: []appdomain.DiagnosticScopeTeam{{Name: "Payments", Status: "active", ProjectCount: 2}}}, nil
 }
@@ -153,7 +144,7 @@ func TestDiagnosticApplicationContextMissDoesNotTerminateObjectResolution(t *tes
 	service := &Service{applications: missingScopeToolApplications{}}
 	tools := service.diagnosticScopeTools(context.Background(), "scope-1")
 	definition := tools[3].Definition()
-	if !strings.Contains(definition.Description, "selected_resources") || !strings.Contains(string(definition.InputSchema), "application_name") {
+	if !strings.Contains(definition.Description, "targets") || !strings.Contains(string(definition.InputSchema), "application_name") {
 		t.Fatalf("application lookup definition is ambiguous: %#v", definition)
 	}
 	result, err := tools[3].Invoke(context.Background(), map[string]any{"application_name": "git"})

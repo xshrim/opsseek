@@ -6,6 +6,22 @@ import {
 import { repositoryRevisionFromEndpoint } from './repositoryPreview';
 import { createRepositoryState, type RepositoryState } from './resourceDrafts';
 import type { RepositoryPreviewPayload } from './repositoryPreviewController';
+export function repositoryProbeError(
+  state: RepositoryState,
+  form: string,
+  scopeId: string
+) {
+  if (!scopeId) return '请选择资源级别';
+  if (form === 'Git') return state.url.trim() ? '' : '请填写仓库地址';
+  if (state.bundleUploading) return '请等待 Bundle 上传完成';
+  if (
+    state.draftId ||
+    (state.existingResource?.config.storage_key && !state.bundleFile)
+  )
+    return '';
+  return '请先上传 Bundle 文件';
+}
+
 export function repositoryBody(
   state: RepositoryState,
   form: string,

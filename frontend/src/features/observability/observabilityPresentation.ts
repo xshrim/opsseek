@@ -13,12 +13,12 @@ export function isTerminalStatus(status: string) {
   return ['succeeded', 'failed', 'cancelled'].includes(status);
 }
 
-export function formatElapsed(ms: number) {
+export function formatElapsed(ms: number, unit: 'auto' | 'seconds' = 'auto') {
   if (!Number.isFinite(ms) || ms < 0) return '未记录';
-  if (ms > 0 && ms < 1) return Math.max(1, Math.round(ms * 1000)) + ' μs';
-  if (ms < 1000) return Number(ms.toFixed(2)) + ' ms';
+  if (ms > 0 && ms < 1) return Math.max(1, Math.round(ms * 1000)) + ' 微秒';
+  if (ms < 1000) return Number(ms.toFixed(2)) + ' 毫秒';
   const roundedSeconds = Math.round(ms / 10) / 100;
-  if (roundedSeconds < 60) return roundedSeconds + ' 秒';
+  if (unit === 'seconds' || roundedSeconds < 60) return roundedSeconds + ' 秒';
   const total = Math.round(ms / 1000);
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor(total / 60) % 60;
@@ -64,6 +64,28 @@ export function mergeObservationSteps(
     const rightTime = right.started_at ? Date.parse(right.started_at) : 0;
     return leftTime - rightTime || (left.sequence ?? 0) - (right.sequence ?? 0);
   });
+}
+
+// Keep failures and unpaired events visible, including during incremental updates.
+export function groupSavedEvidence(rawSteps: ObservabilityStep[]) {
+  const parents = new Set(
+    rawSteps.filter((step) => step.kind !== 'evidence').map((step) => step.id)
+  );
+  const savedEvidence = new Map<string, ObservabilityStep[]>();
+  const steps = rawSteps.filter((step) => {
+    if (
+      step.kind !== 'evidence' ||
+      step.status !== 'succeeded' ||
+      !step.parent_id ||
+      !parents.has(step.parent_id)
+    )
+      return true;
+    const records = savedEvidence.get(step.parent_id) ?? [];
+    records.push(step);
+    savedEvidence.set(step.parent_id, records);
+    return false;
+  });
+  return { steps, savedEvidence };
 }
 
 export function flattenObservabilitySteps(

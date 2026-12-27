@@ -240,11 +240,12 @@
   {#if bootstrapRequired}
     <Dialog
       label="初始化管理员"
+      dialogClass="bootstrap-dialog"
       closeOnBackdrop={false}
       autoHeight={true}
     >
-      <section class="bootstrap-panel" data-dialog-drag-handle>
-        <h2>初始化管理员</h2>
+      <section class="bootstrap-panel">
+        <h2 data-dialog-drag-handle>初始化管理员</h2>
         <p>设置 admin 管理员的登录密码。</p>
         {#if bootstrapError}<MessageBanner
             message={bootstrapError}
@@ -365,8 +366,14 @@
 {/if}
 
 <style>
+  :global(.dialog.bootstrap-dialog) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
   .bootstrap-panel {
-    width: min(400px, calc(100vw - 80px));
+    width: min(400px, 100%);
+    overflow: auto;
     padding: 8px;
   }
   .bootstrap-panel h2 {

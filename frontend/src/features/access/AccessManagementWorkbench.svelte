@@ -78,8 +78,7 @@
     selection: Selection
   ) => ScopeRoleEntry[] = () => [];
 
-  function globalSelection(): Selection {
-    const project = projects.find((item) => item.id === selectedProjectId);
+  function globalSelection(project?: Project, team?: Team): Selection {
     if (project)
       return {
         kind: 'project',
@@ -87,7 +86,6 @@
         name: project.name,
         teamID: project.team_id
       };
-    const team = visibleAccessTeams.find((item) => item.id === selectedTeamId);
     return team
       ? { kind: 'team', id: team.id, name: team.name }
       : { kind: 'platform', id: 'platform', name: platformScopeLabel };
@@ -141,7 +139,10 @@
     },
     { key: 'extra', label: '额外授权', width: '130px' }
   ];
-  $: globalScopeSelection = globalSelection();
+  $: globalScopeSelection = globalSelection(
+    projects.find((project) => project.id === selectedProjectId),
+    visibleAccessTeams.find((team) => team.id === selectedTeamId)
+  );
   $: globalScopeKey = `${selectedTeamId}|${selectedProjectId}|${globalScopeSelection.kind}|${globalScopeSelection.id}|${globalScopeSelection.name}`;
   $: if (globalScopeKey !== previousGlobalScopeKey) {
     previousGlobalScopeKey = globalScopeKey;
@@ -151,8 +152,7 @@
     memberFieldValues = {};
     selectedAccessUserIds = [];
   }
-  $: if (selected.kind === 'platform' && selected.name !== platformScopeLabel)
-    selected = { ...selected, name: platformScopeLabel };
+  $: memberScopeLabel = `${scopeTypeLabel(selected.kind)} · ${selected.kind === 'platform' ? '全部' : selected.name}`;
   $: selectedProject = projects.find((project) => project.id === selected.id);
   $: scopedUsers = dedupeUsers(
     selected.kind === 'platform'
@@ -324,8 +324,8 @@
       <aside class="access-scope-tree panel">
         <div class="access-scope-tree-head">
           <div>
-            <h3>团队</h3>
-            <p>团队拓扑</p>
+            <h3>团队 <small class="access-heading-code">TEAMS</small></h3>
+            <p>{visibleAccessTeams.length} 个团队</p>
           </div>
           {#if accessCanCreateTeam}<button
               class="primary"
@@ -440,16 +440,12 @@
       <section class="access-user-desk panel">
         <div class="access-user-desk-head">
           <div class="access-user-desk-title">
-            <div class="access-user-desk-title-line">
-              <h3>成员</h3>
-              <small class="access-heading-code">{selected.name}</small>
-            </div>
-            <p>当前组织级别内去重后的全部用户</p>
+            <h3>成员 <small class="access-heading-code">MEMBERS</small></h3>
+            <p data-tooltip={memberScopeLabel}>{memberScopeLabel}</p>
           </div>
           <div class="access-user-desk-actions">
             <SearchInput
               bind:value={memberQuery}
-              className="access-member-search"
               width="260px"
               height="35px"
               fieldSearchable

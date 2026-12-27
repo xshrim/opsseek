@@ -314,7 +314,7 @@ func (r *Runtime) prepareKnowledgeContext(ctx context.Context, request *Request,
 		for _, id := range request.Context.ResourceIDs {
 			seenResources[id] = struct{}{}
 		}
-		if !request.Context.RequireCoverage && !request.RestrictTools {
+		if !request.Context.RequireCoverage && !request.RestrictTools && (request.Context.Targets == nil || !request.Context.Targets.delegated) {
 			for _, id := range resourceIDs {
 				if _, exists := seenResources[id]; !exists {
 					request.Context.ResourceIDs = append(request.Context.ResourceIDs, id)
@@ -348,7 +348,7 @@ func (r *Runtime) prepareKnowledgeContext(ctx context.Context, request *Request,
 			request.InternalTools = append(request.InternalTools, knowledgeSearchTool(r.retriever, request.ScopeID, request.ExecutionID, available, request.EvidenceSink))
 		}
 		if unavailable := len(request.Context.KnowledgeBaseIDs) - len(available); unavailable > 0 {
-			request.Instruction = joinInstructions(request.Instruction, "部分关联知识库在本轮不可用。若回答依赖这些知识，请在待核实项说明。")
+			request.Instruction = joinInstructions(request.Instruction, "部分关联知识库在本轮不可用。仅在影响判断时简述哪些信息无法核实。")
 			if err := sink(Event{Type: "knowledge.unavailable", Status: StatusRunning, Payload: map[string]any{"unavailable_count": unavailable}}); err != nil {
 				return failedRuntimeError(*request, sink, "event_sink", err)
 			}

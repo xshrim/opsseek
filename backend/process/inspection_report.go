@@ -3,7 +3,6 @@ package process
 import (
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 
 	"opsseek/backend/inspection"
@@ -97,9 +96,26 @@ const inspectionSchema = `{
   }
 }`
 
-type inspectionFinding struct {
-	Statement string `json:"statement"`
-	Level     string `json:"level"`
+func validateInspectionLevel(level string, events []inspection.EventInput, unchecked []string) error {
+	if level == "" || inspection.MaxResultLevel("", level) != level {
+		return errors.New("巡检结果等级无效")
+	}
+	if level == inspection.ResultNormal && len(unchecked) > 0 {
+		return errors.New("巡检存在未核实项，不能判为正常")
+	}
+	for _, event := range events {
+		switch event.Level {
+		case "info":
+			continue
+		case inspection.ResultNotice, inspection.ResultWarning, inspection.ResultCritical:
+			if inspection.MaxResultLevel(level, event.Level) != level {
+				return errors.New("巡检结果等级低于已有事件等级")
+			}
+		default:
+			return errors.New("巡检事件等级无效")
+		}
+	}
+	return nil
 }
 
 // encoding/json otherwise silently accepts conflicting fields, using the last value.
@@ -137,26 +153,25 @@ func uniqueFields(d *json.Decoder) bool {
 
 func decodeInspectionReport(raw string) (inspection.ExecutionResult, error) {
 	var data struct {
-		Level               string              `json:"level"`
-		Notify              *bool               `json:"notify"`
-		NotificationLevel   string              `json:"notification_level"`
-		NotificationContent string              `json:"notification_content"`
-		Reason              string              `json:"reason"`
-		Markdown            string              `json:"report_markdown"`
-		Facts               []string            `json:"facts"`
-		Events              []inspectionFinding `json:"events"`
-		Unchecked           []string            `json:"unchecked"`
+		Level               string                  `json:"level"`
+		Notify              *bool                   `json:"notify"`
+		NotificationLevel   string                  `json:"notification_level"`
+		NotificationContent string                  `json:"notification_content"`
+		Reason              string                  `json:"reason"`
+		Markdown            string                  `json:"report_markdown"`
+		Facts               []string                `json:"facts"`
+		Events              []inspection.EventInput `json:"events"`
+		Unchecked           []string                `json:"unchecked"`
 	}
 	var out inspection.ExecutionResult
 	invalid := errors.New("巡检报告格式或等级无效")
 	if !uniqueFields(json.NewDecoder(strings.NewReader(raw))) || json.Unmarshal([]byte(raw), &data) != nil || data.Notify == nil || strings.TrimSpace(data.Reason) == "" || strings.TrimSpace(data.Markdown) == "" || data.Events == nil {
 		return out, invalid
 	}
-	levels := []string{"normal", "notice", "warning", "critical"}
-	if !slices.Contains(levels, data.Level) || data.Level == "normal" && len(data.Unchecked) > 0 {
-		return out, invalid
+	if err := validateInspectionLevel(data.Level, data.Events, data.Unchecked); err != nil {
+		return out, err
 	}
-	if data.NotificationLevel != "" && !slices.Contains(levels, data.NotificationLevel) {
+	if data.NotificationLevel != "" && inspection.MaxResultLevel("", data.NotificationLevel) != data.NotificationLevel {
 		return out, invalid
 	}
 	if *data.Notify {
@@ -171,12 +186,13 @@ func decodeInspectionReport(raw string) (inspection.ExecutionResult, error) {
 			out.Facts = append(out.Facts, text)
 		}
 	}
-	for _, e := range data.Events {
-		if strings.TrimSpace(e.Statement) == "" || e.Level != "info" && (!slices.Contains(levels[1:], e.Level) || inspection.MaxResultLevel(e.Level, data.Level) != data.Level) {
+	for i := range data.Events {
+		data.Events[i].Title = strings.TrimSpace(data.Events[i].Title)
+		if data.Events[i].Title == "" {
 			return inspection.ExecutionResult{}, invalid
 		}
-		out.Events = append(out.Events, inspection.EventInput{Level: e.Level, Title: strings.TrimSpace(e.Statement)})
 	}
+	out.Events = data.Events
 	out.Unchecked = data.Unchecked
 	out.ReportMarkdown = strings.TrimSpace(data.Markdown)
 	out.NotificationRequested = *data.Notify

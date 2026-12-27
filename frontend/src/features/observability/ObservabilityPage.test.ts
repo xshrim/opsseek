@@ -40,10 +40,11 @@ it('ignores stale detail errors and avoids live subscriptions for finished recor
     next: null,
     summary: {
       total: 2,
+      kind_counts: { diagnosis: 2, inspection: 0, workflow: 0 },
       succeeded: 2,
       failed: 0,
       active: 0,
-      average_duration_ms: 1
+      average_duration_ms: 65000
     }
   });
   vi.spyOn(api, 'observabilityExecutionsStream').mockReturnValue('test');
@@ -84,6 +85,16 @@ it('ignores stale detail errors and avoids live subscriptions for finished recor
           completed_at: new Date().toISOString()
         },
         {
+          id: 'decision',
+          parent_id: 'parent',
+          kind: 'model',
+          name: 'test-model',
+          status: 'succeeded',
+          input: '检查请求',
+          output: '请求正常',
+          duration_ms: 350
+        },
+        {
           id: 'step',
           parent_id: 'parent',
           kind: 'tool',
@@ -97,9 +108,18 @@ it('ignores stale detail errors and avoids live subscriptions for finished recor
           parent_id: 'step',
           kind: 'evidence',
           name: 'nested evidence',
+          evidence_id: 'ev-42',
+          duration_ms: 3,
           status: 'succeeded',
           started_at: new Date().toISOString(),
           completed_at: new Date().toISOString()
+        },
+        {
+          id: 'failed-save',
+          parent_id: 'step',
+          kind: 'evidence',
+          name: '保存失败',
+          status: 'failed'
         }
       ]
     });
@@ -110,6 +130,16 @@ it('ignores stale detail errors and avoids live subscriptions for finished recor
   await tick();
   await tick();
   document.querySelectorAll<HTMLButtonElement>('.trace-record')[1].click();
+  expect(
+    document.querySelector('.observability-summary article:last-child strong')
+      ?.textContent
+  ).toBe('65 秒');
+  expect(
+    Array.from(
+      document.querySelectorAll('[aria-label="执行类型"] button span'),
+      (node) => node.textContent
+    )
+  ).toEqual(['2', '0', '0']);
   await tick();
   rejectFirst(new Error('old error'));
   await tick();
@@ -129,6 +159,39 @@ it('ignores stale detail errors and avoids live subscriptions for finished recor
     document.querySelector('.trace-node-kind-text-expert')?.textContent
   ).toBe('专家调查');
   expect(document.querySelector('.flow-canvas')).not.toBeNull();
+  expect(document.querySelector('.flow-canvas')?.textContent).not.toContain(
+    'nested evidence'
+  );
+  expect(document.querySelector('.flow-canvas')?.textContent).toContain(
+    '保存失败'
+  );
+  document
+    .querySelector<HTMLButtonElement>('.trace-node-kind-tool .flow-select')
+    ?.click();
+  await tick();
+  expect(document.querySelector('.trace-detail')?.textContent).toContain(
+    'ev-42'
+  );
+  expect(document.querySelector('.trace-detail')?.textContent).toContain(
+    '3 毫秒'
+  );
+  expect(
+    document.querySelector('.flow-canvas .trace-node-kind-text-model')
+      ?.textContent
+  ).toBe('模型决策');
+  document
+    .querySelector<HTMLButtonElement>('.trace-node-kind-model .flow-select')!
+    .click();
+  await tick();
+  const detail = document.querySelector('.trace-detail')?.textContent;
+  for (const text of [
+    '模型决策',
+    'test-model',
+    '检查请求',
+    '请求正常',
+    '350 毫秒'
+  ])
+    expect(detail).toContain(text);
   expect(
     document.querySelector('.trace-record-title strong + .trace-kind')
       ?.textContent
@@ -144,7 +207,7 @@ it('ignores stale detail errors and avoids live subscriptions for finished recor
     .click();
   await tick();
   expect(document.querySelector('.trace-detail-meta')?.textContent).toContain(
-    '1.25 ms'
+    '1.25 毫秒'
   );
   document
     .querySelectorAll<HTMLButtonElement>('.flow-switch button')[1]
@@ -153,9 +216,13 @@ it('ignores stale detail errors and avoids live subscriptions for finished recor
   expect(
     document.querySelector('.trace-nodes .trace-node-kind-expert.selected')
   ).not.toBeNull();
+  expect(
+    document.querySelector('.trace-nodes .trace-node-kind-text-model')
+      ?.textContent
+  ).toBe('模型决策');
   await tick();
   expect(document.querySelector('.trace-detail-meta')?.textContent).toContain(
-    '1.25 ms'
+    '1.25 毫秒'
   );
   expect(document.querySelector('.trace-detail-meta')?.textContent).toContain(
     '2 人'
@@ -176,8 +243,11 @@ it('ignores stale detail errors and avoids live subscriptions for finished recor
   expect(document.querySelector('.trace-flow')?.textContent).toContain(
     'current step'
   );
-  expect(document.querySelector('.trace-flow')?.textContent).toContain(
+  expect(document.querySelector('.trace-flow')?.textContent).not.toContain(
     'nested evidence'
+  );
+  expect(document.querySelector('.trace-flow')?.textContent).toContain(
+    '保存失败'
   );
   expect(document.querySelector('[role=alert]')).toBeNull();
   expect(live).not.toHaveBeenCalled();
@@ -200,6 +270,7 @@ it('keeps clear before search, applies exactly one time mode and clears every fi
     next: null,
     summary: {
       total: 0,
+      kind_counts: { diagnosis: 0, inspection: 0, workflow: 0 },
       succeeded: 0,
       failed: 0,
       active: 0,
@@ -235,6 +306,13 @@ it('keeps clear before search, applies exactly one time mode and clears every fi
   expect(
     document.querySelector('.clear-filter + .search-input-shell')
   ).toBeTruthy();
+  const diagnosis = '[aria-label="执行类型"] button:first-child';
+  expect(button(diagnosis)?.getAttribute('aria-pressed')).toBe('false');
+  await click(diagnosis);
+  expect(button(diagnosis)?.classList.contains('active')).toBe(true);
+  expect(list.mock.lastCall?.[1]?.kinds).toEqual(['diagnosis']);
+  await click('[aria-label="执行类型"] button:nth-child(2)');
+  expect(list.mock.lastCall?.[1]?.kinds).toEqual(['diagnosis', 'inspection']);
   await fill('搜索观测记录', 'slow provider:acme');
   await click('.date-range-trigger');
   await click('.presets button');
@@ -262,6 +340,7 @@ it('keeps clear before search, applies exactly one time mode and clears every fi
   expect(list.mock.lastCall?.[1]).toMatchObject({ from: instant, to: instant });
   expect(stream.mock.lastCall?.[1]?.recentSeconds).toBeUndefined();
   await click('.clear-filter');
+  expect(button(diagnosis)?.getAttribute('aria-pressed')).toBe('false');
   expect(list.mock.lastCall?.[1]).toEqual({
     q: '',
     kinds: [],

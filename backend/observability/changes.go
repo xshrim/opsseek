@@ -17,11 +17,15 @@ type changeFeed struct {
 	subs   map[chan struct{}]subscription
 }
 type subscription struct {
-	scope  string
+	scopes map[string]bool
 	detail bool
 }
 
-func (q *Query) Subscribe(scope string, detail bool) (<-chan struct{}, func()) {
+func (q *Query) Subscribe(scopeIDs []string, detail bool) (<-chan struct{}, func()) {
+	scopes := make(map[string]bool, len(scopeIDs))
+	for _, id := range scopeIDs {
+		scopes[id] = true
+	}
 	f := &q.changes
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -32,7 +36,7 @@ func (q *Query) Subscribe(scope string, detail bool) (<-chan struct{}, func()) {
 		go f.listen(ctx, q.pool.Config().ConnConfig)
 	}
 	ch := make(chan struct{}, 1)
-	f.subs[ch] = subscription{scope, detail}
+	f.subs[ch] = subscription{scopes, detail}
 	return ch, func() {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -47,7 +51,7 @@ func (f *changeFeed) signal(payload string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for ch, s := range f.subs {
-		if kind == "steps" && !s.detail || scope != "" && s.scope != "" && scope != s.scope {
+		if kind == "steps" && !s.detail || scope != "" && !s.scopes[scope] {
 			continue
 		}
 		select {

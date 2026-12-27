@@ -269,6 +269,11 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 		request.ExecutionID = fmt.Sprintf("exec-%d", time.Now().UnixNano())
 	}
 	var sinkFailure *runnerSinkFailure
+	var purposes *diagnosisToolPurposes
+	if request.Purpose == PurposeDiagnosis && sink != nil {
+		purposes = &diagnosisToolPurposes{}
+		sink = purposes.withPurpose(sink)
+	}
 	sink, sinkFailure = instrumentRunnerEventSink(request, sink, loopCancel)
 	if sink != nil {
 		request.EventSink = sink
@@ -306,6 +311,9 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 	tools, err := toolFactory.build()
 	if err != nil {
 		return Result{}, err
+	}
+	if purposes != nil && len(tools) > 0 {
+		instruction += "\n\n工具声明含有用于展示调用目的的 _purpose 时，用 10～30 个字说明本次要核实的具体问题，例如“核对订单服务重启前的内存峰值”。并行调用分别填写。不要复述工具说明、预判结果或包含敏感信息及内部推理。"
 	}
 	modelClient := modelResult.Client
 	modelClient = &retryingModel{
@@ -364,13 +372,13 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 		var cached []tool.Tool
 		dynamicTools := dynamicContextToolset{tools: func(toolCtx agent.ReadonlyContext) ([]tool.Tool, error) {
 			if request.Context.dynamicMu != nil {
-				request.Context.dynamicMu.RLock()
-				defer request.Context.dynamicMu.RUnlock()
+				request.Context.dynamicMu.Lock()
+				defer request.Context.dynamicMu.Unlock()
 			}
 			dynamicRequest := request
 			activeID := ""
 			if request.ResolvedContext != nil && len(request.ResolvedContext.Tools) > 0 {
-				activeID = fmt.Sprintf("%s:%d", request.ResolvedContext.Tools[0].ResourceID, request.ResolvedContext.bindingIndex)
+				activeID = request.ResolvedContext.target
 			}
 			if activeID == "" {
 				cached, previous = nil, ""
@@ -395,13 +403,18 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 			return !reserved
 		}))
 	}
-	agentRoot, err := llmagent.New(llmagent.Config{
+	config := llmagent.Config{
 		Name: "engine_agent", Model: modelClient,
 		InstructionProvider: func(agent.ReadonlyContext) (string, error) { return instruction, nil },
 		Tools:               tools, Toolsets: toolsets, OnToolErrorCallbacks: []llmagent.OnToolErrorCallback{toolErrorCallback},
 		BeforeModelCallbacks:     []llmagent.BeforeModelCallback{beforeModel},
 		DisallowTransferToParent: true, DisallowTransferToPeers: true,
-	})
+	}
+	if purposes != nil {
+		config.BeforeModelCallbacks = []llmagent.BeforeModelCallback{purposes.declare, beforeModel}
+		config.AfterModelCallbacks = []llmagent.AfterModelCallback{purposes.extract}
+	}
+	agentRoot, err := llmagent.New(config)
 	if err != nil {
 		return Result{}, fmt.Errorf("create Engine agent: %w", err)
 	}
@@ -505,9 +518,7 @@ func functionResponseObservation(request Request, response *genai.FunctionRespon
 // emitModelResumed marks the barrier between a completed tool batch and the
 // next model turn. It intentionally emits one event for the whole batch: ADK
 // executes same-turn independent calls concurrently, and the model should
-// reason over all of their observations together. A single-call payload keeps
-// the historical fields for clients that only render one tool; multi-call
-// payloads additionally expose the ordered observation list and parallel flag.
+// reason over all of their observations together.
 func emitModelResumed(sink EventSink, executionID string, iteration int, observations []map[string]any) string {
 	anyError := false
 	allError := true
@@ -606,13 +617,9 @@ func executionPrompt(request Request) (string, error) {
 		payload["environment_facts"] = StripModelInternalIDs(summarizeObservation(request.ResolvedContext.Facts))
 	}
 	if request.Context.DynamicResources && request.Context.dynamicResourceCount > 0 {
-		selectedResources := make([]map[string]any, 0, len(request.ResolvedContext.Resources))
-		for _, resource := range request.ResolvedContext.Resources {
-			selectedResources = append(selectedResources, resource.targetSummary())
-		}
 		payload["target_count"] = request.Context.dynamicResourceCount
-		if len(selectedResources) > 0 {
-			payload["authorized_targets"] = selectedResources
+		for k, v := range request.ResolvedContext.targetSummary {
+			payload[k] = v
 		}
 	} else if request.ResolvedContext != nil && len(request.ResolvedContext.Resources) > 0 {
 		selectedResources := make([]map[string]string, 0, len(request.ResolvedContext.Resources))

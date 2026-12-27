@@ -60,6 +60,8 @@ it('keeps manual creation separate from discovery and checks only the first resu
     .mockResolvedValueOnce({ items, count: items.length })
     .mockResolvedValueOnce({ items: [], count: 0 });
   const onSave = open();
+  expect(document.body.textContent).not.toContain('实例端点');
+  expect(document.body.textContent).not.toContain('保存后按实例自动获取');
   expect(
     document.querySelector('.runtime-choice-grid .selected')?.textContent
   ).toContain('Kubernetes');
@@ -135,6 +137,7 @@ it('keeps the stored runtime and name when editing an application without instan
   expect(
     document.querySelector('.runtime-choice-grid .selected')?.textContent
   ).toContain('Docker');
+  expect(document.body.textContent).not.toContain('实例端点');
   expect(
     document.querySelector('.application-candidate')?.textContent
   ).toContain('订单');

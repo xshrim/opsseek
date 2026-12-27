@@ -20,7 +20,7 @@ type inspectionService interface {
 	ListTasksPage(context.Context, string, string, int, int) (inspection.Page[inspection.Task], error)
 	StartManualRun(context.Context, string, string, time.Time) (string, error)
 
-	ListRunsPage(context.Context, string, string, int, *inspection.RunCursor) ([]inspection.Run, bool, error)
+	ListRunsPage(context.Context, string, inspection.RunFilter, int, *inspection.RunCursor) ([]inspection.Run, bool, error)
 
 	ListEventsPage(context.Context, string, string, int, *pagination.Position) ([]inspection.Event, bool, error)
 	Summary(context.Context, string) (inspection.Summary, error)
@@ -288,7 +288,9 @@ func (h inspectionHandler) listRuns(w http.ResponseWriter, r *http.Request) {
 		}
 		cursorPtr = &cursor
 	}
-	items, more, err := h.service.ListRunsPage(r.Context(), scopeID, r.URL.Query().Get("task_id"), listRequest.Limit, cursorPtr)
+	params := r.URL.Query()
+	filter := inspection.RunFilter{TaskID: params.Get("task_id"), IDs: params["run_id"]}
+	items, more, err := h.service.ListRunsPage(r.Context(), scopeID, filter, listRequest.Limit, cursorPtr)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
@@ -322,8 +324,12 @@ func (h inspectionHandler) summary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, item)
 }
 func (h inspectionHandler) listChannels(w http.ResponseWriter, r *http.Request) {
-	listRequest, ok := parsePageRequest(w, r)
+	listRequest, ok := parseListRequest(w, r)
 	if !ok {
+		return
+	}
+	if listRequest.Mode != pagination.All && listRequest.Mode != pagination.Page {
+		writeError(w, r, http.StatusBadRequest, "invalid_request", "this list supports page and page_size parameters")
 		return
 	}
 	items, err := h.service.ListChannelsPage(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query().Get("q"), listRequest.Page, listRequest.PageSize)

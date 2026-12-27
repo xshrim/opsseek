@@ -17,19 +17,6 @@ import (
 	resourcetool "opsseek/backend/tool"
 )
 
-type investigationTarget struct {
-	ResourceRef string         `json:"resource_ref,omitempty"`
-	Ref         string         `json:"ref"`
-	Name        string         `json:"name"`
-	Kind        string         `json:"kind"`
-	Application string         `json:"application,omitempty"`
-	Locator     map[string]any `json:"locator,omitempty"`
-	resourceID  string
-	// context is server-only binding data. Passing it back through the model
-	// prompt duplicates application context for every child agent.
-	context json.RawMessage `json:"-"`
-}
-
 type investigationRequest struct {
 	Objective string   `json:"objective"`
 	Targets   []string `json:"targets"`
@@ -47,20 +34,21 @@ type investigationResult struct {
 
 // InvestigationTask is an event-sourced, first-level task belonging to one Run.
 type InvestigationTask struct {
-	Ref                  string                `json:"task_ref"`
-	RunID                string                `json:"run_id,omitempty"`
-	Objective            string                `json:"objective"`
-	Reason               string                `json:"reason"`
-	Expected             string                `json:"expected"`
-	Targets              []investigationTarget `json:"targets"`
-	Expert               string                `json:"expert"`
-	ExpertResponsibility string                `json:"expert_responsibility,omitempty"`
-	Status               string                `json:"status"`
-	Tools                []string              `json:"tools"`
-	EvidenceIDs          []string              `json:"evidence_ids"`
-	Result               investigationResult   `json:"result"`
-	StartedAt            time.Time             `json:"started_at"`
-	CompletedAt          *time.Time            `json:"completed_at,omitempty"`
+	Ref                  string   `json:"task_ref"`
+	RunID                string   `json:"run_id,omitempty"`
+	Objective            string   `json:"objective"`
+	Reason               string   `json:"reason"`
+	Expected             string   `json:"expected"`
+	Targets              []string `json:"targets"`
+	registry             *engine.TargetRegistry
+	Expert               string              `json:"expert"`
+	ExpertResponsibility string              `json:"expert_responsibility,omitempty"`
+	Status               string              `json:"status"`
+	Tools                []string            `json:"tools"`
+	EvidenceIDs          []string            `json:"evidence_ids"`
+	Result               investigationResult `json:"result"`
+	StartedAt            time.Time           `json:"started_at"`
+	CompletedAt          *time.Time          `json:"completed_at,omitempty"`
 }
 
 const investigationOutputSchema = `{"type":"object","required":["facts","inferences","unchecked","suggestions"],"additionalProperties":false,"properties":{
@@ -94,78 +82,13 @@ func investigationFailureReasons(result engine.Result, err error) []string {
 	return reasons
 }
 
-func (o *Orchestrator) investigationTargets(ctx context.Context, session Session) ([]investigationTarget, error) {
-	if o.resources == nil {
-		return nil, nil
-	}
-	selected, err := o.store.Targets(ctx, session.ID)
-	if err != nil {
-		return nil, err
-	}
-	resourceIDs := make([]string, 0, len(selected))
-	for _, target := range selected {
-		resourceIDs = append(resourceIDs, target.ResourceID)
-	}
-	resources, err := o.resources.GetMetadataMany(ctx, resourceIDs)
-	if err != nil {
-		return nil, fmt.Errorf("load investigation target metadata: %w", err)
-	}
-	resourcesByID := make(map[string]resource.Resource, len(resources))
-	for _, item := range resources {
-		resourcesByID[item.ID] = item
-	}
-	var snapshot rawApplicationResourceContext
-	if len(session.ApplicationContext) > 0 && json.Unmarshal(session.ApplicationContext, &snapshot) != nil {
-		return nil, invalid("application context is invalid")
-	}
-	var targets []investigationTarget
-	for _, selectedTarget := range selected {
-		item, exists := resourcesByID[selectedTarget.ResourceID]
-		if !exists {
-			return nil, authorization.ErrForbidden
-		}
-		if !resourceVisible(ctx, item.ScopeID, item.ID, true) {
-			return nil, authorization.ErrForbidden
-		}
-		associated := false
-		for _, app := range snapshot.Applications {
-			for _, linked := range app.Resources {
-				if linked.ID != item.ID {
-					continue
-				}
-				associated = true
-				focused := app
-				focused.Resources = []rawResourceInfo{linked}
-				raw, err := json.Marshal(rawApplicationResourceContext{Applications: []rawApplicationResourceApplication{focused}})
-				if err != nil {
-					return nil, err
-				}
-				targets = append(targets, investigationTarget{Name: item.Name, Kind: item.Kind, Application: app.Application.Name, Locator: stripInternalIDs(linked.Binding).(map[string]any), resourceID: item.ID, context: raw})
-			}
-		}
-		if !associated {
-			targets = append(targets, investigationTarget{Name: item.Name, Kind: item.Kind, resourceID: item.ID})
-		}
-	}
-	for i := range targets {
-		t := &targets[i]
-		t.Ref = engine.ResourceRef(slices.Index(resourceIDs, t.resourceID))
-		if t.Application != "" {
-			t.ResourceRef = t.Ref
-			t.Ref = fmt.Sprintf("binding_%d", i+1)
-		}
-	}
-	return targets, nil
-}
-
-func (o *Orchestrator) investigationTools(ctx context.Context, session Session, run Run, resolvedExpert *engine.Expert, resolvedExpertGroup *engine.ExpertGroup) ([]engine.Tool, string, error) {
+func (o *Orchestrator) investigationTools(ctx context.Context, session Session, run Run, registry *engine.TargetRegistry, resolvedExpert *engine.Expert, resolvedExpertGroup *engine.ExpertGroup) ([]engine.Tool, string) {
 	degree := collaborationOrDefault(session.Collaboration)
 	if degree == 1 {
-		return nil, "\n协同度 1：严格串行，由主 Agent 顺序调查。", nil
+		return nil, "\n协同度 1：严格串行，由主 Agent 顺序调查。"
 	}
-	targets, err := o.investigationTargets(ctx, session)
-	if err != nil || len(targets) == 0 {
-		return nil, "", err
+	if o.resources == nil {
+		return nil, ""
 	}
 	type investigationExpert struct {
 		profile        engine.Expert
@@ -192,8 +115,8 @@ func (o *Orchestrator) investigationTools(ctx context.Context, session Session, 
 	slots := make(chan struct{}, concurrency)
 	preferences := []string{"", "严格串行", "谨慎协同：只有独立分支且收益明显时拆分", "适度协同：仅拆分部分独立分支", "积极协同：倾向拆分独立分支", "并行优先：优先并行独立分支，简单问题仍不拆分"}
 	instruction := fmt.Sprintf("\n协同度 %d（%s）。仅拆分独立且不重复的调查，专家可选。核对结果和冲突，按需补查并说明未查范围。", degree, preferences[degree])
-	toolSchema := json.RawMessage(`{"type":"object","required":["tasks"],"properties":{"tasks":{"type":"array","minItems":1,"maxItems":128,"description":"本批次要并行调查的任务，最多 128 项且受当前诊断轮次的累计任务预算限制。","items":{"type":"object","required":["objective","targets","reason","expected"],"properties":{"objective":{"type":"string","minLength":1,"maxLength":2000,"description":"要回答的具体调查问题，最多 2000 字符。"},"targets":{"type":"array","minItems":1,"maxItems":20,"description":"要检查的目标引用，必须来自 diagnosis_investigation_targets；每项为一个已授权 target ref。","items":{"type":"string","maxLength":80}},"expert":{"type":"string","maxLength":80,"description":"可选专家引用，必须来自 investigation_experts；省略时使用内置资源调查能力。"},"reason":{"type":"string","minLength":1,"maxLength":1000,"description":"说明该任务为何有助于当前排障，最多 1000 字符。"},"expected":{"type":"string","minLength":1,"maxLength":2000,"description":"期望返回的证据或判断范围，最多 2000 字符。"}},"additionalProperties":false}}},"additionalProperties":false}`)
-	toolDescription := "并行调查明确且独立的任务，返回证据和边界而非最终答案。使用 diagnosis_investigation_targets 中的 ref，应用绑定使用 binding 编号，resource_ref 只用于加载资源；expert 可省略以使用内置资源调查能力，或选择 investigation_experts 中的 ref。可在审阅结果后再次调用；任务限额按整个诊断轮次累计。"
+	toolSchema := json.RawMessage(`{"type":"object","required":["tasks"],"properties":{"tasks":{"type":"array","minItems":1,"maxItems":128,"description":"本批次要并行调查的任务，最多 128 项且受当前诊断轮次的累计任务预算限制。","items":{"type":"object","required":["objective","targets","reason","expected"],"properties":{"objective":{"type":"string","minLength":1,"maxLength":2000,"description":"要回答的具体调查问题，最多 2000 字符。"},"targets":{"type":"array","minItems":1,"maxItems":20,"description":"从本轮 targets 中原样选取一个或多个不重复的编号，与 load_resource_context 通用。","items":{"type":"string","maxLength":80}},"expert":{"type":"string","maxLength":80,"description":"可选专家引用，必须来自 investigation_experts；省略时使用内置资源调查能力。"},"reason":{"type":"string","minLength":1,"maxLength":1000,"description":"说明该任务为何有助于当前排障，最多 1000 字符。"},"expected":{"type":"string","minLength":1,"maxLength":2000,"description":"期望返回的证据或判断范围，最多 2000 字符。"}},"additionalProperties":false}}},"additionalProperties":false}`)
+	toolDescription := "并行调查明确且独立的任务，返回证据和边界而非最终答案。每个任务的 targets 使用本轮已登记的目标编号。expert 可省略以使用内置资源调查能力，或选择 investigation_experts 中的 ref。可在审阅结果后再次调用；任务限额按整个诊断轮次累计。"
 	tool := engine.ToolFunc{Def: engine.ToolDefinition{
 		Name: "diagnosis_investigate", Source: "diagnosis-investigation", ReadOnly: true,
 		ShortDescription: toolDescription,
@@ -213,7 +136,7 @@ func (o *Orchestrator) investigationTools(ctx context.Context, session Session, 
 		if err := decoder.Decode(&batch); err != nil || len(batch.Tasks) == 0 || len(batch.Tasks) > 128 {
 			return engine.ToolResult{}, invalid("investigation tasks are invalid")
 		}
-		resolved := make([][]investigationTarget, len(batch.Tasks))
+		resolved := make([]*engine.TargetRegistry, len(batch.Tasks))
 		resourceIDs := make([]string, 0)
 		seenResources := make(map[string]struct{})
 		for index, task := range batch.Tasks {
@@ -225,23 +148,16 @@ func (o *Orchestrator) investigationTools(ctx context.Context, session Session, 
 					return engine.ToolResult{}, invalid("unknown investigation expert")
 				}
 			}
-			seen := make(map[string]string)
-			for _, ref := range task.Targets {
-				position := slices.IndexFunc(targets, func(target investigationTarget) bool { return target.Ref == ref })
-				if position < 0 {
-					return engine.ToolResult{}, authorization.ErrForbidden
+			subset, err := registry.Subset(task.Targets)
+			if err != nil {
+				return engine.ToolResult{}, err
+			}
+			resolved[index] = subset
+			for _, id := range subset.ResourceIDs() {
+				if _, exists := seenResources[id]; !exists {
+					seenResources[id] = struct{}{}
+					resourceIDs = append(resourceIDs, id)
 				}
-				target := targets[position]
-				locator, _ := json.Marshal(target.Locator)
-				if previous, exists := seen[target.resourceID]; exists && previous != string(locator) {
-					return engine.ToolResult{}, invalid("use separate tasks for different bindings of the same resource")
-				}
-				seen[target.resourceID] = string(locator)
-				if _, exists := seenResources[target.resourceID]; !exists {
-					seenResources[target.resourceID] = struct{}{}
-					resourceIDs = append(resourceIDs, target.resourceID)
-				}
-				resolved[index] = append(resolved[index], target)
 			}
 		}
 		if err := o.authorizeInvestigationResources(toolCtx, resourceIDs); err != nil {
@@ -260,7 +176,7 @@ func (o *Orchestrator) investigationTools(ctx context.Context, session Session, 
 		var failures []error
 		var failureMu sync.Mutex
 		for index, task := range batch.Tasks {
-			results[index] = InvestigationTask{Ref: fmt.Sprintf("investigation_%d", base+index+1), RunID: run.ID, Objective: safeText(task.Objective, 2000), Reason: safeText(task.Reason, 1000), Expected: safeText(task.Expected, 2000), Targets: resolved[index], Expert: "内置资源调查", Status: "queued", Tools: []string{}, EvidenceIDs: []string{}, Result: investigationResult{Facts: []string{}, Inferences: []string{}, Unchecked: []string{}, Suggestions: []string{}}, StartedAt: time.Now().UTC()}
+			results[index] = InvestigationTask{Ref: fmt.Sprintf("investigation_%d", base+index+1), RunID: run.ID, Objective: safeText(task.Objective, 2000), Reason: safeText(task.Reason, 1000), Expected: safeText(task.Expected, 2000), Targets: task.Targets, registry: resolved[index], Expert: "内置资源调查", Status: "queued", Tools: []string{}, EvidenceIDs: []string{}, Result: investigationResult{Facts: []string{}, Inferences: []string{}, Unchecked: []string{}, Suggestions: []string{}}, StartedAt: time.Now().UTC()}
 			if worker, ok := experts[task.Expert]; ok {
 				results[index].Expert = worker.profile.Name
 				results[index].ExpertResponsibility = worker.responsibility
@@ -316,20 +232,20 @@ func (o *Orchestrator) investigationTools(ctx context.Context, session Session, 
 		mu.Unlock()
 		return engine.ToolResult{Output: map[string]any{"tasks": results, "remaining_tasks": remaining, "next_step": "Review evidence and contradictions; continue with tools or another independent batch when needed. This is not a final answer."}, Untrusted: true}, nil
 	}}
-	targetJSON, _ := json.Marshal(targets)
+
 	expertViews := make(map[string]map[string]string)
 	for ref, expert := range experts {
 		expertViews[ref] = map[string]string{"name": expert.profile.Name, "responsibility": expert.responsibility}
 	}
 	expertJSON, _ := json.Marshal(expertViews)
-	instruction += "\ndiagnosis_investigation_targets=" + string(targetJSON) + "\ninvestigation_experts=" + string(expertJSON)
-	return []engine.Tool{tool}, instruction, nil
+	instruction += "\ninvestigation_experts=" + string(expertJSON)
+	return []engine.Tool{tool}, instruction
 }
 
 func (o *Orchestrator) authorizeInvestigationResources(ctx context.Context, ids []string) error {
 	items, err := o.resources.GetMetadataMany(ctx, ids)
 	if err != nil {
-		return authorization.ErrForbidden
+		return fmt.Errorf("查询调查目标失败: %w", err)
 	}
 	resourcesByID := make(map[string]resource.Resource, len(items))
 	for _, item := range items {
@@ -340,6 +256,9 @@ func (o *Orchestrator) authorizeInvestigationResources(ctx context.Context, ids 
 		if !exists || !resourceVisible(ctx, item.ScopeID, item.ID, true) {
 			return authorization.ErrForbidden
 		}
+		if item.Status == "disabled" {
+			return engine.ErrTargetDisabled
+		}
 	}
 	return nil
 }
@@ -349,14 +268,7 @@ func (o *Orchestrator) recordInvestigation(ctx context.Context, sessionID string
 }
 
 func (o *Orchestrator) executeInvestigation(ctx context.Context, session Session, run Run, task *InvestigationTask, expert engine.Expert) {
-	var snapshots []json.RawMessage
-	var resourceIDs []string
-	for _, target := range task.Targets {
-		snapshots = append(snapshots, target.context)
-		resourceIDs = append(resourceIDs, target.resourceID)
-	}
-	resourceIDs = distinctIDs(resourceIDs)
-	bindings := applicationBindings(snapshots...)
+	resourceIDs := task.registry.ResourceIDs()
 	budget := engine.DefaultBudget()
 	budget.Timeout = o.timeout
 	budget.MaxOutputTokens = 8192
@@ -364,10 +276,8 @@ func (o *Orchestrator) executeInvestigation(ctx context.Context, session Session
 	var evidenceMu sync.Mutex
 	var evidenceErr error
 	objectKinds := []string{}
-	for _, target := range task.Targets {
-		if len(target.context) > 0 && string(target.context) != "null" && string(target.context) != "{}" {
-			objectKinds = append(objectKinds, "application")
-		}
+	if task.registry.HasApplications() {
+		objectKinds = append(objectKinds, "application")
 	}
 	instruction := "仅调查指定目标，复用已有证据，足以回答子任务时结束。facts 写核实的事实，inferences 写推断，suggestions 写后续建议。说明调查范围，不代替主助手作最终答复。"
 	if strings.TrimSpace(task.ExpertResponsibility) != "" {
@@ -377,8 +287,8 @@ func (o *Orchestrator) executeInvestigation(ctx context.Context, session Session
 		ExecutionID: run.executionID(task.Ref), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID,
 		Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileDiagnosis, ProviderID: session.ProviderID, ModelName: session.ModelName, ExpertID: expert.ExpertID, ExpertVersionID: expert.ExpertVersionID,
 		Task: task.Objective, Instruction: instruction,
-		Input:          map[string]any{"objective": task.Objective, "targets": task.Targets, "expected": task.Expected},
-		Context:        engine.ContextRequest{ResourceIDs: resourceIDs, BindingOptions: bindings, DynamicResources: true},
+		Input:          map[string]any{"objective": task.Objective, "expected": task.Expected},
+		Context:        engine.ContextRequest{ResourceIDs: resourceIDs, Targets: task.registry, DynamicResources: true},
 		SkillSelection: &engine.SkillSelectionContext{ResourceIDs: resourceIDs, ObjectKinds: objectKinds, Purpose: engine.PurposeDiagnosis, Question: task.Objective},
 		Budget:         budget, OutputSchema: json.RawMessage(investigationOutputSchema),
 		EventSink: func(event engine.Event) error {

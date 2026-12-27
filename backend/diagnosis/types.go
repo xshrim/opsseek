@@ -146,10 +146,10 @@ type CausalLink struct {
 // argument graph. Nodes and links only contain concise, auditable summaries;
 // raw tool output remains in Evidence and the execution event timeline.
 type CausalChain struct {
-	ID        string       `json:"id"`
-	SessionID string       `json:"session_id"`
-	RunID     string       `json:"run_id"`
-	Version   int          `json:"version"`
+	ID        string `json:"id"`
+	SessionID string `json:"session_id"`
+	RunID     string `json:"run_id"`
+
 	Status    string       `json:"status"`
 	Summary   string       `json:"summary"`
 	Nodes     []CausalNode `json:"nodes"`

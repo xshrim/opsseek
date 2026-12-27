@@ -16,8 +16,7 @@ import (
 
 func TestDiagnosisStreamsToolStartBeforeResult(t *testing.T) {
 	release := make(chan struct{})
-	registry := engine.NewToolRegistry()
-	err := registry.Register("db", engine.ToolFunc{
+	tool := engine.ToolFunc{
 		Def: engine.ToolDefinition{Name: "read", Source: "test", ReadOnly: true, ShortDescription: "查询活跃连接。其他说明"},
 		Fn: func(ctx context.Context, _ map[string]any) (engine.ToolResult, error) {
 			select {
@@ -27,15 +26,12 @@ func TestDiagnosisStreamsToolStartBeforeResult(t *testing.T) {
 				return engine.ToolResult{}, ctx.Err()
 			}
 		},
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
-	gateway := engine.NewPolicyGateway(registry, nil, 5*time.Second, 1024, 1)
+	gateway := engine.NewPolicyGateway(nil, 5*time.Second, 1024, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		controller := http.NewResponseController(w)
 		var id int64
-		_, err := gateway.Invoke(r.Context(), engine.ToolCall{ResourceID: "db", Name: "read", EventSink: func(event engine.Event) error {
+		_, err := gateway.Invoke(r.Context(), tool, engine.ToolCall{ResourceID: "db", Name: "read", EventSink: func(event engine.Event) error {
 			payload, err := json.Marshal(event.Payload)
 			if err != nil {
 				return err

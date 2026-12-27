@@ -255,6 +255,7 @@ type DiagnosticDependency struct {
 
 type DiagnosticProject struct {
 	ID          string            `json:"id"`
+	ScopeID     string            `json:"-"`
 	Name        string            `json:"name"`
 	Description string            `json:"description,omitempty"`
 	Labels      map[string]string `json:"labels,omitempty"`

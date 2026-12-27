@@ -260,6 +260,7 @@ describe('request', () => {
           succeeded: 0,
           failed: 0,
           active: 0,
+          kind_counts: { diagnosis: 0, inspection: 0, workflow: 0 },
           average_duration_ms: 0
         },
         has_more: false,
@@ -277,6 +278,15 @@ describe('request', () => {
       to: '2026-12-17'
     });
     const params = new URL(String(fetchMock.mock.calls[0][0])).searchParams;
+    expect(params.get('scope_id')).toBe('scope-1');
+    fetchMock.mockResolvedValueOnce(Response.json({ record: {}, steps: [] }));
+    await api.observabilityExecution('scope-1', 'diagnosis', 'session');
+    for (const url of [
+      String(fetchMock.mock.calls[1][0]),
+      api.observabilityExecutionsStream('scope-1'),
+      api.observabilityExecutionStream('scope-1', 'diagnosis', 'session')
+    ])
+      expect(new URL(url).searchParams.get('scope_id')).toBe('scope-1');
     expect(params.get('q')).toBe('slow query');
     expect(params.get('channel')).toBe('Pager');
     expect(params.get('model')).toBe('gpt');
@@ -300,11 +310,17 @@ describe('request', () => {
       )
     );
 
-    await api.inspectionRuns('scope-1', 'opaque-run-cursor', 25, 'task-1');
+    await api.inspectionRuns('scope-1', {
+      cursor: 'opaque-run-cursor',
+      limit: 25,
+      taskId: 'task-1',
+      runIds: ['a', 'b']
+    });
 
     const url = new URL(String(fetchMock.mock.calls[0][0]));
     expect(url.searchParams.get('scope_id')).toBe('scope-1');
     expect(url.searchParams.get('task_id')).toBe('task-1');
+    expect(url.searchParams.getAll('run_id')).toEqual(['a', 'b']);
     expect(url.searchParams.get('cursor')).toBe('opaque-run-cursor');
     expect(url.searchParams.get('limit')).toBe('25');
     document.querySelector('base')?.remove();

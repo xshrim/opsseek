@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"opsseek/backend/engine"
 	"opsseek/backend/observability"
 	"opsseek/backend/resource"
+	"opsseek/backend/toolcatalog"
 )
 
 type Orchestrator struct {
@@ -230,23 +232,11 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) (runErr error)
 		o.fail(ctx, session.ID, "message", errors.New("diagnosis question does not match claimed run"))
 		return
 	}
-	targetIDs := make([]string, 0, len(targets))
-	for _, target := range targets {
-		targetIDs = append(targetIDs, target.ResourceID)
-	}
 	request, events, requestReady := o.buildDiagnosisRequest(ctx, &session, run, targets, messages)
 	if !requestReady {
 		return
 	}
-	initialTargetStates := make([]engine.TargetExecutionState, 0, len(targetIDs))
-	for _, id := range targetIDs {
-		initialTargetStates = append(initialTargetStates, engine.TargetExecutionState{ResourceID: id, Status: "pending"})
-	}
-	o.persistTargetStates(ctx, run.ID, initialTargetStates)
 	result, err := o.engine.Execute(ctx, request)
-	if result.TargetStates != nil {
-		o.persistTargetStates(ctx, run.ID, result.TargetStates)
-	}
 	if errors.Is(context.Cause(ctx), engine.ErrWorkerStopped) {
 		return engine.ErrWorkerStopped
 	}
@@ -254,29 +244,13 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) (runErr error)
 		return
 	}
 	completion := events.result(result.Output, false)
+	completion.TargetStates = result.TargetStates
 	if strings.TrimSpace(completion.Answer) == "" {
 		o.fail(ctx, session.ID, "empty_output", errors.New("模型未返回可展示的最终回答，请重试。"))
 		return
 	}
 	o.completeDiagnosisReport(ctx, session, run, result, completion)
 	return
-}
-
-func (o *Orchestrator) persistTargetStates(parent context.Context, runID string, states []engine.TargetExecutionState) {
-	if len(states) == 0 {
-		return
-	}
-	targetStateStore, ok := o.store.(interface {
-		saveTargetStates(context.Context, string, json.RawMessage) error
-	})
-	if !ok {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
-	defer cancel()
-	if err := targetStateStore.saveTargetStates(ctx, runID, mustJSON(states)); err != nil {
-		slog.Error("diagnosis object read states could not be saved", "run_id", runID, "error", err)
-	}
 }
 
 func (o *Orchestrator) finishDiagnosisExecutionFailure(
@@ -290,6 +264,7 @@ func (o *Orchestrator) finishDiagnosisExecutionFailure(
 		return false
 	}
 	completion := events.result(result.Output, true)
+	completion.TargetStates = result.TargetStates
 	if result.ErrorCode == "evidence_access" || result.ErrorCode == "forbidden" || errors.Is(executeErr, authorization.ErrForbidden) {
 		result.ErrorCode = "evidence_access"
 		completion.Answer = ""
@@ -354,15 +329,15 @@ func (o *Orchestrator) buildDiagnosisRequest(
 	}
 	instruction := "当前没有选择资源。"
 	if len(targetIDs) > 0 {
-		instruction = "用户选择了受控资源，仅在本轮问题需要时调用已授权的只读工具。"
+		instruction = "用户已选择资源，按问题选择相关的授权只读工具核实。"
 	}
 	hasApplicationContext := len(session.ApplicationIDs) > 0 || len(session.ApplicationContext) > 0 && string(session.ApplicationContext) != "{}" && string(session.ApplicationContext) != "null"
 	if hasApplicationContext {
-		instruction += " 当前选择了应用，问题涉及该应用时可参考 application_context 和关联关系。"
+		instruction += " 当前选择了应用，application_context 和 application_resource_focus 是静态快照。用它们定位目标，应用分析应加载关联目标并调用具体资源工具；仅问归属、配置或声明关系可直接回答。"
 	}
 	scopeTools := o.diagnosticScopeTools(ctx, session.ScopeID)
 	if len(scopeTools) > 0 {
-		instruction += " 只有当前上下文不足以回答用户所问的范围信息时才查询；依据工具描述选择集合查询或单对象查询，并使用与目标范围类型匹配的名称。"
+		instruction += " 仅在范围信息缺失时使用范围查询工具，依据工具描述选择集合查询或单对象查询。该限制不适用于资源调查。"
 	}
 	instruction = buildResponseInstructionFor(instruction)
 	profile, profileReady := o.resolveDiagnosisProfile(ctx, *session, messages)
@@ -374,13 +349,12 @@ func (o *Orchestrator) buildDiagnosisRequest(
 	effectiveExpertID, effectiveExpertVersionID := profile.expertID, profile.expertVersionID
 	effectiveExpertGroupID, effectiveExpertGroupVersionID := profile.expertGroupID, profile.expertGroupVersionID
 	resolvedExpert, resolvedExpertGroup := profile.resolvedExpert, profile.resolvedExpertGroup
-	investigationTools, investigationInstruction, investigationErr := o.investigationTools(ctx, *session, run, resolvedExpert, resolvedExpertGroup)
-	if investigationErr != nil {
-		o.fail(ctx, session.ID, "investigation_context", investigationErr)
-		return
+	registry := engine.NewTargetRegistry()
+	if len(targetIDs) > 0 || len(scopeTools) > 0 {
+		investigationTools, investigationInstruction := o.investigationTools(ctx, *session, run, registry, resolvedExpert, resolvedExpertGroup)
+		scopeTools = append(scopeTools, investigationTools...)
+		instruction += investigationInstruction
 	}
-	scopeTools = append(scopeTools, investigationTools...)
-	instruction += investigationInstruction
 	// IDs remain in Context for server-side resource resolution and authorization,
 	// but are deliberately absent from the model-facing input. Exposing them
 	// invites the model to mistake database identities for external locators.
@@ -444,9 +418,20 @@ func (o *Orchestrator) buildDiagnosisRequest(
 		}
 		return nil
 	})
-	request = engine.Request{ExecutionID: run.executionID("main"), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, BindingOptions: applicationBindings(session.ApplicationContext), DynamicResources: true, TrackTargetStates: true}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error { return events.Handle(ctx, event) }, EvidenceSink: func(evidenceCtx context.Context, observed engine.ToolObservation) (string, error) {
+	request = engine.Request{ExecutionID: run.executionID("main"), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, Targets: registry, BindingOptions: applicationBindings(session.ApplicationContext), DynamicResources: true, TrackTargetStates: true}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error { return events.Handle(ctx, event) }, EvidenceSink: func(evidenceCtx context.Context, observed engine.ToolObservation) (string, error) {
 		return o.captureObservation(evidenceCtx, session.ID, run.ID, observed)
 	}, EvidenceAccess: o.canUseEvidence}
+	if hasApplicationContext {
+		request.Context.ToolCatalog = toolcatalog.ListObject
+		request.Context.InvestigateApplication = shouldInvestigateApplication(latestMessage.Content)
+		if request.Context.InvestigateApplication {
+			// Put application bindings on the first page before assigning target keys.
+			bindings := request.Context.BindingOptions
+			sort.SliceStable(targetIDs, func(i, j int) bool {
+				return len(bindings[targetIDs[i]]) > 0 && len(bindings[targetIDs[j]]) == 0
+			})
+		}
+	}
 	return request, events, true
 }
 

@@ -64,8 +64,10 @@ func (s *store) ListConfiguredChannelsPage(ctx context.Context, scopeID, query s
 		where += ` AND (channel.name ILIKE $` + position + ` OR channel.kind ILIKE $` + position + ` OR channel.status ILIKE $` + position + `)`
 	}
 	var total int64
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM notification_channels channel WHERE `+where, args...).Scan(&total); err != nil {
-		return Page[encryptedChannel]{}, mapError(err)
+	if paged {
+		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM notification_channels channel WHERE `+where, args...).Scan(&total); err != nil {
+			return Page[encryptedChannel]{}, mapError(err)
+		}
 	}
 	queryText := `SELECT channel.id::text,channel.scope_id::text,channel.name,channel.kind,channel.status,channel.rate_limit_per_minute,channel.config_version,version.provider_config_ciphertext,version.key_version,COALESCE(channel.created_by,''),COALESCE(channel.updated_by,'') FROM notification_channels channel JOIN notification_channel_versions version ON version.channel_id=channel.id AND version.scope_id=channel.scope_id AND version.version=channel.config_version WHERE ` + where + ` ORDER BY lower(channel.name),channel.id`
 	queryArgs := append([]any{}, args...)
@@ -90,7 +92,8 @@ func (s *store) ListConfiguredChannelsPage(ctx context.Context, scopeID, query s
 	if err := rows.Err(); err != nil {
 		return Page[encryptedChannel]{}, err
 	}
-	if page == 0 {
+	if !paged {
+		total = int64(len(items))
 		page, pageSize = 1, len(items)
 	}
 	return Page[encryptedChannel]{Items: items, Page: page, PageSize: pageSize, Total: total}, nil

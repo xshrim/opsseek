@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CountFilter from '../../components/CountFilter.svelte';
   import { executionStatusColor } from '../../lib/executionStatus';
   import { onDestroy } from 'svelte';
   import {
@@ -6,7 +7,6 @@
     AlertCircle,
     BookOpenCheck,
     BrainCircuit,
-    Braces,
     ChevronDown,
     Clock3,
     FileCheck2,
@@ -32,6 +32,7 @@
   } from './observationController';
   import {
     diagramBlocks,
+    groupSavedEvidence,
     formatElapsed,
     type FlowBlock,
     flattenObservabilitySteps
@@ -41,7 +42,7 @@
   $: ({
     records,
     selected,
-    steps,
+    steps: rawSteps,
     summary,
     next,
     full,
@@ -50,6 +51,7 @@
     error,
     detailError
   } = $controller);
+  $: ({ steps, savedEvidence } = groupSavedEvidence(rawSteps));
   let stepID = '';
   let diagram = true;
   $: selectedStep =
@@ -86,8 +88,7 @@
   const stepKindLabels: Record<string, string> = {
     skill: '技能加载',
     expert: '专家调查',
-    model: '模型推理',
-    assistant: '模型输出',
+    model: '模型决策',
     tool: '工具调用',
     knowledge: '知识检索',
     workflow: '工作流节点',
@@ -99,7 +100,6 @@
     skill: BookOpenCheck,
     expert: UserSearch,
     model: BrainCircuit,
-    assistant: Braces,
     tool: Wrench,
     knowledge: Search,
     workflow: Workflow,
@@ -111,7 +111,7 @@
     collapsedRecordID = selected?.id ?? '';
     collapsedStepIDs = new Set<string>();
   }
-  const kindOptions = Object.entries(kindLabels);
+  const kindOptions = Object.keys(kindLabels);
   const searchOptions = [
     { key: 'provider', label: '渠道', placeholder: '输入渠道名称或编号' },
     { key: 'model', label: '模型', placeholder: '输入模型名称' },
@@ -158,6 +158,9 @@
   }
   function stepName(step: (typeof steps)[number]) {
     return step.name || stepLabel(step.kind);
+  }
+  function showStepName(step: (typeof steps)[number]) {
+    return step.kind !== 'model' || stepName(step) !== stepLabel(step.kind);
   }
   function parallelLabel(kind: string) {
     if (kind === 'execution') return 'subagent 并行';
@@ -232,10 +235,8 @@
     timeRange = null;
     void load();
   }
-  function toggleKind(value: string) {
-    selectedKinds = selectedKinds.includes(value)
-      ? selectedKinds.filter((kind) => kind !== value)
-      : [...selectedKinds, value];
+  function changeKinds(values: string[]) {
+    selectedKinds = values;
     void load();
   }
   function refreshSelected() {
@@ -277,7 +278,7 @@
             <span class={`trace-node-icon trace-node-icon-${step.kind}`}
               ><svelte:component this={stepIcon(step.kind)} size={15} /></span
             >
-            <strong>{stepName(step)}</strong>
+            {#if showStepName(step)}<strong>{stepName(step)}</strong>{/if}
             <span
               class={`trace-node-kind-label trace-node-kind-text-${step.kind}`}
               >{stepLabel(step.kind)}</span
@@ -342,18 +343,14 @@
           scheduleLoad();
         }}
       />
-      <div class="trace-filter-group" role="group" aria-label="执行类型">
-        {#each kindOptions as [value, text]}
-          <button
-            class:active={selectedKinds.length === 0 ||
-              selectedKinds.includes(value)}
-            type="button"
-            aria-pressed={selectedKinds.length === 0 ||
-              selectedKinds.includes(value)}
-            on:click={() => toggleKind(value)}>{text}</button
-          >
-        {/each}
-      </div>
+      <CountFilter
+        ariaLabel="执行类型"
+        options={kindOptions}
+        labels={kindLabels}
+        counts={summary.kind_counts}
+        selected={selectedKinds}
+        onChange={changeKinds}
+      />
       <select
         bind:value={status}
         on:change={() => void load()}
@@ -375,7 +372,10 @@
     </div>
   </div>
 
-  <section class="observability-summary" aria-label="当前筛选执行概况">
+  <section
+    class="observability-summary summary-grid"
+    aria-label="当前筛选执行概况"
+  >
     <article>
       <span>执行记录</span><strong>{summary.total}</strong>
       <small>{summary.active} 项正在运行</small>
@@ -394,7 +394,7 @@
     <article>
       <span>平均耗时</span><strong
         >{summary.average_duration_ms > 0
-          ? formatElapsed(summary.average_duration_ms)
+          ? formatElapsed(summary.average_duration_ms, 'seconds')
           : '—'}</strong
       ><small>已结束的执行</small>
     </article>
@@ -567,7 +567,9 @@
                           aria-hidden="true"
                         />
                       </span><span class="trace-node-copy"
-                        ><strong>{stepName(item.step)}</strong><small
+                        >{#if showStepName(item.step)}<strong
+                            >{stepName(item.step)}</strong
+                          >{/if}<small
                           ><span
                             class={`trace-node-kind-label trace-node-kind-text-${item.step.kind}`}
                             >{stepLabel(item.step.kind)}</span
@@ -717,10 +719,23 @@
               <dt>调用编号</dt>
               <dd>{selectedStep.call_id || '—'}</dd>
             </div>
-            <div>
-              <dt>证据编号</dt>
-              <dd>{selectedStep.evidence_id || '—'}</dd>
-            </div>
+            {#each savedEvidence.get(selectedStep.id) ?? [] as evidence (evidence.id)}
+              <div>
+                <dt>证据编号</dt>
+                <dd>{evidence.evidence_id || '—'}</dd>
+              </div>
+              <div>
+                <dt>证据保存耗时</dt>
+                <dd>{formatDuration(evidence)}</dd>
+              </div>
+            {:else}
+              {#if selectedStep.evidence_id}
+                <div>
+                  <dt>证据编号</dt>
+                  <dd>{selectedStep.evidence_id}</dd>
+                </div>
+              {/if}
+            {/each}
             <div>
               <dt>执行 ID</dt>
               <dd>
@@ -769,7 +784,7 @@
     margin-bottom: 12px;
   }
   .observability-title {
-    flex: 0 1 auto;
+    flex: 1 1 0;
     min-width: 160px;
   }
   .observability-title h2 {
@@ -795,35 +810,17 @@
     letter-spacing: 0.04em;
     vertical-align: middle;
   }
-  .observability-summary {
+  .observability-workspace {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
+  }
+  .observability-summary {
     margin: 0 0 14px;
-  }
-  .observability-summary article {
-    display: grid;
-    min-width: 0;
-    gap: 5px;
-    padding: 11px 13px;
-    background: var(--theme-bg-raised);
-    border: 1px solid var(--theme-border);
-    border-radius: 6px;
-  }
-  .observability-summary span,
-  .observability-summary small {
-    color: var(--theme-fg-muted);
-    font-size: 10px;
-  }
-  .observability-summary strong {
-    color: var(--theme-fg-strong);
-    font-size: 19px;
-    font-variant-numeric: tabular-nums;
-    line-height: 1.1;
   }
   .observability-toolbar {
     display: flex;
-    min-width: 760px;
+    min-width: 0;
     margin-left: auto;
     flex: 0 1 auto;
     align-items: center;
@@ -837,31 +834,6 @@
     width: 235px;
     max-width: 235px;
     min-width: 160px;
-  }
-  .trace-filter-group {
-    display: inline-flex;
-    flex: 0 0 auto;
-    border: 1px solid var(--theme-border);
-    border-radius: 7px;
-    overflow: hidden;
-  }
-  .trace-filter-group button {
-    min-height: 29px;
-    padding: 0 7px;
-    border: 0;
-    border-right: 1px solid var(--theme-border);
-    background: var(--theme-bg-surface);
-    color: var(--theme-fg-muted);
-    font-size: 10px;
-    white-space: nowrap;
-  }
-  .trace-filter-group button:last-child {
-    border-right: 0;
-  }
-  .trace-filter-group button.active {
-    background: var(--theme-bg-raised);
-    color: var(--theme-fg);
-    font-weight: 600;
   }
   .observability-toolbar select {
     width: 110px;
@@ -923,14 +895,11 @@
     font-size: 12px;
   }
   .observability-workspace {
-    display: grid;
-    grid-template-columns: minmax(220px, 0.8fr) minmax(360px, 1.35fr) minmax(
-        280px,
-        1fr
-      );
-    gap: 12px;
     height: max(320px, min(760px, calc(100dvh - 380px)));
     min-height: 0;
+  }
+  .trace-flow {
+    grid-column: span 2;
   }
   .trace-list,
   .trace-flow,
@@ -1172,6 +1141,7 @@
   .flow-card:hover,
   .flow-card:focus-within {
     border-color: var(--theme-action);
+    border-left-color: var(--trace-kind-color);
     box-shadow: 0 0 0 2px var(--theme-border-icon-soft);
   }
   .flow-select {
@@ -1189,6 +1159,13 @@
   }
   .flow-select .trace-node-icon {
     grid-row: span 2;
+  }
+  .flow-select .trace-node-icon + .trace-node-kind-label {
+    grid-row: span 2;
+    min-height: 35px;
+    display: flex;
+    align-items: center;
+    font-size: 12px;
   }
   .flow-select strong {
     overflow: hidden;
@@ -1369,9 +1346,6 @@
   .trace-node-kind-model {
     --trace-kind-color: var(--theme-action);
   }
-  .trace-node-kind-assistant {
-    --trace-kind-color: var(--theme-trace-output);
-  }
   .trace-node-kind-causal_chain {
     --trace-kind-color: var(--theme-trace-analysis);
   }
@@ -1388,7 +1362,7 @@
     --trace-kind-color: var(--theme-evidence);
   }
   .trace-node-kind-execution {
-    --trace-kind-color: var(--theme-action);
+    --trace-kind-color: var(--theme-trace-execution);
   }
   .trace-node:hover,
   .trace-node.selected,
@@ -1537,7 +1511,10 @@
       transform: rotate(360deg);
     }
   }
-  @container (max-width: 945px) {
+  @container (max-width: 1060px) {
+    .observability-title {
+      flex: none;
+    }
     .observability-heading-row {
       flex-direction: column;
       align-items: stretch;
@@ -1547,11 +1524,14 @@
     }
   }
   @media (max-width: 1100px) {
-    .observability-summary {
+    .observability-summary,
+    .observability-workspace {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+    .trace-flow {
+      grid-column: auto;
+    }
     .observability-workspace {
-      grid-template-columns: minmax(200px, 0.8fr) minmax(300px, 1.2fr);
       grid-template-rows: minmax(0, 1fr) minmax(200px, 0.65fr);
       height: max(420px, min(760px, calc(100dvh - 380px)));
       min-height: 0;
@@ -1561,9 +1541,8 @@
       min-height: 0;
     }
   }
-  @container (max-width: 770px) {
+  @container (max-width: 900px) {
     .observability-toolbar {
-      min-width: 0;
       flex-wrap: wrap;
     }
     .observability-toolbar > :global(.search-input-shell) {
@@ -1572,12 +1551,6 @@
     }
   }
   @media (max-width: 760px) {
-    .observability-summary {
-      gap: 7px;
-    }
-    .observability-summary article {
-      padding: 9px;
-    }
     .observability-workspace {
       grid-template-columns: 1fr;
       grid-template-rows: repeat(3, minmax(0, 1fr));

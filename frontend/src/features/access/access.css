@@ -233,7 +233,8 @@
   font-weight: 600;
   letter-spacing: 0.04em;
 }
-.access-accordion-heading strong .access-heading-code {
+.access-accordion-heading strong .access-heading-code,
+.access-scope-desk h3 .access-heading-code {
   display: inline;
   margin: 0 0 0 5px;
   vertical-align: middle;
@@ -517,6 +518,7 @@
 .access-scope-tree-head h3,
 .access-user-desk-head h3 {
   font-size: 15px;
+  white-space: nowrap;
 }
 .access-scope-tree-head p,
 .access-user-desk-head p {
@@ -528,15 +530,13 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  padding-inline: 8px;
+  white-space: nowrap;
 }
-.access-user-desk-title-line {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-.access-user-desk-title-line small {
-  color: var(--theme-fg-muted);
-  font-size: 11px;
+.access-user-desk-title p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .access-scope-root,
 .access-scope-team-row,
@@ -701,24 +701,20 @@
   border-radius: 5px;
 }
 .access-user-desk {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-height: 0;
   height: auto;
 }
-.access-user-desk-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
 .access-user-desk-title {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 1 1 140px;
+  min-width: 115px;
 }
 .access-user-desk-actions {
   display: flex;
   align-items: center;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   flex-wrap: nowrap;
   justify-content: flex-end;
   gap: 7px;
@@ -728,6 +724,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
 }
 .access-project-strip {
   display: flex;
@@ -784,10 +781,6 @@
   min-height: 0;
   flex: 1 1 auto;
 }
-.access-member-search {
-  flex: 0 1 260px;
-  width: min(100%, 260px);
-}
 @media (max-width: 1050px) {
   .access-scope-desk {
     grid-template-columns: 220px minmax(0, 1fr);
@@ -803,6 +796,8 @@
   .access-user-desk {
     min-height: 560px;
   }
+}
+@container (max-width: 610px) {
   .access-user-desk-head {
     height: auto;
     min-height: 60px;
@@ -810,13 +805,15 @@
     flex-direction: column;
     gap: 10px;
   }
-  .access-member-search {
-    flex-basis: auto;
-    width: 100%;
+  .access-user-desk-title {
+    flex: none;
   }
   .access-user-desk-actions {
     flex-wrap: wrap;
     justify-content: flex-start;
+  }
+  .access-user-desk-actions .search-input-shell {
+    flex: 1 1 180px;
   }
 }
 .access-view-switcher {

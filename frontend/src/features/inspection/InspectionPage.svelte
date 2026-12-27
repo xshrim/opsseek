@@ -1,6 +1,12 @@
 <script lang="ts">
   import { changedFields } from '../../lib/changes';
   import { freeSearchQuery } from '../../components/searchInput';
+  import {
+    activeRun,
+    mergeRuns,
+    readActiveRuns,
+    readEvidenceDirectory
+  } from './inspectionHistory';
   import { onDestroy } from 'svelte';
   import MarkdownEditor from '../../components/MarkdownEditor.svelte';
   import ModalDialog from '../../components/ModalDialog.svelte';
@@ -64,30 +70,29 @@
   let evidenceErrors: Record<string, string> = {};
 
   async function loadRunEvidence(run: InspectionRun) {
-    if (evidenceBusy.has(run.id)) return;
-    const requestedScope = scopeId;
+    if (
+      evidenceBusy.has(run.id) ||
+      runEvidence[run.id] ||
+      !run.execution_ids?.length
+    )
+      return;
+    const { signal } = scopeRequests;
     evidenceBusy = new Set([...evidenceBusy, run.id]);
     try {
-      const entries: ExecutionEvidence[] = [];
-      for (const executionId of run.execution_ids ?? []) {
-        let cursor: string | undefined;
-        do {
-          const page = await api.executionEvidencePage(executionId, cursor);
-          if (scopeId !== requestedScope) return;
-          entries.push(...page.items);
-          cursor = page.next ?? undefined;
-        } while (cursor);
-      }
+      const entries = await readEvidenceDirectory(run, signal);
+      if (signal.aborted) return;
       runEvidence = { ...runEvidence, [run.id]: entries };
       evidenceErrors = { ...evidenceErrors, [run.id]: '' };
     } catch {
-      if (scopeId === requestedScope) {
+      if (!signal.aborted) {
         evidenceErrors = { ...evidenceErrors, [run.id]: '读取证据目录失败' };
       }
     } finally {
-      const next = new Set(evidenceBusy);
-      next.delete(run.id);
-      evidenceBusy = next;
+      if (!signal.aborted) {
+        const next = new Set(evidenceBusy);
+        next.delete(run.id);
+        evidenceBusy = next;
+      }
     }
   }
 
@@ -117,9 +122,9 @@
       evidenceBusy = next;
     }
   }
-  function inspectionCitationSources(run: InspectionRun) {
+  function inspectionCitationSources(entries: ExecutionEvidence[] = []) {
     const citations: Record<string, { title: string; href?: string }> = {};
-    for (const item of runEvidence[run.id] ?? []) {
+    for (const item of entries) {
       citations[item.id] = {
         title:
           item.document_title || item.source || `证据 ${item.id.slice(0, 8)}`,
@@ -173,14 +178,38 @@
   let taskDeleteTargets: InspectionTask[] = [];
   let deleteError = '';
   let poll: ReturnType<typeof setInterval> | undefined;
-  onDestroy(() => clearInterval(poll));
-  $: if (
-    runs.some((run) => run.status === 'queued' || run.status === 'running')
-  ) {
-    if (!poll) poll = setInterval(() => void load(), 3000);
+  let scopeRequests = new AbortController();
+  let polling = false;
+  onDestroy(() => {
+    clearInterval(poll);
+    scopeRequests.abort();
+  });
+  $: if (runs.some(activeRun)) {
+    if (!poll) poll = setInterval(() => void refreshActive(), 3000);
   } else {
     clearInterval(poll);
     poll = undefined;
+  }
+  async function refreshActive() {
+    if (polling || loading) return;
+    const { signal } = scopeRequests;
+    polling = true;
+    try {
+      const { updates, removed } = await readActiveRuns(scopeId, runs, signal);
+      if (signal.aborted) return;
+      const finished =
+        updates.some((run) => !activeRun(run)) || removed.length > 0;
+      runs = mergeRuns(runs, updates, removed);
+      if (finished) {
+        void loadEventPage(false, true);
+        const next = await api.inspectionSummary(scopeId);
+        if (!signal.aborted) summary = next;
+      }
+    } catch (error) {
+      if (!signal.aborted) onError(describeError(error, '巡检状态加载失败'));
+    } finally {
+      if (!signal.aborted) polling = false;
+    }
   }
   $: filteredEvents = events;
   $: eventRequestSignature = `${scopeId}|${eventLevel}`;
@@ -392,6 +421,11 @@
       selectableTeamScopeIds.has(project.scope.parent_id ?? '')
   );
   $: if (scopeId && scopeId !== loadedScopeId) {
+    scopeRequests.abort();
+    scopeRequests = new AbortController();
+    polling = false;
+    evidenceBusy = new Set();
+    applications = [];
     loadedScopeId = scopeId;
     selectedTaskIds = [];
     taskDeleteTargets = [];
@@ -405,6 +439,7 @@
     loadedTaskRunIDs = new Set();
     evidenceDetails = {};
     runEvidence = {};
+    openReports = new Set();
     evidenceErrors = {};
     events = [];
     eventCursor = undefined;
@@ -459,21 +494,18 @@
         )
       : 0;
   }
-  function taskRuns(taskId: string) {
-    return runs.filter((run) => run.task_id === taskId);
+  let openReports = new Set<string>();
+  function toggleReport(run: InspectionRun, open: boolean) {
+    const next = new Set(openReports);
+    if (open) {
+      next.add(run.id);
+      void loadRunEvidence(run);
+    } else next.delete(run.id);
+    openReports = next;
   }
 
   function handleTaskRowToggle(task: InspectionTask, expanded: boolean) {
-    if (!expanded) return;
-    if (!loadedTaskRunIDs.has(task.id)) {
-      void loadTaskRuns(task);
-      return;
-    }
-    for (const run of taskRuns(task.id)) {
-      if (run.report_markdown && run.execution_ids?.length) {
-        void loadRunEvidence(run);
-      }
-    }
+    if (expanded && !loadedTaskRunIDs.has(task.id)) void loadTaskRuns(task);
   }
 
   async function load(targetScopeId = scopeId) {
@@ -481,19 +513,17 @@
     loading = true;
     try {
       const [nextRuns, nextApplications, nextSummary] = await Promise.all([
-        api.inspectionRuns(targetScopeId, undefined, 50),
+        api.inspectionRuns(targetScopeId, { signal: scopeRequests.signal }),
         api.inspectionApplications(targetScopeId),
         api.inspectionSummary(targetScopeId)
       ]);
       if (targetScopeId !== scopeId) return;
-      const runsByID = new Map(runs.map((run) => [run.id, run]));
-      for (const run of nextRuns.items) {
-        runsByID.set(run.id, { ...runsByID.get(run.id), ...run });
-      }
-      runs = [...runsByID.values()].sort(
-        (left, right) =>
-          Date.parse(right.window_start) - Date.parse(left.window_start)
-      );
+      const activeIDs = new Set(runs.filter(activeRun).map((run) => run.id));
+      runs = mergeRuns(runs, nextRuns.items);
+      if (
+        nextRuns.items.some((run) => activeIDs.has(run.id) && !activeRun(run))
+      )
+        void loadEventPage(false, true);
       applications = nextApplications;
       summary = nextSummary;
     } catch (error) {
@@ -505,7 +535,7 @@
     }
   }
 
-  async function loadEventPage(append = false) {
+  async function loadEventPage(append = false, background = false) {
     if (append && eventLoading) return;
     const generation = ++eventPageGeneration;
     const requestedScope = scopeId;
@@ -513,7 +543,7 @@
     const cursor = append ? eventCursor : undefined;
     eventLoading = true;
     eventError = '';
-    if (!append) {
+    if (!append && !background) {
       events = [];
       eventCursor = undefined;
       eventHasMore = false;
@@ -551,51 +581,35 @@
   async function loadTaskRuns(task: InspectionTask, append = false) {
     if (taskRunLoading[task.id]) return;
     const requestedScope = scopeId;
+    const { signal } = scopeRequests;
     taskRunLoading = { ...taskRunLoading, [task.id]: true };
     taskRunErrors = { ...taskRunErrors, [task.id]: '' };
     try {
       const cursor = append ? taskRunCursor[task.id] : undefined;
-      const page = await api.inspectionRuns(
-        requestedScope,
+      const page = await api.inspectionRuns(requestedScope, {
         cursor,
-        50,
-        task.id
-      );
-      if (scopeId !== requestedScope) return;
-      const current = runs.filter((run) => run.task_id !== task.id);
-      const taskItems = append
-        ? [...taskRuns(task.id), ...page.items]
-        : page.items;
-      runs = [...current, ...taskItems].sort(
-        (left, right) =>
-          Date.parse(right.window_start) - Date.parse(left.window_start)
-      );
+        taskId: task.id,
+        signal
+      });
+      if (signal.aborted) return;
+      runs = mergeRuns(runs, page.items);
       taskRunHasMore = { ...taskRunHasMore, [task.id]: page.has_more };
       taskRunCursor = {
         ...taskRunCursor,
         [task.id]: page.next ?? undefined
       };
       loadedTaskRunIDs = new Set([...loadedTaskRunIDs, task.id]);
-      for (const run of page.items) {
-        if (run.report_markdown && run.execution_ids?.length)
-          void loadRunEvidence(run);
-      }
     } catch (error) {
-      taskRunErrors = {
-        ...taskRunErrors,
-        [task.id]: describeError(
-          error,
-          append ? '加载更多执行历史失败' : '读取任务执行历史失败'
-        )
-      };
-      onError(
-        describeError(
-          error,
-          append ? '加载更多执行历史失败' : '读取任务执行历史失败'
-        )
+      if (signal.aborted) return;
+      const message = describeError(
+        error,
+        append ? '加载更多执行历史失败' : '读取任务执行历史失败'
       );
+      taskRunErrors = { ...taskRunErrors, [task.id]: message };
+      onError(message);
     } finally {
-      taskRunLoading = { ...taskRunLoading, [task.id]: false };
+      if (!signal.aborted)
+        taskRunLoading = { ...taskRunLoading, [task.id]: false };
     }
   }
 
@@ -746,12 +760,32 @@
   }
   async function runTask(task: InspectionTask) {
     busy = true;
+    const { signal } = scopeRequests;
+    let created = false;
     try {
-      await api.startInspectionRun(task.id, scopeId);
+      const scope = scopeId;
+      const { run_id } = await api.startInspectionRun(task.id, scope);
+      if (signal.aborted) return;
+      created = true;
       onNotice('已创建手动巡检运行。');
-      await load();
+      const page = await api.inspectionRuns(scope, {
+        runIds: [run_id],
+        signal
+      });
+      if (signal.aborted) return;
+      runs = mergeRuns(runs, page.items);
+      if (page.items.some((run) => !activeRun(run)))
+        void loadEventPage(false, true);
+      const currentSummary = await api.inspectionSummary(scope);
+      if (!signal.aborted) summary = currentSummary;
     } catch (error) {
-      onError(describeError(error, '创建巡检运行失败'));
+      if (!signal.aborted)
+        onError(
+          describeError(
+            error,
+            created ? '巡检已创建，刷新状态失败' : '创建巡检运行失败'
+          )
+        );
     } finally {
       busy = false;
     }
@@ -1019,13 +1053,12 @@
 <section class="content-grid">
   <section class="inspection-list-grid wide-panel">
     <section class="panel inspection-task-panel">
-      <div class="panel-heading inspection-task-heading">
+      <div class="panel-heading searchable-heading">
         <div class="inspection-heading-copy">
           <h2>巡检任务 <small>TASKS</small></h2>
           <p>{taskPageTotal} 条巡检任务</p>
         </div>
         <SearchInput
-          className="inspection-task-search"
           bind:value={taskQuery}
           fieldSearchable
           fieldOptions={taskSearchOptions}
@@ -1035,7 +1068,7 @@
           ariaLabel="搜索巡检任务"
           on:fields={(event) => (taskSearchFields = event.detail)}
         />
-        <div class="inspection-task-heading-actions">
+        <div class="searchable-heading-actions">
           <button
             class="secondary"
             type="button"
@@ -1046,15 +1079,24 @@
             }}
             data-tooltip="刷新巡检任务"
             aria-label="刷新巡检任务"
-            ><RefreshCw size={15} class={loading ? 'spin' : ''} />刷新</button
+            ><RefreshCw size={15} class={loading ? 'spin' : ''} /><span
+              >刷新</span
+            ></button
           ><button
             class="danger-button"
             type="button"
             disabled={busy || taskPageLoading || selectedTaskIds.length === 0}
             on:click={requestSelectedTasksDelete}
-            ><Trash2 size={15} />删除巡检任务</button
-          ><button class="primary" type="button" on:click={addTask}
-            ><Plus size={16} />新增巡检</button
+            aria-label="删除任务"
+            data-tooltip="删除任务"
+            ><Trash2 size={15} /><span>删除任务</span></button
+          ><button
+            class="primary"
+            type="button"
+            on:click={addTask}
+            aria-label="新增巡检"
+            data-tooltip="新增巡检"
+            ><Plus size={16} /><span>新增巡检</span></button
           >
         </div>
       </div>
@@ -1135,7 +1177,7 @@
                     on:click={() => void loadTaskRuns(task)}>重试</button
                   >{/if}
               </p>{/if}
-            {#each history as run}<article class="history-run">
+            {#each history as run (run.id)}<article class="history-run">
                 <div>
                   <strong
                     >{statusLabel(run.status)}{run.partial
@@ -1197,7 +1239,11 @@
                     </details>
                   {/if}
                   {#if run.execution_ids?.length}
-                    <details>
+                    <details
+                      on:toggle={(event) => {
+                        if (event.currentTarget.open) void loadRunEvidence(run);
+                      }}
+                    >
                       <summary>执行证据</summary>
                       {#if runEvidence[run.id]}
                         <ul>
@@ -1243,13 +1289,22 @@
                       {/if}
                     </details>
                   {/if}
-                  {#if run.report_markdown}<div
-                      class="inspection-report diagnosis-markdown"
+                  {#if run.report_markdown}
+                    <details
+                      on:toggle={(event) =>
+                        toggleReport(run, event.currentTarget.open)}
                     >
-                      {@html renderDiagnosisMarkdown(run.report_markdown, {
-                        citations: inspectionCitationSources(run)
-                      })}
-                    </div>{/if}{#if run.error_message}<p class="danger-text">
+                      <summary>巡检报告</summary>
+                      {#if openReports.has(run.id)}
+                        <div class="inspection-report diagnosis-markdown">
+                          {@html renderDiagnosisMarkdown(run.report_markdown, {
+                            citations: inspectionCitationSources(
+                              runEvidence[run.id]
+                            )
+                          })}
+                        </div>{/if}
+                    </details>
+                  {/if}{#if run.error_message}<p class="danger-text">
                       {run.error_message}
                     </p>{/if}
                 </div>
@@ -1361,16 +1416,6 @@
 {/if}
 
 <style>
-  .inspection-task-heading {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(170px, 250px) minmax(0, 1fr);
-    align-items: center;
-    gap: 12px;
-    height: 60px;
-    min-height: 60px;
-    padding: 10px 15px;
-    border-bottom: 1px solid var(--theme-divider);
-  }
   .inspection-task-panel {
     display: flex;
     flex-direction: column;
@@ -1407,22 +1452,6 @@
     color: var(--theme-fg-muted);
     font-size: 12px;
     line-height: 1.2;
-    white-space: nowrap;
-  }
-  .inspection-task-search {
-    width: 100%;
-  }
-  .inspection-task-heading-actions {
-    justify-content: flex-end;
-    gap: 8px;
-    min-width: 0;
-  }
-  .inspection-task-heading-actions button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    flex: 0 0 auto;
     white-space: nowrap;
   }
   .inspection-event-filter {
@@ -1566,11 +1595,6 @@
   .inspection-assignment-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .inspection-task-heading-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
   .inspection-description-actions {
     display: flex;
     align-items: center;
@@ -1594,19 +1618,6 @@
     max-height: min(800px, calc(100vh - 32px));
   }
   @media (max-width: 760px) {
-    .inspection-task-heading {
-      grid-template-columns: minmax(0, 1fr) auto;
-      row-gap: 10px;
-      height: auto;
-      min-height: 60px;
-    }
-    .inspection-task-search {
-      grid-column: 1 / -1;
-      grid-row: 2;
-    }
-    .inspection-task-heading-actions {
-      justify-content: flex-end;
-    }
     .inspection-primary-fields {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -1637,11 +1648,6 @@
     }
   }
   @media (max-width: 640px) {
-    .inspection-task-heading-actions button {
-      min-height: 33px;
-      padding-right: 9px;
-      padding-left: 9px;
-    }
     .inspection-primary-fields {
       grid-template-columns: 1fr;
     }

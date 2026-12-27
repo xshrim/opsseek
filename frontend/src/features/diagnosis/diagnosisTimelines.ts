@@ -5,6 +5,7 @@ import type {
   DiagnosisSnapshot
 } from '../../lib/api';
 import {
+  diagnosisJSONText as jsonText,
   diagnosisDurationMilliseconds,
   diagnosisMilliseconds,
   diagnosisStatusLabel
@@ -81,21 +82,6 @@ export function diagnosisEvidenceTimeline(
   const userMessages = [...(snapshot.messages ?? [])].filter(
     (message) => message.role === 'user'
   );
-  const jsonText = (value: unknown, fallback = '暂无数据') => {
-    if (value === undefined || value === null) return fallback;
-    if (typeof value === 'string') {
-      try {
-        return JSON.stringify(JSON.parse(value), null, 2);
-      } catch {
-        return value;
-      }
-    }
-    try {
-      return JSON.stringify(value, null, 2) ?? fallback;
-    } catch {
-      return fallback;
-    }
-  };
   const toolName = (value: unknown) => String(value ?? '').trim() || '受控工具';
   const collectedEvidence = (snapshot.evidence ?? []).map((evidence) => ({
     id: evidence.id,
@@ -539,21 +525,7 @@ export function diagnosisAnswerView(
     type.startsWith('knowledge.')
       ? `tool.${type.slice('knowledge.'.length)}`
       : type;
-  const jsonText = (value: unknown, fallback = '{}') => {
-    if (value === undefined || value === null) return fallback;
-    if (typeof value === 'string') {
-      try {
-        return JSON.stringify(JSON.parse(value), null, 2);
-      } catch {
-        return value;
-      }
-    }
-    try {
-      return JSON.stringify(value, null, 2) ?? fallback;
-    } catch {
-      return fallback;
-    }
-  };
+  const detailText = (value: unknown) => jsonText(value, '{}');
   const objectValue = (value: unknown): Record<string, unknown> =>
     value && typeof value === 'object' && !Array.isArray(value)
       ? (value as Record<string, unknown>)
@@ -573,7 +545,7 @@ export function diagnosisAnswerView(
     if (task.status === 'queued') return '等待子智能体开始调查。';
     if (task.status === 'running')
       return '子智能体正在调查，完成后将显示证据和结论。';
-    return jsonText({
+    return detailText({
       facts: task.result?.facts ?? [],
       unchecked: task.result?.unchecked ?? [],
       inferences: task.result?.inferences ?? [],
@@ -591,7 +563,7 @@ export function diagnosisAnswerView(
     if (typeof detail.purpose === 'string' && detail.purpose.trim())
       action.purpose = detail.purpose.trim();
     if (detail.arguments !== undefined)
-      action.input = jsonText(detail.arguments);
+      action.input = detailText(detail.arguments);
     if (lifecycle === 'tool.started') {
       action.startedAt = at;
       action.status = '执行中';
@@ -613,8 +585,8 @@ export function diagnosisAnswerView(
               : '失败，正在重新评估';
       action.output =
         detail.output === undefined
-          ? jsonText(detail.error ? { error: detail.error } : {})
-          : jsonText(detail.output);
+          ? detailText(detail.error ? { error: detail.error } : {})
+          : detailText(detail.output);
       if (!nested)
         action.elapsed = diagnosisDurationMilliseconds(
           diagnosisMilliseconds(
@@ -689,10 +661,10 @@ export function diagnosisAnswerView(
         ),
         elapsed: diagnosisDurationMilliseconds(Number(payload.elapsed_ms ?? 0)),
         iteration,
-        input: jsonText({
+        input: detailText({
           evicted_message_count: Number(payload.evicted_message_count ?? 0)
         }),
-        output: jsonText({ compacted_observations: compacted }),
+        output: detailText({ compacted_observations: compacted }),
         createdAt: event.created_at,
         updatedAt: event.created_at
       });
@@ -734,7 +706,7 @@ export function diagnosisAnswerView(
           )
         );
       item.detail = investigationFailureDetail(task);
-      item.input = jsonText({
+      item.input = detailText({
         reason: task.reason,
         expected: task.expected,
         expert: task.expert,
@@ -791,7 +763,7 @@ export function diagnosisAnswerView(
           input:
             detail.arguments === undefined
               ? undefined
-              : jsonText(detail.arguments),
+              : detailText(detail.arguments),
           output: '等待工具执行结果…',
           createdAt: event.created_at,
           updatedAt: event.created_at
@@ -841,7 +813,7 @@ export function diagnosisAnswerView(
         input:
           payload.arguments === undefined
             ? undefined
-            : jsonText(payload.arguments),
+            : detailText(payload.arguments),
         output: '等待工具执行结果…',
         createdAt: event.created_at,
         updatedAt: event.created_at

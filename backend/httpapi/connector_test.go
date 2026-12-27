@@ -48,6 +48,48 @@ func TestConnectionDraftRoutes(t *testing.T) {
 	}
 }
 
+type draftProbeStub struct {
+	connector.Service
+	calls int
+}
+
+func (s *draftProbeStub) TestResourceDraft(_ context.Context, _ connector.ResourceDraft) error {
+	s.calls++
+	return nil
+}
+
+func TestDraftProbePermissions(t *testing.T) {
+	for _, tc := range []struct {
+		body    string
+		allowed authorization.Permission
+		success bool
+	}{
+		{`{"kind":"Repository","form":"Git"}`, authorization.ResourceCreate, true},
+		{`{"kind":"Repository","form":"Git","resource_id":"repo"}`, authorization.ResourceCreate, false},
+		{`{"kind":"KnowledgeBase","form":"Direct","resource_id":"kb"}`, authorization.ResourceUpdate, true},
+		{`{"kind":"KnowledgeBase","form":"Agent","resource_id":"kb"}`, authorization.ResourceUpdate, false},
+	} {
+		router := chi.NewRouter()
+		service := &draftProbeStub{}
+		registerConnectorRoutes(router, service, nil, func(permission authorization.Permission) func(http.Handler) http.Handler {
+			return func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if permission != tc.allowed {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
+					next.ServeHTTP(w, r)
+				})
+			}
+		})
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/connection-tests/resource-draft", strings.NewReader(tc.body)))
+		if tc.success && (w.Code != http.StatusOK || service.calls != 1) || !tc.success && (w.Code != http.StatusForbidden || service.calls != 0) {
+			t.Errorf("%s: status %d, probes %d", tc.body, w.Code, service.calls)
+		}
+	}
+}
+
 func TestDraftUsesTypedInputAndHidesCredentials(t *testing.T) {
 	var calls int
 	h := draftTest(func(ctx context.Context, input connector.RedisDraftInput) error {

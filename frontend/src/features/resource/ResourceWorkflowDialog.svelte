@@ -39,7 +39,8 @@
   } from './resourceWorkflow';
   import {
     publishBundle,
-    repositoryConfigurationError
+    repositoryConfigurationError,
+    repositoryProbeError
   } from './repositoryWorkflow';
   import { mcpHeadersError } from './mcpWorkflow';
   import {
@@ -150,7 +151,13 @@
       ? editor.state.workflowError || editor.state.previewMessage
       : '';
   $: uploading = editor?.group === 'repository' && editor.state.bundleUploading;
-  $: savedCredential = Boolean(editing && original?.credential_configured);
+  $: savedCredential = Boolean(
+    editing &&
+    original?.credential_configured &&
+    (!isKnowledgeBase ||
+      (original.config.source_type === resourceConfigValues.source_type &&
+        original.config.base_url === resourceConfigValues.base_url?.trim()))
+  );
   $: scopeOptions = editing
     ? resourceUpdateScopeOptions
     : resourceCreateScopeOptions;
@@ -231,10 +238,13 @@
     field?.scrollIntoView?.({ block: 'nearest' });
     field?.focus();
   }
-  let artifactResult: ResourceDraftTestState | null = null;
+  let schemaResult: ResourceDraftTestState | null = null;
   $: if (
-    isArtifact &&
+    !editor &&
     [
+      scopeId,
+      form,
+      schemaMcpId,
       resourceConfigValues,
       resourceSensitiveValues,
       artifactTLSCA,
@@ -243,45 +253,62 @@
       artifactSkipTLSVerify
     ].length
   )
-    artifactResult = null;
-  async function checkArtifact() {
-    if (!resourceSchemaConfigurationComplete()) {
+    schemaResult = null;
+  async function checkSchema() {
+    const local =
+      isKnowledgeBase && resourceConfigValues.source_type === 'local';
+    const discovery = local && isAgent && !editing;
+    const valid = local
+      ? isAgent
+        ? !!schemaMcpId
+        : resourceConfigValues.embedding_model?.trim() &&
+          resourceConfigValues.embedding_provider_id?.trim()
+      : resourceSchemaConfigurationComplete();
+    if (!valid || !scopeId) {
       resourceBasicConfigurationAttempted = true;
+      schemaResult = {
+        error: !scopeId
+          ? '请选择资源级别'
+          : isAgent && !schemaMcpId
+            ? '请选择关联 MCP'
+            : '请补全必填连接配置'
+      };
       await showInvalid();
       return;
     }
     const id = ++generation;
-    artifactResult = { busy: true };
+    schemaResult = { busy: true };
     try {
+      const body = local
+        ? {
+            form,
+            scope_id: scopeId,
+            agent_ref: isAgent ? schemaMcpId : undefined,
+            config: {
+              source_type: 'local',
+              embedding_model: resourceConfigValues.embedding_model,
+              embedding_provider_id: resourceConfigValues.embedding_provider_id
+            }
+          }
+        : schemaBody();
       const result = await api.testResourceDraft(
-        'Artifact',
+        resourceKind,
         editing ? (original?.id ?? '') : '',
-        schemaBody()
+        body
       );
-      if (id === generation && artifactResult?.busy)
-        artifactResult = {
+      if (id === generation && schemaResult?.busy)
+        schemaResult = {
           status: result.status,
           error: result.message,
-          latency: result.latency_ms
+          latency: result.latency_ms,
+          discoveryOnly: discovery
         };
     } catch (error) {
-      if (id === generation)
-        artifactResult = {
-          error: describeResourceError(error, '仓库连接失败')
-        };
+      if (id === generation && schemaResult?.busy)
+        schemaResult = { error: describeResourceError(error, '连接测试失败') };
     }
   }
-  $: check = editor?.check
-    ? editor.state.draftTest
-    : isArtifact
-      ? artifactResult
-      : null;
-  $: checkUnavailable =
-    isArtifact || editor?.check
-      ? undefined
-      : editor?.group === 'repository'
-        ? '请通过仓库预览检查内容是否可读'
-        : '此资源暂不支持保存前测试连接';
+  $: check = editor ? editor.state.draftTest : schemaResult;
   $: checkMessage = connectionMessage(check);
   function connectionMessage(result: ResourceDraftTestState | null) {
     if (!result || result.busy) return '';
@@ -292,13 +319,19 @@
         '连接失败，服务未返回异常原因'
       );
     const ms = result.latency;
-    return `连接正常 · ${ms !== undefined && ms >= 1000 ? ms / 1000 + 's' : ms + 'ms'}`;
+    return `${result.discoveryOnly ? 'MCP 连接正常，检索工具可用' : '连接正常'} · ${ms !== undefined && ms >= 1000 ? ms / 1000 + 's' : ms + 'ms'}`;
   }
   async function testConnection(current: ResourceEditor) {
-    if (!current.check || current.state.draftTest?.busy || busy) return;
-    if (!current.valid(mcpServers)) {
+    if (current.state.draftTest?.busy || busy) return;
+    const reason =
+      current.group === 'repository'
+        ? repositoryProbeError(current.state, form, scopeId)
+        : current.valid(mcpServers)
+          ? ''
+          : '请补全必填项并检查连接配置';
+    if (reason) {
       current.state.configurationAttempted = true;
-      current.state.draftTest = { error: '请补全必填项并检查连接配置' };
+      current.state.draftTest = { error: reason };
       editor = current;
       void showInvalid();
       return;
@@ -309,7 +342,7 @@
     const started = performance.now();
     let result: ResourceDraftTestState;
     try {
-      result = await current.check();
+      result = await current.check(metadata);
       if (result.status === 'succeeded' && result.latency == null)
         result.latency = Math.round(performance.now() - started);
     } catch (error) {
@@ -334,6 +367,8 @@
         password,
         selectedBranch,
         selectedCommit,
+        draftId,
+        defaultBranch,
         bundleFile
       } = current.state;
       return {
@@ -342,16 +377,23 @@
         password,
         selectedBranch,
         selectedCommit,
+        draftId,
+        defaultBranch,
         bundleFile
       };
     }
     return fields;
   }
+  let lastScope = scopeId;
   const initialConnection = structuredClone(connectionDraft(editor));
   let lastConnection = initialConnection;
-  $: if (editor && editor.check) {
+  $: if (editor) {
     const current = connectionDraft(editor);
-    if (Object.keys(changedFields(lastConnection, current)).length) {
+    if (
+      lastScope !== scopeId ||
+      Object.keys(changedFields(lastConnection, current)).length
+    ) {
+      lastScope = scopeId;
       lastConnection = structuredClone(current);
       if (editor.state.draftTest) editor.state.draftTest = null;
     }
@@ -658,10 +700,8 @@
           <button
             class="primary modal-action"
             type="button"
-            disabled={busy || (!isArtifact && !editor?.check) || check?.busy}
-            data-tooltip={checkUnavailable}
-            on:click={() =>
-              isArtifact ? checkArtifact() : editor && testConnection(editor)}
+            disabled={busy || check?.busy}
+            on:click={() => (editor ? testConnection(editor) : checkSchema())}
             >{check?.busy ? '测试中…' : '连接测试'}</button
           >
         </div>

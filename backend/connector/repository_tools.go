@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-func (s *Service) testRepositoryBundle(ctx context.Context, item resource.Resource) error {
+func (s *Service) testRepositoryBundle(ctx context.Context, item resource.Resource, branch string) error {
 	config := item.Config
 	backend := strings.ToLower(strings.TrimSpace(s.repositoryStorage.Backend))
 	if backend == "" {
@@ -33,41 +33,37 @@ func (s *Service) testRepositoryBundle(ctx context.Context, item resource.Resour
 		path = filepath.Join(s.repositoryStorage.Root, storageKey)
 	}
 	in := rt.ConnectionInput{Path: path, StorageBackend: backend, StorageKey: storageKey, S3Endpoint: s.repositoryStorage.Endpoint, S3Bucket: s.repositoryStorage.Bucket, S3Prefix: s.repositoryStorage.Prefix, S3AccessKey: s.repositoryStorage.AccessKey, S3SecretKey: s.repositoryStorage.SecretKey, S3UseSSL: s.repositoryStorage.UseSSL, Postgres: s.postgresPool, Cache: s.repositoryStorage.Cache, TimeoutSeconds: s.repositoryTimeoutSeconds(item)}
-	endpoint := stringValue(config, "endpoint")
-	branch, commitID := rt.ParseEndpointSelection("Bundle", "", endpoint)
-	if endpoint != "" && branch == "" {
-		return errors.New("invalid Repository Bundle branch and commit selection")
-	}
-	if branch == "" {
-		_, err := rt.Branches(ctx, in)
-		return err
-	}
-	_, err := rt.ResolveBranchCommit(ctx, in, branch, commitID)
-	return err
+	return rt.CheckBundle(ctx, in, branch)
 }
-func (s *Service) testRepositoryGit(ctx context.Context, item resource.Resource) error {
-	in := rt.ConnectionInput{URL: stringValue(item.Config, "url"), TimeoutSeconds: s.repositoryTimeoutSeconds(item)}
-	if reader, ok := s.resources.(secretReader); ok {
-		if raw, err := reader.RevealSecret(ctx, item.ID); err == nil && len(raw) > 0 {
-			var credential struct{ Username, Password string }
-			if json.Unmarshal(raw, &credential) == nil {
-				in.Username, in.Password = credential.Username, credential.Password
-			}
+
+func (s *Service) checkRepository(ctx context.Context, item resource.Resource, fields map[string]any, draftID string) error {
+	branch := stringValue(item.Config, "default_branch")
+	rawURL := stringValue(item.Config, "url")
+	if endpoint := stringValue(item.Config, "endpoint"); endpoint != "" {
+		branch, _ = rt.ParseEndpointSelection(item.Form, rawURL, endpoint)
+		if branch == "" {
+			return errors.New("invalid repository branch selection")
 		}
 	}
-	endpoint := stringValue(item.Config, "endpoint")
-	branch, commitID := rt.ParseEndpointSelection("Git", in.URL, endpoint)
-	if endpoint != "" && branch == "" {
-		return errors.New("invalid Git Repository branch and commit selection")
-	}
-	if branch == "" {
-		branch = stringValue(item.Config, "default_branch")
-	}
-	if commitID == "" {
-		in.CloneDepth = 20
-	}
-	return rt.ValidateRepositorySelection(ctx, in, branch, commitID)
+	return s.executeRepositoryTest(ctx, item, func(ctx context.Context) error {
+		switch item.Form {
+		case "Git":
+			password, _ := fields["password"].(string)
+			return rt.CheckRemote(ctx, rt.ConnectionInput{URL: rawURL, Username: stringValue(fields, "username"), Password: password, TimeoutSeconds: s.repositoryTimeoutSeconds(item)}, branch)
+		case "Bundle":
+			if draftID != "" {
+				if s.CheckBundleDraft == nil {
+					return errors.New("Bundle draft service unavailable")
+				}
+				return s.CheckBundleDraft(ctx, item.ID, draftID, branch)
+			}
+			return s.testRepositoryBundle(ctx, item, branch)
+		default:
+			return invalid("unsupported repository form")
+		}
+	})
 }
+
 func (s *Service) resolveRepositoryTools(ctx context.Context, item a.ContextResource, add engineToolAdder, setCleanup func(func() error)) error {
 	if strings.EqualFold(strings.TrimSpace(item.Form), "agent") {
 		return fmt.Errorf("Repository agent resources must use the MCP provider")

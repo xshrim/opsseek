@@ -7,27 +7,45 @@ import (
 )
 
 func TestSharedResourceRequiresAllBindings(t *testing.T) {
-	req := Request{Context: ContextRequest{ResourceIDs: []string{"db"}, BindingOptions: BindingOptions{"db": {{"database": "orders"}, {"database": "billing"}}}, DynamicResources: true, RequireCoverage: true}}
+	req := Request{Context: ContextRequest{ResourceIDs: []string{"db"}, BindingOptions: BindingOptions{"db": {{Locator: map[string]any{"database": "orders"}}, {Locator: map[string]any{"database": "billing"}}}}, DynamicResources: true, RequireCoverage: true}}
 	runtime := Runtime{resolver: fakeRuntimeContextResolver{resolved: ResolvedContext{Resources: []ContextResource{{ID: "db", Kind: "PostgreSQL"}}}}}
 	closeContext, err := runtime.setupDynamicContext(t.Context(), &req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeContext()
-	load, finish := req.InternalTools[0], req.InternalTools[1]
-	args := map[string]any{"resource_ref": "target_1"}
-	if _, err = load.Invoke(t.Context(), args); err == nil {
-		t.Fatal("ambiguous load")
-	}
+	load, finish := req.InternalTools[1], req.InternalTools[2]
 	for i := 1; i <= 2; i++ {
-		args["binding"] = i
+		key := fmt.Sprintf("target_%d", i)
+		args := map[string]any{"targets": []string{key}}
 		if _, err = load.Invoke(t.Context(), args); err != nil {
 			t.Fatal(err)
 		}
-		req.Context.coverage.observe(ToolObservation{ResourceID: "db", EvidenceID: fmt.Sprint(i), Status: StatusSucceeded, ToolName: "read"})
-		_, err = finish.Invoke(t.Context(), map[string]any{"resource_ref": "target_1", "status": "complete"})
-		if (err == nil) != (i == 2) {
-			t.Fatalf("binding %d completion %v", i, err)
+		args["status"] = "complete"
+		if _, err = finish.Invoke(t.Context(), args); err == nil {
+			t.Fatal("accepted evidence from another binding")
+		}
+		req.Context.coverage.observe(ToolObservation{Target: key, ResourceID: "db", EvidenceID: fmt.Sprint(i), Status: StatusSucceeded, ToolName: "read"})
+		if _, err = finish.Invoke(t.Context(), args); err != nil {
+			t.Fatal(err)
+		}
+		states := req.Context.coverage.snapshot(false, true)
+		if len(states) != 1 || len(states[0].Targets) != 2 || (states[0].Status == "succeeded") != (i == 2) || len(states[0].EvidenceIDs) != i {
+			t.Fatalf("binding %d: %+v", i, states)
+		}
+	}
+}
+
+func TestDelegatedEvidenceCountsOnlyForDiagnosticTracking(t *testing.T) {
+	for _, strict := range []bool{false, true} {
+		coverage := newExecutionCoverage()
+		coverage.add("db", "target_1")
+		request := Request{Context: ContextRequest{coverage: coverage, TrackTargetStates: true, RequireCoverage: strict}}
+		lifecycle := newExecutionLifecycle(t.Context(), &Runtime{}, &request)
+		ShareDelegatedEvidence(lifecycle.ctx, []EvidenceReference{{Type: "tool", Target: "target_1", ResourceID: "db", ID: "e1", Status: StatusSucceeded}})
+		state := coverage.snapshot(false, strict)[0]
+		if strict && state.Status != "not_checked" || !strict && (state.Status != "observed" || state.ToolCalls != 1 || len(state.EvidenceIDs) != 1) {
+			t.Fatalf("strict=%v state=%+v", strict, state)
 		}
 	}
 }
@@ -36,18 +54,18 @@ func TestCoverageRequiresExplicitCompletionAndMatchingEvidence(t *testing.T) {
 	coverage := newExecutionCoverage()
 	coverage.add("one", "target_1")
 	coverage.add("two", "target_2")
-	coverage.observe(ToolObservation{ResourceID: "one", EvidenceID: "one-ok", ToolName: "read", CallSequence: 1, Status: StatusSucceeded})
-	coverage.observe(ToolObservation{ResourceID: "two", EvidenceID: "two-ok", ToolName: "read", CallSequence: 2, Status: StatusSucceeded})
-	coverage.observe(ToolObservation{ResourceID: "one", EvidenceID: "one-timeout", ToolName: "read", Arguments: map[string]any{"attachment": "other"}, CallSequence: 3, Status: StatusFailed})
+	coverage.observe(ToolObservation{Target: "target_1", ResourceID: "one", EvidenceID: "one-ok", ToolName: "read", CallSequence: 1, Status: StatusSucceeded})
+	coverage.observe(ToolObservation{Target: "target_2", ResourceID: "two", EvidenceID: "two-ok", ToolName: "read", CallSequence: 2, Status: StatusSucceeded})
+	coverage.observe(ToolObservation{Target: "target_1", ResourceID: "one", EvidenceID: "one-timeout", ToolName: "read", Arguments: map[string]any{"attachment": "other"}, CallSequence: 3, Status: StatusFailed})
 	if coverage.snapshot(false, true)[0].Status != "failed" {
 		t.Fatal("a tool call was mistaken for a completed target")
 	}
-	finish := coverage.finishTool(map[string]string{"target_1": "one", "target_2": "two"})
-	args := map[string]any{"resource_ref": "target_1", "status": "complete"}
+	finish := coverage.finishTool()
+	args := map[string]any{"targets": []string{"target_1"}, "status": "complete"}
 	if _, err := finish.Invoke(t.Context(), args); err == nil {
 		t.Fatal("accepted completion despite an unresolved tool failure")
 	}
-	coverage.observe(ToolObservation{ResourceID: "one", EvidenceID: "one-retry", ToolName: "read", Arguments: map[string]any{"attachment": "other"}, CallSequence: 4, Status: StatusSucceeded})
+	coverage.observe(ToolObservation{Target: "target_1", ResourceID: "one", EvidenceID: "one-retry", ToolName: "read", Arguments: map[string]any{"attachment": "other"}, CallSequence: 4, Status: StatusSucceeded})
 
 	if _, err := finish.Invoke(t.Context(), args); err != nil {
 		t.Fatal(err)
@@ -62,12 +80,12 @@ func TestCoverageSnapshotCanReportObservedTargetsWithoutCompletenessRequirement(
 	coverage.add("observed", "target_1")
 	coverage.add("unread", "target_2")
 	coverage.observe(ToolObservation{
-		ResourceID: "observed",
+		Target: "target_1", ResourceID: "observed",
 		EvidenceID: "evidence-1",
 		ToolName:   "read_status",
 		Status:     StatusSucceeded,
 	})
-	coverage.selectBinding("unread", 1)
+	coverage.loaded("target_2", true)
 
 	states := coverage.snapshot(false, false)
 	if len(states) != 2 {
@@ -84,7 +102,7 @@ func TestCoverageSnapshotCanReportObservedTargetsWithoutCompletenessRequirement(
 func TestStrictCoverageRejectsLoadedContextWithoutCompletedCheck(t *testing.T) {
 	coverage := newExecutionCoverage()
 	coverage.add("target", "target_1")
-	coverage.selectBinding("target", 1)
+	coverage.loaded("target_1", true)
 
 	state := coverage.snapshot(false, true)[0]
 	if state.Status != "failed" || state.ErrorCode != "outcome_not_recorded" {
@@ -100,7 +118,7 @@ func TestCoverageCanRegisterTargetsWhileRecordingObservations(t *testing.T) {
 			resourceID := fmt.Sprintf("resource-%d", index)
 			coverage.add(resourceID, fmt.Sprintf("target_%d", index+1))
 			coverage.observe(ToolObservation{
-				ResourceID: resourceID,
+				Target: fmt.Sprintf("target_%d", index+1), ResourceID: resourceID,
 				EvidenceID: fmt.Sprintf("evidence-%d", index),
 				ToolName:   "read_status",
 				Status:     StatusSucceeded,
@@ -121,13 +139,13 @@ func TestCoverageCanRegisterTargetsWhileRecordingObservations(t *testing.T) {
 }
 
 func TestFinishCheckNeedsOwnCompleteObservation(t *testing.T) {
-	for _, obs := range []ToolObservation{{ResourceID: "two", EvidenceID: "e", Status: StatusSucceeded}, {ResourceID: "one", Status: StatusSucceeded}, {ResourceID: "one", EvidenceID: "e", Status: StatusSucceeded, Result: ToolResult{Truncated: true}}} {
+	for _, obs := range []ToolObservation{{Target: "target_2", ResourceID: "two", EvidenceID: "e", Status: StatusSucceeded}, {Target: "target_1", ResourceID: "one", Status: StatusSucceeded}, {Target: "target_1", ResourceID: "one", EvidenceID: "e", Status: StatusSucceeded, Result: ToolResult{Truncated: true}}} {
 		c := newExecutionCoverage()
 		c.add("one", "target_1")
 		c.add("two", "target_2")
 		c.observe(obs)
-		finish := c.finishTool(map[string]string{"target_1": "one"})
-		if _, err := finish.Invoke(t.Context(), map[string]any{"resource_ref": "target_1", "status": "complete"}); err == nil {
+		finish := c.finishTool()
+		if _, err := finish.Invoke(t.Context(), map[string]any{"targets": []string{"target_1"}, "status": "complete"}); err == nil {
 			t.Fatalf("accepted %+v", obs)
 		}
 	}

@@ -246,16 +246,25 @@ it('previews an existing bundle, preserves it on the same page and updates once'
   vi.stubGlobal('fetch', fetchMock);
   const update = vi.spyOn(api, 'updateResource').mockResolvedValue(resource);
   open('Repository', 'Bundle', resource);
-  expect(
-    document.querySelector<HTMLButtonElement>(
-      '.resource-section-heading button.primary'
-    )?.disabled
-  ).toBe(true);
+  const check = vi
+    .spyOn(api, 'testResourceDraft')
+    .mockResolvedValue({ status: 'succeeded', message: 'ok', latency_ms: 12 });
   await vi.waitFor(() =>
     expect(document.body.textContent).toContain('README.md')
   );
 
-  expect(document.body.textContent).toContain('README.md');
+  click('.resource-section-heading .primary');
+  await vi.waitFor(() =>
+    expect(check).toHaveBeenCalledWith(
+      'Repository',
+      'repo',
+      expect.objectContaining({
+        form: 'Bundle',
+        config: { default_branch: 'main' }
+      })
+    )
+  );
+  expect(onSaved).not.toHaveBeenCalled();
   click();
   await vi.waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
   expect(fetchMock).toHaveBeenCalledOnce();
@@ -660,6 +669,49 @@ it.each([
   }
 );
 
+it('tests Git access before preview without requiring a selected commit', async () => {
+  const check = vi
+    .spyOn(api, 'testResourceDraft')
+    .mockResolvedValue({ status: 'succeeded', message: 'ok', latency_ms: 15 });
+  open('Repository', 'Git');
+  input('.git-url-field input', 'https://example.org/repo');
+  click('.resource-section-heading .primary');
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain('连接正常 · 15ms')
+  );
+  expect(check).toHaveBeenCalledWith(
+    'Repository',
+    '',
+    expect.objectContaining({
+      form: 'Git',
+      scope_id: 'scope',
+      config: expect.objectContaining({ url: 'https://example.org/repo' })
+    })
+  );
+  input('.git-url-field input', 'https://example.org/other');
+  expect(document.body.textContent).not.toContain('连接正常');
+});
+it('checks local embedding configuration without sending or requiring documents', async () => {
+  const check = vi
+    .spyOn(api, 'testResourceDraft')
+    .mockResolvedValue({ status: 'succeeded', message: 'ok', latency_ms: 12 });
+  open('KnowledgeBase', 'Direct', undefined, [knowledgeSchema]);
+  input('.embedding input', 'model');
+  input('.embedding label:last-child input', 'provider');
+  click('.resource-section-heading .primary');
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain('连接正常 · 12ms')
+  );
+  expect(check.mock.calls[0][2].config).not.toHaveProperty('documents');
+  input('.embedding input', 'other');
+  expect(document.body.textContent).not.toContain('连接正常');
+});
+it('reports a missing Bundle instead of disabling the test button', () => {
+  open('Repository', 'Bundle');
+  click('.resource-section-heading .primary');
+  expect(document.body.textContent).toContain('请先上传 Bundle 文件');
+});
+
 it('uses the upload result for the preview and saves the same resource without creating a duplicate', async () => {
   const upload = vi.spyOn(repository, 'uploadBundle').mockResolvedValue({
     id: 'draft',
@@ -694,6 +746,21 @@ it('uses the upload result for the preview and saves the same resource without c
     expect(document.body.textContent).toContain('uploaded.txt')
   );
   expect(upload).toHaveBeenCalledOnce();
+  const check = vi
+    .spyOn(api, 'testResourceDraft')
+    .mockResolvedValue({ status: 'succeeded', message: 'ok', latency_ms: 12 });
+  click('.resource-section-heading .primary');
+  await vi.waitFor(() =>
+    expect(check).toHaveBeenCalledWith(
+      'Repository',
+      '',
+      expect.objectContaining({
+        form: 'Bundle',
+        draft_id: 'draft',
+        config: { default_branch: 'main' }
+      })
+    )
+  );
   expect(publish).not.toHaveBeenCalled();
   expect(update).not.toHaveBeenCalled();
   click();

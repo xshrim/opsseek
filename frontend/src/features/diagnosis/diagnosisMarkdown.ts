@@ -1,3 +1,4 @@
+import markedCjkFriendly from 'marked-cjk-friendly';
 import hljs from 'highlight.js/lib/common';
 import { Marked, type RendererObject } from 'marked';
 
@@ -11,6 +12,10 @@ export type DiagnosisMarkdownCitation = {
   href?: string;
   kind?: 'evidence' | 'knowledge';
 };
+
+export function createDiagnosisMarkdown(renderer?: RendererObject) {
+  return new Marked({ gfm: true, breaks: true, renderer }, markedCjkFriendly());
+}
 
 function escapeHTML(text: string) {
   return text
@@ -44,7 +49,7 @@ function renderCode(
     return `<div class="diagnosis-mermaid" data-mermaid-source="${encoded}" aria-label="Mermaid 图"><div class="diagnosis-mermaid-fallback">${renderCode(source, '')}</div></div>`;
   }
   let rendered = escapeHTML(source);
-  if (normalized && normalized !== 'mermaid') {
+  if (normalized && normalized !== 'mermaid' && hljs.getLanguage(normalized)) {
     try {
       rendered = hljs.highlight(source, {
         language: normalized,
@@ -110,7 +115,7 @@ export function renderDiagnosisMarkdown(
       return `<a href="${escapeHTML(safeHref)}"${titleAttr} target="_blank" rel="noreferrer">${label}</a>`;
     }
   };
-  const parser = new Marked({ gfm: true, breaks: true, renderer });
+  const parser = createDiagnosisMarkdown(renderer);
   try {
     return parser.parse(normalizeDiagnosisMarkdown(value), {
       async: false

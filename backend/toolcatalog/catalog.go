@@ -168,9 +168,14 @@ func objectName(kind string) string {
 }
 func ListObject(object string) []Tool {
 	object = objectName(object)
-	for _, group := range List() {
+	ensureToolContracts()
+	for _, group := range toolContracts.groups {
 		if group.Object == strings.TrimSpace(object) {
-			return group.Tools
+			items := make([]Tool, len(group.Tools))
+			for i, item := range group.Tools {
+				items[i] = cloneTool(item)
+			}
+			return items
 		}
 	}
 	return nil

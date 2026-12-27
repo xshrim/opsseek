@@ -7,6 +7,7 @@ import type {
 import type { RepositoryBranchRevision } from './repositoryPreview';
 
 export type ResourceDraftTestState = {
+  discoveryOnly?: boolean;
   busy?: boolean;
   status?: string;
   message?: string;

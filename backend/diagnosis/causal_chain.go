@@ -41,7 +41,7 @@ func (o *Orchestrator) compileCausalChain(ctx context.Context, session Session, 
 	if len(evidence) == 0 {
 		return fallbackCausalChain(session.ID, run.ID, conclusion, evidence), nil
 	}
-	observations := causalObservationInput(ctx, o.store, session.ID, run.ID)
+	observations := causalObservationInput(ctx, o.store, session.ID, run)
 	observationIDs := make(map[string]struct{}, len(observations))
 	for _, item := range observations {
 		if id := strings.TrimSpace(item["id"]); id != "" {
@@ -105,8 +105,8 @@ func causalEvidenceInput(evidence []Evidence) []map[string]any {
 	return items
 }
 
-func causalObservationInput(ctx context.Context, store Store, sessionID, runID string) []map[string]string {
-	events, err := store.RecentEvents(ctx, sessionID, runID, causalChainMaxObservations)
+func causalObservationInput(ctx context.Context, store Store, sessionID string, run Run) []map[string]string {
+	events, err := store.RecentEvents(ctx, sessionID, run.ID, run.Attempt, causalChainMaxObservations)
 	if err != nil {
 		return nil
 	}
@@ -185,7 +185,7 @@ func validateCausalDraft(sessionID, runID string, draft causalChainDraft, eviden
 		}
 		link.Confidence = normalizedConfidence(link.Confidence)
 	}
-	return CausalChain{SessionID: sessionID, RunID: runID, Status: "active", Summary: safeText(strings.TrimSpace(draft.Summary), 1600), Nodes: draft.Nodes, Links: draft.Links}, true
+	return CausalChain{SessionID: sessionID, RunID: runID, Status: "complete", Summary: safeText(strings.TrimSpace(draft.Summary), 1600), Nodes: draft.Nodes, Links: draft.Links}, true
 }
 
 func fallbackCausalChain(sessionID, runID, conclusion string, evidence []Evidence) CausalChain {

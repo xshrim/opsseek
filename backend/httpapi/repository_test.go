@@ -201,6 +201,9 @@ func TestCreateAndUploadBundleCreatesResourceOnlyAfterSuccessfulUpload(t *testin
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 
+	if !strings.Contains(response.Body.String(), `"connection_test":true`) {
+		t.Fatalf("connection test unavailable: %s", response.Body.String())
+	}
 	if response.Code != http.StatusCreated {
 		t.Fatalf("POST bundle create response = %d, want %d: %s", response.Code, http.StatusCreated, response.Body.String())
 	}

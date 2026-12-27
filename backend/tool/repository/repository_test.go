@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -360,11 +362,11 @@ func TestRepositoryRevisionsMarksDefaultAndResolvesCommitOnBranch(t *testing.T) 
 	if err != nil || resolved != first {
 		t.Fatalf("ResolveBranchCommit() = %q, %v; want %q", resolved, err, first)
 	}
-	if err := ValidateRepositorySelection(context.Background(), ConnectionInput{Path: d}, "main", first); err != nil {
-		t.Fatalf("ValidateRepositorySelection() error = %v", err)
+	if err := CheckBundle(t.Context(), ConnectionInput{Path: d, StorageBackend: "local"}, "main"); err != nil {
+		t.Fatal(err)
 	}
-	if err := ValidateRepositorySelection(context.Background(), ConnectionInput{Path: d}, "", ""); err != nil {
-		t.Fatalf("ValidateRepositorySelection() default selection error = %v", err)
+	if err := CheckBundle(t.Context(), ConnectionInput{Path: d, StorageBackend: "local"}, "missing"); err == nil {
+		t.Fatal("missing branch accepted")
 	}
 	preview, err := PreviewRepository(context.Background(), ConnectionInput{Path: d}, "main", first)
 	if err != nil || preview.Branch != "main" || preview.CommitID != first || len(preview.Branches) != 1 || len(preview.Entries) != 1 {
@@ -431,5 +433,25 @@ func TestConfiguredBundleStorageUsesProcessEnvironment(t *testing.T) {
 	git := configuredBundleStorage(ConnectionInput{URL: "https://git.example.com/repo.git", StorageBackend: "local"})
 	if git.StorageBackend != "local" {
 		t.Fatalf("Git storage backend changed without a storage key: %q", git.StorageBackend)
+	}
+}
+
+func TestCheckRemoteOnlyListsRefs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, pwd, _ := r.BasicAuth()
+		if r.Method != "GET" || r.URL.Path != "/repo/info/refs" || user != "git" || pwd != "key" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
+		line := "1111111111111111111111111111111111111111 refs/heads/main\x00multi_ack\n"
+		fmt.Fprintf(w, "001e# service=git-upload-pack\n0000%04x%s0000", len(line)+4, line)
+	}))
+	defer server.Close()
+	in := ConnectionInput{URL: server.URL + "/repo", Password: "key"}
+	if err := CheckRemote(t.Context(), in, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if CheckRemote(t.Context(), in, "other") == nil {
+		t.Fatal("missing branch accepted")
 	}
 }

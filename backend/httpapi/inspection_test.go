@@ -16,12 +16,14 @@ import (
 )
 
 type stubInspectionHTTPService struct {
-	createCalls int
-	created     inspection.Task
-	eventLevel  string
-	eventLimit  int
-	eventCursor *pagination.Position
-	runCursor   *inspection.RunCursor
+	channelPage, channelSize int
+	createCalls              int
+	created                  inspection.Task
+	eventLevel               string
+	eventLimit               int
+	eventCursor              *pagination.Position
+	runFilter                inspection.RunFilter
+	runCursor                *inspection.RunCursor
 }
 
 func (s *stubInspectionHTTPService) CreateTask(_ context.Context, task inspection.Task, _ string) (inspection.Task, error) {
@@ -35,8 +37,9 @@ func (*stubInspectionHTTPService) ListTasksPage(context.Context, string, string,
 func (*stubInspectionHTTPService) StartManualRun(context.Context, string, string, time.Time) (string, error) {
 	return "", nil
 }
-func (s *stubInspectionHTTPService) ListRunsPage(_ context.Context, _, _ string, _ int, cursor *inspection.RunCursor) ([]inspection.Run, bool, error) {
+func (s *stubInspectionHTTPService) ListRunsPage(_ context.Context, _ string, filter inspection.RunFilter, _ int, cursor *inspection.RunCursor) ([]inspection.Run, bool, error) {
 	s.runCursor = cursor
+	s.runFilter = filter
 	return []inspection.Run{{ID: "run-last", WindowStart: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)}}, true, nil
 }
 func (s *stubInspectionHTTPService) ListEventsPage(_ context.Context, _ string, level string, limit int, cursor *pagination.Position) ([]inspection.Event, bool, error) {
@@ -46,7 +49,8 @@ func (s *stubInspectionHTTPService) ListEventsPage(_ context.Context, _ string, 
 func (*stubInspectionHTTPService) Summary(context.Context, string) (inspection.Summary, error) {
 	return inspection.Summary{}, nil
 }
-func (*stubInspectionHTTPService) ListChannelsPage(context.Context, string, string, int, int) (inspection.Page[inspection.NotificationChannel], error) {
+func (s *stubInspectionHTTPService) ListChannelsPage(_ context.Context, _, _ string, page, size int) (inspection.Page[inspection.NotificationChannel], error) {
+	s.channelPage, s.channelSize = page, size
 	return inspection.Page[inspection.NotificationChannel]{Items: []inspection.NotificationChannel{}, Page: 1}, nil
 }
 func (*stubInspectionHTTPService) SetTaskStatus(context.Context, string, string, string) error {
@@ -131,6 +135,21 @@ func TestInspectionListsUsePageEnvelopesWithoutPaginationParameters(t *testing.T
 	}
 }
 
+func TestNotificationChannelsDefaultToAll(t *testing.T) {
+	for _, tc := range []struct {
+		params             string
+		status, page, size int
+	}{{"", 200, 0, 0}, {"&page=2&page_size=20", 200, 2, 20}, {"&limit=10", 400, 0, 0}} {
+		service := &stubInspectionHTTPService{}
+		handler := inspectionHandler{service: service}
+		response := httptest.NewRecorder()
+		handler.listChannels(response, httptest.NewRequest(http.MethodGet, "/api/v1/notification-channels?scope_id=scope-1"+tc.params, nil))
+		if response.Code != tc.status || service.channelPage != tc.page || service.channelSize != tc.size {
+			t.Fatalf("params=%q status=%d page=%d size=%d", tc.params, response.Code, service.channelPage, service.channelSize)
+		}
+	}
+}
+
 func TestInspectionEventsRejectInvalidPagination(t *testing.T) {
 	for _, target := range []string{
 		"/api/v1/inspection-events?limit=0",
@@ -154,11 +173,14 @@ func TestInspectionRunsUseWindowStartCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/inspection-runs?scope_id=scope-1&limit=25&cursor="+runCursor, nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/inspection-runs?scope_id=scope-1&limit=25&run_id=run-a&run_id=run-b&cursor="+runCursor, nil)
 	response := httptest.NewRecorder()
 
 	handler.listRuns(response, request)
 
+	if ids := service.runFilter.IDs; len(ids) != 2 || ids[0] != "run-a" || ids[1] != "run-b" {
+		t.Fatalf("run filters: %v", ids)
+	}
 	if response.Code != http.StatusOK || service.runCursor == nil || service.runCursor.ID != "run-1" || !service.runCursor.WindowStart.Equal(time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)) {
 		t.Fatalf("status=%d cursor=%+v body=%s", response.Code, service.runCursor, response.Body.String())
 	}

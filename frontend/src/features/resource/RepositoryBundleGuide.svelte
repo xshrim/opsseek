@@ -190,11 +190,13 @@ git bundle verify opsseek.bundle</code
     white-space: nowrap;
   }
   :global(.dialog.repository-guide-dialog) {
+    position: fixed;
+    display: flex;
+    flex-direction: column;
     width: min(900px, calc(100vw - 36px));
     max-height: min(calc(100dvh - 96px), 620px);
     padding: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
+    overflow: hidden;
     border: 1px solid var(--theme-border);
     border-radius: 8px;
     background: var(--theme-bg-surface);
@@ -203,6 +205,8 @@ git bundle verify opsseek.bundle</code
   }
   .guide-modal {
     display: grid;
+    overflow: auto;
+    align-content: start;
     gap: 16px;
     padding: 18px;
   }

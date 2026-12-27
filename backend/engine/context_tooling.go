@@ -9,11 +9,10 @@ import (
 	"opsseek/backend/resource"
 )
 
-// ContextTooling is the standard T02 composition root for resource context
+// ContextTooling composes providers for resource context
 // resolution and tool execution. Callers should pass the same authorization
 // context used by the API/Worker request to Resolve and Invoke.
 type ContextTooling struct {
-	Registry *ToolRegistry
 	Resolver ResourceContextResolver
 	Gateway  *PolicyGateway
 }
@@ -40,6 +39,13 @@ func (i ResourceToolInvoker) InvokeFixed(ctx context.Context, resource ContextRe
 	if err != nil {
 		return ToolResult{}, err
 	}
+	defer func() {
+		for _, tool := range tools {
+			if closer, ok := tool.(interface{ Close() error }); ok {
+				_ = closer.Close()
+			}
+		}
+	}()
 	for _, tool := range tools {
 		if sameFixedToolName(tool.Definition().Name, name) {
 			return tool.Invoke(ctx, arguments)
@@ -58,21 +64,20 @@ func sameFixedToolName(got, wanted string) bool {
 }
 
 func NewContextTooling(resources ContextResourceReader, providers ...ContextProvider) *ContextTooling {
-	registry := NewToolRegistry()
-	tooling := &ContextTooling{Registry: registry}
+	tooling := &ContextTooling{}
 	// Host metrics can spend up to ten seconds sampling between two remote
 	// snapshots, plus several SSH reads per pass.
-	tooling.Gateway = NewPolicyGateway(registry, func(ctx context.Context, call ToolCall, definition ToolDefinition) error {
+	tooling.Gateway = NewPolicyGateway(func(ctx context.Context, call ToolCall, definition ToolDefinition) error {
 		if definition.ResourceID != call.ResourceID {
 			return fmt.Errorf("tool resource does not match call resource")
 		}
 		item, err := resources.Get(ctx, call.ResourceID)
-		if err != nil || item.Status == "disabled" {
+		if err != nil {
 			return ErrToolDenied
 		}
 		return AuthorizeResourceUse(ctx, item)
 	}, 60*time.Second, 0, 0)
-	tooling.Resolver = NewResourceContextResolver(resources, registry, providers...)
+	tooling.Resolver = NewResourceContextResolver(resources, providers...)
 	tooling.Resolver.Authorize = AuthorizeResourceUse
 	return tooling
 }

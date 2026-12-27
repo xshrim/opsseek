@@ -182,21 +182,6 @@ export function diagnosisActionData(
     };
     return titles[name] ?? `调用 ${name}`;
   };
-  const jsonText = (value: unknown, fallback: string) => {
-    if (value === undefined) return fallback;
-    if (typeof value === 'string') {
-      try {
-        return JSON.stringify(JSON.parse(value), null, 2);
-      } catch {
-        return JSON.stringify(value, null, 2);
-      }
-    }
-    try {
-      return JSON.stringify(value, null, 2) ?? fallback;
-    } catch {
-      return fallback;
-    }
-  };
   const groups: DiagnosisActionGroup[] = [];
   let currentGroup: DiagnosisActionGroup | null = null;
   let currentKnowledgeActivity = false;
@@ -260,7 +245,7 @@ export function diagnosisActionData(
         title: knowledgeEvent ? '检索知识' : titleForTool(tool),
         status: '进行中',
         duration: '—',
-        input: jsonText(
+        input: diagnosisJSONText(
           payload.arguments,
           JSON.stringify({ tool, resource_id: resourceID }, null, 2)
         ),
@@ -275,7 +260,7 @@ export function diagnosisActionData(
     }
     action.updated_at = event.created_at;
     if (Object.prototype.hasOwnProperty.call(payload, 'arguments')) {
-      action.input = jsonText(payload.arguments, action.input);
+      action.input = diagnosisJSONText(payload.arguments, action.input);
     }
     if (lifecycle === 'tool.completed') {
       action.status = '已完成';
@@ -284,7 +269,7 @@ export function diagnosisActionData(
         duration > 0
           ? `${Math.max(1, Math.round(duration / 1000))}s`
           : diagnosisDuration(action.created_at, event.created_at);
-      action.output = jsonText(
+      action.output = diagnosisJSONText(
         payload.output,
         JSON.stringify(
           { status: 'succeeded', duration_ms: payload.duration_ms ?? 0 },
@@ -299,7 +284,7 @@ export function diagnosisActionData(
         duration > 0
           ? `${Math.max(1, Math.round(duration / 1000))}s`
           : diagnosisDuration(action.created_at, event.created_at);
-      action.output = jsonText(
+      action.output = diagnosisJSONText(
         payload.output,
         JSON.stringify(
           { status: 'failed', error: payload.error ?? '工具调用失败' },
@@ -337,4 +322,23 @@ export function diagnosisHasRunningActions(snapshot: DiagnosisSnapshot | null) {
     snapshot &&
     diagnosisActionData(snapshot).some((group) => group.status === '进行中')
   );
+}
+
+export function diagnosisJSONText(
+  value: unknown,
+  fallback = '暂无数据'
+): string {
+  if (value == null) return fallback;
+  if (typeof value === 'string') {
+    try {
+      return JSON.stringify(JSON.parse(value), null, 2);
+    } catch {
+      return value;
+    }
+  }
+  try {
+    return JSON.stringify(value, null, 2) ?? fallback;
+  } catch {
+    return fallback;
+  }
 }

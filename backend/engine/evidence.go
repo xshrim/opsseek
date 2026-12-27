@@ -12,7 +12,7 @@ import (
 	"opsseek/backend/authorization"
 )
 
-const citationGuidance = "根据实际信息区分事实、推断和未知。来源标记始终可选，按需在正文中用 [evidence:ID] 或 [knowledge:ID] 引用本次成功且完整的采集结果。不要编造来源。"
+const citationGuidance = "按需在关键数据、判断或知识内容后紧跟 [evidence:ID] 或 [knowledge:ID]，可放在句中，无需逐句或逐段引用。只引用本次执行中成功且完整的采集结果，不编造来源。信息不足时说明对判断的具体影响。"
 
 var evidenceCitationPattern = regexp.MustCompile(`\[(evidence|knowledge):([A-Za-z0-9_-]+)\]`)
 
@@ -28,7 +28,7 @@ func ShareDelegatedEvidence(ctx context.Context, evidence []EvidenceReference) {
 
 func evidenceReference(id string, observation ToolObservation) EvidenceReference {
 	return EvidenceReference{
-		ID: id, ExecutionID: observation.ExecutionID, Type: observation.Type, Source: observation.ToolName,
+		ID: id, Target: observation.Target, ExecutionID: observation.ExecutionID, Type: observation.Type, Source: observation.ToolName,
 		ResourceID: observation.ResourceID, KnowledgeBaseID: observation.KnowledgeBaseID,
 		DocumentID: observation.DocumentID, DocumentTitle: observation.DocumentTitle, ChunkID: observation.ChunkID, SourceURI: observation.SourceURI,
 		PositionStart: observation.PositionStart, PositionEnd: observation.PositionEnd, Score: observation.Score,
@@ -44,6 +44,14 @@ func acquisitionFailure(err error) (Status, string) {
 		return StatusFailed, "timeout"
 	case errors.Is(err, context.Canceled):
 		return StatusCancelled, "cancelled"
+	case errors.Is(err, ErrUnknownTarget):
+		return StatusFailed, "invalid_target"
+	case errors.Is(err, ErrTargetDisabled):
+		return StatusFailed, "target_disabled"
+	case errors.Is(err, ErrToolNotFound):
+		return StatusFailed, "tool_not_found"
+	case errors.Is(err, ErrToolInvalid):
+		return StatusFailed, "tool_validation"
 	case errors.Is(err, ErrToolDenied), errors.Is(err, authorization.ErrForbidden):
 		return StatusFailed, "forbidden"
 	default:

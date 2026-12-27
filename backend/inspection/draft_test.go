@@ -51,7 +51,7 @@ func (s *draftStore) CreateManualRun(_ context.Context, task Task, _ time.Time, 
 	s.task = task
 	return "run", nil
 }
-func (s *draftStore) ListRunsPage(context.Context, string, string, int, *RunCursor) ([]Run, bool, error) {
+func (s *draftStore) ListRunsPage(context.Context, string, RunFilter, int, *RunCursor) ([]Run, bool, error) {
 	return nil, false, nil
 }
 func (s *draftStore) ListEventsPage(context.Context, string, string, int, *pagination.Position) ([]Event, bool, error) {

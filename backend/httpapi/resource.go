@@ -207,9 +207,9 @@ func (h resourceHandler) list(writer http.ResponseWriter, request *http.Request,
 
 func describeResource(item resource.Resource) resourceResponse {
 	_, probe := toolcatalog.HealthToolName(item.Kind)
-	supported := probe || item.Kind == "MCP" || item.Kind == "Repository" && (item.Form == "Git" || item.Form == "Bundle") || item.Kind == "Artifact"
+	supported := probe || item.Kind == "KnowledgeBase" || item.Kind == "MCP" || item.Kind == "Repository" && (item.Form == "Git" || item.Form == "Bundle") || item.Kind == "Artifact"
 	if strings.EqualFold(item.Form, "Agent") {
-		supported = probe && item.AgentRef != nil
+		supported = (probe || item.Kind == "KnowledgeBase") && item.AgentRef != nil
 	}
 	return resourceResponse{Resource: item, ConnectionTest: supported}
 }

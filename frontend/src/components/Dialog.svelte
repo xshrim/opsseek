@@ -21,19 +21,17 @@
   export let onBackdrop: () => void = () => {};
 
   let dialogElement: HTMLDialogElement;
-  let fullscreenFrame: number | undefined;
+  let mounted = false;
   let targetMaskStyle = '';
-  let positionInitialized = false;
-  let userResized = false;
-  let interaction:
-    | { kind: 'drag'; pointerId: number; offsetX: number; offsetY: number }
-    | {
-        kind: 'resize';
-        pointerId: number;
-        edge: 'left' | 'right';
-        rect: DOMRect;
-      }
-    | null = null;
+  type Geometry = { left: number; top: number; width: number; height?: number };
+  let manual: Geometry | null = null;
+  let interaction: {
+    edge: 'left' | 'right' | 'move';
+    pointerId: number;
+    x: number;
+    y: number;
+    rect: DOMRect;
+  } | null = null;
 
   const viewportMargin = 20;
   const minWidth = 320;
@@ -55,43 +53,31 @@
     return Math.min(Math.max(value, min), Math.max(min, max));
   }
 
-  function setGeometry(
-    left: number,
-    top: number,
-    width: number,
-    height: number,
-    lockWidth = true,
-    lockHeight = true,
-    preservePosition = false
-  ) {
-    const maxWidth = Math.max(minWidth, window.innerWidth - viewportMargin * 2);
-    const maxHeight = Math.max(
-      minHeight,
-      window.innerHeight - viewportMargin * 2
+  function applyGeometry({ left, top, width, height }: Geometry) {
+    const style = dialogElement.style;
+    const availableWidth = window.innerWidth - 2 * viewportMargin;
+    const availableHeight = window.innerHeight - 2 * viewportMargin;
+    width = Math.min(width, availableWidth);
+    const measuredHeight = Math.min(
+      height ?? dialogElement.getBoundingClientRect().height,
+      availableHeight
     );
-    width = clamp(width, minWidth, maxWidth);
-    height = clamp(height, minHeight, maxHeight);
-    if (!preservePosition) {
-      left = clamp(
-        left,
-        viewportMargin,
-        window.innerWidth - width - viewportMargin
-      );
-      top = clamp(
-        top,
-        viewportMargin,
-        window.innerHeight - height - viewportMargin
-      );
-    }
-    // Native dialog auto margins must not offset explicitly measured coordinates.
-    dialogElement.style.margin = '0';
-    dialogElement.style.right = 'auto';
-    dialogElement.style.bottom = 'auto';
-    dialogElement.style.left = `${left}px`;
-    dialogElement.style.top = `${top}px`;
-    dialogElement.style.width = lockWidth ? `${width}px` : '';
-    dialogElement.style.height = lockHeight ? `${height}px` : 'auto';
-    dialogElement.style.transform = 'none';
+    left = clamp(
+      left,
+      viewportMargin,
+      window.innerWidth - width - viewportMargin
+    );
+    top = clamp(
+      top,
+      viewportMargin,
+      window.innerHeight - measuredHeight - viewportMargin
+    );
+    style.margin = '0';
+    style.inset = `${top}px auto auto ${left}px`;
+    style.transform = 'none';
+    style.width = `${width}px`;
+    style.maxHeight = `${window.innerHeight - top - viewportMargin}px`;
+    style.height = height === undefined ? 'auto' : `${measuredHeight}px`;
   }
 
   function capturePointer(pointerId: number) {
@@ -111,154 +97,123 @@
     }
   }
 
-  function setFullscreenGeometry() {
-    const margin = 12;
-    dialogElement.style.margin = '0';
-    dialogElement.style.right = 'auto';
-    dialogElement.style.bottom = 'auto';
-    dialogElement.style.left = `${margin}px`;
-    dialogElement.style.top = `${margin}px`;
-    dialogElement.style.width = `${Math.max(minWidth, window.innerWidth - margin * 2)}px`;
-    dialogElement.style.height = `${Math.max(minHeight, window.innerHeight - margin * 2)}px`;
-    dialogElement.style.maxWidth = 'none';
-    dialogElement.style.maxHeight = 'none';
-    dialogElement.style.transform = 'none';
-  }
-
-  function positionDialog(preservePosition = false) {
-    preservePosition = preservePosition && positionInitialized;
+  function positionDialog(isFullscreen: boolean) {
     updateTargetMask();
-    if (fullscreen) {
-      setFullscreenGeometry();
+    const style = dialogElement.style;
+    if (isFullscreen) {
+      style.cssText =
+        'inset:12px; margin:0; width:calc(100vw - 24px); height:calc(100dvh - 24px); max-width:none; max-height:none; transform:none';
       return;
     }
-    dialogElement.style.maxWidth = '';
-    dialogElement.style.maxHeight = '';
+    if (manual) {
+      style.maxWidth = '';
+      applyGeometry(manual);
+      return;
+    }
     const target = positionTarget
-      ? document.querySelector<HTMLElement>(positionTarget)
+      ? document
+          .querySelector<HTMLElement>(positionTarget)
+          ?.getBoundingClientRect()
       : null;
-    const targetRect = target?.getBoundingClientRect();
-    const currentRect = dialogElement.getBoundingClientRect();
-    if (preservePosition && userResized) {
-      setGeometry(
-        currentRect.left,
-        currentRect.top,
-        currentRect.width,
-        currentRect.height,
-        true,
-        true
-      );
+    if (target && stretchTarget) {
+      applyGeometry(target);
       return;
     }
-    let width = currentRect.width;
-    if (targetRect && stretchTarget) {
-      setGeometry(
-        targetRect.left,
-        targetRect.top,
-        targetRect.width,
-        targetRect.height,
-        true,
-        true,
-        false
-      );
-      positionInitialized = true;
+    const fitContent = overflowMode === 'expand' || autoHeight;
+    if (!target && !fitContent) {
+      style.cssText = '';
       return;
     }
-    if (targetRect && widthTargetRatio > 0) {
-      width = clamp(
-        targetRect.width * widthTargetRatio,
-        minWidth,
-        window.innerWidth - viewportMargin * 2
-      );
-      dialogElement.style.width = `${width}px`;
-    }
-    const top = preservePosition
-      ? currentRect.top
-      : targetRect && alignTargetTop
-        ? targetRect.top
+    const top =
+      target && alignTargetTop
+        ? target.top
         : window.innerHeight * initialTopRatio;
-    if (overflowMode === 'expand' || autoHeight) {
-      if (overflowMode === 'expand' && !(targetRect && widthTargetRatio > 0)) {
-        dialogElement.style.width = '';
-      }
-      dialogElement.style.height = 'auto';
-      dialogElement.style.maxHeight = `${Math.max(minHeight, window.innerHeight - top - viewportMargin)}px`;
+    // Keep the scroll limit in place while measuring a content-sized dialog.
+    if (fitContent) {
+      style.height = 'auto';
+      style.maxHeight = `${window.innerHeight - top - viewportMargin}px`;
     }
-    if (!targetRect && !autoHeight && overflowMode !== 'expand') return;
-    const expandedRect = dialogElement.getBoundingClientRect();
-    const left = preservePosition
-      ? currentRect.left
-      : targetRect
-        ? targetRect.left + (targetRect.width - expandedRect.width) / 2
-        : (window.innerWidth - expandedRect.width) / 2;
-    setGeometry(
-      left,
+    style.width =
+      target && widthTargetRatio > 0
+        ? `${Math.max(minWidth, target.width * widthTargetRatio)}px`
+        : '';
+    const rect = dialogElement.getBoundingClientRect();
+    applyGeometry({
+      left: target
+        ? target.left + (target.width - rect.width) / 2
+        : (window.innerWidth - rect.width) / 2,
       top,
-      expandedRect.width,
-      expandedRect.height,
-      overflowMode !== 'expand' || Boolean(targetRect && widthTargetRatio > 0),
-      overflowMode !== 'expand' && !autoHeight,
-      preservePosition && autoHeight
-    );
-    positionInitialized = true;
+      width: rect.width,
+      height: fitContent ? undefined : rect.height
+    });
   }
 
   function handlePointerDown(event: PointerEvent) {
-    if (fullscreen) return;
-    if (event.button !== 0) return;
-    const target = event.target as HTMLElement | null;
-    if (!target || target.closest('.dialog-resize-handle')) return;
-    const header = target.closest(
-      '.modal-dialog-header, [data-dialog-drag-handle]'
-    );
+    if (fullscreen || interaction || event.button !== 0 || !event.isPrimary)
+      return;
+    const target = event.target;
     if (
-      !header ||
-      target.closest(
-        'button, a, input, select, textarea, .message-banner, [data-dialog-no-drag]'
-      )
+      !(target instanceof Element) ||
+      target.closest('dialog') !== dialogElement
     )
       return;
-    const rect = dialogElement.getBoundingClientRect();
+    const edge = target.closest<HTMLElement>('[data-dialog-resize]')?.dataset
+      .dialogResize;
+    if (
+      !edge &&
+      (!target.closest('.modal-dialog-header, [data-dialog-drag-handle]') ||
+        target.closest(
+          'button, a, input, select, textarea, .message-banner, [data-dialog-no-drag]'
+        ))
+    )
+      return;
     interaction = {
-      kind: 'drag',
+      edge: edge === 'left' || edge === 'right' ? edge : 'move',
       pointerId: event.pointerId,
-      offsetX: event.clientX - rect.left,
-      offsetY: event.clientY - rect.top
+      x: event.clientX,
+      y: event.clientY,
+      rect: dialogElement.getBoundingClientRect()
     };
     capturePointer(event.pointerId);
     event.preventDefault();
   }
 
-  function handleResizePointerDown(
-    event: PointerEvent,
-    edge: 'left' | 'right'
-  ) {
-    if (event.button !== 0) return;
-    const rect = dialogElement.getBoundingClientRect();
-    userResized = true;
-    interaction = { kind: 'resize', pointerId: event.pointerId, edge, rect };
-    capturePointer(event.pointerId);
-    event.preventDefault();
-    event.stopPropagation();
-  }
-
   function handlePointerMove(event: PointerEvent) {
     if (!interaction || interaction.pointerId !== event.pointerId) return;
-    if (interaction.kind === 'drag') {
-      setGeometry(
-        event.clientX - interaction.offsetX,
-        event.clientY - interaction.offsetY,
-        dialogElement.getBoundingClientRect().width,
-        dialogElement.getBoundingClientRect().height
+    const { edge, rect, x, y } = interaction;
+    const dx = event.clientX - x;
+    const dy = event.clientY - y;
+    if (edge === 'move') {
+      const fitsContent =
+        (autoHeight || overflowMode === 'expand') &&
+        !stretchTarget &&
+        manual?.height === undefined;
+      manual = {
+        left: rect.left + dx,
+        top: rect.top + dy,
+        width: rect.width,
+        height: fitsContent ? undefined : rect.height
+      };
+    } else {
+      const fromLeft = edge === 'left';
+      const width = clamp(
+        rect.width + (fromLeft ? -dx : dx),
+        Math.min(rect.width, minWidth),
+        (fromLeft ? rect.right : window.innerWidth - rect.left) - viewportMargin
       );
-      return;
+      const height = clamp(
+        rect.height + dy,
+        Math.min(rect.height, minHeight),
+        window.innerHeight - rect.top - viewportMargin
+      );
+      manual = {
+        left: fromLeft ? rect.right - width : rect.left,
+        top: rect.top,
+        width,
+        height
+      };
     }
-    const { rect, edge } = interaction;
-    const width =
-      edge === 'left' ? rect.right - event.clientX : event.clientX - rect.left;
-    const left = edge === 'left' ? rect.right - width : rect.left;
-    const height = event.clientY - rect.top;
-    setGeometry(left, rect.top, width, height);
+    applyGeometry(manual);
   }
 
   function handlePointerUp(event: PointerEvent) {
@@ -300,35 +255,22 @@
       element.inert = true;
     });
 
-    const frame = requestAnimationFrame(() => positionDialog());
-    const resizeObserver = autoHeight
-      ? new ResizeObserver(() =>
-          requestAnimationFrame(() => positionDialog(true))
-        )
-      : null;
-    resizeObserver?.observe(dialogElement);
-    const handleWindowResize = () => positionDialog(userResized);
-    const handleWindowPointerMove = (event: PointerEvent) =>
-      handlePointerMove(event);
-    const handleWindowPointerUp = (event: PointerEvent) =>
-      handlePointerUp(event);
+    mounted = true;
+    const handleWindowResize = () => positionDialog(fullscreen);
     window.addEventListener('resize', handleWindowResize);
     window.addEventListener('scroll', updateTargetMask, true);
     // Pointer capture normally retargets moves to the dialog. Window capture
     // keeps dragging and resizing working when the native dialog is promoted
     // to the browser top layer.
-    window.addEventListener('pointermove', handleWindowPointerMove, true);
-    window.addEventListener('pointerup', handleWindowPointerUp, true);
-    window.addEventListener('pointercancel', handleWindowPointerUp, true);
+    window.addEventListener('pointermove', handlePointerMove, true);
+    window.addEventListener('pointerup', handlePointerUp, true);
+    window.addEventListener('pointercancel', handlePointerUp, true);
     return () => {
-      cancelAnimationFrame(frame);
-      if (fullscreenFrame !== undefined) cancelAnimationFrame(fullscreenFrame);
-      resizeObserver?.disconnect();
       window.removeEventListener('resize', handleWindowResize);
       window.removeEventListener('scroll', updateTargetMask, true);
-      window.removeEventListener('pointermove', handleWindowPointerMove, true);
-      window.removeEventListener('pointerup', handleWindowPointerUp, true);
-      window.removeEventListener('pointercancel', handleWindowPointerUp, true);
+      window.removeEventListener('pointermove', handlePointerMove, true);
+      window.removeEventListener('pointerup', handlePointerUp, true);
+      window.removeEventListener('pointercancel', handlePointerUp, true);
       inertElements.forEach((element, index) => {
         element.inert = previousInert[index];
       });
@@ -336,14 +278,8 @@
     };
   });
 
-  $: if (dialogElement) {
-    fullscreen;
-    if (fullscreenFrame !== undefined) cancelAnimationFrame(fullscreenFrame);
-    fullscreenFrame = requestAnimationFrame(() => {
-      fullscreenFrame = undefined;
-      if (dialogElement) positionDialog();
-    });
-  }
+  // Style writes on the bound element must never schedule a fresh initial layout.
+  $: if (mounted) positionDialog(fullscreen);
 </script>
 
 <div
@@ -370,18 +306,18 @@
     on:pointerdown={handlePointerDown}
   >
     <slot />
-    {#if resizable}
+    {#if resizable && !fullscreen}
       <button
         class="dialog-resize-handle dialog-resize-handle-left"
         type="button"
         aria-label="调整弹窗大小"
-        on:pointerdown={(event) => handleResizePointerDown(event, 'left')}
+        data-dialog-resize="left"
       ></button>
       <button
         class="dialog-resize-handle dialog-resize-handle-right"
         type="button"
         aria-label="调整弹窗大小"
-        on:pointerdown={(event) => handleResizePointerDown(event, 'right')}
+        data-dialog-resize="right"
       ></button>
     {/if}
   </dialog>

@@ -31,37 +31,38 @@ func (w *NotificationWorker) Process(ctx context.Context, id string) (bool, erro
 	if w == nil || w.store == nil || w.cipher == nil || w.sender == nil {
 		return false, fmt.Errorf("inspection notification worker dependencies are unavailable")
 	}
-	job, claimed, err := w.store.ClaimNotification(ctx, id, w.owner, w.lease)
+	// Reserve time for recording the result before the lease can be reclaimed.
+	sendCtx, stop := context.WithTimeout(ctx, w.lease-w.lease/5)
+	defer stop()
+	job, claimed, err := w.store.ClaimNotification(sendCtx, id, w.owner, w.lease)
 	if err != nil || !claimed {
 		return claimed, err
 	}
-	run, task, _, err := w.store.GetRun(ctx, job.RunID)
-	if err == nil {
-		var channel encryptedChannel
-		channel, err = w.store.GetAccessibleConfiguredChannel(ctx, job.ChannelID, job.ScopeID)
-		if err == nil && channel.Channel.Status != "active" {
-			err = fmt.Errorf("notification channel is disabled")
-		}
-		if err == nil {
-			config, decodeErr := decryptNotificationConfig(w.cipher, channel)
-			if decodeErr != nil {
-				err = fmt.Errorf("decrypt notification channel configuration: %w", decodeErr)
-			} else {
-				config["__body_format"] = job.BodyFormat
-				subject, message := job.Subject, job.Message
-				if strings.TrimSpace(subject) == "" {
-					subject = "OpsSeek 巡检报告 · " + task.Name
-				}
-				if strings.TrimSpace(message) == "" {
-					message = notificationMessage(run, task)
-				}
-				_, _, _, err = w.sender.Send(ctx, channel.Channel.Kind, config, subject, message)
-			}
-		}
-	}
-	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	err = w.deliver(sendCtx, job)
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), min(10*time.Second, w.lease/5))
 	defer cancel()
-	return true, w.store.FinishNotification(finishCtx, job.ID, w.owner, err)
+	return true, w.store.FinishNotification(finishCtx, job, w.owner, err)
+}
+
+func (w *NotificationWorker) deliver(ctx context.Context, job NotificationJob) error {
+	channel, err := w.store.GetAccessibleConfiguredChannel(ctx, job.ChannelID, job.ScopeID)
+	if err != nil {
+		return err
+	}
+	if channel.Channel.Status != "active" {
+		return fmt.Errorf("notification channel is disabled")
+	}
+	config, err := decryptNotificationConfig(w.cipher, channel)
+	if err != nil {
+		return fmt.Errorf("decrypt notification channel configuration: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	config["__body_format"] = job.BodyFormat
+	config["__delivery_id"] = job.ID
+	_, _, _, err = w.sender.Send(ctx, channel.Channel.Kind, config, job.Subject, job.Message)
+	return err
 }
 
 func decryptNotificationConfig(cipher secret.Cipher, item encryptedChannel) (map[string]string, error) {

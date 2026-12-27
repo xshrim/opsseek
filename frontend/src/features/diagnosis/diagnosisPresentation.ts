@@ -1,3 +1,4 @@
+import { currentDiagnosisRun } from './diagnosisSession';
 import type {
   DiagnosisCausalChain,
   DiagnosisEvidence,
@@ -182,11 +183,9 @@ export function diagnosisEvidenceSourceTools(
 export function activeDiagnosisCausalChain(
   snapshot: DiagnosisSnapshot | null
 ): DiagnosisCausalChain | null {
-  if (!snapshot?.causal_chains?.length) return null;
+  const run = currentDiagnosisRun(snapshot);
   return (
-    snapshot.causal_chains.find((chain) => chain.status === 'active') ??
-    snapshot.causal_chains[0] ??
-    null
+    snapshot?.causal_chains.find((chain) => chain.run_id === run?.id) ?? null
   );
 }
 

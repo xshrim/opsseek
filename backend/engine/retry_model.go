@@ -14,6 +14,7 @@ import (
 	"opsseek/backend/observability"
 
 	"google.golang.org/adk/v2/model"
+	"google.golang.org/genai"
 )
 
 const emptyModelResponseRetries = 1
@@ -45,6 +46,8 @@ func (m *retryingModel) GenerateContent(ctx context.Context, request *model.LLMR
 		for attempt := 1; attempt <= maxModelAttempts; attempt++ {
 			visible, final := false, false
 			var leading []*model.LLMResponse
+			var streamed strings.Builder
+			textOnly := true
 			var requestErr error
 			for response, err := range m.delegate.GenerateContent(ctx, request, stream) {
 				if err != nil {
@@ -58,7 +61,14 @@ func (m *retryingModel) GenerateContent(ctx context.Context, request *model.LLMR
 					requestErr = fmt.Errorf("%s: %s", response.ErrorCode, response.ErrorMessage)
 					break
 				}
-				if !modelResponseHasMeaningfulContent(response) {
+				meaningful := modelResponseHasMeaningfulContent(response)
+				if textOnly && !meaningful && visible && !final && !response.Partial && (response.TurnComplete || response.UsageMetadata != nil) && streamed.Len() > 0 {
+					// ADK records only a final response containing the aggregate.
+					complete := *response
+					complete.Content = genai.NewContentFromText(streamed.String(), genai.RoleModel)
+					complete.TurnComplete = true
+					response = &complete
+				} else if !meaningful {
 					if !response.Partial || !modelResponseHasText(response) {
 						continue
 					}
@@ -71,8 +81,26 @@ func (m *retryingModel) GenerateContent(ctx context.Context, request *model.LLMR
 				}
 				if !visible && response.Partial {
 					for _, prefix := range leading {
+						for _, part := range prefix.Content.Parts {
+							if part != nil && !part.Thought {
+								streamed.WriteString(part.Text)
+							}
+						}
 						if !yield(prefix, nil) {
 							return
+						}
+					}
+				}
+				if response.Partial && response.Content != nil {
+					for _, part := range response.Content.Parts {
+						if part == nil {
+							continue
+						}
+						if part.FunctionCall != nil || part.FunctionResponse != nil || part.ToolCall != nil || part.ToolResponse != nil || part.ExecutableCode != nil || part.CodeExecutionResult != nil || part.InlineData != nil || part.FileData != nil {
+							textOnly = false
+						}
+						if !part.Thought {
+							streamed.WriteString(part.Text)
 						}
 					}
 				}

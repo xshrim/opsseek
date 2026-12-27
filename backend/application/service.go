@@ -35,8 +35,8 @@ type Store interface {
 	Delete(context.Context, string, string) error
 	CreateInstance(context.Context, string, string, CreateInstanceInput) (Instance, error)
 	DeleteInstance(context.Context, string, string, string) error
-	ContextResourceIDs(context.Context, string, string) ([]string, error)
-	DiagnosticContext(context.Context, string, string) (DiagnosticContext, error)
+	GetMetadataMany(context.Context, []string) ([]Application, error)
+	DiagnosticContexts(context.Context, []string) ([]DiagnosticContext, error)
 	Workspace(context.Context, string) (Workspace, error)
 	WorkspaceEndpoints(context.Context, string) ([]WorkspaceEndpoint, error)
 	Topology(context.Context, string) (Topology, error)
@@ -634,17 +634,12 @@ func (s *Service) DeleteInstanceInProject(ctx context.Context, projectID, applic
 	}
 	return nil
 }
-func (s *Service) ContextResourceIDs(ctx context.Context, applicationID, scopeID string) ([]string, error) {
-	if strings.TrimSpace(applicationID) == "" || strings.TrimSpace(scopeID) == "" {
-		return nil, ErrInvalid
-	}
-	return s.store.ContextResourceIDs(ctx, strings.TrimSpace(scopeID), strings.TrimSpace(applicationID))
+func (s *Service) GetMetadataMany(ctx context.Context, ids []string) ([]Application, error) {
+	return s.store.GetMetadataMany(ctx, ids)
 }
-func (s *Service) DiagnosticContext(ctx context.Context, applicationID, scopeID string) (DiagnosticContext, error) {
-	if strings.TrimSpace(applicationID) == "" || strings.TrimSpace(scopeID) == "" {
-		return DiagnosticContext{}, ErrInvalid
-	}
-	return s.store.DiagnosticContext(ctx, strings.TrimSpace(scopeID), strings.TrimSpace(applicationID))
+
+func (s *Service) DiagnosticContexts(ctx context.Context, ids []string) ([]DiagnosticContext, error) {
+	return s.store.DiagnosticContexts(ctx, ids)
 }
 
 // DiagnosticScopeTeams returns the visible teams for a diagnosis scope.

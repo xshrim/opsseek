@@ -194,4 +194,15 @@ func TestApplicationDetailsHideResourcesOutsideResourceFilter(t *testing.T) {
 	if total != 1 || len(listed) != 1 || len(listed[0].Instances) != 1 || len(listed[0].Dependencies) != 0 {
 		t.Fatalf("visible application list details = %+v", listed)
 	}
+	other, err := applications.Create(ctx, application.CreateInput{ProjectID: project.ID, Name: "Other", ID: "other-application", Labels: map[string]string{}, RuntimeKind: application.RuntimeHost, TechnicalOwnerIDs: []string{}, OperationsOwnerIDs: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contexts, err := applications.DiagnosticContexts(readContext, []string{other.ID, created.ID})
+	if err != nil || len(contexts) != 2 || contexts[0].Application.ID != other.ID || contexts[1].Application.ID != created.ID || contexts[1].Project.ScopeID != project.Scope.ID || len(contexts[1].Resources) != 1 || contexts[1].Resources[0].ID != visible.ID || len(contexts[1].Application.Instances) != 1 || len(contexts[1].Application.ResourceDependencies) != 0 {
+		t.Fatalf("diagnostic application selection = %+v, %v", contexts, err)
+	}
+	if items, err := applications.DiagnosticContexts(readContext, []string{created.ID, "missing"}); err != application.ErrNotFound || len(items) != 0 {
+		t.Fatalf("incomplete application selection = %+v, %v", items, err)
+	}
 }

@@ -33,11 +33,27 @@ func registerObservabilityRoutes(router chi.Router, query *observability.Query, 
 
 type observabilityHandler struct{ query *observability.Query }
 
+func (h observabilityHandler) workspace(w http.ResponseWriter, r *http.Request) (authorization.ScopeFilter, bool) {
+	filter, ok := authorization.ScopeFilterFromContext(r.Context())
+	if ok {
+		var err error
+		filter, err = h.query.Workspace(r.Context(), filter, r.URL.Query().Get("scope_id"))
+		if err == nil {
+			return filter, true
+		}
+		if !errors.Is(err, authorization.ErrForbidden) {
+			writeInternalError(w, r, "observability workspace lookup", err)
+			return authorization.ScopeFilter{}, false
+		}
+	}
+	writeError(w, r, http.StatusForbidden, "forbidden", "Execution visibility is unavailable")
+	return authorization.ScopeFilter{}, false
+}
+
 func (h observabilityHandler) list(stream bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		filter, ok := authorization.ScopeFilterFromContext(r.Context())
+		filter, ok := h.workspace(w, r)
 		if !ok {
-			writeError(w, r, http.StatusForbidden, "forbidden", "Execution visibility is unavailable")
 			return
 		}
 		limit, after, ok := historyRequest(w, r)
@@ -63,7 +79,7 @@ func (h observabilityHandler) list(stream bool) http.HandlerFunc {
 		if listFilter.Recent > 0 {
 			interval = time.Second
 		}
-		h.serve(w, r, stream, &listFilter.ScopeID, false, interval, func() (any, bool, error) {
+		h.serve(w, r, stream, filter.ScopeIDs, false, interval, func() (any, bool, error) {
 			result, err := h.query.List(r.Context(), filter, actorID, listFilter, after, limit)
 			if err != nil {
 				return nil, false, err
@@ -104,7 +120,6 @@ func listDelta(prev *observability.TracePage, page observability.TracePage) any 
 func observabilityListFilter(r *http.Request) (observability.ListFilter, error) {
 	query := r.URL.Query()
 	filter := observability.ListFilter{
-		ScopeID: query.Get("scope_id"),
 		Status:  query.Get("status"),
 		Search:  query.Get("q"),
 		Channel: query.Get("channel"),
@@ -156,9 +171,8 @@ func observabilityListFilter(r *http.Request) (observability.ListFilter, error) 
 
 func (h observabilityHandler) detail(stream bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		filter, ok := authorization.ScopeFilterFromContext(r.Context())
+		filter, ok := h.workspace(w, r)
 		if !ok {
-			writeError(w, r, http.StatusForbidden, "forbidden", "Execution visibility is unavailable")
 			return
 		}
 		kind := strings.TrimSpace(chi.URLParam(r, "kind"))
@@ -170,13 +184,13 @@ func (h observabilityHandler) detail(stream bool) http.HandlerFunc {
 		actorID := currentUser(r).ID
 		after := make(map[string]int64)
 		var previous *observability.TraceRecord
-		var detailScope string
-		h.serve(w, r, stream, &detailScope, true, 15*time.Second, func() (any, bool, error) {
+		detailScope := make([]string, 1)
+		h.serve(w, r, stream, detailScope, true, 15*time.Second, func() (any, bool, error) {
 			record, steps, err := h.query.Get(r.Context(), filter, actorID, kind, id, after)
 			if err != nil {
 				return nil, false, err
 			}
-			detailScope = record.ScopeID
+			detailScope[0] = record.ScopeID
 			done := terminalObservationStatus(record.Status)
 			if previous != nil && len(steps) == 0 && reflect.DeepEqual(record, *previous) {
 				return nil, done, nil
@@ -187,10 +201,10 @@ func (h observabilityHandler) detail(stream bool) http.HandlerFunc {
 	}
 }
 
-func (h observabilityHandler) serve(w http.ResponseWriter, r *http.Request, stream bool, scope *string, detail bool, interval time.Duration, read func() (any, bool, error)) {
+func (h observabilityHandler) serve(w http.ResponseWriter, r *http.Request, stream bool, scopes []string, detail bool, interval time.Duration, read func() (any, bool, error)) {
 	var changes <-chan struct{}
 	if stream && !detail {
-		ch, closeSubscription := h.query.Subscribe(*scope, detail)
+		ch, closeSubscription := h.query.Subscribe(scopes, detail)
 		defer closeSubscription()
 		changes = ch
 	}
@@ -210,7 +224,7 @@ func (h observabilityHandler) serve(w http.ResponseWriter, r *http.Request, stre
 		return
 	}
 	if detail && !done {
-		ch, closeSubscription := h.query.Subscribe(*scope, true)
+		ch, closeSubscription := h.query.Subscribe(scopes, true)
 		defer closeSubscription()
 		changes = ch
 	}

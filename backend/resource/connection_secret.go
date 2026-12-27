@@ -13,6 +13,12 @@ func SameConnection(item Resource, config map[string]any, agentRef *string) bool
 	if !reflect.DeepEqual(item.AgentRef, agentRef) {
 		return false
 	}
+	if item.Kind == "Repository" && item.Form == "Git" {
+		return reflect.DeepEqual(item.Config["url"], config["url"])
+	}
+	if item.Kind == "KnowledgeBase" {
+		return reflect.DeepEqual(item.Config["base_url"], config["base_url"]) && reflect.DeepEqual(item.Config["source_type"], config["source_type"])
+	}
 	for _, key := range []string{
 		"hosts", "host", "port", "url", "base_url", "monitoring_url", "endpoint", "server",
 		"brokers", "namesrv_addrs", "broker_addr", "connection_mode", "auth_method", "username",
@@ -68,7 +74,7 @@ func ConnectionSecret(ctx context.Context, reader SecretReader, item Resource, c
 }
 
 func (s *Service) mergeConnectionPatch(ctx context.Context, item Resource, config map[string]any, agentRef *string, input *UpdateInput) error {
-	if (!supportsAccessMode(item.Kind) && item.Kind != "Artifact") || item.Kind == "KnowledgeBase" || input.ClearCredential {
+	if input.ClearCredential || (!supportsAccessMode(item.Kind) && item.Kind != "Artifact" && !(item.Kind == "Repository" && item.Form == "Git")) {
 		return nil
 	}
 	if input.Credential == nil || input.Credential.Secret == nil {

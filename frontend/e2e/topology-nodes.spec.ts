@@ -25,7 +25,7 @@ for (const theme of ['light', 'dark']) {
         })
       );
       await page.goto('topology-nodes.html');
-      const app = page.locator('[data-topology-node="app"]');
+      const app = page.locator('[data-topology-node="orders-api"]');
       const primary = app.locator('.topology-node-primary');
       await expect(primary).toContainText('订单服务');
       await expect(primary.locator('.topology-scope-badge')).toHaveCount(0);
@@ -191,6 +191,92 @@ for (const theme of ['light', 'dark']) {
   );
 }
 
+test('snapped preview matches the saved curve and its detail clears the line', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 720, height: 900 });
+  await page.route(/topology-nodes.html[?]/, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body:
+        '<html><body><main id="fixture"></main><script type="module">' +
+        imports +
+        "import '/opsseek/e2e/fixtures/topology-nodes.ts';</script></body></html>"
+    })
+  );
+  const nodes = [
+    { id: 'a', name: 'A', kind: 'annotation', position: { x: 16, y: 40 } },
+    { id: 'b', name: 'B', kind: 'annotation', position: { x: 128, y: 220 } }
+  ];
+  let saved: { id: string } | undefined;
+  await page.route('**/api/v1/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/workspace'))
+      return route.fulfill({
+        json: { summary: {}, resources: [], applications: [], events: [] }
+      });
+    if (path.endsWith('/topology/edges')) {
+      saved = { id: 'topology:link', ...route.request().postDataJSON() };
+      return route.fulfill({ json: saved });
+    }
+    if (path.endsWith('/topology'))
+      return route.fulfill({ json: { nodes, edges: saved ? [saved] : [] } });
+    return route.fulfill({
+      json: { items: [], total: 0, has_more: false, next: null }
+    });
+  });
+  await page.goto('topology-nodes.html?configure');
+  await page.getByRole('tab', { name: '拓扑' }).click();
+  const a = page.locator('[data-topology-node="a"]');
+  const b = page.locator('[data-topology-node="b"]');
+  await b.scrollIntoViewIfNeeded();
+  const start = (await a.boundingBox())!;
+  const end = (await b.boundingBox())!;
+  await page.mouse.move(start.x + start.width - 3, start.y + start.height / 2);
+  await page.mouse.down();
+  const preview = page.locator('.connection-preview');
+  await expect(preview).toHaveAttribute('d', /^M 216 76 /);
+  await page.mouse.move(end.x + 35, end.y + 5, { steps: 8 });
+  await expect(b).toHaveClass(/connection-target/);
+  const curve = await preview.getAttribute('d');
+  await page.mouse.up();
+  const edge = page.locator('.topology-edges path[role="button"]');
+  await expect(edge).toHaveAttribute('d', curve!);
+  await page.mouse.move(0, 0);
+  await expect(page.locator('.topology-node-detail')).toHaveCount(0);
+  const points = await edge.evaluate((element: SVGPathElement) => {
+    const matrix = element.getScreenCTM()!;
+    const length = element.getTotalLength();
+    return Array.from({ length: 101 }, (_, i) => {
+      const { x, y } = element
+        .getPointAtLength((length * i) / 100)
+        .matrixTransform(matrix);
+      return { x, y };
+    });
+  });
+  await page.mouse.move(points[50].x, points[50].y);
+  const panel = page.locator('.topology-edge-detail');
+  await expect(panel).toBeVisible();
+  const box = (await panel.boundingBox())!;
+  for (const node of [start, end]) {
+    expect(
+      box.x >= node.x + node.width ||
+        box.x + box.width <= node.x ||
+        box.y >= node.y + node.height ||
+        box.y + box.height <= node.y
+    ).toBe(true);
+  }
+  expect(
+    points.every(
+      (p) =>
+        p.x < box.x ||
+        p.x > box.x + box.width ||
+        p.y < box.y ||
+        p.y > box.y + box.height
+    )
+  ).toBe(true);
+});
+
 test('application status column and entity configuration on a narrow viewport', async ({
   page
 }) => {
@@ -225,7 +311,6 @@ test('application status column and entity configuration on a narrow viewport', 
             (status, index) => ({
               id: status,
               name: status,
-              code: status,
               project_id: 'project',
               status,
               runtime_kind: 'virtual_machine',
@@ -241,8 +326,21 @@ test('application status column and entity configuration on a narrow viewport', 
     if (path.endsWith('/topology'))
       return route.fulfill({
         json: {
-          nodes: [{ id: 'existing', kind: 'annotation', name: '已有实体' }],
-          edges: []
+          nodes: [
+            ...(submitted
+              ? [{ id: 'entity', kind: 'annotation', name: '合作方' }]
+              : []),
+            { id: 'existing', kind: 'annotation', name: '已有实体' },
+            { id: 'other', kind: 'annotation', name: '另一实体' }
+          ],
+          edges: [
+            {
+              id: 'edge',
+              source_id: 'existing',
+              target_id: 'other',
+              relation: 'depends_on'
+            }
+          ]
         }
       });
     if (path.endsWith('/annotations')) {
@@ -265,9 +363,22 @@ test('application status column and entity configuration on a narrow viewport', 
     '[data-topology-node="existing"] .topology-node-title'
   );
   const detail = page.locator('.topology-node-detail');
+  await page.locator('.topology-zoom-controls [data-tooltip="放大"]').click();
+  const card = page.locator('[data-topology-node="existing"]');
+  const edge = page.locator('.topology-edges path[role="button"]');
+  const before = await card.getAttribute('style');
+  const path = await edge.getAttribute('d');
   await existing.hover();
   await expect(detail).toContainText('已有实体');
   await expect(detail.locator('.topology-detail-actions')).toHaveCount(0);
+  const node = (await card.boundingBox())!;
+  const panel = (await detail.boundingBox())!;
+  expect(
+    panel.x >= node.x + node.width ||
+      panel.x + panel.width <= node.x ||
+      panel.y >= node.y + node.height ||
+      panel.y + panel.height <= node.y
+  ).toBe(true);
   await existing.click();
   await expect(detail.getByRole('button', { name: '移除' })).toBeVisible();
   const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
@@ -283,6 +394,11 @@ test('application status column and entity configuration on a narrow viewport', 
   await form.getByLabel('描述（可选）').fill('外部支付接入');
   await form.getByRole('button', { name: '确认并添加' }).click();
   await expect(form).not.toBeVisible();
+  await expect(page.locator('[data-topology-node="entity"]')).toBeVisible();
+  await expect(card).toHaveAttribute('style', before!);
+  await expect(card).toHaveClass(/selected/);
+  await expect(edge).toHaveAttribute('d', path!);
+  await expect(page.locator('.topology-zoom-controls')).toContainText('110%');
   expect(submitted).toEqual({
     project_name: '合作方',
     application_name: '',

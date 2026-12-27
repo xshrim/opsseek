@@ -7,18 +7,13 @@ import (
 
 func TestResponseContractKeepsPlatformDiagnosisRulesFocused(t *testing.T) {
 	instruction := buildResponseInstructionFor("基础诊断指令")
-	for _, term := range []string{"结合历史对话和 prior_evidence 理解当前问题", "本轮上下文和关系", "项目、应用、实例、承载运行时、关联资源和应用依赖", "按“问题 -> 证据 -> 观察 -> 判断”迭代", "区分配置、用户陈述、工具观察、推断和未知", "平台诊断规则优先于专家与技能的补充策略", "ASCII 图", "mermaid 代码块", "普通对话", "无需诊断结论或证据引用"} {
+	for _, term := range []string{"结合历史对话和 prior_evidence 理解当前问题", "故障现象和受影响的实例", "项目、应用、实例、承载运行时、关联资源和应用依赖", "逐步缩小范围", "区分配置、用户陈述、工具观察、推断和未知", "平台诊断规则优先于专家与技能的补充策略", "不讨论引用是否齐全", "普通对话", "无需诊断结论或证据引用"} {
 		if !strings.Contains(instruction, term) {
 			t.Fatalf("default diagnosis contract missing %q", term)
 		}
 	}
 	if len(instruction) > 1450 {
 		t.Fatalf("built-in diagnosis instruction should remain focused, got %d bytes", len(instruction))
-	}
-	for _, term := range []string{"调用前说完当前句子", "实质进展", "不讨论引用是否齐全"} {
-		if !strings.Contains(instruction, term) {
-			t.Errorf("diagnosis presentation rule missing %q", term)
-		}
 	}
 	if strings.Contains(instruction, "scope_context") {
 		t.Fatal("diagnosis prompt references the legacy scope_context field, which is not sent to the model")
@@ -37,6 +32,19 @@ func TestApplicationDiagnosisInvestigatesRelatedResourcesWithoutSelectedSkill(t 
 	} {
 		if !strings.Contains(instruction, rule) {
 			t.Errorf("application diagnosis rule missing %q", rule)
+		}
+	}
+}
+
+func TestApplicationInquiryScope(t *testing.T) {
+	for _, q := range []string{"分析一下这个应用", "这个应用是做什么的", "这个应用运行正常吗", "为什么很慢", "排查启动异常", "性能优化建议", "Analyze this application"} {
+		if !shouldInvestigateApplication(q) {
+			t.Errorf("missing inquiry: %q", q)
+		}
+	}
+	for _, q := range []string{"属于哪个项目", "关联了哪些资源", "不用工具，分析一下", "解释刚才的性能分析", "只看拓扑分析应用", "what does it do without tools", "你好", "解释性能优化概念", "分析一下这段文字", "仅依据已有信息分析", "Analyze this paragraph"} {
+		if shouldInvestigateApplication(q) {
+			t.Errorf("unexpected inquiry: %q", q)
 		}
 	}
 }

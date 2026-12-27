@@ -15,6 +15,7 @@ import (
 	"time"
 
 	git "github.com/go-git/go-git/v5"
+	gitconfig "github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
@@ -24,6 +25,7 @@ import (
 	gitHTTP "github.com/go-git/go-git/v5/plumbing/transport/http"
 	"github.com/go-git/go-git/v5/plumbing/transport/server"
 	gitSSH "github.com/go-git/go-git/v5/plumbing/transport/ssh"
+	"github.com/go-git/go-git/v5/storage/memory"
 )
 
 func init() {
@@ -62,11 +64,8 @@ func (localRepositoryLoader) Load(ep *transport.Endpoint) (storer.Storer, error)
 	return r.Storer, nil
 }
 
-func cloneRepository(ctx context.Context, in ConnectionInput, source, target string, bare bool) error {
-	ep, err := transport.NewEndpoint(source)
-	if err != nil {
-		return err
-	}
+func repositoryAuth(ctx context.Context, in ConnectionInput, ep *transport.Endpoint) (transport.AuthMethod, error) {
+	var err error
 	var auth transport.AuthMethod
 	switch ep.Protocol {
 	case "http", "https":
@@ -92,7 +91,7 @@ func cloneRepository(ctx context.Context, in ConnectionInput, source, target str
 			for _, name := range []string{"id_ed25519", "id_ecdsa", "id_rsa"} {
 				home, err := os.UserHomeDir()
 				if err != nil {
-					return err
+					return nil, err
 				}
 				keyPath := filepath.Join(home, ".ssh", name)
 				if _, err := os.Stat(keyPath); errors.Is(err, os.ErrNotExist) {
@@ -100,7 +99,7 @@ func cloneRepository(ctx context.Context, in ConnectionInput, source, target str
 				}
 				key, err := gitSSH.NewPublicKeysFromFile(user, keyPath, "")
 				if err != nil {
-					return err
+					return nil, err
 				}
 				auth = key
 				break
@@ -108,13 +107,13 @@ func cloneRepository(ctx context.Context, in ConnectionInput, source, target str
 			if auth == nil {
 				auth, err = gitSSH.NewSSHAgentAuth(user)
 				if err != nil {
-					return fmt.Errorf("SSH credentials unavailable: %w", err)
+					return nil, fmt.Errorf("SSH credentials unavailable: %w", err)
 				}
 			}
 		}
 	case "file", "git":
 	default:
-		return fmt.Errorf("unsupported repository transport %q", ep.Protocol)
+		return nil, fmt.Errorf("unsupported repository transport %q", ep.Protocol)
 	}
 	timeout := in.TimeoutSeconds
 	if timeout <= 0 {
@@ -122,6 +121,45 @@ func cloneRepository(ctx context.Context, in ConnectionInput, source, target str
 	}
 	if ep.Protocol == "ssh" {
 		auth = timedSSHAuth{auth.(gitSSH.AuthMethod), ctx, time.Duration(timeout) * time.Second}
+	}
+
+	return auth, nil
+}
+
+// CheckRemote reads advertised refs without requesting a pack or creating a checkout.
+func CheckRemote(ctx context.Context, in ConnectionInput, branch string) error {
+	ep, err := transport.NewEndpoint(in.URL)
+	if err != nil || ep.Host == "" || ep.Protocol == "file" || ep.Password != "" || ((ep.Protocol == "http" || ep.Protocol == "https") && ep.User != "") {
+		return errors.New("invalid Git remote URL or embedded credentials")
+	}
+	auth, err := repositoryAuth(ctx, in, ep)
+	if err != nil {
+		return err
+	}
+	remote := git.NewRemote(memory.NewStorage(), &gitconfig.RemoteConfig{Name: "origin", URLs: []string{in.URL}})
+	refs, err := remote.ListContext(ctx, &git.ListOptions{Auth: auth, Timeout: in.TimeoutSeconds})
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if ref.Name().IsBranch() && (branch == "" || ref.Name().Short() == branch) {
+			return nil
+		}
+	}
+	if branch == "" {
+		return errors.New("Git repository has no branches")
+	}
+	return fmt.Errorf("Git branch %q not found", branch)
+}
+
+func cloneRepository(ctx context.Context, in ConnectionInput, source, target string, bare bool) error {
+	ep, err := transport.NewEndpoint(source)
+	if err != nil {
+		return err
+	}
+	auth, err := repositoryAuth(ctx, in, ep)
+	if err != nil {
+		return err
 	}
 	options := &git.CloneOptions{URL: source, Auth: auth, Tags: git.NoTags, Mirror: bare, Depth: in.CloneDepth}
 	if in.Branch != "" {

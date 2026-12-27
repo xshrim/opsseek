@@ -3,15 +3,71 @@
 package observability_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
 	"opsseek/backend/internal/testdb"
 	"opsseek/backend/observability"
 	"opsseek/backend/pagination"
 )
+
+func TestObservationWorkspace(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Pool(t)
+	q := observability.NewQuery(pool)
+	var platform string
+	if err := pool.QueryRow(ctx, "SELECT id FROM scopes WHERE scope_type='platform'").Scan(&platform); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO scopes(id,scope_type,parent_scope_id) VALUES
+		('a','team',$1),('b','team',$1),('a1','project','a'),('a2','project','a'),('b1','project','b')`, platform); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO diagnosis_sessions(id,scope_id,status,scope_shared,completed_at)
+		VALUES ('one','a1','succeeded',true,now()+interval '65 seconds'),
+		('two','a2','succeeded',true,now()+interval '200 seconds'),
+		('three','b1','succeeded',true,now()+interval '5 seconds'),
+		('private','a1','succeeded',false,now()+interval '300 seconds'),
+		('team','a','succeeded',true,now()+interval '15 seconds')`); err != nil {
+		t.Fatal(err)
+	}
+	grants := authorization.ScopeFilter{ScopeIDs: []string{"a", "a1", "b1"}}
+	for _, test := range []struct {
+		root           string
+		count, average int64
+	}{
+		{platform, 3, 28333}, {"a", 2, 40000}, {"a1", 1, 65000}, {"b", 1, 5000},
+	} {
+		filter, err := q.Workspace(ctx, grants, test.root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := q.List(ctx, filter, "actor", observability.ListFilter{}, nil, 1)
+		if err != nil || page.Summary.Total != test.count || page.Summary.KindCounts["diagnosis"] != test.count || page.Summary.AverageDurationMS != test.average || page.HasMore != (test.count > 1) {
+			t.Fatalf("workspace %s: %+v %v", test.root, page, err)
+		}
+	}
+	page, err := q.List(ctx, grants, "actor", observability.ListFilter{Kinds: []string{"inspection", "workflow"}, Search: "one", Status: "succeeded"}, nil, 1)
+	if err != nil || len(page.Items) != 0 || page.Summary.Total != 0 || page.Summary.Succeeded != 0 || page.Summary.AverageDurationMS != 0 || page.Summary.KindCounts["diagnosis"] != 1 || len(page.Summary.KindCounts) != 3 {
+		t.Fatalf("type counts must retain the other matching records: %+v %v", page, err)
+	}
+	if _, err := q.Workspace(ctx, grants, "a2"); !errors.Is(err, authorization.ErrForbidden) {
+		t.Fatalf("ungranted project: %v", err)
+	}
+	team, err := q.Workspace(ctx, grants, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"two", "three", "private"} {
+		if _, _, err := q.Get(ctx, team, "actor", "diagnosis", "diagnosis:"+id, nil); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("unexpected access to %s: %v", id, err)
+		}
+	}
+}
 
 func TestObservationNotifications(t *testing.T) {
 	ctx := t.Context()
@@ -21,7 +77,14 @@ func TestObservationNotifications(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := observability.NewQuery(pool)
-	changes, cancel := q.Subscribe(scope, false)
+	if _, err := pool.Exec(ctx, "INSERT INTO scopes(id,scope_type,parent_scope_id) VALUES ('child','team',$1)", scope); err != nil {
+		t.Fatal(err)
+	}
+	filter, err := q.Workspace(ctx, authorization.ScopeFilter{ScopeIDs: []string{scope, "child"}}, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes, cancel := q.Subscribe(filter.ScopeIDs, false)
 	defer cancel()
 	wait := func() {
 		t.Helper()
@@ -32,7 +95,7 @@ func TestObservationNotifications(t *testing.T) {
 		}
 	}
 	wait()
-	if _, err := pool.Exec(ctx, `INSERT INTO diagnosis_sessions(scope_id,status,scope_shared) VALUES ($1,'collecting',true)`, scope); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO diagnosis_sessions(scope_id,status,scope_shared) VALUES ('child','collecting',true)`); err != nil {
 		t.Fatal(err)
 	}
 	wait()
@@ -59,13 +122,14 @@ func TestObservationStepLifecycle(t *testing.T) {
 		{"expert_group.resolved", `{"name":"DB experts","member_count":2}`},
 		{"execution.skill.activated", `{"name":"SQL","duration_us":1200}`},
 		{"execution.skill.skipped", `{"name":"SQL"}`},
-		{"model.started", `{"iteration":1}`},
+		{"model.started", `{"iteration":1,"model_name":"model-a"}`},
 		{"model.completed", `{"iteration":1}`},
 		{"tool.requested", `{"iteration":1,"call_id":"a"}`},
 		{"knowledge.requested", `{"iteration":1,"call_id":"b"}`},
 		{"evidence.recorded", `{"evidence_id":"r","call_id":"b","duration_us":3500}`},
 		{"knowledge.completed", `{"iteration":1,"call_id":"b"}`},
 		{"tool.failed", `{"iteration":1,"call_id":"a"}`},
+		{"assistant.completed", `{"iteration":1,"text":"answer"}`},
 		{"execution.completed", "{}"},
 	}
 	appendEvent := func(i int) {
@@ -87,7 +151,7 @@ func TestObservationStepLifecycle(t *testing.T) {
 		}
 		return items
 	}
-	for i := 0; i < len(events)-1; i++ {
+	for i := 0; i < len(events)-2; i++ {
 		appendEvent(i)
 	}
 	steps := read()
@@ -98,6 +162,12 @@ func TestObservationStepLifecycle(t *testing.T) {
 	}
 	if steps["evidence:succeeded"].ParentID != steps["knowledge:succeeded"].ID || !steps["tool:failed"].Parallel || *steps["model:succeeded"].DurationMS != 1000 || *steps["evidence:succeeded"].DurationMS != 3 {
 		t.Fatalf("invalid hierarchy or durations %+v", steps)
+	}
+	appendEvent(len(events) - 2)
+	updated := read()
+	model := updated["model:succeeded"]
+	if len(updated) != 1 || model.ID != steps["model:succeeded"].ID || model.Name != "model-a" || model.Output != "answer" || *model.DurationMS != 1000 {
+		t.Fatalf("wrong decision delta %+v", updated)
 	}
 	appendEvent(len(events) - 1)
 	delta := read()
@@ -323,11 +393,11 @@ func TestListAcceptsChannelModelAndEngineFilters(t *testing.T) {
 		t.Fatalf("second page %+v %v", second, err)
 	}
 	for _, listFilter := range []observability.ListFilter{
-		{ScopeID: scopeID},
-		{ScopeID: scopeID, Channel: "provider"},
-		{ScopeID: scopeID, Model: "model"},
-		{ScopeID: scopeID, Engine: "diagnosis"},
-		{ScopeID: scopeID, Channel: "provider", Model: "model", Engine: "diagnosis"},
+		{},
+		{Channel: "provider"},
+		{Model: "model"},
+		{Engine: "diagnosis"},
+		{Channel: "provider", Model: "model", Engine: "diagnosis"},
 	} {
 		page, err := query.List(ctx, filter, "actor", listFilter, nil, 30)
 		if err != nil {

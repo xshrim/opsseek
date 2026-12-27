@@ -111,7 +111,7 @@ func (s *Service) diagnosticScopeTools(authorizationContext context.Context, sco
 			}
 			return result, nil
 		}},
-		engine.ToolFunc{Def: scopeToolDefinition("diagnosis_application_context", "仅用于读取一个已知具体应用的配置和拓扑，且 application_context 尚未包含该应用时才调用。绝不能用于列出团队/项目中的应用、统计应用或查找应用清单；这些问题必须调用 diagnosis_scope_applications。参数只能是一个明确的应用名称或编码，绝不能把团队名、项目名或 selected_resources 中的资源名称作为应用名称查询。未找到应用只表示该应用候选不存在；应继续按用户问题使用其他匹配工具。", json.RawMessage(`{"type":"object","properties":{"application_name":{"type":"string","maxLength":200,"description":"应用名称；仅用于查应用，不能填资源名称"},"application_id":{"type":"string","maxLength":100,"description":"应用编码；仅用于查应用"}},"anyOf":[{"required":["application_name"]},{"required":["application_id"]}],"additionalProperties":false}`)), Fn: func(ctx context.Context, args map[string]any) (engine.ToolResult, error) {
+		engine.ToolFunc{Def: scopeToolDefinition("diagnosis_application_context", "仅用于读取一个已知具体应用的配置和拓扑，且 application_context 尚未包含该应用时才调用。绝不能用于列出团队/项目中的应用、统计应用或查找应用清单；这些问题必须调用 diagnosis_scope_applications。参数只能是一个明确的应用名称或编码，绝不能把团队名、项目名或 targets 中的资源名称作为应用名称查询。未找到应用只表示该应用候选不存在；应继续按用户问题使用其他匹配工具。", json.RawMessage(`{"type":"object","properties":{"application_name":{"type":"string","maxLength":200,"description":"应用名称；仅用于查应用，不能填资源名称"},"application_id":{"type":"string","maxLength":100,"description":"应用编码；仅用于查应用"}},"anyOf":[{"required":["application_name"]},{"required":["application_id"]}],"additionalProperties":false}`)), Fn: func(ctx context.Context, args map[string]any) (engine.ToolResult, error) {
 			authorizedCtx := withAuthorizationContext(ctx, authorizationContext)
 			name, id := scopeToolString(args, "application_name"), scopeToolString(args, "application_id")
 			if name == "" && id == "" {
@@ -124,7 +124,7 @@ func (s *Service) diagnosticScopeTools(authorizationContext context.Context, sco
 						"found":       false,
 						"object_type": "application",
 						"lookup":      map[string]string{"application_name": name, "application_id": id},
-						"next_step":   "This only rules out this application candidate. Check the user's selected_resources and continue with the matching resource-specific tools; do not conclude that a resource with the same name is missing.",
+						"next_step":   "This only rules out this application candidate. Check the current targets and details and continue with the matching resource-specific tools; do not conclude that a resource with the same name is missing.",
 					}, Untrusted: true}, nil
 				}
 				return engine.ToolResult{}, err
@@ -159,10 +159,7 @@ func (s *Service) diagnosticScopeTools(authorizationContext context.Context, sco
 					if !exists || applicationResource.Status == "disabled" || entry.Status == "disabled" || !resourceVisible(authorizedCtx, entry.ScopeID, entry.ID, true) {
 						continue
 					}
-					resources = append(resources, engine.ContextResource{ID: applicationResource.ID, Name: applicationResource.Name, Kind: applicationResource.Kind, Status: applicationResource.Status, Binding: applicationResource.Binding})
-					if len(resources) >= 16 {
-						break
-					}
+					resources = append(resources, engine.ContextResource{Application: item.Application.Name, ID: applicationResource.ID, Name: applicationResource.Name, Kind: applicationResource.Kind, Status: applicationResource.Status, Binding: applicationResource.Binding})
 				}
 			}
 			return engine.ToolResult{Output: sanitized, Untrusted: true, SkillContext: facts, DiscoveredResources: resources}, nil

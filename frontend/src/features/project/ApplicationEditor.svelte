@@ -11,7 +11,6 @@
     X
   } from 'lucide-svelte';
   import { onDestroy, onMount } from 'svelte';
-  import ApplicationEndpoints from './ApplicationEndpoints.svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import ApplicationRuntimeIcon from '../../components/ApplicationRuntimeIcon.svelte';
   import Combobox, {
@@ -1354,6 +1353,7 @@
 
 <ModalDialog
   dialogClass="project-dialog application-editor-dialog"
+  initialTopRatio={0.05}
   size="wide"
   coverage="page"
   title={initialApplication ? '编辑应用' : '新增应用'}
@@ -1779,12 +1779,6 @@
                       )}
                   /></FormField
                 >
-                <FormField label="实例端点" className="full-field">
-                  {#if initialApplication}<ApplicationEndpoints
-                      instances={initialApplication.instances}
-                    />
-                  {:else}<span>保存后按实例自动获取</span>{/if}
-                </FormField>
                 <FormField label="应用描述" className="full-field"
                   ><TextArea
                     value={activeDraft.description}

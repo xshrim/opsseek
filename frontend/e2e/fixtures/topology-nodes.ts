@@ -21,13 +21,13 @@ const instances = Array.from({ length: 10 }, (_, index) => ({
 const topology: Topology = {
   nodes: [
     {
-      id: 'app',
+      id: 'orders-api',
       kind: 'application',
       name: '订单服务',
       project_id: 'other',
       project_name: '跨项目订单平台',
       metadata: {
-        code: 'orders-api',
+        id: 'orders-api',
         labels: { zone: 'east' },
         description: '处理订单',
         technical_owner_ids: ['tech'],
@@ -94,7 +94,7 @@ const topology: Topology = {
   edges: [
     {
       id: 'edge',
-      source_id: 'app',
+      source_id: 'orders-api',
       target_id: 'resource',
       relation: 'depends_on'
     }
@@ -130,12 +130,14 @@ if (location.search.includes('configure')) {
     props: {
       project: { id: 'project', name: '当前项目' } as Project,
       topology,
-      applications: [{ id: 'app', instances, status: 'active' } as Application],
-      applicationEventCounts: { app: 2 },
+      applications: [
+        { id: 'orders-api', instances, status: 'active' } as Application
+      ],
+      applicationEventCounts: { 'orders-api': 2 },
       resourceEventCounts: { resource: 2 },
       users: [
-        { id: 'tech', display_name: '张三' },
-        { id: 'ops', username: '李四' }
+        { id: 'tech', name: '张三' },
+        { id: 'ops', name: '李四' }
       ] as User[],
       pendingComponent: { kind: 'application', position: { x: 48, y: 360 } }
     }

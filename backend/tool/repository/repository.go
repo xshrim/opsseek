@@ -398,7 +398,7 @@ func materializePostgres(ctx context.Context, in ConnectionInput) (string, func(
 		return gitrepo.ImportBundle(ctx, repo, bundlePath, true)
 	})
 }
-func materializeS3(ctx context.Context, in ConnectionInput) (string, func(), error) {
+func bundleClient(in ConnectionInput) (*minio.Client, string, error) {
 	if in.S3Endpoint == "" {
 		in.S3Endpoint = os.Getenv("OPSK_STORAGE_S3_ENDPOINT")
 	}
@@ -412,7 +412,7 @@ func materializeS3(ctx context.Context, in ConnectionInput) (string, func(), err
 		in.S3SecretKey = os.Getenv("OPSK_STORAGE_S3_SECRET_KEY")
 	}
 	if in.S3Endpoint == "" || in.S3Bucket == "" || in.StorageKey == "" {
-		return "", func() {}, errors.New("S3 repository endpoint, bucket and storage key are required")
+		return nil, "", errors.New("S3 repository endpoint, bucket and storage key are required")
 	}
 	endpoint := strings.TrimSpace(in.S3Endpoint)
 	if parsed, e := url.Parse(endpoint); e == nil && parsed.Host != "" {
@@ -422,6 +422,59 @@ func materializeS3(ctx context.Context, in ConnectionInput) (string, func(), err
 		}
 	}
 	client, err := minio.New(endpoint, &minio.Options{Creds: credentials.NewStaticV4(in.S3AccessKey, in.S3SecretKey, ""), Secure: in.S3UseSSL, BucketLookup: minio.BucketLookupPath})
+	if err != nil {
+		return nil, "", err
+	}
+
+	return client, endpoint, nil
+}
+
+func CheckBundle(ctx context.Context, in ConnectionInput, branch string) error {
+	switch in.StorageBackend {
+	case "local":
+		repo, err := git.PlainOpen(in.Path)
+		if err != nil {
+			return err
+		}
+		if branch == "" {
+			return nil
+		}
+		_, err = repo.Reference(plumbing.NewBranchReferenceName(branch), true)
+		if errors.Is(err, plumbing.ErrReferenceNotFound) {
+			return fmt.Errorf("Bundle branch %q not found", branch)
+		}
+		return err
+	case "postgres":
+		if in.Postgres == nil {
+			return errors.New("PostgreSQL repository storage is unavailable")
+		}
+		var header []byte
+		if err := in.Postgres.QueryRow(ctx, `SELECT substring(bundle from 1 for 1048576) FROM repository_bundles WHERE resource_id=$1`, in.StorageKey).Scan(&header); err != nil {
+			return err
+		}
+		return gitrepo.CheckBundleBranch(bytes.NewReader(header), branch)
+	case "s3":
+		client, _, err := bundleClient(in)
+		if err != nil {
+			return err
+		}
+		var options minio.GetObjectOptions
+		if err = options.SetRange(0, (1<<20)-1); err != nil {
+			return err
+		}
+		obj, err := client.GetObject(ctx, in.S3Bucket, in.StorageKey, options)
+		if err != nil {
+			return err
+		}
+		defer obj.Close()
+		return gitrepo.CheckBundleBranch(obj, branch)
+	default:
+		return errors.New("unsupported Bundle storage")
+	}
+}
+
+func materializeS3(ctx context.Context, in ConnectionInput) (string, func(), error) {
+	client, endpoint, err := bundleClient(in)
 	if err != nil {
 		return "", func() {}, err
 	}
@@ -512,47 +565,6 @@ func ResolveBranchCommit(ctx context.Context, in ConnectionInput, branch, commit
 		return "", err
 	}
 	return resolveBranchCommitInRepository(ctx, r, branch, commitID)
-}
-
-func ValidateRepositorySelection(ctx context.Context, in ConnectionInput, branch, commitID string) error {
-	ctx, cancel := repositoryContext(ctx, in)
-	defer cancel()
-	root, cleanup, _, err := openRepository(ctx, in, "")
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-	r, err := git.PlainOpen(root)
-	if err != nil {
-		return err
-	}
-	revisions, err := nativeRevisions(ctx, r, 20)
-	if err != nil {
-		return err
-	}
-	branch = strings.TrimSpace(branch)
-	commitID = strings.TrimSpace(commitID)
-	if branch == "" {
-		for _, revision := range revisions {
-			if revision.IsDefault && len(revision.Commits) > 0 {
-				branch, commitID = revision.Branch, revision.Commits[0]
-				break
-			}
-		}
-		if branch == "" && len(revisions) > 0 && len(revisions[0].Commits) > 0 {
-			branch, commitID = revisions[0].Branch, revisions[0].Commits[0]
-		}
-	}
-	if commitID == "" {
-		for _, revision := range revisions {
-			if revision.Branch == branch && len(revision.Commits) > 0 {
-				commitID = revision.Commits[0]
-				break
-			}
-		}
-	}
-	_, err = resolveBranchCommitInRepository(ctx, r, branch, commitID)
-	return err
 }
 
 func resolveBranchCommitInRepository(ctx context.Context, r *git.Repository, branch, commitID string) (string, error) {

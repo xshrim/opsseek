@@ -97,7 +97,33 @@ func registerConnectorRoutes(router chi.Router, service connectorService, audito
 	if tester, ok := service.(interface {
 		TestResourceDraft(context.Context, connector.ResourceDraft) error
 	}); ok {
-		router.With(guard(authorization.ResourceUpdate)).Post("/connection-tests/resource-draft", draftTest(tester.TestResourceDraft))
+		router.Post("/connection-tests/resource-draft", func(w http.ResponseWriter, r *http.Request) {
+			var draft connector.ResourceDraft
+			if !decodeRequest(w, r, &draft) {
+				return
+			}
+			permission := authorization.ResourceUpdate
+			if draft.ID == "" {
+				permission = authorization.ResourceCreate
+			}
+			guard(permission)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				run := func(ctx context.Context) {
+					result := connector.CheckDraft(ctx, draft, tester.TestResourceDraft)
+					if auditor != nil {
+						_ = auditor.Record(ctx, audit.Event{ActorUserID: currentUser(r).ID, Action: "resource.connection_test_draft", TargetType: "resource", TargetID: draft.ID, Result: result.Status, RequestID: middleware.GetReqID(r.Context()), ClientIP: requestClientIP(r), Details: map[string]any{"kind": draft.Kind, "latency_ms": result.LatencyMS}})
+					}
+					writeJSON(w, http.StatusOK, result)
+				}
+				if draft.Kind == "KnowledgeBase" && draft.Form == "Agent" {
+					guard(authorization.ResourceUse)(http.HandlerFunc(func(w http.ResponseWriter, authorized *http.Request) {
+						use, _ := authorization.ResourceFilterFromContext(authorized.Context())
+						run(authorization.WithResourceUseFilter(r.Context(), use))
+					})).ServeHTTP(w, r)
+					return
+				}
+				run(r.Context())
+			})).ServeHTTP(w, r)
+		})
 	}
 	drafts := map[string]http.HandlerFunc{
 		"docker":        draftTest(connector.TestDockerDraft),

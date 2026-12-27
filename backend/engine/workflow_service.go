@@ -19,17 +19,17 @@ import (
 type WorkflowService struct {
 	Executor  WorkflowExecutor
 	Engine    Engine
-	Gateway   *PolicyGateway
+	Tooling   *ContextTooling
 	Retriever KnowledgeRetriever
 	active    sync.Map
 }
 
-func NewWorkflowService(runs WorkflowRunStore, engine Engine, gateway *PolicyGateway, retriever KnowledgeRetriever, events ...EventStore) *WorkflowService {
+func NewWorkflowService(runs WorkflowRunStore, engine Engine, tooling *ContextTooling, retriever KnowledgeRetriever, events ...EventStore) *WorkflowService {
 	var eventStore EventStore
 	if len(events) > 0 {
 		eventStore = events[0]
 	}
-	service := &WorkflowService{Executor: WorkflowExecutor{Runs: runs, Events: eventStore}, Engine: engine, Gateway: gateway, Retriever: retriever}
+	service := &WorkflowService{Executor: WorkflowExecutor{Runs: runs, Events: eventStore}, Engine: engine, Tooling: tooling, Retriever: retriever}
 	return service
 }
 
@@ -199,7 +199,7 @@ func (s *WorkflowService) model(ctx context.Context, run WorkflowRun, node Workf
 }
 
 func (s *WorkflowService) tool(ctx context.Context, run WorkflowRun, node WorkflowNode) (WorkflowNodeResult, error) {
-	if s.Gateway == nil {
+	if s.Tooling == nil || s.Tooling.Gateway == nil {
 		return WorkflowNodeResult{}, fmt.Errorf("workflow tool gateway is unavailable")
 	}
 	var config workflowToolConfig
@@ -210,7 +210,12 @@ func (s *WorkflowService) tool(ctx context.Context, run WorkflowRun, node Workfl
 	for key, value := range config.Arguments {
 		arguments[key] = value
 	}
-	result, err := s.Gateway.Invoke(ctx, ToolCall{ExecutionID: run.ExecutionID, Sequence: run.Attempt, ScopeID: run.ScopeID, ResourceID: config.ResourceID, Name: config.Name, ProviderID: config.ProviderID, ModelName: config.ModelName, Arguments: arguments})
+	resolved, err := s.Tooling.Resolver.Resolve(ctx, ContextRequest{ResourceIDs: []string{config.ResourceID}})
+	if err != nil {
+		return WorkflowNodeResult{}, err
+	}
+	defer resolved.close()
+	result, err := s.Tooling.Gateway.Invoke(ctx, resolved.tool(config.ResourceID, config.Name), ToolCall{ExecutionID: run.ExecutionID, ActorID: run.CreatedBy, Sequence: run.Attempt, ScopeID: run.ScopeID, ResourceID: config.ResourceID, Name: config.Name, ProviderID: config.ProviderID, ModelName: config.ModelName, Arguments: arguments})
 	if err != nil {
 		return WorkflowNodeResult{}, err
 	}

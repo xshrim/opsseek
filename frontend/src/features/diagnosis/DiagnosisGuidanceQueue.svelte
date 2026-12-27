@@ -7,7 +7,9 @@
   export let onGuide: (message: DiagnosisMessage) => void | Promise<void>;
   export let onEdit: (message: DiagnosisMessage) => void;
   export let onDelete: (message: DiagnosisMessage) => void | Promise<void>;
-  export let onReorder: (messageIDs: string[]) => void | Promise<void> = () => {};
+  export let onReorder: (
+    messageIDs: string[]
+  ) => void | Promise<void> = () => {};
 
   let draggedID = '';
 
@@ -22,8 +24,12 @@
     event.preventDefault();
     if (!draggedID || draggedID === targetID) return;
     const target = event.currentTarget as HTMLElement;
-    const after = event.clientY > target.getBoundingClientRect().top + target.offsetHeight / 2;
-    const ordered = messages.map((message) => message.id).filter((id) => id !== draggedID);
+    const after =
+      event.clientY >
+      target.getBoundingClientRect().top + target.offsetHeight / 2;
+    const ordered = messages
+      .map((message) => message.id)
+      .filter((id) => id !== draggedID);
     const targetIndex = ordered.indexOf(targetID);
     ordered.splice(targetIndex + (after ? 1 : 0), 0, draggedID);
     draggedID = '';

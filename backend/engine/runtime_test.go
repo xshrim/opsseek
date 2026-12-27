@@ -662,7 +662,7 @@ func TestRuntimeLoadsContextBeforeRunner(t *testing.T) {
 			t.Fatalf("runner did not receive resolved context: %+v", request)
 		}
 		return Result{}, nil
-	}}, resolver, NewPolicyGateway(NewToolRegistry(), nil, 0, 0, 0))
+	}}, resolver, NewPolicyGateway(nil, 0, 0, 0))
 	var events []Event
 	if _, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", Task: "inspect", Context: ContextRequest{ResourceIDs: []string{"resource-1"}}, EventSink: func(event Event) error {
 		events = append(events, event)
@@ -685,7 +685,7 @@ func TestRuntimeStopsBeforeRunnerWhenContextLoadedEventFails(t *testing.T) {
 	runtime := NewWithContext(fakeRunner{run: func(context.Context, Request) (Result, error) {
 		runnerCalled.Store(true)
 		return Result{Status: StatusSucceeded, Output: "should not run"}, nil
-	}}, resolver, NewPolicyGateway(NewToolRegistry(), nil, 0, 0, 0))
+	}}, resolver, NewPolicyGateway(nil, 0, 0, 0))
 	result, err := runtime.Execute(context.Background(), Request{
 		ScopeID: "scope-1", Task: "inspect",
 		Context: ContextRequest{ResourceIDs: []string{"resource-1"}},
@@ -714,7 +714,7 @@ func TestRuntimeStopsWhenResolvedContextCannotBeRecorded(t *testing.T) {
 	runtime := NewWithContext(fakeRunner{run: func(context.Context, Request) (Result, error) {
 		runnerCalled.Store(true)
 		return Result{Status: StatusSucceeded, Output: "should not execute"}, nil
-	}}, resolver, NewPolicyGateway(NewToolRegistry(), nil, 0, 0, 0))
+	}}, resolver, NewPolicyGateway(nil, 0, 0, 0))
 	result, err := runtime.Execute(context.Background(), Request{
 		ScopeID: "scope-1", Task: "inspect",
 		Context: ContextRequest{ResourceIDs: []string{"resource-1"}},
@@ -741,7 +741,7 @@ func TestRuntimeDynamicContextSkipsInitialResolution(t *testing.T) {
 			t.Fatalf("dynamic context should start with only its loader: %+v", request)
 		}
 		return Result{}, nil
-	}}, resolver, NewPolicyGateway(NewToolRegistry(), nil, 0, 0, 0))
+	}}, resolver, NewPolicyGateway(nil, 0, 0, 0))
 	if _, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", Task: "inspect", Context: ContextRequest{ResourceIDs: []string{"resource-1"}, DynamicResources: true}}); err != nil {
 		t.Fatal(err)
 	}
@@ -751,7 +751,7 @@ func TestRuntimeDynamicContextSkipsInitialResolution(t *testing.T) {
 }
 
 func TestRuntimePreservesRequestToolGatewayWhenRuntimeHasNone(t *testing.T) {
-	gateway := NewPolicyGateway(NewToolRegistry(), nil, 0, 0, 0)
+	gateway := NewPolicyGateway(nil, 0, 0, 0)
 	var received Request
 	runtime := New(fakeRunner{run: func(_ context.Context, request Request) (Result, error) {
 		received = request

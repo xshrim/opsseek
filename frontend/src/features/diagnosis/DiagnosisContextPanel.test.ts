@@ -598,6 +598,9 @@ it('filters and sorts compact rows and can prioritize selected objects', () => {
     rows()[0].querySelector<HTMLElement>('.diagnosis-context-table-object-name')
       ?.textContent
   ).toBe('主机一');
+  expect(rows()[0].cells[2].querySelector('span')?.textContent).toBe('Host');
+  expect(rows()[0].cells[2].querySelector('small')?.textContent).toBe('资源');
+  expect(rows()[1].cells[2].querySelector('small')?.textContent).toBe('应用');
 
   const typeHeader = document.querySelector<HTMLButtonElement>(
     '.diagnosis-context-table th:nth-child(3) button'

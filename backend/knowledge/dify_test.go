@@ -56,6 +56,72 @@ func TestDifyRetrieverUsesDatasetAPIAndPreservesDocumentCitation(t *testing.T) {
 	}
 }
 
+func TestConnectionDify(t *testing.T) {
+	for _, test := range []struct {
+		response string
+		success  bool
+	}{
+		{`{"records":[]}`, true},
+		{`{"records":[{"title":"guide","content":"test"}]}`, true},
+		{`{"message":"error"}`, false},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var payload struct {
+				Model struct {
+					TopK int `json:"top_k"`
+				} `json:"retrieval_model"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Model.TopK != 1 || r.Header.Get("Authorization") != "Bearer key" || r.URL.Path != "/v1/datasets/guide/retrieve" {
+				t.Errorf("invalid probe %v: %+v", err, payload)
+			}
+			_, _ = w.Write([]byte(test.response))
+		}))
+		retriever := ResourceRetriever{HTTPClient: server.Client()}
+		draft := resource.Resource{Form: "Direct", Config: map[string]any{"source_type": "dify", "base_url": server.URL, "dataset_id": "guide"}}
+		err := retriever.CheckConnection(t.Context(), draft, map[string]any{"api_key": "key"})
+		server.Close()
+		if (err == nil) != test.success {
+			t.Fatalf("response %s: %v", test.response, err)
+		}
+	}
+}
+
+func TestConnectionKnowledgeAgent(t *testing.T) {
+	id := "mcp"
+	draft := resource.Resource{Form: "Agent", AgentRef: &id, Config: map[string]any{"source_type": "local", "search_tool": "other"}}
+	var discoveries, calls int
+	retriever := ResourceRetriever{
+		Resources: resourceLookup{id: {ID: id, Kind: "MCP", Status: "active"}},
+		CheckAgentTool: func(_ context.Context, server, tool string) error {
+			if server != id || tool != "knowledge_search" {
+				t.Fatalf("discovery %s %s", server, tool)
+			}
+			discoveries++
+			return nil
+		},
+		AgentCall: func(_ context.Context, server, tool string, args map[string]any) (json.RawMessage, error) {
+			if server != id || tool != "knowledge_search" || args["top_k"] != 1 || args["knowledge_base_id"] != draft.ID {
+				t.Fatalf("call %s %s %v", server, tool, args)
+			}
+			calls++
+			return json.RawMessage(`{"chunks":[{"title":"guide","content":"test"}]}`), nil
+		},
+	}
+	if err := retriever.CheckConnection(t.Context(), draft, nil); err != nil || discoveries != 1 || calls != 0 {
+		t.Fatalf("local draft: %v", err)
+	}
+	draft.ID = "kb"
+	if err := retriever.CheckConnection(t.Context(), draft, nil); err != nil || calls != 1 {
+		t.Fatalf("saved: %v", err)
+	}
+	draft.ID = ""
+	draft.Config["source_type"] = "dify"
+	draft.Config["dataset_id"] = "guide"
+	if err := retriever.CheckConnection(t.Context(), draft, nil); err != nil || calls != 2 {
+		t.Fatalf("Dify draft: %v", err)
+	}
+}
+
 func TestAgentRetrieverUsesFixedKnowledgeSearchContract(t *testing.T) {
 	var gotResource, gotTool string
 	var gotArguments map[string]any

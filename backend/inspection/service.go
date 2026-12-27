@@ -41,11 +41,7 @@ type executionExpertResolver interface {
 type Service struct {
 	store        taskStore
 	resources    ResourceReader
-	applications interface {
-		Get(context.Context, string) (application.Application, error)
-		DiagnosticContext(context.Context, string, string) (application.DiagnosticContext, error)
-		DiagnosticCandidates(context.Context, string) ([]application.Application, error)
-	}
+	applications applicationReader
 	experts      ExpertReader
 	expertGroups ExpertGroupReader
 	execution    executionExpertResolver
@@ -55,11 +51,12 @@ type Service struct {
 	tester       NotificationTester
 }
 
-func (s *Service) WithApplications(reader interface {
-	Get(context.Context, string) (application.Application, error)
-	DiagnosticContext(context.Context, string, string) (application.DiagnosticContext, error)
+type applicationReader interface {
+	GetMetadataMany(context.Context, []string) ([]application.Application, error)
 	DiagnosticCandidates(context.Context, string) ([]application.Application, error)
-}) *Service {
+}
+
+func (s *Service) WithApplications(reader applicationReader) *Service {
 	s.applications = reader
 	return s
 }
@@ -169,19 +166,21 @@ func (s *Service) prepareTask(ctx context.Context, input Task) (Task, error) {
 			return Task{}, err
 		}
 	}
-	for _, appID := range task.TargetApplicationIDs {
+	if len(task.TargetApplicationIDs) > 0 {
 		if s.applications == nil {
 			return Task{}, invalid("application targets are unavailable")
 		}
-		app, err := s.applications.Get(ctx, appID)
+		apps, err := s.applications.GetMetadataMany(ctx, task.TargetApplicationIDs)
 		if err != nil {
 			return Task{}, err
 		}
-		if app.Status == "disabled" {
-			return Task{}, authorization.ErrForbidden
-		}
-		if err := s.validateTargetScope(ctx, task.ScopeID, app.ProjectScopeID); err != nil {
-			return Task{}, err
+		for _, app := range apps {
+			if app.Status == "disabled" {
+				return Task{}, authorization.ErrForbidden
+			}
+			if err := s.validateTargetScope(ctx, task.ScopeID, app.ProjectScopeID); err != nil {
+				return Task{}, err
+			}
 		}
 	}
 	if task.ExpertID != "" {
@@ -340,7 +339,7 @@ type operationalStore interface {
 	ResolveTargets(context.Context, Task) ([]string, error)
 	CreateManualRun(context.Context, Task, time.Time, []string) (string, error)
 
-	ListRunsPage(context.Context, string, string, int, *RunCursor) ([]Run, bool, error)
+	ListRunsPage(context.Context, string, RunFilter, int, *RunCursor) ([]Run, bool, error)
 
 	ListEventsPage(context.Context, string, string, int, *pagination.Position) ([]Event, bool, error)
 	Summary(context.Context, string) (Summary, error)
@@ -372,7 +371,7 @@ func (s *Service) StartManualRun(ctx context.Context, scopeID, taskID string, no
 	return store.CreateManualRun(ctx, item, now, targets)
 }
 
-func (s *Service) ListRunsPage(ctx context.Context, scopeID, taskID string, limit int, cursor *RunCursor) ([]Run, bool, error) {
+func (s *Service) ListRunsPage(ctx context.Context, scopeID string, filter RunFilter, limit int, cursor *RunCursor) ([]Run, bool, error) {
 	if !allowsScope(ctx, scopeID) {
 		return nil, false, authorization.ErrForbidden
 	}
@@ -380,16 +379,24 @@ func (s *Service) ListRunsPage(ctx context.Context, scopeID, taskID string, limi
 	if !ok {
 		return nil, false, invalid("inspection run store is unavailable")
 	}
-	if taskID != "" {
-		taskID = strings.TrimSpace(taskID)
-		if _, err := s.store.GetTask(ctx, scopeID, taskID); err != nil {
+	if len(filter.IDs) > 100 {
+		return nil, false, invalid("too many inspection run IDs")
+	}
+	for _, id := range filter.IDs {
+		if strings.TrimSpace(id) == "" || len(id) > 128 {
+			return nil, false, invalid("invalid inspection run ID")
+		}
+	}
+	filter.TaskID = strings.TrimSpace(filter.TaskID)
+	if filter.TaskID != "" {
+		if _, err := s.store.GetTask(ctx, scopeID, filter.TaskID); err != nil {
 			return nil, false, err
 		}
 	}
 	if cursor != nil && (cursor.WindowStart.IsZero() || strings.TrimSpace(cursor.ID) == "") {
 		return nil, false, invalid("inspection run cursor is invalid")
 	}
-	return store.ListRunsPage(ctx, scopeID, taskID, limit, cursor)
+	return store.ListRunsPage(ctx, scopeID, filter, limit, cursor)
 }
 
 func (s *Service) ListEventsPage(ctx context.Context, scopeID, level string, limit int, cursor *pagination.Position) ([]Event, bool, error) {

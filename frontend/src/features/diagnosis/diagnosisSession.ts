@@ -3,16 +3,24 @@ import type { DiagnosisEvent, DiagnosisSnapshot } from '../../lib/api';
 export function isDiagnosisRunning(status: string) {
   return ['queued', 'planning', 'collecting', 'analyzing'].includes(status);
 }
+export function currentDiagnosisRun(snapshot: DiagnosisSnapshot | null) {
+  const runs = snapshot?.runs ?? [];
+  for (let i = runs.length - 1; i >= 0; i--) {
+    if (runs[i].status !== 'queued') return runs[i];
+  }
+  return undefined;
+}
+
 export function diagnosisActivity(snapshot: DiagnosisSnapshot | null) {
   const status = snapshot?.session.status ?? '';
   const paused =
     status === 'cancelled' && Boolean(snapshot?.queued_messages?.length);
-  const run = snapshot?.runs.find((r) => r.status === 'running');
+  const run = currentDiagnosisRun(snapshot);
   const active = isDiagnosisRunning(status);
   return {
     active,
     paused,
-    run: active ? run : undefined,
+    run: active && run?.status === 'running' ? run : undefined,
     canEdit: !active && !paused && !snapshot?.queued_messages?.length
   };
 }
@@ -543,8 +551,8 @@ export function prependDiagnosisHistory(
     ),
     evidence: current.evidence,
     causal_chains: unique([
-      ...older.causal_chains.filter((item) => historyIDs.has(item.run_id)),
-      ...current.causal_chains
+      ...current.causal_chains,
+      ...older.causal_chains.filter((item) => historyIDs.has(item.run_id))
     ]),
     events: unique([
       ...currentDiagnosisEvents(older).filter((event) =>

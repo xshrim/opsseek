@@ -8,6 +8,7 @@ import (
 	"errors"
 	"opsseek/backend/authorization"
 	"opsseek/backend/migrations"
+	"opsseek/backend/resource"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,7 +64,7 @@ func TestBundleDraftLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := NewServiceWithStorage(StorageConfig{Postgres: pool}, 1<<20, nil)
+	service := NewServiceWithStorage(StorageConfig{Postgres: pool}, 1<<20, &bundleTestResources{item: resource.Resource{ID: "wrong", Kind: "Repository", Form: "Bundle"}})
 	stage := func() string {
 		d, err := service.StageBundle(ctx, "", bytes.NewReader(data))
 		if err != nil || d.Preview.DefaultBranch != "main" {
@@ -73,6 +74,12 @@ func TestBundleDraftLifecycle(t *testing.T) {
 	}
 	id := stage()
 	other := authorization.WithScopeFilter(ctx, authorization.ScopeFilter{SubjectID: "bob"})
+	if err := service.CheckBundleDraft(ctx, "", id, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if service.CheckBundleDraft(ctx, "", id, "missing") == nil || service.CheckBundleDraft(other, "", id, "main") == nil || service.CheckBundleDraft(ctx, "wrong", id, "main") == nil {
+		t.Fatal("invalid draft probe succeeded")
+	}
 	if _, _, err = service.ClaimBundle(other, "", id); err == nil {
 		t.Fatal("cross-user access")
 	}

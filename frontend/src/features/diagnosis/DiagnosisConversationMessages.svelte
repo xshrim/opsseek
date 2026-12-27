@@ -27,8 +27,10 @@
     type DiagnosisLiveTimelineItem
   } from './diagnosisTimelines';
 
+  import { followDiagnosisQuestion } from './diagnosisScroll';
+
   export let diagnosisSnapshot: DiagnosisSnapshot | null = null;
-  export let diagnosisMessageListElement: HTMLDivElement | null = null;
+  let diagnosisMessageListElement: HTMLDivElement | null = null;
   export let busy = false;
   export let diagnosisGenerating = false;
   export let diagnosisAnswerCompleted = false;
@@ -386,7 +388,18 @@
   </div>
 {/snippet}
 
-<div class="diagnosis-message-list-f" bind:this={diagnosisMessageListElement}>
+<div
+  class="diagnosis-message-list-f"
+  bind:this={diagnosisMessageListElement}
+  use:followDiagnosisQuestion={{
+    session: diagnosisSnapshot?.session.id,
+    question: diagnosisSnapshot?.messages.reduce<string | undefined>(
+      (id, message) => (message.role === 'user' ? message.id : id),
+      undefined
+    ),
+    generating: diagnosisGenerating
+  }}
+>
   {#if !diagnosisSnapshot && !displayMessages.length}
     <div class="diagnosis-welcome">
       <span class="diagnosis-welcome-icon"><Stethoscope size={23} /></span>
@@ -446,10 +459,6 @@
             ? 'diagnosis-streaming-message'
             : ''}"
           data-diagnosis-message-id={isStreaming ? undefined : message.id}
-          data-diagnosis-message-content={!isStreaming &&
-          message.role === 'user'
-            ? message.content
-            : undefined}
         >
           <span class="diagnosis-message-avatar"
             >{#if message.role === 'assistant'}<Bot

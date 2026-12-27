@@ -54,6 +54,19 @@
     resourceDomainFor
   } from '../resource/resourceCatalog';
 
+  import {
+    type Point,
+    type AnchorSide,
+    anchorSides,
+    NODE_WIDTH,
+    NODE_HEIGHT,
+    edgePath,
+    pointerPath,
+    dropPosition,
+    layoutPositions,
+    detailPlacement
+  } from './topologyGeometry';
+
   export let project: Project;
   export let topology: ProjectTopology | null = null;
   export let applications: Application[] = [];
@@ -66,7 +79,6 @@
   export let configurationOpen = false;
   export let pendingComponent: ComponentIntent | null = null;
   export let onRefresh: () => void = () => {};
-  type Point = { x: number; y: number };
   type ComponentIntent = {
     kind: 'application' | 'resource' | 'annotation';
     id?: string;
@@ -93,9 +105,6 @@
 
   type Node = ProjectTopology['nodes'][number];
   type Edge = ProjectTopology['edges'][number];
-  type AnchorSide = 'top' | 'right' | 'bottom' | 'left';
-  const NODE_WIDTH = 200;
-  const NODE_HEIGHT = 72;
   const resourceKinds = Object.keys(resourceCategoryOptions).filter(
     (kind) => kind !== '全部' && resourceDomainFor(kind) !== '运行时'
   );
@@ -110,7 +119,8 @@
   let zoom = 1;
   let pan = { x: 0, y: 0 };
   let positions = new Map<string, Point>();
-  let topologySnapshot: ProjectTopology | null = null;
+  let layoutProject = '';
+  let connectionSide: AnchorSide = 'right';
   let selectedNodeID = '';
   let selectedEdgeID = '';
   let hoveredNodeID = '';
@@ -144,10 +154,7 @@
     originOffset: Point;
   } | null = null;
   let nodeDetailOffset: Point | null = null;
-  let nodeDetailAnchor: Point | null = null;
-  let nodeDetailHeight = 0;
   let endpointTooltipActive = false;
-  let selectedNodeAnchor: Point | null = null;
   let edgeDetailOffset: Point | null = null;
   let paletteCollapsed = false;
 
@@ -211,9 +218,18 @@
         }, new Set(matchingApplicationIDs))
       : []
   );
-  $: if (topology !== topologySnapshot) {
-    topologySnapshot = topology;
-    positions = layoutPositions(displayNodes);
+  $: if (topology && viewportElement) syncLayout(project.id, displayNodes);
+  function syncLayout(projectID: string, items: Node[]) {
+    if (layoutProject !== projectID) {
+      layoutProject = projectID;
+      positions = new Map();
+      resetViewport();
+      selectedNodeID = selectedEdgeID = '';
+      clearHoverState();
+      cancelConnection();
+      connectionDraft = null;
+    }
+    positions = layoutPositions(items, positions, viewportElement.clientWidth);
   }
   $: canvasWidth = Math.max(1, viewport.width / zoom);
   $: canvasHeight = Math.max(
@@ -266,52 +282,16 @@
     const observer = new ResizeObserver(([entry]) => {
       viewport = {
         width: entry.contentRect.width,
-        height: Math.max(entry.contentRect.height, 420)
+        height: entry.contentRect.height
       };
     });
     observer.observe(viewportElement);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      clearTimeout(hoverClearTimer);
+    };
   });
 
-  function pointFor(index: number): Point {
-    const gapX = 54;
-    const gapY = 48;
-    const columns = Math.max(
-      3,
-      Math.floor(Math.max(viewport.width - 64, 720) / (NODE_WIDTH + gapX))
-    );
-    return {
-      x: 32 + (index % columns) * (NODE_WIDTH + gapX),
-      y: 48 + Math.floor(index / columns) * (NODE_HEIGHT + gapY)
-    };
-  }
-  function overlaps(first: Point, second: Point) {
-    return (
-      first.x < second.x + NODE_WIDTH + 24 &&
-      first.x + NODE_WIDTH + 24 > second.x &&
-      first.y < second.y + NODE_HEIGHT + 24 &&
-      first.y + NODE_HEIGHT + 24 > second.y
-    );
-  }
-  function layoutPositions(items: Node[]) {
-    const next = new Map<string, Point>();
-    const placed: Point[] = [];
-    items.forEach((node, index) => {
-      let point = node.position ?? positions.get(node.id) ?? pointFor(index);
-      if (placed.some((other) => overlaps(point, other))) {
-        for (let slot = 0; slot < items.length * 4; slot += 1) {
-          const candidate = pointFor(slot);
-          if (!placed.some((other) => overlaps(candidate, other))) {
-            point = candidate;
-            break;
-          }
-        }
-      }
-      next.set(node.id, point);
-      placed.push(point);
-    });
-    return next;
-  }
   function isRuntime(node: Node) {
     return (
       node.kind === 'resource' &&
@@ -493,84 +473,6 @@
     }
     return linked;
   }
-  function edgePath(edge: Edge) {
-    const source = positions.get(edge.source_id);
-    const target = positions.get(edge.target_id);
-    return source && target ? pathBetween(source, target) : '';
-  }
-  function anchorToward(source: Point, target: Point): AnchorSide {
-    const dx = target.x + NODE_WIDTH / 2 - (source.x + NODE_WIDTH / 2);
-    const dy = target.y + NODE_HEIGHT / 2 - (source.y + NODE_HEIGHT / 2);
-    if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? 'right' : 'left';
-    return dy >= 0 ? 'bottom' : 'top';
-  }
-  function oppositeAnchor(side: AnchorSide): AnchorSide {
-    return side === 'top'
-      ? 'bottom'
-      : side === 'bottom'
-        ? 'top'
-        : side === 'left'
-          ? 'right'
-          : 'left';
-  }
-  function anchorPoint(point: Point, side: AnchorSide): Point {
-    if (side === 'top') return { x: point.x + NODE_WIDTH / 2, y: point.y };
-    if (side === 'bottom')
-      return { x: point.x + NODE_WIDTH / 2, y: point.y + NODE_HEIGHT };
-    if (side === 'left') return { x: point.x, y: point.y + NODE_HEIGHT / 2 };
-    return { x: point.x + NODE_WIDTH, y: point.y + NODE_HEIGHT / 2 };
-  }
-  function anchorDirection(side: AnchorSide): Point {
-    if (side === 'top') return { x: 0, y: -1 };
-    if (side === 'bottom') return { x: 0, y: 1 };
-    return { x: side === 'left' ? -1 : 1, y: 0 };
-  }
-  function curveBetween(
-    source: Point,
-    sourceSide: AnchorSide,
-    target: Point,
-    targetSide: AnchorSide
-  ) {
-    const start = anchorPoint(source, sourceSide);
-    const end = anchorPoint(target, targetSide);
-    const distance = Math.max(
-      36,
-      Math.min(
-        120,
-        (Math.abs(end.x - start.x) + Math.abs(end.y - start.y)) * 0.38
-      )
-    );
-    const startDirection = anchorDirection(sourceSide);
-    const endDirection = anchorDirection(targetSide);
-    return `M ${start.x} ${start.y} C ${start.x + startDirection.x * distance} ${start.y + startDirection.y * distance}, ${end.x + endDirection.x * distance} ${end.y + endDirection.y * distance}, ${end.x} ${end.y}`;
-  }
-  function pathBetween(source: Point, target: Point) {
-    const sourceSide = anchorToward(source, target);
-    return curveBetween(source, sourceSide, target, oppositeAnchor(sourceSide));
-  }
-  function pathToPointer(source: Point, target: Point) {
-    const sourceSide = anchorToward(source, target);
-    const start = anchorPoint(source, sourceSide);
-    const direction = anchorDirection(sourceSide);
-    const distance = Math.max(
-      36,
-      Math.min(
-        120,
-        (Math.abs(target.x - start.x) + Math.abs(target.y - start.y)) * 0.38
-      )
-    );
-    return `M ${start.x} ${start.y} C ${start.x + direction.x * distance} ${start.y + direction.y * distance}, ${target.x} ${target.y}, ${target.x} ${target.y}`;
-  }
-  function nearestNodeAnchor(position: Point, pointer: Point) {
-    return (['top', 'right', 'bottom', 'left'] as AnchorSide[])
-      .map((side) => anchorPoint(position, side))
-      .reduce((nearest, point) =>
-        Math.hypot(point.x - pointer.x, point.y - pointer.y) <
-        Math.hypot(nearest.x - pointer.x, nearest.y - pointer.y)
-          ? point
-          : nearest
-      );
-  }
   function viewportPoint(event: PointerEvent | DragEvent): Point {
     const bounds = viewportElement.getBoundingClientRect();
     return {
@@ -598,8 +500,6 @@
     selectedNodeID = node.id;
     selectedEdgeID = '';
     nodeDetailOffset = null;
-    nodeDetailAnchor = positions.get(node.id) ?? { x: 0, y: 0 };
-    selectedNodeAnchor = nodeDetailAnchor;
     edgeDetailOffset = null;
     onSelectionChange({ node, edge: null });
   }
@@ -608,13 +508,8 @@
     selectedEdgeID = edge.id;
     selectedNodeID = '';
     nodeDetailOffset = null;
-    nodeDetailAnchor = null;
-    selectedNodeAnchor = null;
     edgeDetailOffset = null;
     onSelectionChange({ node: null, edge });
-  }
-  function restoreSelectedDetailAnchor() {
-    nodeDetailAnchor = selectedNodeID ? selectedNodeAnchor : null;
   }
   function clearHoverState() {
     if (hoverClearTimer) clearTimeout(hoverClearTimer);
@@ -622,7 +517,6 @@
     hoveredNodeID = '';
     hoveredEdgeID = '';
     endpointTooltipActive = false;
-    restoreSelectedDetailAnchor();
   }
   function hoverNode(event: PointerEvent, node: Node) {
     if (
@@ -644,11 +538,18 @@
       );
     hoveredNodeID = node.id;
     hoveredEdgeID = '';
-    nodeDetailAnchor = positions.get(node.id) ?? { x: 0, y: 0 };
   }
   function hoverEdge(edge: Edge) {
-    if (hoverClearTimer) clearTimeout(hoverClearTimer);
-    hoverClearTimer = undefined;
+    if (
+      nodeDrag ||
+      panDrag ||
+      detailDrag ||
+      connectionSource ||
+      configurationOpen
+    )
+      return;
+    retainHoverDetail();
+    endpointTooltipActive = false;
     hoveredEdgeID = edge.id;
     hoveredNodeID = '';
   }
@@ -743,8 +644,9 @@
     zoom = 1;
     pan = { x: 0, y: 0 };
   }
-  function beginConnection(event: PointerEvent, node: Node) {
+  function beginConnection(event: PointerEvent, node: Node, side: AnchorSide) {
     if (mode !== 'edit') return;
+    connectionSide = side;
     event.preventDefault();
     event.stopPropagation();
     clearHoverState();
@@ -763,14 +665,8 @@
     ) {
       const pointer = viewportPoint(event);
       const targetID = topologyNodeAtPoint(event)?.dataset.topologyNode ?? '';
-      const targetPosition = positions.get(targetID);
-      if (targetID && targetID !== connectionSource && targetPosition) {
-        connectionTargetID = targetID;
-        connectionPointer = nearestNodeAnchor(targetPosition, pointer);
-      } else {
-        connectionTargetID = '';
-        connectionPointer = pointer;
-      }
+      connectionTargetID = targetID !== connectionSource ? targetID : '';
+      connectionPointer = pointer;
     }
   }
   function topologyNodeAtPoint(event: PointerEvent) {
@@ -791,13 +687,13 @@
     }
   }
   function openConnection(sourceID: string, targetID: string) {
-    const source = nodes.find((node) => node.id === sourceID);
-    const target = nodes.find((node) => node.id === targetID);
+    let source = nodes.find((node) => node.id === sourceID);
+    let target = nodes.find((node) => node.id === targetID);
     if (!source || !target || sourceID === targetID) return;
     if (source.kind === 'resource' && target.kind === 'application')
-      [sourceID, targetID] = [targetID, sourceID];
+      [source, target] = [target, source];
     cancelConnection();
-    connectionDraft = { sourceID, targetID };
+    connectionDraft = { sourceID: source.id, targetID: target.id };
     editingEdgeID = '';
     edgeKind =
       source.kind === 'application' && target.kind === 'resource'
@@ -824,8 +720,6 @@
     clearHoverState();
     selectedNodeID = '';
     nodeDetailOffset = null;
-    nodeDetailAnchor = null;
-    selectedNodeAnchor = null;
     onSelectionChange({ node: null, edge: null });
   }
   function closeEdgeDetail() {
@@ -837,9 +731,10 @@
   function dismissDetailOnOutside(event: PointerEvent) {
     const target = event.target;
     if (
+      configurationOpen ||
       !(target instanceof Element) ||
       target.closest(
-        '.topology-detail-float,.topology-node-card,.topology-edges path'
+        '.topology-detail-float,.topology-node-card,.topology-edges path,.topology-palette,.topology-zoom-controls'
       )
     )
       return;
@@ -855,7 +750,7 @@
       return;
     detailDrag = {
       kind,
-      start: viewportPoint(event),
+      start: { x: event.clientX, y: event.clientY },
       originOffset:
         kind === 'node'
           ? (nodeDetailOffset ?? { x: 0, y: 0 })
@@ -867,7 +762,7 @@
   }
   function moveDetailDrag(event: PointerEvent) {
     if (!detailDrag) return;
-    const point = viewportPoint(event);
+    const point = { x: event.clientX, y: event.clientY };
     const offset = {
       x: detailDrag.originOffset.x + point.x - detailDrag.start.x,
       y: detailDrag.originOffset.y + point.y - detailDrag.start.y
@@ -888,7 +783,11 @@
     try {
       onConfigureNode({
         ...JSON.parse(raw),
-        position: clampPoint(viewportPoint(event))
+        position: dropPosition(
+          positions,
+          canvasWidth,
+          clampPoint(viewportPoint(event))
+        )
       });
     } catch {
       onError('无法识别拖入的拓扑组件');
@@ -911,27 +810,44 @@
     const top = Math.max(8, Math.min(canvasHeight - 215, target.y));
     return `left:${left}px;top:${top}px;right:auto;bottom:auto;`;
   }
-  function detailFloatStyle(node: Node, height: number) {
-    const point = nodeDetailAnchor ?? positions.get(node.id) ?? { x: 0, y: 0 };
-    const left =
-      point.x + NODE_WIDTH + 10 > canvasWidth - 290
-        ? Math.max(10, point.x - 300)
-        : point.x + NODE_WIDTH + 10;
-    const offset = nodeDetailOffset ?? { x: 0, y: 0 };
-    return `left:${left + offset.x}px;top:${Math.max(8, Math.min(canvasHeight - height - 8, point.y)) + offset.y}px;right:auto;bottom:auto;max-height:${viewport.height / zoom - 16}px;`;
+  $: detailSource = positions.get(
+    selectedNode?.id ?? selectedEdge?.source_id ?? ''
+  );
+  $: detailTarget = positions.get(selectedEdge?.target_id ?? '');
+  function placeDetail(
+    size: typeof viewport,
+    offset: Point,
+    scale: number,
+    source: Point,
+    target?: Point
+  ) {
+    const box = detailPlacement(size, offset, scale, source, target);
+    if (box.maxHeight >= 84 && box.width >= 132) return box;
+    // An edge can split a very narrow canvas into two unusable strips.
+    const { left, top } = viewportElement.getBoundingClientRect();
+    return {
+      ...detailPlacement(
+        { width: window.innerWidth, height: window.innerHeight },
+        { x: offset.x + left, y: offset.y + top },
+        scale,
+        source,
+        target
+      ),
+      fixed: true
+    };
   }
-  function edgeDetailFloatStyle(edge: Edge) {
-    const source = positions.get(edge.source_id);
-    const target = positions.get(edge.target_id);
-    if (!source || !target) return '';
-    const centerX = (source.x + NODE_WIDTH / 2 + target.x + NODE_WIDTH / 2) / 2;
-    const centerY =
-      (source.y + NODE_HEIGHT / 2 + target.y + NODE_HEIGHT / 2) / 2;
-    const offset = edgeDetailOffset ?? { x: 0, y: 0 };
-    const left = Math.max(8, Math.min(canvasWidth - 288, centerX + 18));
-    const top = Math.max(8, Math.min(canvasHeight - 250, centerY - 90));
-    return `left:${left + offset.x}px;top:${top + offset.y}px;right:auto;bottom:auto;`;
-  }
+  $: detailBox = detailSource
+    ? placeDetail(viewport, pan, zoom, detailSource, detailTarget)
+    : null;
+  $: detailOffset = hoverDetailActive
+    ? null
+    : selectedNode
+      ? nodeDetailOffset
+      : edgeDetailOffset;
+  $: detailStyle =
+    detailBox && detailBox.maxHeight > 0
+      ? `${'fixed' in detailBox ? 'position:fixed;' : ''}left:${detailBox.left + (detailOffset?.x ?? 0)}px;top:${detailBox.top + (detailOffset?.y ?? 0)}px;width:${detailBox.width}px;max-height:${detailBox.maxHeight}px;`
+      : 'display:none';
   function parseBinding(value: string) {
     return Object.fromEntries(
       value
@@ -1479,7 +1395,9 @@
       on:dragover|preventDefault
       on:drop={dropKind}
     >
-      {#if loading}<div class="topology-state">正在加载项目拓扑…</div>
+      {#if loading && !displayNodes.length}<div class="topology-state">
+          正在加载项目拓扑…
+        </div>
       {:else if !displayNodes.length && !pendingComponent}<div
           class="topology-state"
         >
@@ -1530,7 +1448,7 @@
                 id="topology-arrow"
                 markerWidth="8"
                 markerHeight="8"
-                refX="0"
+                refX="8"
                 refY="4"
                 orient="auto"
                 markerUnits="userSpaceOnUse"
@@ -1553,6 +1471,20 @@
                 (hasSearch &&
                   !searchRelatedNodeIDs.has(edge.source_id) &&
                   !searchRelatedNodeIDs.has(edge.target_id))}
+              {@const d = edgePath(
+                positions.get(edge.source_id),
+                positions.get(edge.target_id)
+              )}
+              <path
+                class="edge-hit"
+                {d}
+                aria-hidden="true"
+                on:pointerenter={() => hoverEdge(edge)}
+                on:pointerleave={scheduleHoverClear}
+                on:pointerdown|stopPropagation
+                on:click|stopPropagation={() => selectEdge(edge)}
+                role="presentation"
+              />
               <path
                 role="button"
                 tabindex="0"
@@ -1561,9 +1493,7 @@
                 class:dimmed={faded}
                 class:selected={activeEdgeID === edge.id}
                 class={`edge-${edge.relation}`}
-                d={edgePath(edge)}
-                on:pointerenter={() => hoverEdge(edge)}
-                on:pointerleave={scheduleHoverClear}
+                {d}
                 on:click|stopPropagation={() => selectEdge(edge)}
                 on:keydown={(event) => {
                   if (event.key === 'Enter' || event.key === ' ') {
@@ -1576,7 +1506,9 @@
             {#if connectionSource && connectionPointer}{@const source =
                 positions.get(connectionSource)}{#if source}<path
                   class="connection-preview"
-                  d={pathToPointer(source, connectionPointer)}
+                  d={connectionTargetID
+                    ? edgePath(source, positions.get(connectionTargetID))
+                    : pointerPath(source, connectionSide, connectionPointer)}
                 />{/if}{/if}
           </svg>
           {#each displayNodes as node (node.id)}
@@ -1680,14 +1612,14 @@
                 ></button
               >
               {#if mode === 'edit'}
-                {#each ['top', 'right', 'bottom', 'left'] as side}
+                {#each anchorSides as side}
                   <button
                     class={`topology-anchor anchor-${side}`}
                     data-topology-anchor={node.id}
                     type="button"
                     aria-label={`从${node.name}${side === 'top' ? '上方' : side === 'right' ? '右侧' : side === 'bottom' ? '下方' : '左侧'}连线`}
                     on:pointerdown|preventDefault|stopPropagation={(event) =>
-                      beginConnection(event, node)}
+                      beginConnection(event, node, side)}
                     on:click|stopPropagation><span></span></button
                   >
                 {/each}
@@ -1804,187 +1736,189 @@
               >
             </div>
           {/if}
-          {#if selectedNode && !endpointTooltipActive}
-            {@const app = applicationsByID.get(selectedNode.id)}
-            {@const meta = selectedNode.metadata}
-            {@const instances = nodeInstances(selectedNode, app)}
-            {@const id = app?.id ?? String(meta?.id ?? '')}
-            <aside
-              class="topology-detail-float topology-node-detail"
-              class:hover-detail={hoverDetailActive}
-              bind:offsetHeight={nodeDetailHeight}
-              style={detailFloatStyle(selectedNode, nodeDetailHeight)}
+        </div>
+        {#if selectedNode && !endpointTooltipActive}
+          {@const app = applicationsByID.get(selectedNode.id)}
+          {@const meta = selectedNode.metadata}
+          {@const instances = nodeInstances(selectedNode, app)}
+          {@const id = app?.id ?? String(meta?.id ?? '')}
+          <aside
+            class="topology-detail-float topology-node-detail"
+            class:hover-detail={hoverDetailActive}
+            on:pointerenter={retainHoverDetail}
+            on:pointerleave={scheduleHoverClear}
+            style={detailStyle}
+          >
+            <header
+              role="group"
+              aria-label="拖动节点详情"
+              on:pointerdown={(event) => beginDetailDrag(event, 'node')}
             >
-              <header
-                role="group"
-                aria-label="拖动节点详情"
-                on:pointerdown={(event) => beginDetailDrag(event, 'node')}
+              <span><CircleHelp size={15} /><strong>节点详情</strong></span
+              ><button
+                class="icon-button topology-detail-close"
+                class:hidden={hoverDetailActive}
+                type="button"
+                aria-label="关闭详情"
+                disabled={hoverDetailActive}
+                on:click={closeNodeDetail}><X size={14} /></button
               >
-                <span><CircleHelp size={15} /><strong>节点详情</strong></span
-                ><button
-                  class="icon-button topology-detail-close"
-                  class:hidden={hoverDetailActive}
-                  type="button"
-                  aria-label="关闭详情"
-                  disabled={hoverDetailActive}
-                  on:click={closeNodeDetail}><X size={14} /></button
-                >
-              </header>
-              <div class="topology-detail-identity">
-                <strong
-                  class="topology-detail-name"
-                  data-tooltip={selectedNode.name}>{selectedNode.name}</strong
-                >
-                {#if selectedNode.kind === 'application' && id}<small
-                    data-tooltip={id}>{id}</small
-                  >{/if}
-              </div>
-              <small>{nodeType(selectedNode)}</small
-              >{#if selectedNode.kind === 'annotation'}<dl>
-                  <dt>项目</dt>
-                  <dd>{String(meta?.project_name || '—')}</dd>
-                  <dt>应用</dt>
-                  <dd>
-                    {String(meta?.application_name || '—')}
-                  </dd>
-                  <dt>端点</dt>
-                  <dd>{nodeEndpoint(selectedNode) || '—'}</dd>
-                  <dt>描述</dt>
-                  <dd>{String(meta?.description || '—')}</dd>
-                </dl>{:else if selectedNode.kind === 'application'}<dl>
-                  <dt>项目</dt>
-                  <dd>{selectedNode.project_name || project.name}</dd>
-                  <dt>实例</dt>
-                  <dd>{instances.length}</dd>
-                  <dt>端点</dt>
-                  <dd>
-                    <ApplicationEndpoints {instances} />
-                  </dd>
-                  <dt>负责</dt>
-                  <dd>
-                    <small>技术</small>
-                    {ownerNames(
-                      app?.technical_owner_ids ?? meta?.technical_owner_ids,
-                      userNames
-                    )} <small aria-hidden="true">|</small> <small>运维</small>
-                    {ownerNames(
-                      app?.operations_owner_ids ?? meta?.operations_owner_ids,
-                      userNames
-                    )}
-                  </dd>
-                  <dt>标签</dt>
-                  <dd>
-                    <TagList
-                      tags={labelTags(
-                        (app?.labels ?? meta?.labels) as Application['labels']
-                      )}
-                      emptyText="—"
-                    />
-                  </dd>
-                  <dt>状态</dt>
-                  <dd>
-                    {projectNodeStatusLabel(
-                      app?.status ?? String(meta?.status ?? ''),
-                      applicationEventCounts[selectedNode.id]
-                    )}
-                  </dd>
-                  <dt>描述</dt>
-                  <dd>
-                    {app?.description || String(meta?.description || '—')}
-                  </dd>
-                </dl>{:else}<dl>
-                  <dt>资源</dt>
-                  <dd>
-                    {selectedNode.resource_kind} · {String(
-                      meta?.form || 'Direct'
-                    )}
-                  </dd>
-                  <dt>端点</dt>
-                  <dd>{nodeEndpoint(selectedNode) || '—'}</dd>
-                  <dt>归属</dt>
-                  <dd>{resourceOwnership(selectedNode)}</dd>
-                  <dt>标签</dt>
-                  <dd>
-                    <TagList
-                      tags={labelTags(meta?.labels as Application['labels'])}
-                      emptyText="—"
-                    />
-                  </dd>
-                  <dt>状态</dt>
-                  <dd>
-                    {projectNodeStatusLabel(
-                      String(meta?.status ?? ''),
-                      resourceEventCounts[selectedNode.id]
-                    )}
-                  </dd>
-                </dl>{/if}{#if !hoverDetailActive && mode === 'edit' && ((selectedNode.kind === 'application' && selectedNode.project_id === project.id) || selectedNode.kind === 'annotation' || (selectedNode.kind === 'resource' && selectedNode.metadata?.topology_member))}<div
-                  class="topology-detail-actions"
-                  class:single-action={selectedNode.kind !== 'application'}
-                >
-                  {#if selectedNode.kind === 'application' && selectedNode.project_id === project.id}<button
-                      class="primary topology-detail-action"
-                      type="button"
-                      on:click={() =>
-                        onEditApplication(
-                          selectedNode as unknown as Application
-                        )}><Pencil size={13} />编辑</button
-                    >{/if}<button
-                    class="danger-button topology-detail-action"
-                    type="button"
-                    on:click={() => (deletingNode = selectedNode)}
-                    ><Trash2 size={13} />移除</button
-                  >
-                </div>{/if}
-            </aside>{/if}
-          {#if selectedEdge}<aside
-              class="topology-detail-float topology-edge-detail"
-              style={edgeDetailFloatStyle(selectedEdge)}
-              on:pointerenter={retainHoverDetail}
-              on:pointerleave={scheduleHoverClear}
-            >
-              <header
-                role="group"
-                aria-label="拖动关系详情"
-                on:pointerdown={(event) => beginDetailDrag(event, 'edge')}
+            </header>
+            <div class="topology-detail-identity">
+              <strong
+                class="topology-detail-name"
+                data-tooltip={selectedNode.name}>{selectedNode.name}</strong
               >
-                <span><Link2 size={15} /><strong>关联详情</strong></span><button
-                  class="icon-button topology-detail-close"
-                  class:hidden={edgeDetailHoverOnly}
-                  type="button"
-                  aria-label="关闭详情"
-                  disabled={edgeDetailHoverOnly}
-                  on:click={closeEdgeDetail}><X size={14} /></button
-                >
-              </header>
-              <strong class="topology-detail-name"
-                >{nodes.find((node) => node.id === selectedEdge?.source_id)
-                  ?.name} → {nodes.find(
-                  (node) => node.id === selectedEdge?.target_id
-                )?.name}</strong
-              ><small>{edgeLabel(selectedEdge)}</small>
-              <div class="topology-edge-detail-fields">
-                {#each edgeDetailEntries(selectedEdge) as entry (entry)}
-                  <code>{entry}</code>
-                {:else}<small>未填写关联字段</small>{/each}
-              </div>
-              {#if !edgeDetailHoverOnly && mode === 'edit'}<div
-                  class="topology-detail-actions"
-                >
-                  <button
+              {#if selectedNode.kind === 'application' && id}<small
+                  data-tooltip={id}>{id}</small
+                >{/if}
+            </div>
+            <small
+              >{selectedNode.kind === 'resource'
+                ? `${nodeCategory(selectedNode)} · ${nodeType(selectedNode)}`
+                : nodeType(selectedNode)}</small
+            >{#if selectedNode.kind === 'annotation'}<dl>
+                <dt>项目</dt>
+                <dd>{String(meta?.project_name || '—')}</dd>
+                <dt>应用</dt>
+                <dd>
+                  {String(meta?.application_name || '—')}
+                </dd>
+                <dt>端点</dt>
+                <dd>{nodeEndpoint(selectedNode) || '—'}</dd>
+                <dt>描述</dt>
+                <dd>{String(meta?.description || '—')}</dd>
+              </dl>{:else if selectedNode.kind === 'application'}<dl>
+                <dt>项目</dt>
+                <dd>{selectedNode.project_name || project.name}</dd>
+                <dt>实例</dt>
+                <dd>{instances.length}</dd>
+                <dt>端点</dt>
+                <dd>
+                  <ApplicationEndpoints {instances} />
+                </dd>
+                <dt>负责</dt>
+                <dd>
+                  <small>技术</small>
+                  {ownerNames(
+                    app?.technical_owner_ids ?? meta?.technical_owner_ids,
+                    userNames
+                  )} <small aria-hidden="true">|</small> <small>运维</small>
+                  {ownerNames(
+                    app?.operations_owner_ids ?? meta?.operations_owner_ids,
+                    userNames
+                  )}
+                </dd>
+                <dt>标签</dt>
+                <dd>
+                  <TagList
+                    tags={labelTags(
+                      (app?.labels ?? meta?.labels) as Application['labels']
+                    )}
+                    emptyText="—"
+                  />
+                </dd>
+                <dt>状态</dt>
+                <dd>
+                  {projectNodeStatusLabel(
+                    app?.status ?? String(meta?.status ?? ''),
+                    applicationEventCounts[selectedNode.id]
+                  )}
+                </dd>
+                <dt>描述</dt>
+                <dd>
+                  {app?.description || String(meta?.description || '—')}
+                </dd>
+              </dl>{:else}<dl>
+                <dt>资源</dt>
+                <dd>
+                  {selectedNode.resource_kind} · {String(
+                    meta?.form || 'Direct'
+                  )}
+                </dd>
+                <dt>端点</dt>
+                <dd>{nodeEndpoint(selectedNode) || '—'}</dd>
+                <dt>归属</dt>
+                <dd>{resourceOwnership(selectedNode)}</dd>
+                <dt>标签</dt>
+                <dd>
+                  <TagList
+                    tags={labelTags(meta?.labels as Application['labels'])}
+                    emptyText="—"
+                  />
+                </dd>
+                <dt>状态</dt>
+                <dd>
+                  {projectNodeStatusLabel(
+                    String(meta?.status ?? ''),
+                    resourceEventCounts[selectedNode.id]
+                  )}
+                </dd>
+              </dl>{/if}{#if !hoverDetailActive && mode === 'edit' && ((selectedNode.kind === 'application' && selectedNode.project_id === project.id) || selectedNode.kind === 'annotation' || (selectedNode.kind === 'resource' && selectedNode.metadata?.topology_member))}<div
+                class="topology-detail-actions"
+                class:single-action={selectedNode.kind !== 'application'}
+              >
+                {#if selectedNode.kind === 'application' && selectedNode.project_id === project.id}<button
                     class="primary topology-detail-action"
                     type="button"
-                    disabled={!canEditEdge(selectedEdge) || busy}
-                    on:click={() => editEdge(selectedEdge)}
+                    on:click={() =>
+                      onEditApplication(selectedNode as unknown as Application)}
                     ><Pencil size={13} />编辑</button
-                  ><button
-                    class="danger-button topology-detail-action"
-                    type="button"
-                    on:click={() => removeEdge(selectedEdge)}
-                    disabled={busy}><Trash2 size={14} />移除</button
-                  >
-                </div>{/if}
-            </aside>{/if}
-        </div>
+                  >{/if}<button
+                  class="danger-button topology-detail-action"
+                  type="button"
+                  on:click={() => (deletingNode = selectedNode)}
+                  ><Trash2 size={13} />移除</button
+                >
+              </div>{/if}
+          </aside>{/if}
+        {#if selectedEdge}<aside
+            class="topology-detail-float topology-edge-detail"
+            style={detailStyle}
+            on:pointerenter={retainHoverDetail}
+            on:pointerleave={scheduleHoverClear}
+          >
+            <header
+              role="group"
+              aria-label="拖动关系详情"
+              on:pointerdown={(event) => beginDetailDrag(event, 'edge')}
+            >
+              <span><Link2 size={15} /><strong>关联详情</strong></span><button
+                class="icon-button topology-detail-close"
+                class:hidden={edgeDetailHoverOnly}
+                type="button"
+                aria-label="关闭详情"
+                disabled={edgeDetailHoverOnly}
+                on:click={closeEdgeDetail}><X size={14} /></button
+              >
+            </header>
+            <strong class="topology-detail-name"
+              >{nodes.find((node) => node.id === selectedEdge?.source_id)?.name} →
+              {nodes.find((node) => node.id === selectedEdge?.target_id)
+                ?.name}</strong
+            ><small>{edgeLabel(selectedEdge)}</small>
+            <div class="topology-edge-detail-fields">
+              {#each edgeDetailEntries(selectedEdge) as entry (entry)}
+                <code>{entry}</code>
+              {:else}<small>未填写关联字段</small>{/each}
+            </div>
+            {#if !edgeDetailHoverOnly && mode === 'edit'}<div
+                class="topology-detail-actions"
+              >
+                <button
+                  class="primary topology-detail-action"
+                  type="button"
+                  disabled={!canEditEdge(selectedEdge) || busy}
+                  on:click={() => editEdge(selectedEdge)}
+                  ><Pencil size={13} />编辑</button
+                ><button
+                  class="danger-button topology-detail-action"
+                  type="button"
+                  on:click={() => removeEdge(selectedEdge)}
+                  disabled={busy}><Trash2 size={14} />移除</button
+                >
+              </div>{/if}
+          </aside>{/if}
       {/if}
     </main>
   </div>
@@ -2351,6 +2285,14 @@
       opacity 0.16s,
       filter 0.16s;
   }
+  .topology-edges path.edge-hit {
+    stroke: transparent;
+    stroke-width: 12;
+    vector-effect: non-scaling-stroke;
+  }
+  .topology-edges path[role='button'] {
+    pointer-events: none;
+  }
   .topology-edges path.edge-external_dependency {
     stroke-dasharray: 5 4;
   }
@@ -2685,11 +2627,16 @@
   .topology-detail-close.hidden {
     visibility: hidden;
   }
-  .topology-detail-float.hover-detail {
-    pointer-events: none;
+  .topology-detail-float.hover-detail header {
+    cursor: default;
   }
-  .topology-node-detail {
+  .topology-detail-float {
+    box-sizing: border-box;
+    padding: 8px 10px;
+    gap: 5px;
+    grid-template-columns: minmax(0, 1fr);
     overflow: auto;
+    overscroll-behavior: contain;
     align-content: start;
   }
   .topology-detail-float header span {
@@ -2739,8 +2686,8 @@
   .topology-detail-float dl {
     display: grid;
     grid-template-columns: 32px minmax(0, 1fr);
-    gap: 6px 8px;
-    margin: 2px 0;
+    gap: 4px 6px;
+    margin: 0;
     font-size: 10px;
   }
   .topology-detail-float dt {

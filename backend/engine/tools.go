@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,83 +60,6 @@ func (t ToolFunc) Close() error {
 	return t.CloseFn()
 }
 
-type ToolRegistry struct {
-	mu    sync.RWMutex
-	tools map[string]map[string]Tool
-}
-
-func NewToolRegistry() *ToolRegistry { return &ToolRegistry{tools: make(map[string]map[string]Tool)} }
-
-func (r *ToolRegistry) Register(resourceID string, tool Tool) error {
-	return r.register(resourceID, tool, false)
-}
-
-// Upsert replaces a resource's tool with the same name. Context providers are
-// resolved for every execution and may refresh MCP metadata, so registration
-// must be safe when a shared Runtime resolves the same resource repeatedly.
-func (r *ToolRegistry) Upsert(resourceID string, tool Tool) error {
-	return r.register(resourceID, tool, true)
-}
-
-func (r *ToolRegistry) register(resourceID string, tool Tool, replace bool) error {
-	if r == nil || tool == nil {
-		return ErrToolInvalid
-	}
-	resourceID = strings.TrimSpace(resourceID)
-	if resourceID == "" {
-		return fmt.Errorf("%w: resource id is required", ErrToolInvalid)
-	}
-	definition := tool.Definition()
-	definition.Name = strings.TrimSpace(definition.Name)
-	if definition.Name == "" || strings.TrimSpace(definition.Source) == "" {
-		return fmt.Errorf("%w: tool name and source are required", ErrToolInvalid)
-	}
-	if definition.ResourceID == "" {
-		definition.ResourceID = resourceID
-	}
-	if definition.ResourceID != resourceID {
-		return fmt.Errorf("%w: tool resource does not match registration resource", ErrToolInvalid)
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.tools[resourceID] == nil {
-		r.tools[resourceID] = make(map[string]Tool)
-	}
-	if _, exists := r.tools[resourceID][definition.Name]; exists && !replace {
-		return fmt.Errorf("%w: tool %s is already registered", ErrToolInvalid, definition.Name)
-	}
-	if normalized, ok := tool.(ToolFunc); ok {
-		normalized.Def = definition
-		tool = normalized
-	}
-	r.tools[resourceID][definition.Name] = tool
-	return nil
-}
-
-func (r *ToolRegistry) Get(resourceID, name string) (Tool, bool) {
-	if r == nil {
-		return nil, false
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	tool, ok := r.tools[strings.TrimSpace(resourceID)][strings.TrimSpace(name)]
-	return tool, ok
-}
-
-func (r *ToolRegistry) List(resourceID string) []ToolDefinition {
-	if r == nil {
-		return nil
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	items := make([]ToolDefinition, 0, len(r.tools[resourceID]))
-	for _, tool := range r.tools[strings.TrimSpace(resourceID)] {
-		items = append(items, tool.Definition())
-	}
-	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
-	return items
-}
-
 type ToolCall struct {
 	ExecutionID string
 	Sequence    int
@@ -156,15 +78,11 @@ type ToolCall struct {
 	ModelName     string
 	Arguments     map[string]any
 	EventSink     EventSink
-	// implementation is execution-scoped. The shared registry is retained for
-	// legacy callers, but resolved context tools must not be looked up there.
-	implementation Tool
 }
 
 type ToolAuthorizer func(context.Context, ToolCall, ToolDefinition) error
 
 type PolicyGateway struct {
-	Registry         *ToolRegistry
 	Authorize        ToolAuthorizer
 	Timeout          time.Duration
 	MaxResponseBytes int64
@@ -198,7 +116,7 @@ func (g *PolicyGateway) rejectArguments(call ToolCall, code string, err error) e
 	return err
 }
 
-func NewPolicyGateway(registry *ToolRegistry, authorize ToolAuthorizer, timeout time.Duration, maxResponseBytes int64, maxConcurrent int) *PolicyGateway {
+func NewPolicyGateway(authorize ToolAuthorizer, timeout time.Duration, maxResponseBytes int64, maxConcurrent int) *PolicyGateway {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
@@ -208,13 +126,13 @@ func NewPolicyGateway(registry *ToolRegistry, authorize ToolAuthorizer, timeout 
 	if maxConcurrent <= 0 {
 		maxConcurrent = 8
 	}
-	gateway := &PolicyGateway{Registry: registry, Authorize: authorize, Timeout: timeout, MaxResponseBytes: maxResponseBytes, MaxConcurrent: maxConcurrent}
+	gateway := &PolicyGateway{Authorize: authorize, Timeout: timeout, MaxResponseBytes: maxResponseBytes, MaxConcurrent: maxConcurrent}
 	gateway.semaphoreOnce.Do(func() { gateway.semaphore = make(chan struct{}, maxConcurrent) })
 	return gateway
 }
 
-func (g *PolicyGateway) Invoke(ctx context.Context, call ToolCall) (ToolResult, error) {
-	if g == nil || g.Registry == nil {
+func (g *PolicyGateway) Invoke(ctx context.Context, tool Tool, call ToolCall) (ToolResult, error) {
+	if g == nil {
 		return ToolResult{}, ErrToolInvalid
 	}
 	g.semaphoreOnce.Do(func() {
@@ -254,16 +172,12 @@ func (g *PolicyGateway) Invoke(ctx context.Context, call ToolCall) (ToolResult, 
 	if err := RejectPlaceholderLocatorArguments(call.Arguments); err != nil {
 		return ToolResult{}, g.rejectArguments(call, "tool_validation", err)
 	}
-	tool := call.implementation
-	if tool == nil {
-		tool, _ = g.Registry.Get(call.ResourceID, call.Name)
-	}
 	if tool == nil {
 		err := fmt.Errorf("%w: %s", ErrToolNotFound, call.Name)
 		message := publicError(err)
 		at := time.Now().UTC()
 		g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, ScopeID: call.ScopeID, ActorID: call.ActorID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: call.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: "tool_not_found", Error: message, StartedAt: at, CompletedAt: at})
-		// Keep registry races and stale context definitions visible in the
+		// Keep missing execution bindings visible in the
 		// same requested -> failed lifecycle as ordinary tool invocations.
 		_ = emitToolEvent(call.EventSink, Event{Type: "tool.requested", Status: StatusRunning, Payload: toolEventPayload(call, call.Name, map[string]any{"arguments": redactValue(call.Arguments)})})
 		_ = emitToolEvent(call.EventSink, Event{Type: "tool.failed", Status: StatusFailed, Payload: toolEventPayload(call, call.Name, map[string]any{
@@ -275,21 +189,29 @@ func (g *PolicyGateway) Invoke(ctx context.Context, call ToolCall) (ToolResult, 
 		return ToolResult{}, err
 	}
 	definition := tool.Definition()
+	if definition.Name != call.Name || (definition.ResourceID != "" && definition.ResourceID != call.ResourceID) {
+		return ToolResult{}, g.rejectArguments(call, "tool_validation", ErrToolInvalid)
+	}
 	if err := emitToolEvent(call.EventSink, Event{Type: "tool.requested", Status: StatusRunning, Payload: toolEventPayload(call, definition.Name, map[string]any{"arguments": redactValue(call.Arguments), "purpose": toolPurpose(definition, call.Arguments)})}); err != nil {
 		return ToolResult{}, err
 	}
 	if g.Authorize != nil {
 		if err := g.Authorize(ctx, call, definition); err != nil {
 			denied := fmt.Errorf("%w: %v", ErrToolDenied, err)
+			code := "tool_denied"
+			if errors.Is(err, ErrTargetDisabled) {
+				denied = ErrTargetDisabled
+				code = "target_disabled"
+			}
 			message := publicError(denied)
 			at := time.Now().UTC()
 			_ = emitToolEvent(call.EventSink, Event{Type: "tool.failed", Status: StatusFailed, Payload: toolEventPayload(call, definition.Name, map[string]any{
 				"error":       message,
-				"error_code":  "tool_denied",
+				"error_code":  code,
 				"output":      map[string]any{"error": message},
 				"duration_ms": int64(0),
 			})})
-			g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, ScopeID: call.ScopeID, ActorID: call.ActorID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: definition.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: "tool_denied", Error: message, StartedAt: at, CompletedAt: at})
+			g.recordToolCall(ToolCallRecord{ExecutionID: call.ExecutionID, ScopeID: call.ScopeID, ActorID: call.ActorID, Sequence: call.Sequence, ProviderID: call.ProviderID, ModelName: call.ModelName, ResourceID: call.ResourceID, ToolName: definition.Name, Arguments: call.Arguments, Status: StatusFailed, ErrorCode: code, Error: message, StartedAt: at, CompletedAt: at})
 			return ToolResult{}, denied
 		}
 	}
@@ -431,8 +353,7 @@ func buildToolBindings(definitions []ToolDefinition) []toolBinding {
 			modelName = collisionToolAlias(definition.Name, definition.ResourceName, collisionIndexes[definition.Name])
 		}
 		// A malformed resolver may return the same name/resource more than once.
-		// Keep the declaration set valid even in that case; the registry's
-		// resource/name key still determines which implementation is invoked.
+		// Aliases do not change the execution-local tool binding.
 		modelName = uniqueModelToolName(modelName, used)
 		used[modelName] = struct{}{}
 		bindings = append(bindings, toolBinding{definition: definition, modelName: modelName})

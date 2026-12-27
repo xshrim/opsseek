@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -60,19 +61,45 @@ type Message struct {
 	Content string `json:"content"`
 }
 
-type BindingOptions map[string][]map[string]any
+type BindingOptions map[string][]TargetBinding
 
-// Add preserves distinct server-owned targets, including an unbound default.
-func (b BindingOptions) Add(id string, binding map[string]any) {
-	for _, current := range b[id] {
-		if len(binding) == 0 && len(current) == 0 || reflect.DeepEqual(current, binding) {
+type TargetBinding struct {
+	Locator      map[string]any
+	Applications []string
+}
+
+func (b *TargetBinding) merge(other TargetBinding) bool {
+	if (len(b.Locator) > 0 || len(other.Locator) > 0) && !reflect.DeepEqual(b.Locator, other.Locator) {
+		return false
+	}
+	for _, name := range other.Applications {
+		if !slices.Contains(b.Applications, name) {
+			b.Applications = append(slices.Clone(b.Applications), name)
+		}
+	}
+	return true
+}
+
+func newTargetBinding(locator map[string]any, application string) TargetBinding {
+	option := TargetBinding{Locator: locator}
+	if application != "" {
+		option.Applications = []string{application}
+	}
+	return option
+}
+
+func (b BindingOptions) Add(id string, binding map[string]any, application string) {
+	option := newTargetBinding(binding, application)
+	for i := range b[id] {
+		if b[id][i].merge(option) {
 			return
 		}
 	}
-	b[id] = append(b[id], binding)
+	b[id] = append(b[id], option)
 }
 
 type ContextRequest struct {
+	Targets          *TargetRegistry           `json:"-"`
 	BindingOptions   BindingOptions            `json:"-"`
 	ResourceIDs      []string                  `json:"resource_ids,omitempty"`
 	ResourceBindings map[string]map[string]any `json:"-"`
@@ -85,12 +112,14 @@ type ContextRequest struct {
 	DynamicResources bool `json:"-"`
 	// TrackTargetStates records loaded context and tool observations without
 	// requiring every target to reach a completed check state.
-	TrackTargetStates    bool `json:"-"`
-	RequireCoverage      bool `json:"-"`
-	dynamicResourceCount int
-	registerResources    func([]ContextResource) []map[string]string
-	dynamicMu            *sync.RWMutex
-	coverage             *executionCoverage
+	TrackTargetStates      bool                          `json:"-"`
+	RequireCoverage        bool                          `json:"-"`
+	InvestigateApplication bool                          `json:"-"`
+	ToolCatalog            func(string) []ToolDefinition `json:"-"`
+	dynamicResourceCount   int
+	registerResources      func([]ContextResource) map[string]any
+	dynamicMu              *sync.RWMutex
+	coverage               *executionCoverage
 }
 
 // ToolDeclaration is the provider-neutral tool contract supplied by an
@@ -315,6 +344,7 @@ type Request struct {
 // adapters may turn it into domain evidence without coupling Engine to a
 // Connector or Skill package.
 type ToolObservation struct {
+	Target          string         `json:"-"`
 	ExecutionID     string         `json:"execution_id"`
 	EvidenceID      string         `json:"evidence_id"`
 	Type            string         `json:"type"`
@@ -348,6 +378,7 @@ type EvidenceSink func(context.Context, ToolObservation) (string, error)
 type EvidenceAccess func(context.Context, []EvidenceReference) map[string]bool
 
 type EvidenceReference struct {
+	Target          string    `json:"-"`
 	ExecutionID     string    `json:"execution_id,omitempty"`
 	ID              string    `json:"id"`
 	Type            string    `json:"type"`
@@ -480,7 +511,7 @@ type Result struct {
 
 type TargetExecutionState struct {
 	ResourceID  string   `json:"resource_id"`
-	Ref         string   `json:"ref"`
+	Targets     []string `json:"targets,omitempty"`
 	Status      string   `json:"status"`
 	ToolCalls   int      `json:"tool_calls"`
 	ErrorCode   string   `json:"error_code,omitempty"`

@@ -118,12 +118,10 @@ func (*testStore) Delete(context.Context, string, string) error { return nil }
 func (*testStore) CreateInstance(context.Context, string, string, CreateInstanceInput) (Instance, error) {
 	return Instance{}, nil
 }
-func (*testStore) DeleteInstance(context.Context, string, string, string) error { return nil }
-func (*testStore) ContextResourceIDs(context.Context, string, string) ([]string, error) {
+func (*testStore) DeleteInstance(context.Context, string, string, string) error     { return nil }
+func (*testStore) GetMetadataMany(context.Context, []string) ([]Application, error) { return nil, nil }
+func (*testStore) DiagnosticContexts(context.Context, []string) ([]DiagnosticContext, error) {
 	return nil, nil
-}
-func (*testStore) DiagnosticContext(context.Context, string, string) (DiagnosticContext, error) {
-	return DiagnosticContext{}, nil
 }
 func (s *testStore) Workspace(context.Context, string) (Workspace, error) { return s.workspace, nil }
 func (*testStore) WorkspaceEndpoints(context.Context, string) ([]WorkspaceEndpoint, error) {

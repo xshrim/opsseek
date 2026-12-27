@@ -171,18 +171,16 @@ func buildApplicationLocatorHints(raw json.RawMessage) map[string]map[string]any
 	return hints
 }
 
-func applicationBindings(raw ...json.RawMessage) engine.BindingOptions {
+func applicationBindings(raw json.RawMessage) engine.BindingOptions {
 	options := engine.BindingOptions{}
-	for _, context := range raw {
-		var snapshot rawApplicationResourceContext
-		if json.Unmarshal(context, &snapshot) != nil {
-			continue
-		}
-		for _, app := range snapshot.Applications {
-			for _, resource := range app.Resources {
-				if resource.ID != "" && resource.Status != "disabled" {
-					options.Add(resource.ID, resource.Binding)
-				}
+	var snapshot rawApplicationResourceContext
+	if json.Unmarshal(raw, &snapshot) != nil {
+		return nil
+	}
+	for _, app := range snapshot.Applications {
+		for _, resource := range app.Resources {
+			if resource.ID != "" && resource.Status != "disabled" {
+				options.Add(resource.ID, resource.Binding, app.Application.Name)
 			}
 		}
 	}

@@ -74,9 +74,8 @@ func TestServiceStartAllowsProjectApplicationInAuthorizedTeamSession(t *testing.
 		"project-runtime": {ID: "project-runtime", ScopeID: "project-scope"},
 	}}
 	applications := fakeApplications{
-		item:      appdomain.Application{ID: "app-1", ProjectScopeID: "project-scope", Status: "active"},
-		resources: []string{"project-runtime"},
-		context:   appdomain.DiagnosticContext{Application: appdomain.DiagnosticApplication{ID: "app-1"}},
+		item:    appdomain.Application{ID: "app-1", ProjectScopeID: "project-scope", Status: "active"},
+		context: appdomain.DiagnosticContext{Resources: []appdomain.DiagnosticResource{{ID: "project-runtime"}}},
 	}
 	service := NewService(store, resources, applications)
 	ctx := authorization.WithResourceFilter(context.Background(), authorization.ResourceFilter{ScopeIDs: []string{"team-scope", "project-scope"}})
@@ -223,8 +222,8 @@ func TestServiceReplaceTargetsValidatesAndReplacesAtomically(t *testing.T) {
 func TestSessionSelectionRespectsExplicitResourceChanges(t *testing.T) {
 	store := &memoryStore{}
 	service := NewService(store, fakeResources{items: map[string]resource.Resource{"repo": {ID: "repo", ScopeID: "scope-1"}}}, fakeApplications{
-		item:      appdomain.Application{ProjectScopeID: "scope-1", Status: "active"},
-		resources: []string{"repo"},
+		item:    appdomain.Application{ProjectScopeID: "scope-1", Status: "active"},
+		context: appdomain.DiagnosticContext{Resources: []appdomain.DiagnosticResource{{ID: "repo"}}},
 	})
 	ctx := authorization.WithResourceFilter(t.Context(), authorization.ResourceFilter{SubjectID: "actor", ScopeIDs: []string{"scope-1"}})
 	if _, err := service.Start(ctx, StartInput{ScopeID: "scope-1", ActorUserID: "actor", ApplicationIDs: []string{"app"}, TargetResourceIDs: []string{}, Question: "hello"}); err != nil || len(store.started.TargetResourceIDs) != 0 {
@@ -334,11 +333,11 @@ func TestServiceStartAddsApplicationContextResources(t *testing.T) {
 		"explicit-1": {ID: "explicit-1", ScopeID: "scope-1"},
 	}}}
 	applications := fakeApplications{
-		item:      appdomain.Application{ID: "app-1", ProjectScopeID: "scope-1", Status: "active"},
-		resources: []string{"runtime-1", "database-1"},
+		item: appdomain.Application{ID: "app-1", ProjectScopeID: "scope-1", Status: "active"},
+
 		context: appdomain.DiagnosticContext{
 			Application:  appdomain.DiagnosticApplication{ID: "app-1", Name: "Orders"},
-			Resources:    []appdomain.DiagnosticResource{{ID: "database-1", Type: "数据库", Relation: "association", Binding: map[string]any{"database": "orders"}}},
+			Resources:    []appdomain.DiagnosticResource{{ID: "runtime-1"}, {ID: "database-1", Type: "数据库", Relation: "association", Binding: map[string]any{"database": "orders"}}},
 			Dependencies: []appdomain.DiagnosticApplicationReference{{ID: "linked-app", Type: "应用", Name: "Payments"}},
 		},
 	}
@@ -368,7 +367,7 @@ func TestServiceStartAddsApplicationContextResources(t *testing.T) {
 	if err := json.Unmarshal(store.started.ApplicationContext, &snapshot); err != nil {
 		t.Fatalf("application context snapshot is not JSON: %v", err)
 	}
-	if len(snapshot.Applications) != 2 || snapshot.Applications[0].Application.Name != "Orders" || snapshot.Applications[1].Application.ID != "app-2" || len(snapshot.Applications[0].Resources) != 1 || snapshot.Applications[0].Resources[0].Type != "数据库" || snapshot.Applications[0].Resources[0].Binding["database"] != "orders" || snapshot.Applications[0].Dependencies[0].Type != "应用" {
+	if len(snapshot.Applications) != 2 || snapshot.Applications[0].Application.Name != "Orders" || snapshot.Applications[1].Application.ID != "app-2" || len(snapshot.Applications[0].Resources) != 2 || snapshot.Applications[0].Resources[1].Type != "数据库" || snapshot.Applications[0].Resources[1].Binding["database"] != "orders" || snapshot.Applications[0].Dependencies[0].Type != "应用" {
 		t.Fatalf("application context snapshot = %#v", snapshot)
 	}
 }
@@ -417,22 +416,27 @@ func (f fakeResources) GetMetadataMany(_ context.Context, ids []string) ([]resou
 }
 
 type fakeApplications struct {
-	item      appdomain.Application
-	resources []string
-	context   appdomain.DiagnosticContext
+	item    appdomain.Application
+	context appdomain.DiagnosticContext
 }
 
-func (f fakeApplications) Get(context.Context, string) (appdomain.Application, error) {
-	return f.item, nil
+func (f fakeApplications) GetMetadataMany(_ context.Context, ids []string) ([]appdomain.Application, error) {
+	items := make([]appdomain.Application, len(ids))
+	for i, id := range ids {
+		items[i] = f.item
+		items[i].ID = id
+	}
+	return items, nil
 }
-
-func (f fakeApplications) ContextResourceIDs(context.Context, string, string) ([]string, error) {
-	return append([]string(nil), f.resources...), nil
-}
-func (f fakeApplications) DiagnosticContext(_ context.Context, applicationID, _ string) (appdomain.DiagnosticContext, error) {
-	item := f.context
-	item.Application.ID = applicationID
-	return item, nil
+func (f fakeApplications) DiagnosticContexts(_ context.Context, ids []string) ([]appdomain.DiagnosticContext, error) {
+	items := make([]appdomain.DiagnosticContext, len(ids))
+	for i, id := range ids {
+		items[i] = f.context
+		items[i].Application.ID = id
+		items[i].Application.Status = f.item.Status
+		items[i].Project.ScopeID = f.item.ProjectScopeID
+	}
+	return items, nil
 }
 
 type memoryStore struct {
@@ -505,7 +509,7 @@ func (*memoryStore) RecentEvidence(context.Context, string, []string, string) ([
 func (*memoryStore) EvidenceForRun(context.Context, string, string) ([]Evidence, error) {
 	return nil, nil
 }
-func (*memoryStore) RecentEvents(context.Context, string, string, int) ([]Event, error) {
+func (*memoryStore) RecentEvents(context.Context, string, string, int, int) ([]Event, error) {
 	return nil, nil
 }
 func (*memoryStore) Runs(context.Context, string) ([]Run, error)                 { return nil, nil }
@@ -539,6 +543,8 @@ func TestInvalidFollowUpDoesNotReopenSession(t *testing.T) {
 	}
 }
 
+func (*memoryStore) QueuedMessages(context.Context, string) ([]Message, error) { return nil, nil }
+
 func (s *memoryStore) Snapshot(ctx context.Context, id string, _ int) (Snapshot, error) {
 	session, err := s.Get(ctx, id)
 	if err != nil {
@@ -547,16 +553,13 @@ func (s *memoryStore) Snapshot(ctx context.Context, id string, _ int) (Snapshot,
 	if err = ensureSessionAccess(ctx, session); err != nil {
 		return Snapshot{}, err
 	}
-	return readSnapshot(ctx, s, session)
+	return readSnapshot(ctx, s, session, false)
 }
 func (s *memoryStore) EventsAfter(ctx context.Context, id string, after int64, limit int) ([]Event, error) {
 	if err := ensureSessionAccess(ctx, s.session); err != nil {
 		return nil, err
 	}
 	return nil, nil
-}
-func (s *memoryStore) EventsAfterRun(ctx context.Context, id, _ string, _ int, after int64, limit int) ([]Event, error) {
-	return s.EventsAfter(ctx, id, after, limit)
 }
 
 func (*memoryStore) SetModel(context.Context, string, string, string) (Session, error) {

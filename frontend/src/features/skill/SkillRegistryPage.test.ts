@@ -158,7 +158,7 @@ it('filters skills by any selected quick tag and restores all when cleared', asy
   const filter = (tag: string) =>
     [
       ...document.querySelectorAll<HTMLButtonElement>(
-        '.skill-usage-filters button'
+        '[aria-label="技能用途筛选"] button'
       )
     ].find((button) => button.textContent?.trim().startsWith(tag))!;
   const visibleRows = () =>

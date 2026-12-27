@@ -37,6 +37,18 @@ func TestDiagnosisStartPassesActorAndPayload(t *testing.T) {
 	}
 }
 
+func TestDiagnosisEventsRejectsRunFilters(t *testing.T) {
+	handler := diagnosisHandler{service: &stubDiagnosisService{}}
+	for _, query := range []string{"run_id=other", "attempt=1", "run_id=other&attempt=2"} {
+		request := routeRequest(http.MethodGet, "/api/v1/diagnosis-sessions/session-1/events?"+query, "session-1")
+		response := httptest.NewRecorder()
+		handler.events(response, request)
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("query=%s status=%d", query, response.Code)
+		}
+	}
+}
+
 func TestDiagnosisRejectsVersionOverrides(t *testing.T) {
 	for _, field := range []string{"skill_version_id", "expert_version_id", "expert_group_version_id"} {
 		service := &stubDiagnosisService{}
@@ -145,6 +157,7 @@ func routeRequest(method, path, sessionID string) *http.Request {
 }
 
 type stubDiagnosisService struct {
+	diagnosisService
 	start    diagnosis.StartInput
 	snapshot diagnosis.Snapshot
 	events   []diagnosis.Event
@@ -153,6 +166,9 @@ type stubDiagnosisService struct {
 	askCalls int
 }
 
+func (*stubDiagnosisService) SubscribeEvents(context.Context, string) (<-chan struct{}, func()) {
+	return nil, func() {}
+}
 func (s *stubDiagnosisService) Start(_ context.Context, input diagnosis.StartInput) (diagnosis.Session, error) {
 	s.start = input
 	return diagnosis.Session{ID: "session-1", ScopeID: input.ScopeID, Status: diagnosis.StatusQueued}, nil

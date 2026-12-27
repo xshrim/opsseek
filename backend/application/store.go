@@ -519,7 +519,14 @@ func (s *store) DiagnosticApplicationContextByLocator(ctx context.Context, scope
 	if count > 1 {
 		return DiagnosticContext{}, fmt.Errorf("application locator is ambiguous")
 	}
-	return s.DiagnosticContext(ctx, applicationScopeID, applicationID)
+	items, err := s.DiagnosticContexts(ctx, []string{applicationID})
+	if err != nil {
+		return DiagnosticContext{}, err
+	}
+	if items[0].Project.ScopeID != applicationScopeID {
+		return DiagnosticContext{}, ErrNotFound
+	}
+	return items[0], nil
 }
 
 func valueOrEmpty(value *string) string {
@@ -944,58 +951,74 @@ func (s *store) listDependenciesMany(ctx context.Context, applicationIDs []strin
 	return result, nil
 }
 
-func (s *store) ContextResourceIDs(ctx context.Context, scopeID, applicationID string) ([]string, error) {
-	query, args := visibleApplications(`SELECT DISTINCT r.id::text
-  FROM applications a JOIN projects p ON p.id=a.project_id
-  JOIN (
-    SELECT application_id, target_resource_id FROM application_instances WHERE status <> 'disabled'
-    UNION ALL
-    SELECT application_id, target_resource_id FROM application_dependencies WHERE status <> 'disabled'
-  ) relation ON relation.application_id=a.id
-  JOIN resources r ON r.id=relation.target_resource_id
- WHERE a.id=$1::text AND p.scope_id=$2::text AND a.deleted_at IS NULL AND r.deleted_at IS NULL
-   AND resource_scope_contains(r.scope_id,p.scope_id)`, []any{applicationID, scopeID}, ctx)
-	query += ` ORDER BY r.id::text`
+// GetMetadataMany preserves selection order and fails closed if any application is no longer visible.
+func (s *store) GetMetadataMany(ctx context.Context, ids []string) ([]Application, error) {
+	if len(ids) == 0 {
+		return []Application{}, nil
+	}
+	query, args := visibleApplications(appSelect+" AND a.id=ANY($1::text[])", []any{ids}, ctx)
+	query += " ORDER BY array_position($1,a.id)"
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list application context resources: %w", err)
+		return nil, fmt.Errorf("read selected applications: %w", err)
 	}
-	defer rows.Close()
-	items := make([]string, 0)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("scan application context resource: %w", err)
-		}
-		items = append(items, id)
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Application, error) { return scanApp(row) })
+	if err != nil {
+		return nil, err
 	}
-	return items, rows.Err()
+	if len(items) != len(ids) {
+		return nil, ErrNotFound
+	}
+	return items, nil
 }
 
-func (s *store) DiagnosticContext(ctx context.Context, scopeID, applicationID string) (DiagnosticContext, error) {
-	item, err := s.Get(ctx, "", applicationID)
+func (s *store) DiagnosticContexts(ctx context.Context, ids []string) ([]DiagnosticContext, error) {
+	if len(ids) == 0 {
+		return []DiagnosticContext{}, nil
+	}
+	items, err := s.GetMetadataMany(ctx, ids)
 	if err != nil {
-		return DiagnosticContext{}, err
+		return nil, err
 	}
-	if item.ProjectScopeID != scopeID {
-		return DiagnosticContext{}, ErrNotFound
+	items, err = s.attachApplicationDetails(ctx, items, false)
+	if err != nil {
+		return nil, err
 	}
-	var project DiagnosticProject
-	var labels []byte
-	if err := s.pool.QueryRow(ctx, `SELECT id::text,name,description,labels
-  FROM projects
- WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL`, item.ProjectID, scopeID).Scan(
-		&project.ID, &project.Name, &project.Description, &labels); err != nil {
-		return DiagnosticContext{}, mapStoreError(err)
+
+	query, args := visibleApplications("SELECT DISTINCT p.id,p.scope_id,p.name,p.description,p.labels"+appFrom+" AND a.id=ANY($1::text[])", []any{ids}, ctx)
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read diagnostic projects: %w", err)
 	}
-	if err := json.Unmarshal(labels, &project.Labels); err != nil {
-		return DiagnosticContext{}, fmt.Errorf("decode diagnostic project labels: %w", err)
+	projects, err := pgx.CollectRows(rows, pgx.RowToStructByPos[DiagnosticProject])
+	if err != nil {
+		return nil, err
 	}
+	byID := make(map[string]DiagnosticProject, len(projects))
+	for _, project := range projects {
+		byID[project.ID] = project
+	}
+
+	resources, err := s.diagnosticResources(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	contexts := make([]DiagnosticContext, len(items))
+	for i, item := range items {
+		project, ok := byID[item.ProjectID]
+		if !ok || project.ScopeID != item.ProjectScopeID {
+			return nil, ErrNotFound
+		}
+		contexts[i] = diagnosticContext(item, project, resources[item.ID])
+	}
+	if err := s.attachDiagnosticReferences(ctx, contexts, ids); err != nil {
+		return nil, err
+	}
+	return contexts, nil
+}
+
+func diagnosticContext(item Application, project DiagnosticProject, allowedResources map[string]diagnosticResourceMetadata) DiagnosticContext {
 	resources := make([]DiagnosticResource, 0, len(item.Instances)+len(item.Dependencies))
-	allowedResources, err := s.diagnosticResources(ctx, scopeID, item)
-	if err != nil {
-		return DiagnosticContext{}, err
-	}
 	for _, instance := range item.Instances {
 		resource, ok := allowedResources[instance.TargetResourceID]
 		if !ok {
@@ -1019,14 +1042,6 @@ func (s *store) DiagnosticContext(ctx context.Context, scopeID, applicationID st
 			Relation: "association", Status: dependency.Status, Binding: sanitizeBinding(dependency.DependencyKind, dependency.Binding),
 		})
 	}
-	dependencies, err := s.listDiagnosticApplicationReferences(ctx, applicationID, false)
-	if err != nil {
-		return DiagnosticContext{}, err
-	}
-	dependents, err := s.listDiagnosticApplicationReferences(ctx, applicationID, true)
-	if err != nil {
-		return DiagnosticContext{}, err
-	}
 	return DiagnosticContext{
 		Application: DiagnosticApplication{
 			ID: item.ID, ProjectID: item.ProjectID, Name: item.Name,
@@ -1034,8 +1049,8 @@ func (s *store) DiagnosticContext(ctx context.Context, scopeID, applicationID st
 			Critical: item.Critical, Labels: cloneLabels(item.Labels),
 			Instances: diagnosticInstances(item.Instances, allowedResources), ResourceDependencies: diagnosticDependencies(item.Dependencies, allowedResources),
 		},
-		Project: project, Resources: resources, Dependencies: dependencies, Dependents: dependents,
-	}, nil
+		Project: project, Resources: resources, Dependencies: []DiagnosticApplicationReference{}, Dependents: []DiagnosticApplicationReference{},
+	}
 }
 
 func diagnosticInstances(items []Instance, allowed map[string]diagnosticResourceMetadata) []DiagnosticInstance {
@@ -1076,87 +1091,74 @@ type diagnosticResourceMetadata struct {
 	SchemaName string
 }
 
-func (s *store) diagnosticResources(ctx context.Context, scopeID string, item Application) (map[string]diagnosticResourceMetadata, error) {
-	ids := make([]string, 0, len(item.Instances)+len(item.Dependencies))
-	seen := make(map[string]struct{})
-	for _, instance := range item.Instances {
-		if _, ok := seen[instance.TargetResourceID]; !ok {
-			ids = append(ids, instance.TargetResourceID)
-			seen[instance.TargetResourceID] = struct{}{}
-		}
-	}
-	for _, dependency := range item.Dependencies {
-		if _, ok := seen[dependency.TargetResourceID]; !ok {
-			ids = append(ids, dependency.TargetResourceID)
-			seen[dependency.TargetResourceID] = struct{}{}
-		}
-	}
-	result := make(map[string]diagnosticResourceMetadata, len(ids))
-	if len(ids) == 0 {
-		return result, nil
-	}
-	query, args := appendResourceScopeVisibility(
-		`SELECT r.id::text,r.name,r.kind,COALESCE(NULLIF(rs.name,''),r.kind) FROM resources r LEFT JOIN resource_schemas rs ON rs.kind=r.kind AND rs.version=r.schema_version WHERE r.id=ANY($1::text[]) AND resource_scope_contains(r.scope_id,$2::text) AND r.deleted_at IS NULL`,
-		[]any{ids, scopeID}, ctx, "r",
-	)
+func (s *store) diagnosticResources(ctx context.Context, ids []string) (map[string]map[string]diagnosticResourceMetadata, error) {
+	query, args := appendResourceScopeVisibility(`SELECT link.application_id,r.id,r.name,r.kind,COALESCE(NULLIF(rs.name,''),r.kind)
+ FROM (
+ SELECT application_id,target_resource_id FROM application_instances WHERE application_id=ANY($1::text[])
+ UNION
+ SELECT application_id,target_resource_id FROM application_dependencies WHERE application_id=ANY($1::text[])
+ ) link
+ JOIN applications a ON a.id=link.application_id
+ JOIN projects p ON p.id=a.project_id
+ JOIN resources r ON r.id=link.target_resource_id
+ LEFT JOIN resource_schemas rs ON rs.kind=r.kind AND rs.version=r.schema_version
+ WHERE r.deleted_at IS NULL AND resource_scope_contains(r.scope_id,p.scope_id)`, []any{ids}, ctx, "r")
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list diagnostic application resources: %w", err)
 	}
 	defer rows.Close()
+	result := make(map[string]map[string]diagnosticResourceMetadata, len(ids))
 	for rows.Next() {
-		var id string
+		var appID, id string
 		var metadata diagnosticResourceMetadata
-		if err := rows.Scan(&id, &metadata.Name, &metadata.Kind, &metadata.SchemaName); err != nil {
-			return nil, fmt.Errorf("scan diagnostic application resource: %w", err)
+		if err := rows.Scan(&appID, &id, &metadata.Name, &metadata.Kind, &metadata.SchemaName); err != nil {
+			return nil, err
 		}
-		result[id] = metadata
+		if result[appID] == nil {
+			result[appID] = make(map[string]diagnosticResourceMetadata)
+		}
+		result[appID][id] = metadata
 	}
 	return result, rows.Err()
 }
 
-func (s *store) listDiagnosticApplicationReferences(ctx context.Context, applicationID string, incoming bool) ([]DiagnosticApplicationReference, error) {
-	var query string
-	args := []any{applicationID}
-	if incoming {
-		query = `SELECT source.id::text,source.project_id::text,source_project.name,
-       source.name,source.description,source.runtime_kind,source.status,'depends_on',relation.status
-  FROM application_relations relation
-  JOIN applications source ON source.id=relation.application_id
-  JOIN projects source_project ON source_project.id=source.project_id
-  JOIN applications target ON target.id=relation.target_application_id
- WHERE relation.target_application_id=$1::text AND source.deleted_at IS NULL
-   AND target.deleted_at IS NULL AND source_project.deleted_at IS NULL
-   AND target.id=$1::text`
-		query, args = appendApplicationScopeFilter(query, args, "source_project", ctx)
-	} else {
-		query = `SELECT target.id::text,target.project_id::text,target_project.name,
-       target.name,target.description,target.runtime_kind,target.status,'depends_on',relation.status
-  FROM application_relations relation
-  JOIN applications source ON source.id=relation.application_id
-  JOIN applications target ON target.id=relation.target_application_id
-  JOIN projects target_project ON target_project.id=target.project_id
- WHERE relation.application_id=$1::text AND source.deleted_at IS NULL
-   AND target.deleted_at IS NULL AND target_project.deleted_at IS NULL
-   AND source.id=$1::text`
-		query, args = appendApplicationScopeFilter(query, args, "target_project", ctx)
-	}
-	query += ` ORDER BY 5,1`
-	rows, err := s.pool.Query(ctx, query, args...)
+func (s *store) attachDiagnosticReferences(ctx context.Context, contexts []DiagnosticContext, ids []string) error {
+	query, args := appendApplicationScopeFilter(`WITH links AS (
+ SELECT application_id AS owner,target_application_id AS related,status,false AS incoming
+ FROM application_relations WHERE application_id=ANY($1::text[])
+ UNION ALL
+ SELECT target_application_id,application_id,status,true
+ FROM application_relations WHERE target_application_id=ANY($1::text[])
+ )
+ SELECT links.owner,links.incoming,a.id,a.project_id,p.name,a.name,a.description,a.runtime_kind,a.status,links.status
+ FROM links JOIN applications a ON a.id=links.related
+ JOIN projects p ON p.id=a.project_id
+ WHERE a.deleted_at IS NULL AND p.deleted_at IS NULL`, []any{ids}, "p", ctx)
+	rows, err := s.pool.Query(ctx, query+" ORDER BY a.name,a.id", args...)
 	if err != nil {
-		return nil, fmt.Errorf("list diagnostic application references: %w", err)
+		return fmt.Errorf("list diagnostic application references: %w", err)
 	}
 	defer rows.Close()
-	items := make([]DiagnosticApplicationReference, 0)
-	for rows.Next() {
-		var item DiagnosticApplicationReference
-		if err := rows.Scan(&item.ID, &item.ProjectID, &item.ProjectName, &item.Name, &item.Description, &item.RuntimeKind, &item.Status, &item.RelationKind, &item.LinkStatus); err != nil {
-			return nil, fmt.Errorf("scan diagnostic application reference: %w", err)
-		}
-		item.Type = "应用"
-		items = append(items, item)
+	owners := make(map[string]*DiagnosticContext, len(contexts))
+	for i := range contexts {
+		owners[contexts[i].Application.ID] = &contexts[i]
 	}
-	return items, rows.Err()
+	for rows.Next() {
+		var id string
+		var incoming bool
+		item := DiagnosticApplicationReference{Type: "应用", RelationKind: "depends_on"}
+		if err := rows.Scan(&id, &incoming, &item.ID, &item.ProjectID, &item.ProjectName, &item.Name, &item.Description, &item.RuntimeKind, &item.Status, &item.LinkStatus); err != nil {
+			return err
+		}
+		owner := owners[id]
+		if incoming {
+			owner.Dependents = append(owner.Dependents, item)
+		} else {
+			owner.Dependencies = append(owner.Dependencies, item)
+		}
+	}
+	return rows.Err()
 }
 
 func appendApplicationScopeFilter(query string, args []any, alias string, ctx context.Context) (string, []any) {

@@ -498,8 +498,13 @@ func TestSnapshotWindowKeepsRunningQuestionAndAuthorizedStream(t *testing.T) {
 		t.Fatalf("runs=%d messages=%d queued=%d %v", len(recent.Runs), len(recent.Messages), len(recent.QueuedMessages), err)
 	}
 	older, err := s.Snapshot(ctx, session.ID, recent.BeforeSequence)
-	if err != nil || len(older.Runs) != 3 || older.BeforeSequence != 0 {
+	if err != nil || len(older.Runs) != 3 || older.BeforeSequence != 0 || len(older.Messages) != 1 || older.Messages[0].Content != "initial" || len(older.QueuedMessages) != 0 || len(older.Evidence) != 0 || older.Report != nil {
 		t.Fatalf("older=%d %v", len(older.Runs), err)
+	}
+	for _, event := range older.Events {
+		if event.Type == "session.created" {
+			t.Fatalf("history repeated session event: %+v", event)
+		}
 	}
 	events, err := s.EventsAfter(ctx, session.ID, 0, 100)
 	if err != nil || len(events) < 53 {
@@ -568,10 +573,6 @@ func TestCausalChainJobCanBeReclaimedAfterReportCommit(t *testing.T) {
 	events, err := s.EventsAfter(ctx, session.ID, 0, 20)
 	if err != nil || len(events) == 0 || events[len(events)-1].Type != "causal_chain.ready" {
 		t.Fatalf("chain terminal event: %+v %v", events, err)
-	}
-	runEvents, err := s.EventsAfterRun(ctx, session.ID, claimed.activeRun.ID, 1, 0, 20)
-	if err != nil || len(runEvents) != 2 || runEvents[0].Type != "report.ready" || runEvents[1].Type != "causal_chain.ready" {
-		t.Fatalf("filtered run events: %+v %v", runEvents, err)
 	}
 }
 

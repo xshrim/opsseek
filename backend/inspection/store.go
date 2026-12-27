@@ -33,7 +33,7 @@ type Store interface {
 	Checkpoint(context.Context, Job, ExecutionResult) error
 	CompleteRun(context.Context, Job, ExecutionResult, error) error
 
-	ListRunsPage(context.Context, string, string, int, *RunCursor) ([]Run, bool, error)
+	ListRunsPage(context.Context, string, RunFilter, int, *RunCursor) ([]Run, bool, error)
 
 	ListEventsPage(context.Context, string, string, int, *pagination.Position) ([]Event, bool, error)
 	Summary(context.Context, string) (Summary, error)
@@ -47,7 +47,7 @@ type Store interface {
 	DeleteNotificationRule(context.Context, string, string) error
 	GetAccessibleConfiguredChannel(context.Context, string, string) (encryptedChannel, error)
 	ClaimNotification(context.Context, string, string, time.Duration) (NotificationJob, bool, error)
-	FinishNotification(context.Context, string, string, error) error
+	FinishNotification(context.Context, NotificationJob, string, error) error
 }
 
 type store struct{ pool *pgxpool.Pool }
@@ -856,7 +856,7 @@ func mergeExecutionAttempt(previous, current ExecutionResult, successful bool) E
 	return current
 }
 
-func (s *store) ListRunsPage(ctx context.Context, scopeID, taskID string, limit int, cursor *RunCursor) ([]Run, bool, error) {
+func (s *store) ListRunsPage(ctx context.Context, scopeID string, filter RunFilter, limit int, cursor *RunCursor) ([]Run, bool, error) {
 	if limit < 1 || limit > 200 {
 		limit = 50
 	}
@@ -868,8 +868,8 @@ func (s *store) ListRunsPage(ctx context.Context, scopeID, taskID string, limit 
 		SELECT id FROM scopes WHERE id=$1::text AND status='active' AND deleted_at IS NULL
 		UNION
 		SELECT child.id FROM scopes child JOIN visible_scopes parent ON child.parent_scope_id=parent.id WHERE child.status='active' AND child.deleted_at IS NULL
-	) SELECT id::text,COALESCE(task_id::text,''),COALESCE(task_snapshot->>'name','巡检任务'),scope_id::text,trigger,status,window_start,window_end,report_markdown,result_level,notification_requested,notification_reason,notification_level,notification_content,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids FROM inspection_runs WHERE scope_id IN (SELECT id FROM visible_scopes) AND ($2 = '' OR task_id=$2::text) AND ($3::timestamptz IS NULL OR (window_start,id)<($3::timestamptz,$4::text)) ORDER BY window_start DESC,id DESC LIMIT $5`
-	args := []any{scopeID, taskID, beforeCreatedAt, beforeID, limit + 1}
+	) SELECT id::text,COALESCE(task_id::text,''),COALESCE(task_snapshot->>'name','巡检任务'),scope_id::text,trigger,status,window_start,window_end,report_markdown,result_level,notification_requested,notification_reason,notification_level,notification_content,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids FROM inspection_runs WHERE scope_id IN (SELECT id FROM visible_scopes) AND ($2 = '' OR task_id=$2::text) AND (coalesce(cardinality($6::text[]),0)=0 OR id=ANY($6)) AND ($3::timestamptz IS NULL OR (window_start,id)<($3::timestamptz,$4::text)) ORDER BY window_start DESC,id DESC LIMIT $5`
+	args := []any{scopeID, filter.TaskID, beforeCreatedAt, beforeID, limit + 1, filter.IDs}
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, false, mapError(err)
@@ -1010,53 +1010,53 @@ func (s *store) SetTaskStatus(ctx context.Context, id, scopeID, status string, p
 }
 
 func (s *store) ClaimNotification(ctx context.Context, id, owner string, lease time.Duration) (NotificationJob, bool, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return NotificationJob{}, false, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
 	var item NotificationJob
-	err = tx.QueryRow(ctx, `WITH next AS (
-		SELECT id FROM inspection_run_notifications
-		WHERE id=$3 AND ((status='queued' AND available_at<=now()) OR (status='leased' AND lease_expires_at<now()))
-		ORDER BY available_at,id FOR UPDATE SKIP LOCKED LIMIT 1
-	) UPDATE inspection_run_notifications job
-	SET status='leased',attempt=attempt+1,lease_owner=$1,lease_expires_at=now()+$2::interval,updated_at=now()
-	FROM next WHERE job.id=next.id
-	RETURNING job.id::text,job.run_id::text,job.scope_id::text,job.channel_id::text,job.subject,job.message,job.body_format,job.attempt,job.max_attempts`, owner, lease.String(), id).Scan(&item.ID, &item.RunID, &item.ScopeID, &item.ChannelID, &item.Subject, &item.Message, &item.BodyFormat, &item.Attempt, &item.MaxAttempts)
+	err := s.pool.QueryRow(ctx, `WITH next AS (
+		SELECT id,attempt>=max_attempts AS exhausted FROM inspection_run_notifications
+		WHERE id=$3 AND ((status='queued' AND available_at<=now()) OR (status='leased' AND lease_expires_at<=now()))
+		FOR UPDATE SKIP LOCKED
+	), claimed AS (
+		UPDATE inspection_run_notifications job SET
+			status=CASE WHEN exhausted THEN 'failed' ELSE 'leased' END,
+			attempt=job.attempt+CASE WHEN exhausted THEN 0 ELSE 1 END,
+			lease_owner=CASE WHEN exhausted THEN '' ELSE $1 END,
+			lease_expires_at=CASE WHEN NOT exhausted THEN now()+$2::interval END,
+			completed_at=CASE WHEN exhausted THEN now() END,
+			error_message=CASE WHEN exhausted THEN 'notification lease expired at retry limit' ELSE '' END,updated_at=now()
+		FROM next WHERE job.id=next.id RETURNING job.*
+	) SELECT id,scope_id,channel_id,subject,message,body_format,attempt,max_attempts FROM claimed WHERE status='leased'`,
+		owner, lease.String(), id).Scan(&item.ID, &item.ScopeID, &item.ChannelID, &item.Subject, &item.Message, &item.BodyFormat, &item.Attempt, &item.MaxAttempts)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return NotificationJob{}, false, tx.Commit(ctx)
+		return NotificationJob{}, false, nil
 	}
 	if err != nil {
 		return NotificationJob{}, false, mapError(err)
 	}
-	return item, true, tx.Commit(ctx)
+	return item, true, nil
 }
 
-func (s *store) FinishNotification(ctx context.Context, id, owner string, sendErr error) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	var attempt, maxAttempts int
-	if err := tx.QueryRow(ctx, `SELECT attempt,max_attempts FROM inspection_run_notifications WHERE id=$1::text AND lease_owner=$2 AND status='leased' FOR UPDATE`, id, owner).Scan(&attempt, &maxAttempts); err != nil {
-		return ErrConflict
-	}
-	if sendErr != nil && attempt < maxAttempts {
-		delay := time.Duration(1<<(attempt-1)) * time.Second
-		_, err = tx.Exec(ctx, `UPDATE inspection_run_notifications SET status='queued',lease_owner='',lease_expires_at=NULL,available_at=now()+$3::interval,error_message=$4,updated_at=now() WHERE id=$1::text AND lease_owner=$2`, id, owner, delay.String(), errorText(sendErr))
-	} else {
-		status := "succeeded"
-		if sendErr != nil {
-			status = "failed"
+func (s *store) FinishNotification(ctx context.Context, job NotificationJob, owner string, sendErr error) error {
+	status, delay := "succeeded", time.Duration(0)
+	if sendErr != nil {
+		status = "failed"
+		if job.Attempt < job.MaxAttempts {
+			status = "queued"
+			delay = time.Second << (job.Attempt - 1)
 		}
-		_, err = tx.Exec(ctx, `UPDATE inspection_run_notifications SET status=$3,lease_expires_at=NULL,error_message=$4,completed_at=now(),updated_at=now() WHERE id=$1::text AND lease_owner=$2`, id, owner, status, errorText(sendErr))
 	}
+	tag, err := s.pool.Exec(ctx, `UPDATE inspection_run_notifications SET
+		status=$4,lease_owner='',lease_expires_at=NULL,error_message=$5,updated_at=now(),
+		available_at=CASE WHEN $4='queued' THEN now()+$6::interval ELSE available_at END,
+		completed_at=CASE WHEN $4<>'queued' THEN now() END
+		WHERE id=$1 AND lease_owner=$2 AND attempt=$3 AND status='leased' AND lease_expires_at>clock_timestamp()`,
+		job.ID, owner, job.Attempt, status, errorText(sendErr), delay.String())
 	if err != nil {
 		return mapError(err)
 	}
-	return tx.Commit(ctx)
+	if tag.RowsAffected() != 1 {
+		return ErrConflict
+	}
+	return nil
 }
 
 func errorCode(err error) string {

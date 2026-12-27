@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { currentDiagnosisRun } from './diagnosisSession';
   import { api } from '../../lib/api';
   import type {
     DiagnosisCausalChain,
@@ -168,7 +169,12 @@
     contextLayout = contextLayoutOptions[nextIndex];
   }
 
-  $: coverageTargets = diagnosisSnapshot?.runs?.at(-1)?.target_states ?? [];
+  $: displayedRun = currentDiagnosisRun(diagnosisSnapshot);
+  $: currentChain = diagnosisActiveCausalChain(diagnosisSnapshot);
+  $: historyChains = (diagnosisSnapshot?.causal_chains ?? []).filter(
+    (chain) => chain.id !== currentChain?.id
+  );
+  $: coverageTargets = displayedRun?.target_states ?? [];
   $: observedTargetCount = coverageTargets.filter(
     (target) =>
       target.status === 'context_loaded' ||
@@ -1144,7 +1150,17 @@
                         >
                       </span>
                     </td>
-                    <td data-tooltip={row.kind}>{row.kind}</td>
+                    <td
+                      class="diagnosis-context-table-kind"
+                      data-tooltip={row.kind}
+                    >
+                      <span>{row.kind}</span>
+                      <small
+                        >{row.category === 'application'
+                          ? '应用'
+                          : '资源'}</small
+                      >
+                    </td>
                     <td
                       data-tooltip={`${row.ownershipName} · ${row.ownershipType}`}
                     >
@@ -1197,25 +1213,22 @@
       <section class="diagnosis-causal-chain-panel" aria-label="精选因果证据链">
         <div class="diagnosis-evidence-section-title">
           <span>精选因果证据链</span>
-          {#if diagnosisActiveCausalChain(diagnosisSnapshot)}
-            <small
-              >当前结论 · 第 {diagnosisActiveCausalChain(diagnosisSnapshot)
-                ?.version} 轮</small
-            >
+          {#if currentChain}
+            <small>当前结论 · 第 {displayedRun?.sequence} 轮</small>
           {/if}
         </div>
-        {#if diagnosisActiveCausalChain(diagnosisSnapshot)}
+        {#if currentChain}
           <p class="diagnosis-causal-summary">
-            {diagnosisActiveCausalChain(diagnosisSnapshot)?.summary}
+            {currentChain?.summary}
           </p>
           <div class="diagnosis-causal-path">
-            {#each diagnosisCausalNodes(diagnosisActiveCausalChain(diagnosisSnapshot)!) as node, index (node.id)}
+            {#each diagnosisCausalNodes(currentChain!) as node, index (node.id)}
               {#if index > 0}<span
                   class="diagnosis-causal-arrow"
                   aria-hidden="true">↓</span
                 >{/if}
               {@const evidenceIDs = diagnosisCausalEvidenceIDs(
-                diagnosisActiveCausalChain(diagnosisSnapshot)!,
+                currentChain!,
                 node.id
               )}
               <article
@@ -1263,24 +1276,19 @@
           </p>
         {/if}
       </section>
-      {#if diagnosisSnapshot?.causal_chains && diagnosisSnapshot.causal_chains.length > 1}
+      {#if historyChains.length > 0}
         <details class="diagnosis-causal-history">
           <summary
-            >诊断演进 <small
-              >{diagnosisSnapshot.causal_chains.length} 个版本</small
-            ></summary
+            >诊断演进 <small>{historyChains.length} 条历史结论</small></summary
           >
-          {#each diagnosisSnapshot.causal_chains as chain (chain.id)}
-            <div
-              class:active={chain.id ===
-                diagnosisActiveCausalChain(diagnosisSnapshot)?.id}
-            >
-              <strong>第 {chain.version} 轮</strong><small
-                >{chain.status === 'active'
-                  ? '当前结论'
-                  : chain.status === 'partial'
-                    ? '结论不完整'
-                    : '已被后续证据更新'}</small
+          {#each historyChains as chain (chain.id)}
+            <div>
+              <strong
+                >第 {diagnosisSnapshot?.runs.find(
+                  (run) => run.id === chain.run_id
+                )?.sequence} 轮</strong
+              ><small
+                >{chain.status === 'partial' ? '结论不完整' : '历史结论'}</small
               >
               <p>{chain.summary}</p>
             </div>

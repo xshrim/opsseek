@@ -45,7 +45,13 @@ type KnowledgeCitation struct {
 	Score      float64 `json:"score,omitempty"`
 }
 
+type KnowledgeIssue struct {
+	KnowledgeBaseID string `json:"knowledge_base_id"`
+	Status          string `json:"status"`
+}
+
 type RetrievalResult struct {
+	Issues      []KnowledgeIssue      `json:"issues,omitempty"`
 	Chunks      []KnowledgeChunk      `json:"chunks"`
 	Citations   []KnowledgeCitation   `json:"citations"`
 	RetrievedAt time.Time             `json:"retrieved_at"`
@@ -199,6 +205,11 @@ func (r RetrievalResult) Normalize() RetrievalResult {
 }
 
 func (r RetrievalResult) Validate(query KnowledgeQuery) error {
+	for _, issue := range r.Issues {
+		if !slices.Contains(query.KnowledgeBaseIDs, issue.KnowledgeBaseID) || !slices.Contains([]string{"pending", "failed", "timeout", "indexing"}, issue.Status) {
+			return fmt.Errorf("invalid knowledge source status")
+		}
+	}
 	if len(r.Chunks) > query.TopK && query.TopK > 0 {
 		return fmt.Errorf("knowledge retriever exceeded top_k")
 	}
@@ -216,7 +227,9 @@ func (r RetrievalResult) Validate(query KnowledgeQuery) error {
 	}
 	for _, citation := range r.Citations {
 		chunk, ok := chunks[citation.ChunkID]
-		if !ok || citation.Start < 0 || citation.End-citation.Start != len(chunk.Content) || citation.Title != chunk.Title || citation.SourceURI != chunk.SourceURI || citation.Score != chunk.Score {
+		// Omitted offsets mean that the provider did not supply an original location.
+		unknown := citation.Start == 0 && citation.End == 0
+		if !ok || citation.Start < 0 || (!unknown && citation.End-citation.Start != len(chunk.Content)) || citation.Title != chunk.Title || citation.SourceURI != chunk.SourceURI || citation.Score != chunk.Score {
 			return fmt.Errorf("knowledge retriever returned an invalid citation")
 		}
 		delete(chunks, citation.ChunkID)

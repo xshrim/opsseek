@@ -69,6 +69,16 @@ func TestIndexWorkerResumesAndPublishesGeneration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	probe := &integrationEmbedder{}
+	checker := ResourceRetriever{Pool: pool, Embedder: probe}
+	draft := resource.Resource{ScopeID: "team-1", Form: "Direct", Config: map[string]any{"source_type": "local", "embedding_provider_id": "provider-1", "embedding_model": "embed-test"}}
+	if err := checker.CheckConnection(ctx, draft, nil); err != nil {
+		t.Fatal(err)
+	}
+	draft.Config["embedding_provider_id"] = "unknown"
+	if checker.CheckConnection(ctx, draft, nil) == nil || probe.calls != 1 || len(probe.batches[0]) != 1 || probe.batches[0][0] != "connection test" {
+		t.Fatalf("unexpected probe batches: %v", probe.batches)
+	}
 	resourceService := resource.NewService(resource.NewStore(pool), nil)
 	sourceBefore, err := resourceService.GetKnowledgeBaseSource(ctx, "knowledge-1")
 	if err != nil || sourceBefore.SourceHash == "" || sourceBefore.DocumentCount != len(documents) {
@@ -133,6 +143,14 @@ func TestIndexWorkerResumesAndPublishesGeneration(t *testing.T) {
 	result, err = retriever.Retrieve(allowed, semanticQuery)
 	if err != nil || len(result.Chunks) == 0 || result.Chunks[0].DocumentID != "timeout" {
 		t.Fatalf("vector-only semantic match = %+v, %v", result, err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO resources(id,scope_id,kind,name,config) VALUES ('knowledge-2','team-1','KnowledgeBase','Pending',$1::jsonb)`, config); err != nil {
+		t.Fatal(err)
+	}
+	query.KnowledgeBaseIDs = append(query.KnowledgeBaseIDs, "knowledge-2")
+	mixed, err := retriever.Retrieve(allowed, query)
+	if err != nil || len(mixed.Chunks) == 0 || mixed.Chunks[0].KnowledgeBaseID != "knowledge-1" || len(mixed.Issues) != 1 || mixed.Issues[0].Status != "pending" {
+		t.Fatalf("mixed: %+v %v", mixed, err)
 	}
 	var generationCount int
 	if err := pool.QueryRow(ctx, `SELECT count(DISTINCT generation_id) FROM knowledge_chunks WHERE knowledge_base_id='knowledge-1'`).Scan(&generationCount); err != nil || generationCount != 1 {

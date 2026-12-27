@@ -41,6 +41,7 @@
   } from '../../lib/api';
   import { api } from '../../lib/api';
   import { providerModelSelection } from '../../lib/workspace';
+  import DiagnosisComposer from './DiagnosisComposer.svelte';
   import { renderDiagnosisMarkdown } from './diagnosisMarkdown';
   import { createDiagnosisSessionController } from './diagnosisSessionController';
   import {
@@ -143,7 +144,6 @@
   let diagnosisCollaborationExplicit = false;
   let diagnosisGenerating = false;
   export let busy = false;
-  let diagnosisMessageListElement: HTMLDivElement | null = null;
   let diagnosisAnswerCompleted = false;
   let diagnosisStreamingText = '';
   let diagnosisInterruptedReason = '';
@@ -159,7 +159,7 @@
   let diagnosisComposerMenu: 'skill' | 'expert' | '' = '';
   let diagnosisComposerMenuSearch = '';
   let diagnosisComposerTokenStart = -1;
-  let diagnosisComposerTextarea: HTMLTextAreaElement | null = null;
+  let composer: DiagnosisComposer;
   let diagnosisComposerMenuElement: HTMLDivElement | null = null;
   let diagnosisComposerMenuAnchorElement: HTMLElement | null = null;
   let diagnosisComposerMenuPosition = '';
@@ -231,49 +231,15 @@
   }
 
   function positionComposerMenuAtCaret() {
-    const textarea = diagnosisComposerTextarea;
-    if (!textarea) return;
-    const rect = textarea.getBoundingClientRect();
-    const computed = getComputedStyle(textarea);
-    const mirror = document.createElement('div');
-    Object.assign(mirror.style, {
-      position: 'fixed',
-      left: `${rect.left}px`,
-      top: `${rect.top}px`,
-      visibility: 'hidden',
-      width: `${textarea.clientWidth}px`,
-      height: 'auto',
-      boxSizing: computed.boxSizing,
-      padding: computed.padding,
-      border: computed.border,
-      font: computed.font,
-      letterSpacing: computed.letterSpacing,
-      lineHeight: computed.lineHeight,
-      textIndent: computed.textIndent,
-      whiteSpace: 'pre-wrap',
-      overflowWrap: 'break-word',
-      wordBreak: computed.wordBreak,
-      tabSize: computed.tabSize
-    });
-    const cursor = textarea.selectionStart;
-    mirror.append(document.createTextNode(textarea.value.slice(0, cursor)));
-    const marker = document.createElement('span');
-    marker.textContent = '\u200b';
-    mirror.append(marker);
-    document.body.append(mirror);
-    const caretRect = marker.getBoundingClientRect();
-    const caretTop = caretRect.top - textarea.scrollTop;
-    mirror.remove();
-    diagnosisComposerMenuPosition = menuPositionAbove(
-      new DOMRect(caretRect.left, caretTop, 0, caretRect.height)
-    );
+    const rect = composer?.caret();
+    if (rect) diagnosisComposerMenuPosition = menuPositionAbove(rect);
   }
 
   function toggleComposerMenu(kind: 'skill' | 'expert', event: MouseEvent) {
     diagnosisComposerMenu = diagnosisComposerMenu === kind ? '' : kind;
     diagnosisComposerMenuSearch = '';
     diagnosisComposerTokenStart =
-      diagnosisComposerTextarea?.selectionStart ?? diagnosisComposerText.length;
+      composer?.cursor() ?? diagnosisComposerText.length;
     diagnosisComposerMenuAnchorElement = event.currentTarget as HTMLElement;
     if (diagnosisComposerMenu) {
       diagnosisComposerMenuPosition = menuPositionAbove(
@@ -296,22 +262,12 @@
   let diagnosisStopRequested = false;
   let diagnosisSubmissionPending = false;
   let diagnosisPendingParagraph = false;
-  let followingDiagnosisSession = '';
-  let diagnosisAutoScrollEnabled = true;
-  let diagnosisScrollListenerElement: HTMLDivElement | null = null;
-  let diagnosisScrollListenerCleanup: (() => void) | null = null;
-  let diagnosisProgrammaticScrollUntil = 0;
-  let diagnosisQuestionAnchorPending = false;
-  let diagnosisQuestionAnchorActive = false;
-
   function resetDiagnosisStreamState() {
     diagnosisAnswerCompleted = false;
     diagnosisLiveProcessExpanded = false;
     diagnosisStreamingText = '';
     diagnosisPendingParagraph = false;
     diagnosisStreamingStartedAt = 0;
-    diagnosisQuestionAnchorActive = false;
-    diagnosisAutoScrollEnabled = true;
   }
 
   const diagnosisSessionController = createDiagnosisSessionController({
@@ -428,7 +384,6 @@
     runAction,
     openDiagnosis,
     refreshDiagnosis,
-    scrollToQuestion: scrollDiagnosisQuestionIntoView,
     resetStreamState: resetDiagnosisStreamState,
     confirm: (message) => window.confirm(message),
     prompt: (message, initialValue) => window.prompt(message, initialValue),
@@ -655,22 +610,17 @@
       onError('正在保存模型，请稍后发送。');
       return;
     }
-    diagnosisAutoScrollEnabled = true;
-    diagnosisQuestionAnchorPending = true;
-    try {
-      await diagnosisCommands.submitDiagnosisMessage(
-        diagnosisComposerText,
-        (value) => (diagnosisComposerText = value),
-        forceGuide
-      );
-    } finally {
-      diagnosisQuestionAnchorPending = false;
-    }
+    await diagnosisCommands.submitDiagnosisMessage(
+      diagnosisComposerText,
+      (value) => (diagnosisComposerText = value),
+      forceGuide
+    );
   }
 
   function updateDiagnosisComposer(
     value: string,
-    element: HTMLTextAreaElement
+    cursor: number,
+    inCode: boolean
   ) {
     draftRevision++;
     if (
@@ -694,8 +644,8 @@
     )
       diagnosisComposerExpertGroupID = '';
     diagnosisComposerText = value;
-    const before = value.slice(0, element.selectionStart);
-    const match = before.match(/(?:^|\s)([\/@])([^\s]*)$/);
+    const before = value.slice(0, cursor);
+    const match = !inCode && before.match(/(?:^|\s)([\/@])([^\s]*)$/);
     if (!match) {
       diagnosisComposerMenu = '';
       diagnosisComposerMenuSearch = '';
@@ -705,8 +655,7 @@
     diagnosisComposerMenu = match[1] === '/' ? 'skill' : 'expert';
     diagnosisComposerMenuSearch = match[2];
     diagnosisComposerMenuAnchorElement = null;
-    diagnosisComposerTokenStart =
-      before.length - match[0].length + (match[0].startsWith(' ') ? 1 : 0);
+    diagnosisComposerTokenStart = cursor - match[2].length - 1;
     requestAnimationFrame(positionComposerMenuAtCaret);
   }
 
@@ -715,9 +664,8 @@
     item: DiagnosisCapabilityOption
   ) {
     draftRevision++;
-    const textarea = diagnosisComposerTextarea;
     const start = diagnosisComposerTokenStart;
-    if (!textarea || start < 0) return;
+    if (!composer || start < 0) return;
     const skill = kind === 'skill' ? item : null;
     const expert = kind === 'expert' ? item : null;
     const expertGroup = kind === 'expert-group' ? item : null;
@@ -731,7 +679,7 @@
         : expertGroup
           ? `@group:${groupTokenValue}(${groupTokenName})`
           : `@${tokenValue}(${tokenName})`;
-    const cursor = textarea.selectionStart;
+    const cursor = composer.cursor();
     const selectedID =
       kind === 'skill'
         ? diagnosisComposerSkillID
@@ -773,8 +721,10 @@
             })()
           : '';
     const currentSelected = selectedID === item.id;
-    let baseText = diagnosisComposerText;
-    let insertion = Math.max(0, start >= 0 ? start : cursor);
+    let baseText =
+      diagnosisComposerText.slice(0, start) +
+      diagnosisComposerText.slice(Math.max(start, cursor));
+    let insertion = start;
     for (const tokenToRemove of [previousToken, otherToken].filter(Boolean)) {
       const previousIndex = baseText.indexOf(tokenToRemove);
       if (previousIndex >= 0) {
@@ -782,22 +732,14 @@
         if (previousIndex < insertion) insertion -= tokenToRemove.length;
       }
     }
-    if (start >= 0 && cursor >= start) {
-      const query = baseText.slice(start, cursor);
-      if (/^[/@#]/.test(query)) {
-        baseText = `${baseText.slice(0, start)}${baseText.slice(cursor)}`;
-        insertion = start;
-      }
-    }
-    const nextText = baseText.replace(/\s{2,}/g, ' ').trimStart();
     if (currentSelected) {
-      diagnosisComposerText = nextText;
+      diagnosisComposerText = baseText;
       if (kind === 'skill') diagnosisComposerSkillID = '';
       else if (kind === 'expert-group') diagnosisComposerExpertGroupID = '';
       else diagnosisComposerExpertID = '';
     } else {
-      const insertAt = Math.min(insertion, nextText.length);
-      diagnosisComposerText = `${nextText.slice(0, insertAt)}${token} ${nextText.slice(insertAt)}`;
+      const insertAt = Math.max(0, Math.min(insertion, baseText.length));
+      diagnosisComposerText = `${baseText.slice(0, insertAt)}${token} ${baseText.slice(insertAt)}`;
       if (kind === 'skill') diagnosisComposerSkillID = item.id;
       else if (kind === 'expert-group') {
         diagnosisComposerExpertGroupID = item.id;
@@ -812,11 +754,7 @@
     diagnosisComposerMenuSearch = '';
     requestAnimationFrame(() => {
       if (!currentSelected) {
-        textarea.focus();
-        textarea.setSelectionRange(
-          diagnosisComposerTokenStart,
-          diagnosisComposerTokenStart
-        );
+        composer.focusAt(diagnosisComposerTokenStart);
       }
     });
   }
@@ -900,92 +838,6 @@
       event.preventDefault();
       void submitDiagnosisMessage(event.ctrlKey);
     }
-  }
-
-  async function scrollDiagnosisQuestionIntoView(messageID = '', content = '') {
-    diagnosisAutoScrollEnabled = true;
-    diagnosisQuestionAnchorPending = true;
-    try {
-      await tick();
-      if (typeof requestAnimationFrame === 'function')
-        await new Promise<void>((resolve) =>
-          requestAnimationFrame(() => resolve())
-        );
-      const list =
-        diagnosisMessageListElement ??
-        document.querySelector<HTMLDivElement>('.diagnosis-message-list-f');
-      if (!list) return;
-      const candidates = Array.from(
-        list.querySelectorAll<HTMLElement>('[data-diagnosis-message-id]')
-      );
-      const target = [...candidates]
-        .reverse()
-        .find(
-          (item) =>
-            (messageID && item.dataset.diagnosisMessageId === messageID) ||
-            Boolean(content && item.dataset.diagnosisMessageContent === content)
-        );
-      if (!target) return;
-      list.style.removeProperty('padding-bottom');
-      const listRect = list.getBoundingClientRect();
-      const targetRect = target.getBoundingClientRect();
-      const targetOffset = list.clientHeight / 6;
-      const nextTop =
-        list.scrollTop + targetRect.top - listRect.top - targetOffset;
-      const maxScroll = Math.max(0, list.scrollHeight - list.clientHeight);
-      if (nextTop > maxScroll)
-        list.style.paddingBottom = `${Math.ceil(nextTop - maxScroll)}px`;
-      const reachableMax = Math.max(0, list.scrollHeight - list.clientHeight);
-      diagnosisProgrammaticScrollUntil = performance.now() + 50;
-      list.scrollTo({
-        top: Math.min(Math.max(0, nextTop), reachableMax),
-        behavior: 'auto'
-      });
-      diagnosisQuestionAnchorActive = true;
-    } finally {
-      diagnosisQuestionAnchorPending = false;
-    }
-  }
-
-  async function scrollDiagnosisAnswerToBottom(sessionID: string) {
-    await tick();
-    if (typeof requestAnimationFrame === 'function')
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => resolve())
-      );
-    const list =
-      diagnosisMessageListElement ??
-      document.querySelector<HTMLDivElement>('.diagnosis-message-list-f');
-    if (
-      !list ||
-      selectedDiagnosisId !== sessionID ||
-      diagnosisQuestionAnchorPending
-    )
-      return;
-    if (!diagnosisGenerating) {
-      diagnosisQuestionAnchorActive = false;
-      list.style.removeProperty('padding-bottom');
-    }
-    if (!diagnosisAutoScrollEnabled) return;
-    const streamingMessage = list.querySelector<HTMLElement>(
-      '.diagnosis-streaming-message'
-    );
-    if (streamingMessage) {
-      const listRect = list.getBoundingClientRect();
-      const answerRect = streamingMessage.getBoundingClientRect();
-      if (
-        diagnosisQuestionAnchorActive &&
-        answerRect.bottom <= listRect.bottom + 1
-      )
-        return;
-      diagnosisQuestionAnchorActive = false;
-      if (list.style.paddingBottom) list.style.removeProperty('padding-bottom');
-    }
-    diagnosisProgrammaticScrollUntil = performance.now() + 50;
-    list.scrollTo({
-      top: Math.max(0, list.scrollHeight - list.clientHeight),
-      behavior: 'auto'
-    });
   }
 
   function stopDiagnosisGeneration() {
@@ -1324,29 +1176,6 @@
       diagnosisComposerMenuSearch
     )
   );
-  function escapeComposerHTML(value: string) {
-    return value.replace(
-      /[&<>"']/g,
-      (char) =>
-        ({
-          '&': '&amp;',
-          '<': '&lt;',
-          '>': '&gt;',
-          '"': '&quot;',
-          "'": '&#39;'
-        })[char] ?? char
-    );
-  }
-  $: composerMarkup = escapeComposerHTML(diagnosisComposerText)
-    .replace(
-      /(^|\s)(\/[^\s]+)/g,
-      '$1<span class="composer-skill-token">$2</span>'
-    )
-    .replace(
-      /(^|\s)(@[^\s]+)/g,
-      '$1<span class="composer-expert-token">$2</span>'
-    )
-    .replace(/\n/g, '<br>');
   $: diagnosisContextUsage = {
     used: Math.max(
       1,
@@ -1373,42 +1202,10 @@
     ),
     total: Number(selectedDiagnosisModel?.context_window_tokens ?? 128000)
   };
-  $: {
-    const list = diagnosisMessageListElement;
-    if (list !== diagnosisScrollListenerElement) {
-      diagnosisScrollListenerCleanup?.();
-      diagnosisScrollListenerElement = list;
-      if (list) {
-        const onScroll = () => {
-          if (performance.now() < diagnosisProgrammaticScrollUntil) return;
-          const distanceFromBottom =
-            list.scrollHeight - list.clientHeight - list.scrollTop;
-          diagnosisAutoScrollEnabled = distanceFromBottom <= 8;
-        };
-        list.addEventListener('scroll', onScroll, { passive: true });
-        diagnosisScrollListenerCleanup = () =>
-          list.removeEventListener('scroll', onScroll);
-      }
-    }
-  }
-
   onDestroy(() => {
     diagnosisLoadToken++;
     diagnosisSessionController.close();
-    diagnosisScrollListenerCleanup?.();
   });
-  $: {
-    const finishing =
-      followingDiagnosisSession &&
-      followingDiagnosisSession === selectedDiagnosisId;
-    followingDiagnosisSession = diagnosisGenerating ? selectedDiagnosisId : '';
-    if (
-      (diagnosisGenerating || finishing || diagnosisAnswerCompleted) &&
-      !diagnosisQuestionAnchorPending &&
-      (diagnosisSnapshot?.events?.length || diagnosisStreamingText || finishing)
-    )
-      void scrollDiagnosisAnswerToBottom(selectedDiagnosisId);
-  }
 
   onMount(() => {
     const cleanupDocumentListeners = installDiagnosisDocumentListeners({
@@ -1420,7 +1217,6 @@
         diagnosisComposerMenu &&
         target instanceof Node &&
         !diagnosisComposerMenuElement?.contains(target) &&
-        !diagnosisComposerTextarea?.contains(target) &&
         !diagnosisComposerMenuAnchorElement?.contains(target)
       ) {
         diagnosisComposerMenu = '';
@@ -1723,7 +1519,6 @@
     </header>
     <DiagnosisConversationMessages
       loadOlder={diagnosisSessionController.loadOlder}
-      bind:diagnosisMessageListElement
       {diagnosisSnapshot}
       {busy}
       bind:diagnosisEditingMessageId
@@ -1804,31 +1599,16 @@
             >
           </div>
         {/if}
-        <div class="diagnosis-composer-highlight" aria-hidden="true">
-          {@html composerMarkup}
-        </div>
-        <textarea
-          bind:this={diagnosisComposerTextarea}
+        <DiagnosisComposer
+          bind:this={composer}
           value={diagnosisComposerText}
-          on:input={(event) =>
-            updateDiagnosisComposer(
-              (event.currentTarget as HTMLTextAreaElement).value,
-              event.currentTarget as HTMLTextAreaElement
-            )}
-          on:keydown={handleDiagnosisComposerKeydown}
-          placeholder="描述问题，Enter 发送 · Shift + Enter 换行 · @选择专家或专家组 · /选择技能"
-          aria-label="输入诊断问题"
-          rows="3"
-          maxlength="16000"
-          on:scroll={() => {
+          onInput={updateDiagnosisComposer}
+          onKeydown={handleDiagnosisComposerKeydown}
+          onScroll={() => {
             if (diagnosisComposerMenu && !diagnosisComposerMenuAnchorElement)
-              positionComposerMenuAtCaret();
+              requestAnimationFrame(positionComposerMenuAtCaret);
           }}
-          on:keyup={() => {
-            if (diagnosisComposerMenu && !diagnosisComposerMenuAnchorElement)
-              positionComposerMenuAtCaret();
-          }}
-        ></textarea>
+        />
         {#if diagnosisComposerMenu}<div
             class="diagnosis-composer-token-menu"
             role="listbox"

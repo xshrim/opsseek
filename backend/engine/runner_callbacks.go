@@ -35,6 +35,7 @@ type agentRunCallbacks struct {
 	toolBudgetExceeded    *atomic.Bool
 	startedToolCalls      *sync.Map
 	modelTokenReservation func()
+	promptTokens          int
 }
 
 func (c *agentRunCallbacks) onToolError(toolCtx agent.Context, failedTool tool.Tool, args map[string]any, toolErr error) (map[string]any, error) {
@@ -160,6 +161,7 @@ func (c *agentRunCallbacks) beforeModel(_ agent.Context, req *model.LLMRequest) 
 		req.Config.SystemInstruction.Parts = parts
 	}
 	promptTokens := estimateRequestTokens(req)
+	c.promptTokens = promptTokens
 	if c.sink != nil {
 		encoded, _ := json.Marshal(summarizeObservation(req))
 		payload := map[string]any{

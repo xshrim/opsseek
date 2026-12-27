@@ -122,6 +122,7 @@
 
   let workspace: ProjectWorkspace | null = null;
   let projectTopology: ProjectTopology | null = null;
+  let topologyRequest = 0;
   let inspectionTasks: InspectionTask[] = [];
   let inspectionRuns: InspectionRun[] = [];
   let inspectionLoading = false;
@@ -778,6 +779,10 @@
   }
   async function loadWorkspace(id: string) {
     loadingWorkspace = true;
+    if (workspaceProjectId !== id) {
+      projectTopology = null;
+      topologyRequest++;
+    }
     loadingTopology = true;
     inspectionTasks = [];
     inspectionRuns = [];
@@ -785,9 +790,10 @@
     inspectionReadFailed = false;
     try {
       const nextWorkspace = await api.projectWorkspace(id);
+      if (selectedProjectId !== id) return;
       workspace = nextWorkspace;
       scheduleListeningAddressRefresh(id);
-      projectTopology = null;
+      if (projectAreaTab !== 'topology') projectTopology = null;
       workspaceProjectId = id;
       const scopeId = selectedProject?.scope.id ?? selectedScopeId;
       const inspectionResults = await Promise.allSettled([
@@ -847,13 +853,18 @@
   }
   async function loadTopology() {
     if (!selectedProjectId) return;
+    const request = ++topologyRequest;
+    const projectId = selectedProjectId;
     loadingTopology = true;
     try {
-      projectTopology = await api.projectTopology(selectedProjectId);
+      const result = await api.projectTopology(projectId);
+      if (request === topologyRequest && projectId === selectedProjectId)
+        projectTopology = result;
     } catch (error) {
-      onError(describeError(error, '项目拓扑刷新失败'));
+      if (request === topologyRequest)
+        onError(describeError(error, '项目拓扑刷新失败'));
     } finally {
-      loadingTopology = false;
+      if (request === topologyRequest) loadingTopology = false;
     }
   }
   async function refreshTopologyData() {

@@ -29,8 +29,14 @@ The top-level `观测` page searches the current
 user's visible diagnosis sessions, inspection runs, and workflow runs, then
 loads the durable Engine events for the selected record into a three-column
 trace view. The left column indexes executions, the middle column shows the
-ordered orchestration, skill, expert, model, tool, retrieval, evidence, and workflow-node steps, and the
+ordered orchestration, skill, expert, model, tool, retrieval, and workflow steps, and the
 right column exposes the selected step's input, output, error, and metadata.
+Successful evidence writes appear in their parent step's details with the
+evidence ID and save duration. Failed or unpaired writes remain separate steps.
+The list and stream return `summary.kind_counts` across all pages, respecting
+access, scope, search, status, and time filters. Selecting types narrows the
+records and summary metrics while keeping the other type counts visible.
+An empty selection includes all types.
 The view is backed by the same PostgreSQL event store used for SSE and
 permission checks. Lists use `limit` and an opaque `cursor` ordered by creation time and ID. Pass the
 last page's `boundary` as `through` to keep the loaded window live (maximum 200 records).

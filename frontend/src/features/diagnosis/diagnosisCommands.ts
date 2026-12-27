@@ -101,7 +101,6 @@ export type DiagnosisCommandOptions = {
   runAction: (operation: () => Promise<void>) => Promise<boolean | void>;
   openDiagnosis: (sessionID: string) => Promise<unknown>;
   refreshDiagnosis: (sessionID?: string) => Promise<void>;
-  scrollToQuestion: (messageID?: string, content?: string) => Promise<void>;
   confirm: (message: string) => boolean;
   prompt: (message: string, initialValue: string) => string | null;
   onError: (message: string) => void;
@@ -203,7 +202,6 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       });
       await options.openDiagnosis(session.id);
       if (options.getState().selectedSessionID !== session.id) return;
-      await options.scrollToQuestion('', content);
       if (stopRequested) {
         options.updateState({ stopRequested: false });
         await options.session.stop();
@@ -303,8 +301,6 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       }
       if (options.getState().selectedSessionID !== state.selectedSessionID)
         return;
-      if (!created.guidance_for || guide)
-        await options.scrollToQuestion(created.id, content);
       if (
         stopRequested &&
         options.getState().selectedSessionID === state.selectedSessionID
@@ -608,12 +604,6 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       options.onError('请在当前回答和队列完成后编辑历史问题。');
       return;
     }
-    if (
-      !options.confirm(
-        '将从这条问题重新回答，后续对话将从当前会话移除。继续吗？'
-      )
-    )
-      return;
     await options.runAction(async () => {
       const { result: created, stopRequested } = await options.session.submit(
         () =>
@@ -645,7 +635,6 @@ export function createDiagnosisCommands(options: DiagnosisCommandOptions) {
       await options.session.followQuestion(state.selectedSessionID, created.id);
       if (options.getState().selectedSessionID !== state.selectedSessionID)
         return;
-      await options.scrollToQuestion(created.id, content);
       if (
         stopRequested &&
         options.getState().selectedSessionID === state.selectedSessionID

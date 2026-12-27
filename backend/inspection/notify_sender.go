@@ -271,6 +271,9 @@ func (s NotifySender) sendWebhook(ctx context.Context, c map[string]string, subj
 		if s.Now != nil {
 			now = s.Now()
 		}
+		if key := c["__delivery_id"]; key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
 		req.Header.Set("X-OpsSeek-Timestamp", strconv.FormatInt(now.UTC().Unix(), 10))
 		if secret := c["signing_secret"]; secret != "" {
 			req.Header.Set("X-OpsSeek-Signature", signWebhook(req.Header.Get("X-OpsSeek-Timestamp"), raw, []byte(secret)))

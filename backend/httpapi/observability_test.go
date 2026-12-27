@@ -20,7 +20,7 @@ func TestObservabilityListFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if filter.ScopeID != "scope-1" || filter.Status != "failed" || filter.Search != "slow" || filter.Channel != "Pager" || filter.Model != "gpt" || filter.Engine != "diagnostic" {
+	if filter.Status != "failed" || filter.Search != "slow" || filter.Channel != "Pager" || filter.Model != "gpt" || filter.Engine != "diagnostic" {
 		t.Fatalf("filter = %+v", filter)
 	}
 	if len(filter.Kinds) != 2 || filter.Kinds[0] != "diagnosis" || filter.Kinds[1] != "workflow" {

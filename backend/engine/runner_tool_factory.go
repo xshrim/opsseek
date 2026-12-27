@@ -126,6 +126,7 @@ func (factory *agentToolFactory) resourceTools() ([]tool.Tool, error) {
 	sharedBudget := factory.sharedBudget
 	result := make([]tool.Tool, 0)
 	if request.ResolvedContext != nil && request.ToolGateway != nil {
+		target := request.ResolvedContext.target
 		for _, binding := range buildToolBindings(request.ResolvedContext.Tools) {
 			definition := binding.definition
 			modelToolName := binding.modelName
@@ -146,6 +147,9 @@ func (factory *agentToolFactory) resourceTools() ([]tool.Tool, error) {
 				if request.Context.dynamicMu != nil {
 					request.Context.dynamicMu.RLock()
 					defer request.Context.dynamicMu.RUnlock()
+					if target != request.ResolvedContext.target {
+						return nil, fmt.Errorf("%w: 当前目标已切换，请重新加载目标", ErrToolInvalid)
+					}
 				}
 				implementation := request.ResolvedContext.tool(definition.ResourceID, definition.Name)
 				if request.Context.dynamicMu != nil && implementation == nil {
@@ -173,7 +177,7 @@ func (factory *agentToolFactory) resourceTools() ([]tool.Tool, error) {
 				if sharedBudget != nil {
 					sharedBudget.addToolCall()
 				}
-				call := ToolCall{ExecutionID: request.ExecutionID, Sequence: int(count), ActorID: request.ActorID, ScopeID: request.ScopeID, ResourceID: definition.ResourceID, Name: definition.Name, ModelToolName: modelToolName, ProviderID: request.ProviderID, ModelName: request.ModelName, Arguments: args, Iteration: int(iteration.Load()), CallID: toolCtx.FunctionCallID(), EventSink: request.EventSink, implementation: implementation}
+				call := ToolCall{ExecutionID: request.ExecutionID, Sequence: int(count), ActorID: request.ActorID, ScopeID: request.ScopeID, ResourceID: definition.ResourceID, Name: definition.Name, ModelToolName: modelToolName, ProviderID: request.ProviderID, ModelName: request.ModelName, Arguments: args, Iteration: int(iteration.Load()), CallID: toolCtx.FunctionCallID(), EventSink: request.EventSink}
 				if startedToolCalls != nil && call.CallID != "" {
 					startedToolCalls.Store(call.CallID, struct{}{})
 				}
@@ -210,7 +214,7 @@ func (factory *agentToolFactory) resourceTools() ([]tool.Tool, error) {
 				// Preserve ADK's per-call cancellation/deadline and invocation values
 				// when entering the gateway. The outer loop context remains the hard
 				// execution budget, while toolCtx carries any tool-specific cancellation.
-				toolResult, invokeErr := request.ToolGateway.Invoke(toolCtx, call)
+				toolResult, invokeErr := request.ToolGateway.Invoke(toolCtx, implementation, call)
 				status, code := StatusSucceeded, ""
 				if invokeErr != nil {
 					status, code = acquisitionFailure(invokeErr)
@@ -222,7 +226,7 @@ func (factory *agentToolFactory) resourceTools() ([]tool.Tool, error) {
 				observationID, stored := state.save(toolResult.Output)
 				observed := ToolObservation{
 					ExecutionID: request.ExecutionID, Type: "tool", ToolName: definition.Name,
-					ResourceID: definition.ResourceID, Iteration: call.Iteration, CallID: call.CallID,
+					Target: target, ResourceID: definition.ResourceID, Iteration: call.Iteration, CallID: call.CallID,
 					CallSequence: call.Sequence, Arguments: call.Arguments, CollectedAt: time.Now().UTC(), Status: status,
 					ErrorCode: code, ObservationID: observationID, Result: toolResult,
 				}
@@ -357,21 +361,25 @@ func (factory *agentToolFactory) internalTools() ([]tool.Tool, error) {
 				value := scrubObservationText(redactValue(toolResult.Output))
 				id, stored := state.save(value)
 				if len(retrieval.Chunks) == 0 {
+					code, message := "no_matches", "未找到匹配片段"
+					if len(retrieval.Issues) > 0 {
+						code, message = "knowledge_incomplete", "知识检索未完成，请检查各库状态"
+					}
 					evidenceID, saveErr := saveToolEvidence(toolCtx, request, ToolObservation{
 						ExecutionID: request.ExecutionID, Type: "knowledge", ToolName: def.Name, ObservationID: id,
 						CallID: callID, CallSequence: call.Sequence, CollectedAt: retrieval.RetrievedAt,
-						Status: StatusFailed, ErrorCode: "no_matches", Result: ToolResult{Output: value, Untrusted: true},
+						Status: StatusFailed, ErrorCode: code, Result: ToolResult{Output: value, Untrusted: true},
 					})
 					if saveErr != nil {
 						return nil, saveErr
 					}
 					state.observe(def.Name, id, evidenceID, StatusFailed, value)
 					if request.EventSink != nil {
-						if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: activityEventType(def.Source, "tool.failed"), Status: StatusFailed, Payload: toolEventPayload(call, def.Name, map[string]any{"error_code": "no_matches", "evidence_id": evidenceID, "duration_ms": time.Since(started).Milliseconds(), "activity": def.Source})}); err != nil {
+						if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: activityEventType(def.Source, "tool.failed"), Status: StatusFailed, Payload: toolEventPayload(call, def.Name, map[string]any{"error_code": code, "issues": retrieval.Issues, "evidence_id": evidenceID, "duration_ms": time.Since(started).Milliseconds(), "activity": def.Source})}); err != nil {
 							return nil, err
 						}
 					}
-					return map[string]any{"output": "未找到匹配片段", "evidence_id": evidenceID, "error_code": "no_matches", "untrusted": true, "engine_observation": true}, nil
+					return map[string]any{"output": message, "evidence_id": evidenceID, "error_code": code, "issues": retrieval.Issues, "untrusted": true, "engine_observation": true}, nil
 				}
 				state.observe(def.Name, id, "", StatusSucceeded, value)
 				summaries := make([]map[string]any, 0, len(retrieval.Chunks))
@@ -382,10 +390,27 @@ func (factory *agentToolFactory) internalTools() ([]tool.Tool, error) {
 						"excerpt": safeProgressText(chunk.Content, 1000),
 					})
 				}
-				output = map[string]any{"observation_id": id, "results": summaries, "readback_available": stored, "read_tool": "read_observation"}
+				response := map[string]any{"observation_id": id, "results": summaries, "readback_available": stored}
+				if stored {
+					response["read_tool"] = "read_observation"
+				}
+				if len(retrieval.Issues) > 0 {
+					response["issues"] = retrieval.Issues
+					response["partial"] = true
+				}
+				output = response
 			}
 			if def.Source == "diagnosis-scope" {
+				response := map[string]any{"summary": output}
 				value := scrubObservationText(redactValue(toolResult.Output))
+				if request.Context.registerResources != nil && len(toolResult.DiscoveredResources) > 0 {
+					full := request.Context.registerResources(toolResult.DiscoveredResources)
+					for k, v := range full {
+						response[k] = v
+					}
+					full["summary"] = value
+					value = full
+				}
 				id, stored := state.save(value)
 				evidenceID, saveErr := saveToolEvidence(toolCtx, request, ToolObservation{
 					ExecutionID: request.ExecutionID, Type: "tool", ToolName: def.Name, ObservationID: id,
@@ -396,10 +421,7 @@ func (factory *agentToolFactory) internalTools() ([]tool.Tool, error) {
 					return nil, saveErr
 				}
 				state.observe(def.Name, id, evidenceID, StatusSucceeded, value)
-				response := map[string]any{"evidence_id": evidenceID, "summary": output, "observation_id": id, "readback_available": stored}
-				if request.Context.registerResources != nil && len(toolResult.DiscoveredResources) > 0 {
-					response["resource_targets"] = request.Context.registerResources(toolResult.DiscoveredResources)
-				}
+				response["evidence_id"], response["observation_id"], response["readback_available"] = evidenceID, id, stored
 				output = response
 			}
 			if def.Source == builtinSkillSource {
@@ -414,10 +436,8 @@ func (factory *agentToolFactory) internalTools() ([]tool.Tool, error) {
 					output = map[string]any{"summary": output, "truncated": true, "unchecked": "shared observation budget exhausted"}
 				}
 			}
-			if encoded, marshalErr := json.Marshal(output); marshalErr == nil {
-				if len(encoded) > 12000 && def.Source != builtinSkillSource {
-					output = map[string]any{"summary": truncateBytesUTF8(string(encoded), 12000), "truncated": true, "observation_id": observationReference(output), "read_tool": "read_observation"}
-				}
+			if def.Source != builtinSkillSource {
+				output = boundedToolOutput(state, output)
 			}
 			if request.EventSink != nil {
 				if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: activityEventType(def.Source, "tool.completed"), Status: StatusSucceeded, Payload: toolEventPayload(call, def.Name, map[string]any{"output": output, "duration_ms": time.Since(started).Milliseconds(), "activity": def.Source})}); err != nil {
@@ -432,6 +452,39 @@ func (factory *agentToolFactory) internalTools() ([]tool.Tool, error) {
 		result = append(result, item)
 	}
 	return result, nil
+}
+
+const modelToolBytes = 12000
+
+func boundedToolOutput(state *executionState, output any) any {
+	encoded, err := json.Marshal(output)
+	if err != nil || len(encoded) <= modelToolBytes {
+		return output
+	}
+	object, _ := output.(map[string]any)
+	id := observationReference(output)
+	if _, hasTargets := object["targets"]; hasTargets && id == "" {
+		id, _ = state.save(output)
+	}
+	result := map[string]any{"truncated": true, "readback_available": id != ""}
+	if id != "" {
+		result["observation_id"] = id
+		result["read_tool"] = "read_observation"
+	}
+	for _, key := range []string{"targets", "total", "next_offset", "more_targets", "evidence_id", "issues", "partial"} {
+		if v, ok := object[key]; ok {
+			result[key] = v
+		}
+	}
+	if _, hasTargets := object["targets"]; hasTargets {
+		result["details"] = object["details"]
+		if raw, _ := json.Marshal(result); len(raw) > modelToolBytes {
+			delete(result, "details")
+		}
+	} else {
+		result["summary"] = truncateBytesUTF8(string(encoded), 5000)
+	}
+	return result
 }
 
 func parseAgentToolSchema(definition ToolDefinition, kind string) (*adkjsonschema.Schema, error) {

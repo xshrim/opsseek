@@ -97,7 +97,6 @@ describe('application edit fields', () => {
     ).toBe('billing worker.jar');
     expect(javaArtifactFromCommandLine('java com.example.Main')).toBe('');
   });
-
 });
 
 describe('application search', () => {

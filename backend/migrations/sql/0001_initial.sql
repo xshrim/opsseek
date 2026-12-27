@@ -1127,7 +1127,6 @@ CREATE TABLE diagnosis_causal_chains (
     id text DEFAULT (gen_random_uuid())::text NOT NULL,
     session_id text NOT NULL,
     run_id text NOT NULL,
-    version integer NOT NULL,
     status text NOT NULL,
     summary text DEFAULT ''::text NOT NULL,
     nodes jsonb DEFAULT '[]'::jsonb NOT NULL,
@@ -1135,9 +1134,8 @@ CREATE TABLE diagnosis_causal_chains (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT diagnosis_causal_chains_links_check CHECK ((jsonb_typeof(links) = 'array'::text)),
     CONSTRAINT diagnosis_causal_chains_nodes_check CHECK ((jsonb_typeof(nodes) = 'array'::text)),
-    CONSTRAINT diagnosis_causal_chains_status_check CHECK ((status = ANY (ARRAY['active'::text, 'superseded'::text, 'partial'::text]))),
-    CONSTRAINT diagnosis_causal_chains_summary_check CHECK ((length(summary) <= 2000)),
-    CONSTRAINT diagnosis_causal_chains_version_check CHECK ((version > 0))
+    CONSTRAINT diagnosis_causal_chains_status_check CHECK ((status = ANY (ARRAY['complete'::text, 'partial'::text]))),
+    CONSTRAINT diagnosis_causal_chains_summary_check CHECK ((length(summary) <= 2000))
 );
 
 CREATE TABLE diagnosis_events (
@@ -2392,9 +2390,6 @@ ALTER TABLE ONLY diagnosis_causal_chains
 ALTER TABLE ONLY diagnosis_causal_chains
     ADD CONSTRAINT diagnosis_causal_chains_run_id_key UNIQUE (run_id);
 
-ALTER TABLE ONLY diagnosis_causal_chains
-    ADD CONSTRAINT diagnosis_causal_chains_session_id_version_key UNIQUE (session_id, version);
-
 ALTER TABLE ONLY diagnosis_events
     ADD CONSTRAINT diagnosis_events_pkey PRIMARY KEY (id);
 
@@ -2703,7 +2698,7 @@ CREATE INDEX cache_entries_expiry_idx ON cache_entries USING btree (expires_at);
 
 CREATE INDEX diagnosis_causal_chain_jobs ON diagnosis_runs USING btree (causal_chain_status, causal_chain_lease_until, id) WHERE (causal_chain_status = ANY (ARRAY['queued'::text, 'running'::text]));
 
-CREATE INDEX diagnosis_causal_chains_session_idx ON diagnosis_causal_chains USING btree (session_id, version DESC);
+CREATE INDEX diagnosis_causal_chains_session_idx ON diagnosis_causal_chains USING btree (session_id);
 
 CREATE INDEX diagnosis_events_session_idx ON diagnosis_events USING btree (session_id, id);
 

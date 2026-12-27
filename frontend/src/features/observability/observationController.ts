@@ -24,6 +24,7 @@ function emptyState() {
     selected: null as ObservabilityRecord | null,
     steps: [] as ObservabilityStep[],
     summary: {
+      kind_counts: {},
       total: 0,
       succeeded: 0,
       failed: 0,
@@ -87,7 +88,9 @@ export function createObservationController() {
 
   function select(record: ObservabilityRecord | null) {
     detail?.abort();
-    const sameRecord = state.selected?.id === record?.id;
+    const sameRecord =
+      state.selected?.id === record?.id &&
+      state.selected?.execution_id === record?.execution_id;
     state.selected = record;
     if (!sameRecord) state.steps = [];
     state.detailError = '';
@@ -114,14 +117,14 @@ export function createObservationController() {
     }
     if (!isTerminalStatus(record.status)) {
       subscribe<ObservabilityDetail>(
-        api.observabilityExecutionStream(record.kind, id),
+        api.observabilityExecutionStream(scope, record.kind, id),
         signal,
         apply,
         fail
       );
     } else {
       void api
-        .observabilityExecution(record.kind, id, signal)
+        .observabilityExecution(scope, record.kind, id, signal)
         .then((value) => {
           if (signal.aborted) return;
           if (!isTerminalStatus(value.record.status)) select(value.record);
@@ -142,7 +145,8 @@ export function createObservationController() {
     } else if (
       current &&
       (isTerminalStatus(current.status) !== isTerminalStatus(row.status) ||
-        current.execution_id !== row.execution_id)
+        current.execution_id !== row.execution_id ||
+        !!state.detailError)
     ) {
       select(row);
     } else state.selected = row;
@@ -226,7 +230,7 @@ export function createObservationController() {
     pending?.abort();
     list?.abort();
     const scopeChanged = scope !== scopeID;
-    detail?.abort();
+    if (scopeChanged) detail?.abort();
     start = undefined;
     scope = scopeID;
     filters = options;

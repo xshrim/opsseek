@@ -1,3 +1,5 @@
+import { activeDiagnosisCausalChain } from './diagnosisPresentation';
+import { currentDiagnosisRun } from './diagnosisSession';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DiagnosisSnapshot } from '../../lib/api';
 import {
@@ -1046,4 +1048,22 @@ it('retains paged evidence beyond the run window and invalidates it after replac
   ).snapshot;
   expect(replaced.evidence.length).toBe(50);
   expect(replaced.evidence_next).toBe('first');
+});
+
+it('keeps the latest executed turn when a chain finishes out of order or a question is queued', () => {
+  const data = snapshot({
+    runs: [
+      { id: 'a', sequence: 1, status: 'succeeded' },
+      { id: 'b', sequence: 2, status: 'succeeded' },
+      { id: 'c', sequence: 3, status: 'queued' }
+    ] as DiagnosisSnapshot['runs'],
+    causal_chains: [
+      { run_id: 'a', status: 'complete' },
+      { run_id: 'b', status: 'partial' }
+    ] as DiagnosisSnapshot['causal_chains']
+  });
+  expect(currentDiagnosisRun(data)?.id).toBe('b');
+  expect(activeDiagnosisCausalChain(data)?.run_id).toBe('b');
+  data.runs[2].status = 'running';
+  expect(activeDiagnosisCausalChain(data)).toBeNull();
 });

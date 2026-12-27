@@ -47,7 +47,6 @@ func TestRepositoryContextProviderRegistersReadToolsForGitAndBundle(t *testing.T
 			service.SetRepositoryStorage(RepositoryStorageConfig{Backend: "postgres"})
 			resolver := engine.NewResourceContextResolver(
 				contextResourceReader{item: engine.ContextResource{ID: "repository-1", Kind: "Repository", Name: "git", Form: form, Config: config}},
-				nil,
 				service.EngineProvider(),
 			)
 			resolved, err := resolver.Resolve(context.Background(), engine.ContextRequest{ResourceIDs: []string{"repository-1"}})
@@ -106,6 +105,27 @@ func TestRepositoryContextProviderRegistersReadToolsForGitAndBundle(t *testing.T
 				}
 			}
 		})
+	}
+}
+
+func TestKnowledgeConnectionDraftAndPersistedCheck(t *testing.T) {
+	cfg := map[string]any{"source_type": "dify", "base_url": "https://example.org"}
+	item := resource.Resource{ID: "kb", Kind: "KnowledgeBase", Form: "Direct", Config: cfg, CredentialConfigured: true}
+	checks := &memoryCheckStore{}
+	service := NewService(NewRegistry(), stubResourceReader{item: item, secret: []byte(`{"api_key":"key"}`)}, checks, DefaultLimits())
+	service.CheckKnowledge = func(_ context.Context, item resource.Resource, fields map[string]any) error {
+		if (fields["api_key"] == "key") != (item.Config["base_url"] == cfg["base_url"]) {
+			return errors.New("wrong credential")
+		}
+		return nil
+	}
+	draft := ResourceDraft{ID: item.ID, Kind: item.Kind, Form: item.Form, Config: map[string]any{"source_type": "dify", "base_url": "https://other.example.org"}}
+	if err := service.TestResourceDraft(t.Context(), draft); err != nil || len(checks.checks) != 0 {
+		t.Fatalf("draft %v", err)
+	}
+	result, err := service.Test(t.Context(), "actor", item.ID)
+	if err != nil || result.Status != "succeeded" || len(checks.checks) != 1 {
+		t.Fatalf("saved %+v %v", result, err)
 	}
 }
 

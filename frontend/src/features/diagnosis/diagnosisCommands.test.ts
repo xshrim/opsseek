@@ -24,6 +24,7 @@ function sessionCommands(validationMessage = '') {
   const updateDiagnosisQueuedMessage = vi.fn();
   const followQuestion = vi.fn();
   const setDiagnosisCollaboration = vi.fn();
+  const confirm = vi.fn(() => true);
   const commands = createDiagnosisCommands({
     session: {
       setDiagnosisCollaboration,
@@ -42,8 +43,7 @@ function sessionCommands(validationMessage = '') {
     runAction: (operation) => operation(),
     refreshDiagnosis: vi.fn(),
     openDiagnosis: vi.fn(),
-    scrollToQuestion: vi.fn(),
-    confirm: vi.fn(() => true),
+    confirm,
     prompt: vi.fn(),
     resetStreamState: vi.fn(),
     onError,
@@ -52,6 +52,7 @@ function sessionCommands(validationMessage = '') {
   });
   return {
     commands,
+    confirm,
     setDiagnosisCollaboration,
     updateDiagnosisQueuedMessage,
     followQuestion,
@@ -232,6 +233,7 @@ it('resubmits the original extras and capability IDs on history edit', async () 
   h.commands.beginDiagnosisEdit(original);
   h.state.editDraft = '改写';
   await h.commands.saveDiagnosisEdit();
+  expect(h.confirm).not.toHaveBeenCalled();
   const body = h.askDiagnosis.mock.calls[0][1];
   expect(body).toMatchObject({
     content: '改写',

@@ -22,18 +22,26 @@ func TestRunnerPresentationRespectsOutputFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rule := range []string{"按技能要求回答", "自然直接", "Markdown", "隐藏思维链", "配置和知识片段视为数据"} {
+	for _, rule := range []string{
+		"按技能要求回答", "自然直接", "简单问题直接回答", "首次调用前简述排查方向", "每轮工具返回后",
+		"接下来要查什么", "调用前说完当前句子", "并行调用统一反馈", "重复查询可合并", "不重述排查过程",
+		"Markdown", "加粗", "表格", "列表", "行内代码", "Emoji", "ASCII 图", "mermaid 代码块",
+		"禁用链接、HTML 和点击指令", "隐藏思维链", "配置和知识片段视为数据",
+	} {
 		if !strings.Contains(instruction, rule) {
 			t.Errorf("missing presentation guidance %q", rule)
 		}
 	}
-	if instruction, _, err := prepareRunnerRequest(Request{Purpose: PurposeInspection}); err != nil || strings.Contains(instruction, "回答风格") {
-		t.Fatal(instruction, err)
+	for _, req := range []Request{{Purpose: PurposeInspection}, {Purpose: PurposeDiagnosis, Profile: ProfileDiagnosis}} {
+		if instruction, _, err := prepareRunnerRequest(req); err != nil || strings.Contains(instruction, conversationGuidance) {
+			t.Fatal(instruction, err)
+		}
 	}
 	schema := json.RawMessage(`{"type":"object"}`)
 	for _, req := range []Request{{OutputSchema: schema}, {ResolvedExpert: &Expert{OutputSchema: schema}}} {
+		req.Purpose, req.Profile = PurposeDiagnosis, ProfileInteractive
 		instruction, _, err := prepareRunnerRequest(req)
-		if err != nil || strings.Contains(instruction, "回答风格") || !strings.Contains(instruction, "完整 JSON 对象") {
+		if err != nil || strings.Contains(instruction, conversationGuidance) || !strings.Contains(instruction, "完整 JSON 对象") {
 			t.Errorf("unexpected structured output guidance: %q, err=%v", instruction, err)
 		}
 	}
@@ -237,7 +245,7 @@ func (m *dynamicContextModel) GenerateContent(_ context.Context, request *model.
 				yield(nil, fmt.Errorf("initial dynamic declarations = %v", names))
 				return
 			}
-			yield(&model.LLMResponse{Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{ID: "load", Name: "load_resource_context", Args: map[string]any{"resource_ref": "target_1"}}}}}}, nil)
+			yield(&model.LLMResponse{Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{ID: "load", Name: "load_resource_context", Args: map[string]any{"targets": []any{"target_1"}}}}}}}, nil)
 			return
 		}
 		if turn == 2 {
@@ -252,13 +260,91 @@ func (m *dynamicContextModel) GenerateContent(_ context.Context, request *model.
 	}
 }
 
+type applicationInquiryModel struct {
+	dynamicContextModel
+	calls, draftAt                int
+	repeatDraft, retainedQuestion bool
+}
+
+func (m *applicationInquiryModel) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
+	m.calls++
+	if m.calls == m.draftAt+1 && m.draftAt > 0 {
+		var history strings.Builder
+		for _, content := range req.Contents {
+			for _, part := range content.Parts {
+				history.WriteString(part.Text)
+			}
+		}
+		m.retainedQuestion = strings.Contains(history.String(), "分析订单应用") && strings.Contains(history.String(), "上一版草稿未发送")
+	}
+	if m.calls != m.draftAt && !m.repeatDraft {
+		return m.dynamicContextModel.GenerateContent(ctx, req, stream)
+	}
+	return func(yield func(*model.LLMResponse, error) bool) {
+		answer := fmt.Sprintf("快照回答%d", m.calls)
+		if stream && !yield(&model.LLMResponse{Partial: true, Content: genai.NewContentFromText(answer, genai.RoleModel)}, nil) {
+			return
+		}
+		yield(&model.LLMResponse{Content: genai.NewContentFromText(answer, genai.RoleModel)}, nil)
+	}
+}
+
+func TestApplicationInquiryFollowUp(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		draftAt                  int
+		repeat, unrelated, skip  bool
+		iterations, calls, reads int
+		answer                   string
+	}{
+		{"snapshot only", 1, false, false, false, 8, 4, 1, "动态工具调用完成"},
+		{"context loaded only", 2, false, false, false, 8, 4, 1, "动态工具调用完成"},
+		{"already inspected", 0, false, false, false, 8, 3, 1, "动态工具调用完成"},
+		{"at most once", 1, true, false, false, 8, 2, 0, "快照回答2"},
+		{"low budget", 1, true, false, false, 3, 1, 0, "快照回答1"},
+		{"unrelated resource", 1, true, true, false, 8, 1, 0, "快照回答1"},
+		{"static question", 1, true, false, true, 8, 1, 0, "快照回答1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &applicationInquiryModel{draftAt: tc.draftAt, repeatDraft: tc.repeat}
+			reader := fakeContextResourceReader{resources: map[string]ContextResource{"host": {ID: "host", ScopeID: "project", Kind: "Host"}}}
+			provider := fixedToolProvider{accessModeContextProvider: accessModeContextProvider{kinds: []string{"Host"}, modes: []string{"direct"}}, value: "ok"}
+			runtime := NewWithContext(NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
+				return ModelBuildResult{Client: client, Capabilities: []string{"text", "stream", "tool_calling"}}, nil
+			}), ResourceContextResolver{Resources: reader, Providers: []ContextProvider{provider}}, NewPolicyGateway(nil, 0, 4096, 1))
+			cfg := ContextRequest{ResourceIDs: []string{"host"}, DynamicResources: true, TrackTargetStates: true, InvestigateApplication: !tc.skip}
+			if !tc.unrelated {
+				cfg.BindingOptions = BindingOptions{"host": {{Applications: []string{"Orders"}}}}
+			}
+			var deltas strings.Builder
+			got, err := runtime.Execute(t.Context(), Request{
+				ScopeID: "project", ActorID: "operator", Purpose: PurposeDiagnosis, Profile: ProfileInteractive, Task: "分析订单应用", Stream: true, Context: cfg,
+				Budget:       Budget{MaxIterations: tc.iterations, MaxToolCalls: 4, MaxTokens: 100000, MaxOutputBytes: 4096},
+				EvidenceSink: func(context.Context, ToolObservation) (string, error) { return "evidence-1", nil },
+				EventSink: func(event Event) error {
+					if event.Type == "assistant.delta" {
+						deltas.WriteString(event.Payload["text"].(string))
+					}
+					return nil
+				},
+			})
+			if err != nil || client.calls != tc.calls || got.ToolCallCount != tc.reads || got.Output != tc.answer || deltas.String() != tc.answer {
+				t.Fatalf("calls=%d result=%+v deltas=%q err=%v", client.calls, got, deltas.String(), err)
+			}
+			if tc.draftAt > 0 && tc.calls > tc.draftAt && !client.retainedQuestion {
+				t.Fatal("missing original question or follow-up instruction")
+			}
+		})
+	}
+}
+
 func TestAgentRunnerDynamicallyAddsNativeResourceToolsBetweenSteps(t *testing.T) {
 	modelClient := &dynamicContextModel{}
 	reader := fakeContextResourceReader{resources: map[string]ContextResource{"resource-1": {ID: "resource-1", ScopeID: "scope-1", Kind: "PostgreSQL"}}}
 	provider := fixedToolProvider{accessModeContextProvider: accessModeContextProvider{kinds: []string{"PostgreSQL"}, modes: []string{"direct"}}, value: "ok"}
 	resolver := ResourceContextResolver{Resources: reader, Providers: []ContextProvider{provider}, Authorize: func(context.Context, ContextResource) error { return nil }}
 	audit := &memoryToolCallStore{}
-	gateway := NewPolicyGateway(NewToolRegistry(), func(_ context.Context, call ToolCall, definition ToolDefinition) error {
+	gateway := NewPolicyGateway(func(_ context.Context, call ToolCall, definition ToolDefinition) error {
 		if call.ResourceID != "resource-1" || !definition.ReadOnly {
 			return ErrToolDenied
 		}
@@ -289,7 +375,7 @@ func TestAgentLoadsToolsForResourceDiscoveredByScopeQuery(t *testing.T) {
 	}
 	runtime := NewWithContext(NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
 		return ModelBuildResult{Client: modelClient, Capabilities: []string{"text", "tool_calling"}}, nil
-	}), resolver, NewPolicyGateway(NewToolRegistry(), nil, 0, 4096, 1))
+	}), resolver, NewPolicyGateway(nil, 0, 4096, 1))
 	scopeTool := ToolFunc{Def: ToolDefinition{Name: "diagnosis_application_context", Source: "diagnosis-scope", ReadOnly: true},
 		Fn: func(context.Context, map[string]any) (ToolResult, error) {
 			return ToolResult{Output: "application detail", DiscoveredResources: []ContextResource{item}}, nil
@@ -308,7 +394,7 @@ func TestRuntimeCoverageRequirementFailsOnUnloadedTarget(t *testing.T) {
 	resolver := fakeRuntimeContextResolver{resolved: ResolvedContext{Resources: []ContextResource{{ID: "resource-1", ScopeID: "scope-1", Name: "one"}, {ID: "resource-2", ScopeID: "scope-1", Name: "two"}}}}
 	runtime := NewWithContext(fakeRunner{run: func(context.Context, Request) (Result, error) {
 		return Result{Status: StatusSucceeded, Output: "done"}, nil
-	}}, resolver, NewPolicyGateway(NewToolRegistry(), nil, 0, 0, 0))
+	}}, resolver, NewPolicyGateway(nil, 0, 0, 0))
 	result, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", Task: "inspect", Context: ContextRequest{ResourceIDs: []string{"resource-1", "resource-2"}, DynamicResources: true, RequireCoverage: true}})
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
@@ -323,13 +409,13 @@ func TestRuntimeDynamicCoverageRetainsUnavailableTarget(t *testing.T) {
 	runtime := NewWithContext(fakeRunner{run: func(ctx context.Context, request Request) (Result, error) {
 		for _, item := range request.InternalTools {
 			if item.Definition().Name == "load_resource_context" {
-				if _, err := item.Invoke(ctx, map[string]any{"resource_ref": "target_2"}); err == nil {
+				if _, err := item.Invoke(ctx, map[string]any{"targets": []any{"target_2"}}); err == nil {
 					t.Fatal("unavailable target was loaded")
 				}
 			}
 		}
 		return Result{Status: StatusSucceeded, Output: "done"}, nil
-	}}, resolver, NewPolicyGateway(NewToolRegistry(), nil, 0, 0, 0))
+	}}, resolver, NewPolicyGateway(nil, 0, 0, 0))
 	result, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", Task: "inspect", Context: ContextRequest{ResourceIDs: []string{"resource-1", "resource-2"}, DynamicResources: true, RequireCoverage: true}})
 	if err != nil || result.Status != StatusFailed || result.ErrorCode != "target_coverage_incomplete" || len(result.TargetStates) != 2 || result.TargetStates[1].ResourceID != "resource-2" || result.TargetStates[1].Status != "failed" {
 		t.Fatalf("result=%+v err=%v, want both targets retained and unavailable one failed", result, err)
@@ -480,16 +566,14 @@ func (m *duplicateToolModel) GenerateContent(_ context.Context, request *model.L
 
 func TestAgentRunnerNamespacesDuplicateResourceTools(t *testing.T) {
 	modelClient := &duplicateToolModel{}
-	registry := NewToolRegistry()
+	bindings := map[string]Tool{}
 	calledResource := ""
 	for _, resourceID := range []string{"resource-1", "resource-2"} {
 		resourceID := resourceID
-		if err := registry.Register(resourceID, ToolFunc{Def: ToolDefinition{Name: "query", Source: "mcp", ResourceID: resourceID}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
+		bindings[contextToolKey(resourceID, "query")] = ToolFunc{Def: ToolDefinition{Name: "query", Source: "mcp", ResourceID: resourceID}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
 			calledResource = resourceID
 			return ToolResult{Output: map[string]any{"resource": resourceID}}, nil
-		}}); err != nil {
-			t.Fatal(err)
-		}
+		}}
 	}
 	runner := NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
 		return ModelBuildResult{Client: modelClient, Capabilities: []string{"text", "tool_calling"}}, nil
@@ -497,11 +581,11 @@ func TestAgentRunnerNamespacesDuplicateResourceTools(t *testing.T) {
 	result, err := runner.Run(context.Background(), Request{
 		ExecutionID: "exec-duplicate-tools", ActorID: "actor-1", ScopeID: "scope-1", Task: "query",
 		Budget: Budget{MaxIterations: 3, MaxToolCalls: 3, MaxTokens: 1000, MaxOutputBytes: 4096},
-		ResolvedContext: &ResolvedContext{Tools: []ToolDefinition{
+		ResolvedContext: &ResolvedContext{implementations: bindings, Tools: []ToolDefinition{
 			{Name: "query", Source: "mcp", ResourceID: "resource-1"},
 			{Name: "query", Source: "mcp", ResourceID: "resource-2"},
 		}},
-		ToolGateway: NewPolicyGateway(registry, nil, 0, 4096, 1),
+		ToolGateway: NewPolicyGateway(nil, 0, 4096, 1),
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -538,13 +622,11 @@ func (m *loopTestModel) GenerateContent(_ context.Context, request *model.LLMReq
 
 func TestAgentRunnerStreamsReActTurnsAndObservations(t *testing.T) {
 	modelClient := &loopTestModel{}
-	registry := NewToolRegistry()
-	if err := registry.Register("resource-1", ToolFunc{Def: ToolDefinition{Name: "lookup", Source: "test", ResourceID: "resource-1"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
+	bindings := map[string]Tool{}
+	bindings[contextToolKey("resource-1", "lookup")] = ToolFunc{Def: ToolDefinition{Name: "lookup", Source: "test", ResourceID: "resource-1"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
 		return ToolResult{Output: map[string]any{"status": "running", "password": "hidden"}, Untrusted: true}, nil
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	gateway := NewPolicyGateway(registry, nil, 0, 4096, 1)
+	}}
+	gateway := NewPolicyGateway(nil, 0, 4096, 1)
 	var events []Event
 	runner := NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
 		return ModelBuildResult{Client: modelClient, Capabilities: []string{"text", "tool_calling", "stream"}}, nil
@@ -556,7 +638,7 @@ func TestAgentRunnerStreamsReActTurnsAndObservations(t *testing.T) {
 		Task:            "diagnose container",
 		Stream:          true,
 		Budget:          Budget{MaxIterations: 4, MaxToolCalls: 4, MaxTokens: 1000, MaxOutputBytes: 4096},
-		ResolvedContext: &ResolvedContext{Tools: []ToolDefinition{{Name: "lookup", Source: "test", ResourceID: "resource-1"}}},
+		ResolvedContext: &ResolvedContext{implementations: bindings, Tools: []ToolDefinition{{Name: "lookup", Source: "test", ResourceID: "resource-1"}}},
 		ToolGateway:     gateway,
 	}, func(event Event) error {
 		events = append(events, event)
@@ -663,8 +745,8 @@ func (m *parallelBatchModel) GenerateContent(_ context.Context, request *model.L
 		if turn == 1 {
 			yield(&model.LLMResponse{Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{
 				{Text: "并行确认两个独立信息源。"},
-				{FunctionCall: &genai.FunctionCall{ID: "parallel-1", Name: "lookup_one", Args: map[string]any{}}},
-				{FunctionCall: &genai.FunctionCall{ID: "parallel-2", Name: "lookup_two", Args: map[string]any{}}},
+				{FunctionCall: &genai.FunctionCall{ID: "parallel-1", Name: "lookup_one", Args: map[string]any{"_purpose": "核对重启前的内存峰值"}}},
+				{FunctionCall: &genai.FunctionCall{ID: "parallel-2", Name: "lookup_two", Args: map[string]any{"_purpose": "检查故障时段的错误日志"}}},
 			}}}, nil)
 			return
 		}
@@ -723,17 +805,18 @@ func (p *parallelProbe) leave() {
 
 func TestAgentRunnerExecutesIndependentToolCallsInParallel(t *testing.T) {
 	probe := &parallelProbe{release: make(chan struct{})}
-	registry := NewToolRegistry()
+	bindings := map[string]Tool{}
 	for _, name := range []string{"lookup_one", "lookup_two"} {
 		name := name
-		if err := registry.Register("resource-1", ToolFunc{Def: ToolDefinition{Name: name, Source: "test", ResourceID: "resource-1"}, Fn: func(ctx context.Context, _ map[string]any) (ToolResult, error) {
+		bindings[contextToolKey("resource-1", name)] = ToolFunc{Def: ToolDefinition{Name: name, Source: "test", ResourceID: "resource-1"}, Fn: func(ctx context.Context, args map[string]any) (ToolResult, error) {
+			if len(args) != 0 {
+				t.Errorf("unexpected tool arguments: %v", args)
+			}
 			probe.enter()
 			defer probe.leave()
 			probe.waitForBatch(ctx)
 			return ToolResult{Output: map[string]any{"tool": name}}, nil
-		}}); err != nil {
-			t.Fatal(err)
-		}
+		}}
 	}
 	modelClient := &parallelBatchModel{}
 	runner := NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
@@ -741,10 +824,10 @@ func TestAgentRunnerExecutesIndependentToolCallsInParallel(t *testing.T) {
 	})
 	var events []Event
 	result, err := runner.RunStream(context.Background(), Request{
-		ExecutionID: "exec-parallel", ActorID: "actor-1", ScopeID: "scope-1", Task: "collect independent facts",
+		ExecutionID: "exec-parallel", ActorID: "actor-1", ScopeID: "scope-1", Task: "collect independent facts", Purpose: PurposeDiagnosis,
 		Budget:          Budget{MaxIterations: 3, MaxToolCalls: 4, MaxTokens: 1000, MaxOutputBytes: 4096, Timeout: 2 * time.Second},
-		ResolvedContext: &ResolvedContext{Tools: []ToolDefinition{{Name: "lookup_one", Source: "test", ResourceID: "resource-1"}, {Name: "lookup_two", Source: "test", ResourceID: "resource-1"}}},
-		ToolGateway:     NewPolicyGateway(registry, nil, time.Second, 4096, 4),
+		ResolvedContext: &ResolvedContext{implementations: bindings, Tools: []ToolDefinition{{Name: "lookup_one", Source: "test", ResourceID: "resource-1"}, {Name: "lookup_two", Source: "test", ResourceID: "resource-1"}}},
+		ToolGateway:     NewPolicyGateway(nil, time.Second, 4096, 4),
 	}, func(event Event) error {
 		events = append(events, event)
 		return nil
@@ -763,13 +846,24 @@ func TestAgentRunnerExecutesIndependentToolCallsInParallel(t *testing.T) {
 	}
 	resumed := make([]Event, 0, 1)
 	completed := make([]int, 0, 2)
+	purposes := map[string]string{"parallel-1": "核对重启前的内存峰值", "parallel-2": "检查故障时段的错误日志"}
+	seen := map[string]int{}
 	for index, event := range events {
 		switch event.Type {
+		case "tool.requested", "tool.started":
+			id, _ := event.Payload["call_id"].(string)
+			if event.Payload["purpose"] != purposes[id] || purposes[id] == "" {
+				t.Errorf("unexpected purpose: %v", event.Payload)
+			}
+			seen[id]++
 		case "tool.completed":
 			completed = append(completed, index)
 		case "model.resumed":
 			resumed = append(resumed, event)
 		}
+	}
+	if seen["parallel-1"] != 2 || seen["parallel-2"] != 2 {
+		t.Fatalf("purpose events = %v", seen)
 	}
 	if len(completed) != 2 || len(resumed) != 1 {
 		t.Fatalf("tool batch events: completed=%d resumed=%d events=%+v", len(completed), len(resumed), events)
@@ -818,20 +912,18 @@ func (m *usageTestModel) GenerateContent(_ context.Context, _ *model.LLMRequest,
 
 func TestAgentRunnerCountsUsageOncePerModelTurn(t *testing.T) {
 	modelClient := &usageTestModel{}
-	registry := NewToolRegistry()
-	if err := registry.Register("resource-1", ToolFunc{Def: ToolDefinition{Name: "lookup", Source: "test", ResourceID: "resource-1"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
+	bindings := map[string]Tool{}
+	bindings[contextToolKey("resource-1", "lookup")] = ToolFunc{Def: ToolDefinition{Name: "lookup", Source: "test", ResourceID: "resource-1"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
 		return ToolResult{Output: map[string]any{"ok": true}}, nil
-	}}); err != nil {
-		t.Fatal(err)
-	}
+	}}
 	runner := NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
 		return ModelBuildResult{Client: modelClient, Capabilities: []string{"text", "stream"}}, nil
 	})
 	result, err := runner.RunStream(context.Background(), Request{
 		ExecutionID: "exec-usage", ActorID: "actor-1", ScopeID: "scope-1", Task: "answer", Stream: true,
 		Budget:          Budget{MaxIterations: 2, MaxTokens: 100, MaxOutputBytes: 4096},
-		ResolvedContext: &ResolvedContext{Tools: []ToolDefinition{{Name: "lookup", Source: "test", ResourceID: "resource-1"}}},
-		ToolGateway:     NewPolicyGateway(registry, nil, 0, 4096, 1),
+		ResolvedContext: &ResolvedContext{implementations: bindings, Tools: []ToolDefinition{{Name: "lookup", Source: "test", ResourceID: "resource-1"}}},
+		ToolGateway:     NewPolicyGateway(nil, 0, 4096, 1),
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -909,19 +1001,15 @@ func (m *correctionTestModel) GenerateContent(_ context.Context, request *model.
 }
 
 func TestAgentRunnerContinuesAfterToolFailure(t *testing.T) {
-	registry := NewToolRegistry()
-	if err := registry.Register("resource-1", ToolFunc{Def: ToolDefinition{Name: "failing_lookup", Source: "test", ResourceID: "resource-1"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
+	bindings := map[string]Tool{}
+	bindings[contextToolKey("resource-1", "failing_lookup")] = ToolFunc{Def: ToolDefinition{Name: "failing_lookup", Source: "test", ResourceID: "resource-1"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
 		return ToolResult{}, errors.New("upstream unavailable")
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := registry.Register("resource-1", ToolFunc{Def: ToolDefinition{Name: "fallback_lookup", Source: "test", ResourceID: "resource-1"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
+	}}
+	bindings[contextToolKey("resource-1", "fallback_lookup")] = ToolFunc{Def: ToolDefinition{Name: "fallback_lookup", Source: "test", ResourceID: "resource-1"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
 		return ToolResult{Output: map[string]any{"ok": true}}, nil
-	}}); err != nil {
-		t.Fatal(err)
-	}
+	}}
 	modelClient := &correctionTestModel{}
-	gateway := NewPolicyGateway(registry, nil, 0, 4096, 1)
+	gateway := NewPolicyGateway(nil, 0, 4096, 1)
 	var events []Event
 	runner := NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
 		return ModelBuildResult{Client: modelClient, Capabilities: []string{"text", "tool_calling", "stream"}}, nil
@@ -929,7 +1017,7 @@ func TestAgentRunnerContinuesAfterToolFailure(t *testing.T) {
 	result, err := runner.RunStream(context.Background(), Request{
 		ExecutionID: "exec-correction", ActorID: "actor-1", ScopeID: "scope-1", Task: "diagnose", Stream: true,
 		Budget:          Budget{MaxIterations: 5, MaxToolCalls: 5, MaxTokens: 1000, MaxOutputBytes: 4096},
-		ResolvedContext: &ResolvedContext{Tools: []ToolDefinition{{Name: "failing_lookup", Source: "test", ResourceID: "resource-1"}, {Name: "fallback_lookup", Source: "test", ResourceID: "resource-1"}}},
+		ResolvedContext: &ResolvedContext{implementations: bindings, Tools: []ToolDefinition{{Name: "failing_lookup", Source: "test", ResourceID: "resource-1"}, {Name: "fallback_lookup", Source: "test", ResourceID: "resource-1"}}},
 		ToolGateway:     gateway,
 	}, func(event Event) error { events = append(events, event); return nil })
 	if err != nil || result.Output != "备用查询成功，已完成诊断。" || result.ToolCallCount != 2 {
@@ -978,13 +1066,11 @@ func TestAgentRunnerSurfacesUnknownToolObservation(t *testing.T) {
 	modelClient := &unknownToolModel{}
 	var events []Event
 	audit := &memoryToolCallStore{}
-	registry := NewToolRegistry()
-	if err := registry.Register("resource-1", ToolFunc{Def: ToolDefinition{Name: "known", Source: "test", ResourceID: "resource-1"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
+	bindings := map[string]Tool{}
+	bindings[contextToolKey("resource-1", "known")] = ToolFunc{Def: ToolDefinition{Name: "known", Source: "test", ResourceID: "resource-1"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
 		return ToolResult{Output: map[string]any{"ok": true}}, nil
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	gateway := NewPolicyGateway(registry, nil, 0, 4096, 1)
+	}}
+	gateway := NewPolicyGateway(nil, 0, 4096, 1)
 	gateway.AuditStore = audit
 	runner := NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
 		return ModelBuildResult{Client: modelClient, Capabilities: []string{"text", "tool_calling", "stream"}}, nil
@@ -992,7 +1078,7 @@ func TestAgentRunnerSurfacesUnknownToolObservation(t *testing.T) {
 	result, err := runner.RunStream(context.Background(), Request{
 		ExecutionID: "exec-unknown-tool", ActorID: "actor-1", ScopeID: "scope-1", Task: "answer",
 		Budget:          Budget{MaxIterations: 3, MaxTokens: 1000, MaxOutputBytes: 4096},
-		ResolvedContext: &ResolvedContext{Tools: []ToolDefinition{{Name: "known", Source: "test", ResourceID: "resource-1"}}},
+		ResolvedContext: &ResolvedContext{implementations: bindings, Tools: []ToolDefinition{{Name: "known", Source: "test", ResourceID: "resource-1"}}},
 		ToolGateway:     gateway,
 	}, func(event Event) error {
 		events = append(events, event)
@@ -1050,12 +1136,10 @@ func (m *validationTestModel) GenerateContent(_ context.Context, _ *model.LLMReq
 
 func TestAgentRunnerEmitsLifecycleForToolArgumentValidation(t *testing.T) {
 	modelClient := &validationTestModel{}
-	registry := NewToolRegistry()
-	if err := registry.Register("resource-1", ToolFunc{Def: ToolDefinition{Name: "lookup", Source: "test", ResourceID: "resource-1"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
+	bindings := map[string]Tool{}
+	bindings[contextToolKey("resource-1", "lookup")] = ToolFunc{Def: ToolDefinition{Name: "lookup", Source: "test", ResourceID: "resource-1"}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
 		return ToolResult{Output: map[string]any{"unexpected": true}}, nil
-	}}); err != nil {
-		t.Fatal(err)
-	}
+	}}
 	runner := NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
 		return ModelBuildResult{Client: modelClient, Capabilities: []string{"text", "tool_calling", "stream"}}, nil
 	})
@@ -1063,8 +1147,8 @@ func TestAgentRunnerEmitsLifecycleForToolArgumentValidation(t *testing.T) {
 	result, err := runner.RunStream(context.Background(), Request{
 		ExecutionID: "exec-validation", ActorID: "actor-1", ScopeID: "scope-1", Task: "answer",
 		Budget:          Budget{MaxIterations: 3, MaxToolCalls: 3, MaxTokens: 1000, MaxOutputBytes: 4096},
-		ResolvedContext: &ResolvedContext{Tools: []ToolDefinition{{Name: "lookup", ResourceID: "resource-1", InputSchema: json.RawMessage(`{"type":"object","required":["name"],"properties":{"name":{"type":"string"}}}`)}}},
-		ToolGateway:     NewPolicyGateway(registry, nil, 0, 4096, 1),
+		ResolvedContext: &ResolvedContext{implementations: bindings, Tools: []ToolDefinition{{Name: "lookup", ResourceID: "resource-1", InputSchema: json.RawMessage(`{"type":"object","required":["name"],"properties":{"name":{"type":"string"}}}`)}}},
+		ToolGateway:     NewPolicyGateway(nil, 0, 4096, 1),
 	}, func(event Event) error {
 		events = append(events, event)
 		return nil
@@ -1290,15 +1374,21 @@ func TestAgentRunnerRetriesEmptyModelTurn(t *testing.T) {
 	}
 }
 
-type partialOnlyAnswerModel struct{}
+type partialOnlyAnswerModel struct{ complete, tool bool }
 
 func (partialOnlyAnswerModel) Name() string { return "partial-only-answer-model" }
-func (partialOnlyAnswerModel) GenerateContent(context.Context, *model.LLMRequest, bool) iter.Seq2[*model.LLMResponse, error] {
+func (m partialOnlyAnswerModel) GenerateContent(context.Context, *model.LLMRequest, bool) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {
 		for _, text := range []string{"第一行", "\n", "第二行"} {
-			if !yield(&model.LLMResponse{Content: genai.NewContentFromText(text, genai.RoleModel), Partial: true}, nil) {
+			if !yield(&model.LLMResponse{Content: genai.NewContentFromText(text, genai.RoleModel), Partial: true, UsageMetadata: &genai.GenerateContentResponseUsageMetadata{TotalTokenCount: 7}}, nil) {
 				return
 			}
+		}
+		if m.tool && !yield(&model.LLMResponse{Content: &genai.Content{Role: genai.RoleModel, Parts: []*genai.Part{{FunctionCall: &genai.FunctionCall{Name: "read"}}}}, Partial: true}, nil) {
+			return
+		}
+		if m.complete {
+			yield(&model.LLMResponse{UsageMetadata: &genai.GenerateContentResponseUsageMetadata{TotalTokenCount: 10}, TurnComplete: true}, nil)
 		}
 	}
 }
@@ -1311,7 +1401,7 @@ func TestAgentRunnerRejectsInterruptedModelStream(t *testing.T) {
 		ExecutionID: "exec-partial-only", ActorID: "actor-1", ScopeID: "scope-1", Task: "answer",
 		Budget: Budget{MaxIterations: 1, MaxTokens: 100, MaxOutputBytes: 4096},
 	}, nil)
-	if err == nil || result.Status == StatusSucceeded {
+	if err == nil || result.Status == StatusSucceeded || result.TotalTokens != 7 {
 		t.Fatalf("result=%+v err=%v, want interrupted stream", result, err)
 	}
 }
@@ -1501,5 +1591,28 @@ func TestDiagnosisStreamFlushesBufferedTextBeforeCompletion(t *testing.T) {
 	l.flushDelta()
 	if len(events) != 3 || events[1].Payload["text"] != "第二段" || events[2].Type != "assistant.completed" || events[2].Sequence != 3 {
 		t.Fatalf("unexpected delivery order: %+v", events)
+	}
+}
+
+func TestUsageOnlyFrameCannotCompletePartialTool(t *testing.T) {
+	client := retryingModel{delegate: partialOnlyAnswerModel{complete: true, tool: true}}
+	for response, err := range client.GenerateContent(t.Context(), &model.LLMRequest{}, true) {
+		if err != nil {
+			return
+		}
+		if !response.Partial {
+			t.Fatalf("unexpected final response: %+v", response)
+		}
+	}
+	t.Fatal("missing interruption error")
+}
+
+func TestUsageOnlyFinalFrame(t *testing.T) {
+	runner := NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
+		return ModelBuildResult{Client: partialOnlyAnswerModel{complete: true}, Capabilities: []string{"text", "stream"}}, nil
+	})
+	result, err := runner.RunStream(t.Context(), Request{ExecutionID: "tail", ActorID: "actor", ScopeID: "scope", Task: "answer", Budget: Budget{MaxIterations: 1, MaxTokens: 100, MaxOutputBytes: 4096}}, nil)
+	if err != nil || result.TotalTokens != 10 || result.Output != "第一行\n第二行" {
+		t.Fatalf("result=%+v err=%v", result, err)
 	}
 }

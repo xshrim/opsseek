@@ -26,6 +26,8 @@ type AgentHealthTester interface {
 }
 
 type Service struct {
+	CheckBundleDraft  func(context.Context, string, string, string) error
+	CheckKnowledge    func(context.Context, resource.Resource, map[string]any) error
 	registry          *Registry
 	resources         ResourceReader
 	checks            CheckStore
@@ -94,28 +96,28 @@ func (s *Service) Test(ctx context.Context, actorID, resourceID string) (Check, 
 		check.CheckedBy = &actorID
 	}
 
-	if strings.EqualFold(strings.TrimSpace(item.Form), resource.AccessModeAgent) {
+	if item.Kind == "KnowledgeBase" || item.Kind == "Repository" {
+		if item.Form == "Bundle" {
+			check.Endpoint = s.repositoryStorage.Backend
+			if check.Endpoint == "" || check.Endpoint == "postgres" {
+				check.Endpoint = "postgresql"
+			}
+		} else if item.Form == "Git" {
+			check.Endpoint = stringValue(item.Config, "url")
+		}
+		reader, _ := s.resources.(resource.SecretReader)
+		var fields map[string]any
+		fields, err = resource.ConnectionSecret(ctx, reader, item, item.Config, item.AgentRef, nil)
+		if err == nil {
+			err = s.checkSource(ctx, item, fields, "")
+		}
+	} else if strings.EqualFold(strings.TrimSpace(item.Form), resource.AccessModeAgent) {
 		if s.agentHealthTester == nil {
 			err = connectorError(CategoryInternal, "test Agent resource connection", false, errors.New("Agent health tester is unavailable"))
 		} else {
 			err = s.executeForResource(ctx, item, func(runCtx context.Context) error {
 				return s.agentHealthTester.TestAgentHealth(runCtx, item)
 			})
-		}
-	} else if item.Kind == "Repository" && (strings.EqualFold(strings.TrimSpace(item.Form), "Bundle") || strings.EqualFold(strings.TrimSpace(item.Form), "Git")) {
-		backend := strings.ToLower(strings.TrimSpace(s.repositoryStorage.Backend))
-		if strings.EqualFold(item.Form, "Bundle") && (backend == "" || backend == "postgresql") {
-			backend = "postgres"
-		}
-		if strings.EqualFold(item.Form, "Bundle") {
-			check.Endpoint = backend
-			if backend == "postgres" {
-				check.Endpoint = "postgresql"
-			}
-			err = s.executeRepositoryTest(ctx, item, func(runCtx context.Context) error { return s.testRepositoryBundle(runCtx, item) })
-		} else {
-			check.Endpoint = stringValue(item.Config, "url")
-			err = s.executeRepositoryTest(ctx, item, func(runCtx context.Context) error { return s.testRepositoryGit(runCtx, item) })
 		}
 	} else {
 		adapter, prepareErr := s.prepare(ctx, item)

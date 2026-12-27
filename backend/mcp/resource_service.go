@@ -262,7 +262,20 @@ func (s *Service) testAgentHealth(ctx context.Context, kind, mcpResourceID strin
 	return fmt.Errorf("associated MCP does not expose health-check tool %q for %s", healthTool, strings.TrimSpace(kind))
 }
 
-func (s *Service) callConfigured(ctx context.Context, server resource.Resource, config Config, name string, arguments map[string]any) (json.RawMessage, error) {
+// CheckTool performs discovery without saving a snapshot or invoking the tool.
+func (s *Service) CheckTool(ctx context.Context, id, name string) error {
+	server, cfg, err := s.server(ctx, id)
+	if err != nil {
+		return err
+	}
+	if server.Status != "active" {
+		return errors.New("associated MCP is disabled")
+	}
+	_, err = s.toolTransport(ctx, server, cfg, name)
+	return err
+}
+
+func (s *Service) toolTransport(ctx context.Context, server resource.Resource, config Config, name string) (gomcp.Transport, error) {
 	name = strings.TrimSpace(name)
 	if !matchesTool(name, config.ToolAllowlist) {
 		return nil, errors.New("MCP tool is not allowlisted")
@@ -291,10 +304,20 @@ func (s *Service) callConfigured(ctx context.Context, server resource.Resource, 
 		return nil, fmt.Errorf("MCP tool %q is not available on the server", name)
 	}
 	timeout := time.Duration(config.TimeoutSeconds) * time.Second
+	return clientTransport(config.Transport, normalized.String(), httpClient(timeout, s.enhancedSecurity, headers, tlsConfig)), nil
+}
+
+func (s *Service) callConfigured(ctx context.Context, server resource.Resource, config Config, name string, arguments map[string]any) (json.RawMessage, error) {
+	name = strings.TrimSpace(name)
+	timeout := time.Duration(config.TimeoutSeconds) * time.Second
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	transport, err := s.toolTransport(ctx, server, config, name)
+	if err != nil {
+		return nil, err
+	}
 	client := gomcp.NewClient(&gomcp.Implementation{Name: "opsseek", Version: "t14"}, nil)
-	session, err := client.Connect(ctx, clientTransport(config.Transport, normalized.String(), httpClient(timeout, s.enhancedSecurity, headers, tlsConfig)), nil)
+	session, err := client.Connect(ctx, transport, nil)
 	if err != nil {
 		return nil, err
 	}

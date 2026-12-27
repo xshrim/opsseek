@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CountFilter from '../../components/CountFilter.svelte';
   import { freeSearchQuery } from '../../components/searchInput';
   import { onDestroy } from 'svelte';
   import {
@@ -721,18 +722,13 @@
         <small>{skillPageTotal} 个可见技能</small>
       </div>
       <div class="skill-list-toolbar-actions">
-        <div class="skill-usage-filters" role="group" aria-label="技能用途筛选">
-          {#each usageTags as tag}<button
-              class:active={selectedUsageTags.includes(tag)}
-              type="button"
-              aria-pressed={selectedUsageTags.includes(tag)}
-              on:click={() =>
-                (selectedUsageTags = selectedUsageTags.includes(tag)
-                  ? selectedUsageTags.filter((value) => value !== tag)
-                  : [...selectedUsageTags, tag])}
-              >{tag} <span>{usageTagCounts[tag]}</span></button
-            >{/each}
-        </div>
+        <CountFilter
+          ariaLabel="技能用途筛选"
+          options={usageTags}
+          counts={usageTagCounts}
+          selected={selectedUsageTags}
+          onChange={(values) => (selectedUsageTags = values)}
+        />
         <SearchInput
           className="skill-search"
           bind:value={query}

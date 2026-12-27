@@ -721,6 +721,7 @@ export interface ObservabilityExecutionPage extends ListResult<ObservabilityReco
     failed: number;
     active: number;
     average_duration_ms: number;
+    kind_counts: Record<string, number>;
   };
 }
 
@@ -940,6 +941,7 @@ export interface DiagnosisRun {
 
 export interface CheckTarget {
   resource_id: string;
+  targets?: string[];
   status: string;
   tool_calls: number;
   error_code?: string;
@@ -988,8 +990,7 @@ export interface DiagnosisCausalChain {
   id: string;
   session_id: string;
   run_id: string;
-  version: number;
-  status: 'active' | 'superseded' | 'partial';
+  status: 'complete' | 'partial';
   summary: string;
   nodes: DiagnosisCausalNode[];
   links: DiagnosisCausalLink[];
@@ -1968,6 +1969,10 @@ export const api = {
       json({
         kind,
         resource_id,
+        scope_id: body.scope_id,
+        form: body.form,
+        agent_ref: body.agent_ref,
+        draft_id: body.draft_id,
         config: body.config,
         credential: body.credential,
         clear_credential
@@ -2484,25 +2489,42 @@ export const api = {
     ),
   inspectionRuns: (
     scopeId: string,
-    cursor?: string,
-    limit = 50,
-    taskId = ''
+    {
+      cursor,
+      limit = 50,
+      taskId,
+      runIds = [],
+      signal
+    }: {
+      cursor?: string;
+      limit?: number;
+      taskId?: string;
+      runIds?: string[];
+      signal?: AbortSignal;
+    } = {}
   ) => {
     const params = new URLSearchParams({
       scope_id: scopeId,
       limit: String(limit)
     });
     if (taskId) params.set('task_id', taskId);
+    for (const id of runIds) params.append('run_id', id);
     if (cursor) params.set('cursor', cursor);
     return request<ListResult<InspectionRun>>(
-      `api/v1/inspection-runs?${params}`
+      `api/v1/inspection-runs?${params}`,
+      { signal }
     );
   },
-  executionEvidencePage: (executionId: string, cursor?: string) => {
+  executionEvidencePage: (
+    executionId: string,
+    cursor?: string,
+    signal?: AbortSignal
+  ) => {
     const params = new URLSearchParams({ limit: '100' });
     if (cursor) params.set('cursor', cursor);
     return request<ListResult<ExecutionEvidence>>(
-      `api/v1/ai-executions/${encodeURIComponent(executionId)}/evidence?${params}`
+      `api/v1/ai-executions/${encodeURIComponent(executionId)}/evidence?${params}`,
+      { signal }
     );
   },
   executionEvidence: (executionId: string, evidenceId: string) =>
@@ -2538,9 +2560,14 @@ export const api = {
       `api/v1/observability/executions?${executionSearchParams(scopeId, options)}`,
       { signal }
     ),
-  observabilityExecution: (kind: string, id: string, signal?: AbortSignal) =>
+  observabilityExecution: (
+    scopeId: string,
+    kind: string,
+    id: string,
+    signal?: AbortSignal
+  ) =>
     request<ObservabilityDetail>(
-      `api/v1/observability/executions/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
+      `api/v1/observability/executions/${encodeURIComponent(kind)}/${encodeURIComponent(id)}?scope_id=${encodeURIComponent(scopeId)}`,
       { signal }
     ),
   observabilityExecutionsStream: (
@@ -2550,9 +2577,9 @@ export const api = {
     appURL(
       `api/v1/observability/executions/stream?${executionSearchParams(scopeId, options)}`
     ).toString(),
-  observabilityExecutionStream: (kind: string, id: string) =>
+  observabilityExecutionStream: (scopeId: string, kind: string, id: string) =>
     appURL(
-      `api/v1/observability/executions/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/stream`
+      `api/v1/observability/executions/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/stream?scope_id=${encodeURIComponent(scopeId)}`
     ).toString(),
   startInspectionRun: (taskId: string, scopeId: string) =>
     request<{ run_id: string }>(
@@ -2564,29 +2591,10 @@ export const api = {
       `api/v1/inspection-tasks/${taskId}/status`,
       patch({ scope_id: scopeId, status })
     ),
-  notificationChannelOptions: (
-    scopeId: string
-  ): Promise<NotificationChannel[]> =>
-    fetchAllPages(
-      (page, size) => api.notificationChannels(scopeId, '', page, size),
-      200
+  notificationChannels: (scopeId: string) =>
+    requestItems<NotificationChannel>(
+      `api/v1/notification-channels?scope_id=${encodeURIComponent(scopeId)}`
     ),
-  notificationChannels: (
-    scopeId: string,
-    query = '',
-    page?: number,
-    pageSize?: number
-  ) => {
-    const params = new URLSearchParams({ scope_id: scopeId });
-    if (page !== undefined && pageSize !== undefined) {
-      params.set('page', String(page));
-      params.set('page_size', String(pageSize));
-    }
-    if (query.trim()) params.set('q', query.trim());
-    return request<ListResult<NotificationChannel>>(
-      `api/v1/notification-channels?${params.toString()}`
-    );
-  },
   notificationProviders: (scopeId: string) =>
     requestItems<NotificationProvider>(
       `api/v1/notification-providers?scope_id=${encodeURIComponent(scopeId)}`

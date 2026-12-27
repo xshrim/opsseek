@@ -18,15 +18,15 @@ type cancelledNotificationStore struct {
 }
 
 func (*cancelledNotificationStore) ClaimNotification(context.Context, string, string, time.Duration) (NotificationJob, bool, error) {
-	return NotificationJob{ID: "notification", RunID: "run"}, true, nil
+	return NotificationJob{ID: "notification", Attempt: 1, MaxAttempts: 3}, true, nil
 }
 
-func (s *cancelledNotificationStore) GetRun(ctx context.Context, _ string) (Run, Task, []string, error) {
+func (s *cancelledNotificationStore) GetAccessibleConfiguredChannel(ctx context.Context, _, _ string) (encryptedChannel, error) {
 	s.cancel()
-	return Run{}, Task{}, nil, ctx.Err()
+	return encryptedChannel{}, ctx.Err()
 }
 
-func (s *cancelledNotificationStore) FinishNotification(ctx context.Context, _, _ string, err error) error {
+func (s *cancelledNotificationStore) FinishNotification(ctx context.Context, _ NotificationJob, _ string, err error) error {
 	s.finished, s.finishContextErr, s.deliveryErr = true, ctx.Err(), err
 	return ctx.Err()
 }

@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -31,10 +32,11 @@ type ResourceRetriever struct {
 	Sources interface {
 		GetKnowledgeBaseSource(context.Context, string) (resource.KnowledgeBaseSource, error)
 	}
-	Pool       *pgxpool.Pool
-	Embedder   Embedder
-	HTTPClient *http.Client
-	AgentCall  func(context.Context, string, string, map[string]any) (json.RawMessage, error)
+	Pool           *pgxpool.Pool
+	Embedder       Embedder
+	HTTPClient     *http.Client
+	CheckAgentTool func(context.Context, string, string) error
+	AgentCall      func(context.Context, string, string, map[string]any) (json.RawMessage, error)
 }
 
 type Embedder interface {
@@ -90,131 +92,99 @@ func (r ResourceRetriever) Retrieve(ctx context.Context, query engine.KnowledgeQ
 		}
 		items = append(items, item)
 	}
-	externalResults := make([]engine.RetrievalResult, len(items))
-	externalErrors := make([]error, len(items))
-	localItems := make([]resource.KnowledgeBaseSource, 0, len(items))
-	var externalWait sync.WaitGroup
-	externalLimit := make(chan struct{}, 4)
-	hasExternal := false
-	for index, item := range items {
-		if strings.EqualFold(item.Form, resource.AccessModeAgent) {
-			hasExternal = true
-			externalWait.Add(1)
-			go func(index int, item resource.KnowledgeBaseSource) {
-				defer externalWait.Done()
-				select {
-				case externalLimit <- struct{}{}:
-				case <-ctx.Done():
-					externalErrors[index] = ctx.Err()
-					return
-				}
-				defer func() { <-externalLimit }()
-				externalResults[index], externalErrors[index] = r.retrieveAgent(ctx, query, item)
-			}(index, item)
+	// Authorize the entire selection before starting any searches. Keep time
+	// for merging results even if an individual provider times out.
+	searchCtx, stop := context.WithTimeout(ctx, query.Timeout*9/10)
+	defer stop()
+	results := make([]engine.RetrievalResult, len(items))
+	failures := make([]error, len(items))
+	var group sync.WaitGroup
+	limit := make(chan struct{}, 4)
+	var vectors sync.Map
+	for i, item := range items {
+		group.Go(func() {
+			select {
+			case limit <- struct{}{}:
+				defer func() { <-limit }()
+			case <-searchCtx.Done():
+				failures[i] = searchCtx.Err()
+				return
+			}
+			switch {
+			case strings.EqualFold(item.Form, resource.AccessModeAgent):
+				results[i], failures[i] = r.retrieveAgent(searchCtx, query, item)
+			case strings.EqualFold(item.SourceType, "dify"):
+				results[i], failures[i] = r.retrieveDify(searchCtx, query, item)
+			default:
+				results[i], failures[i] = r.retrieveLocal(searchCtx, query, item, &vectors)
+			}
+		})
+	}
+	group.Wait()
+	if err := ctx.Err(); err != nil {
+		return engine.RetrievalResult{}, err
+	}
+	for i, err := range failures {
+		if err == nil {
 			continue
 		}
-		if strings.EqualFold(item.SourceType, "dify") {
-			hasExternal = true
-			externalWait.Add(1)
-			go func(index int, item resource.KnowledgeBaseSource) {
-				defer externalWait.Done()
-				select {
-				case externalLimit <- struct{}{}:
-				case <-ctx.Done():
-					externalErrors[index] = ctx.Err()
-					return
-				}
-				defer func() { <-externalLimit }()
-				externalResults[index], externalErrors[index] = r.retrieveDify(ctx, query, item)
-			}(index, item)
-			continue
+		if errors.Is(err, authorization.ErrForbidden) || errors.Is(err, engine.ErrToolDenied) {
+			return engine.RetrievalResult{}, err
 		}
-		localItems = append(localItems, item)
-	}
-	if hasExternal {
-		externalWait.Wait()
-		filtered := externalResults[:0]
-		for index, result := range externalResults {
-			if externalErrors[index] != nil {
-				return engine.RetrievalResult{}, externalErrors[index]
-			}
-			if len(result.Chunks) > 0 || len(result.Indexes) > 0 {
-				filtered = append(filtered, result)
-			}
+		status := "failed"
+		if errors.Is(err, context.DeadlineExceeded) {
+			status = "timeout"
 		}
-		externalResults = filtered
+		results[i] = engine.RetrievalResult{Issues: []engine.KnowledgeIssue{{KnowledgeBaseID: items[i].ID, Status: status}}}
 	}
-	items = localItems
-	if len(items) == 0 {
-		return mergeRetrievalResults(query, externalResults...), nil
-	}
+	result := mergeRetrievalResults(query, results...)
+	return result, result.Validate(query)
+}
+
+func (r ResourceRetriever) retrieveLocal(ctx context.Context, query engine.KnowledgeQuery, item resource.KnowledgeBaseSource, vectors *sync.Map) (engine.RetrievalResult, error) {
 	if r.Pool == nil || r.Embedder == nil {
 		return engine.RetrievalResult{}, errors.New("persistent knowledge index is unavailable")
 	}
-	states := make([]IndexState, 0, len(items))
-	result := engine.RetrievalResult{Indexes: []engine.KnowledgeIndexState{}}
-	for _, item := range items {
-		state, err := r.ensureCurrentIndex(ctx, item)
-		if err != nil {
-			return engine.RetrievalResult{}, err
-		}
-		states = append(states, state)
-		result.Indexes = append(result.Indexes, state.KnowledgeIndexState)
+	state, err := r.ensureCurrentIndex(ctx, item)
+	if err != nil {
+		return engine.RetrievalResult{}, err
 	}
-	for _, state := range states {
-		if state.GenerationID == "" {
-			return mergeRetrievalResults(query, append(externalResults, result)...), nil
-		}
+	result := engine.RetrievalResult{Indexes: []engine.KnowledgeIndexState{state.KnowledgeIndexState}}
+	if state.GenerationID == "" && state.Status == "ready" {
+		return result, errors.New("missing knowledge index generation")
 	}
-
+	if state.Status != "ready" {
+		result.Issues = []engine.KnowledgeIssue{{KnowledgeBaseID: item.ID, Status: state.Status}}
+		return result, nil
+	}
 	terms := knowledgeTerms(query.Query)
 	if len(terms) == 0 {
-		return engine.RetrievalResult{}, fmt.Errorf("knowledge query must contain searchable terms")
+		return result, fmt.Errorf("knowledge query must contain searchable terms")
 	}
-	candidateLimit := min(100, max(20, query.TopK*10))
-	type rankedChunk struct {
-		chunk     engine.KnowledgeChunk
-		citation  engine.KnowledgeCitation
-		score     float64
-		titleRank float64
-		updatedAt time.Time
-	}
-	ranked := make(map[string]*rankedChunk)
-	vectors := make(map[string][]float32)
-	for _, state := range states {
-		key := state.ProviderID + "\x00" + state.ModelName
-		vector := vectors[key]
-		if vector == nil {
-			embedded, err := r.Embedder.Embed(ctx, state.ScopeID, state.ProviderID, state.ModelName, []string{query.Query})
-			if err != nil {
-				return result, fmt.Errorf("embed knowledge query: %w", err)
-			}
-			if len(embedded) != 1 || len(embedded[0]) != embeddingDimensions {
-				return result, fmt.Errorf("embedding Provider returned an invalid query vector")
-			}
-			vector = embedded[0]
-			vectors[key] = vector
-		}
-		candidates, err := r.searchIndex(ctx, state, query, terms, vector, candidateLimit)
+	key := [3]string{state.ScopeID, state.ProviderID, state.ModelName}
+	load, _ := vectors.LoadOrStore(key, sync.OnceValues(func() ([]float32, error) {
+		embedded, err := r.Embedder.Embed(ctx, state.ScopeID, state.ProviderID, state.ModelName, []string{query.Query})
 		if err != nil {
-			return result, err
+			return nil, err
 		}
-		for rank, item := range candidates {
-			entry := ranked[item.chunk.ID]
-			if entry == nil {
-				entry = &rankedChunk{chunk: item.chunk, citation: item.citation, updatedAt: item.updatedAt}
-				ranked[item.chunk.ID] = entry
-			}
-			entry.score += 1 / float64(60+rank+1)
-			entry.titleRank = maxFloat(entry.titleRank, item.titleRank)
+		if len(embedded) != 1 || len(embedded[0]) != embeddingDimensions {
+			return nil, errors.New("embedding Provider returned an invalid query vector")
 		}
+		return embedded[0], nil
+	}))
+	vector, err := load.(func() ([]float32, error))()
+	if err != nil {
+		return result, err
 	}
-	ordered := make([]*rankedChunk, 0, len(ranked))
+	ordered, err := r.searchIndex(ctx, state, query, terms, vector, min(100, max(20, query.TopK*10)))
+	if err != nil {
+		return result, err
+	}
 	queryText := strings.Join(strings.Fields(strings.ToLower(query.Query)), " ")
-	for _, item := range ranked {
-		item.chunk.Score = rerankKnowledgeScore(queryText, terms, item.chunk.Title, item.chunk.Content, item.score, item.titleRank)
+	for rank := range ordered {
+		item := &ordered[rank]
+		item.chunk.Score = rerankKnowledgeScore(queryText, terms, item.chunk.Title, item.chunk.Content, 1/float64(61+rank), item.titleRank)
 		item.citation.Score = item.chunk.Score
-		ordered = append(ordered, item)
 	}
 	sort.Slice(ordered, func(i, j int) bool {
 		if ordered[i].chunk.Score != ordered[j].chunk.Score {
@@ -241,8 +211,7 @@ func (r ResourceRetriever) Retrieve(ctx context.Context, query engine.KnowledgeQ
 		result.Citations = append(result.Citations, item.citation)
 		totalBytes += len(item.chunk.Content)
 	}
-	result = mergeRetrievalResults(query, append(externalResults, result)...)
-	return result, result.Validate(query)
+	return result, nil
 }
 
 func mergeRetrievalResults(query engine.KnowledgeQuery, results ...engine.RetrievalResult) engine.RetrievalResult {
@@ -257,6 +226,7 @@ func mergeRetrievalResults(query engine.KnowledgeQuery, results ...engine.Retrie
 	byID := map[string]*ranked{}
 	merged := engine.RetrievalResult{Indexes: []engine.KnowledgeIndexState{}}
 	for _, result := range results {
+		merged.Issues = append(merged.Issues, result.Issues...)
 		merged.Indexes = append(merged.Indexes, result.Indexes...)
 		citations := make(map[string]engine.KnowledgeCitation, len(result.Citations))
 		for _, citation := range result.Citations {
@@ -278,7 +248,12 @@ func mergeRetrievalResults(query engine.KnowledgeQuery, results ...engine.Retrie
 		entry.citation.Score = entry.score
 		ordered = append(ordered, entry)
 	}
-	sort.Slice(ordered, func(i, j int) bool { return ordered[i].chunk.Score > ordered[j].chunk.Score })
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].chunk.Score == ordered[j].chunk.Score {
+			return ordered[i].chunk.ID < ordered[j].chunk.ID
+		}
+		return ordered[i].chunk.Score > ordered[j].chunk.Score
+	})
 	remaining := query.MaxContentBytes
 	if remaining <= 0 {
 		remaining = 12000
@@ -301,11 +276,14 @@ func mergeRetrievalResults(query engine.KnowledgeQuery, results ...engine.Retrie
 }
 
 type difyRecord struct {
-	Content  string         `json:"content"`
-	Title    string         `json:"title"`
-	Score    *float64       `json:"score"`
-	Metadata map[string]any `json:"metadata"`
-	Segment  struct {
+	ID         string         `json:"id"`
+	DocumentID string         `json:"document_id"`
+	SourceURI  string         `json:"source_uri"`
+	Content    string         `json:"content"`
+	Title      string         `json:"title"`
+	Score      *float64       `json:"score"`
+	Metadata   map[string]any `json:"metadata"`
+	Segment    struct {
 		ID         string `json:"id"`
 		DocumentID string `json:"document_id"`
 		Document   struct {
@@ -345,10 +323,17 @@ func (r ResourceRetriever) retrieveDify(ctx context.Context, query engine.Knowle
 	if apiKey == "" {
 		apiKey, _ = values["token"].(string)
 	}
+	return r.queryDify(ctx, query, item, apiKey)
+}
+
+func (r ResourceRetriever) queryDify(ctx context.Context, query engine.KnowledgeQuery, item resource.KnowledgeBaseSource, apiKey string) (engine.RetrievalResult, error) {
 	if apiKey == "" {
 		return engine.RetrievalResult{}, errors.New("Dify API key is not configured")
 	}
-	parsed, _ := url.Parse(item.BaseURL)
+	parsed, err := url.Parse(item.BaseURL)
+	if err != nil || parsed.Host == "" || parsed.User != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return engine.RetrievalResult{}, errors.New("invalid Dify API base URL")
+	}
 	if !strings.HasSuffix(strings.TrimRight(parsed.Path, "/"), "/v1") {
 		parsed.Path = strings.TrimRight(parsed.Path, "/") + "/v1"
 	}
@@ -403,47 +388,10 @@ func (r ResourceRetriever) retrieveDify(ctx context.Context, query engine.Knowle
 	var response struct {
 		Records []difyRecord `json:"records"`
 	}
-	if err := json.Unmarshal(raw, &response); err != nil {
+	if err := json.Unmarshal(raw, &response); err != nil || response.Records == nil {
 		return engine.RetrievalResult{}, errors.New("Dify knowledge retrieval returned invalid JSON")
 	}
-	result := engine.RetrievalResult{}
-	for index, record := range response.Records {
-		content := record.Content
-		documentID, title := "", record.Title
-		if content == "" {
-			content = record.Segment.Content
-		}
-		documentID = record.Segment.DocumentID
-		if title == "" {
-			title = record.Segment.Document.Name
-		}
-		if documentID == "" {
-			documentID = record.Segment.Document.ID
-		}
-		if documentID == "" {
-			documentID = title
-		}
-		if title == "" {
-			title = documentID
-		}
-		if strings.TrimSpace(content) == "" {
-			continue
-		}
-		score := float64(0)
-		if record.Score != nil {
-			score = *record.Score
-		}
-		metadata := record.Metadata
-		if metadata == nil {
-			metadata = record.Segment.Document.Metadata
-		}
-		uri := sourceURI(metadata)
-		id := fmt.Sprintf("%s:dify:%s:%d", item.ID, documentID, index)
-		result.Chunks = append(result.Chunks, engine.KnowledgeChunk{ID: id, KnowledgeBaseID: item.ID, DocumentID: documentID, Title: title, Content: content, SourceURI: uri, Score: score, Metadata: metadata, Untrusted: true})
-		result.Citations = append(result.Citations, engine.KnowledgeCitation{ChunkID: id, Title: title, SourceURI: uri, Start: 0, End: len(content), Score: score})
-	}
-	result = result.Normalize()
-	return result, result.Validate(query)
+	return recordsResult(item.ID, response.Records, query)
 }
 
 func sourceURI(metadata map[string]any) string {
@@ -469,102 +417,59 @@ func (r ResourceRetriever) retrieveAgent(ctx context.Context, query engine.Knowl
 	}
 	var response struct {
 		Records []difyRecord `json:"records"`
-		Chunks  []struct {
-			ID         string  `json:"id"`
-			DocumentID string  `json:"document_id"`
-			Title      string  `json:"title"`
-			Content    string  `json:"content"`
-			SourceURI  string  `json:"source_uri"`
-			Score      float64 `json:"score"`
-		} `json:"chunks"`
+		Chunks  []difyRecord `json:"chunks"`
 	}
-	if err := json.Unmarshal(raw, &response); err != nil {
+	if err := json.Unmarshal(raw, &response); err != nil || (response.Records == nil && response.Chunks == nil) {
 		return engine.RetrievalResult{}, errors.New("Agent knowledge retrieval returned invalid JSON")
 	}
-	result := engine.RetrievalResult{}
-	for index, chunk := range response.Chunks {
-		if strings.TrimSpace(chunk.Content) == "" {
-			continue
-		}
-		id := chunk.ID
-		if id == "" {
-			id = fmt.Sprintf("%s:agent:%d", item.ID, index)
-		}
-		documentID := chunk.DocumentID
-		if documentID == "" {
-			documentID = chunk.Title
-		}
-		title := chunk.Title
-		if title == "" {
-			title = documentID
-		}
-		if title == "" {
-			continue
-		}
-		result.Chunks = append(result.Chunks, engine.KnowledgeChunk{ID: id, KnowledgeBaseID: item.ID, DocumentID: documentID, Title: title, Content: chunk.Content, SourceURI: chunk.SourceURI, Score: chunk.Score, Untrusted: true})
-		result.Citations = append(result.Citations, engine.KnowledgeCitation{ChunkID: id, Title: title, SourceURI: chunk.SourceURI, End: len(chunk.Content), Score: chunk.Score})
+	if len(response.Chunks) > 0 {
+		return recordsResult(item.ID, response.Chunks, query)
 	}
-	if len(result.Chunks) == 0 && len(response.Records) > 0 {
-		return r.recordsResult(item.ID, response.Records, query)
-	}
-	result = result.Normalize()
-	return result, result.Validate(query)
+	return recordsResult(item.ID, response.Records, query)
 }
 
-func (r ResourceRetriever) recordsResult(knowledgeBaseID string, records []difyRecord, query engine.KnowledgeQuery) (engine.RetrievalResult, error) {
+func recordsResult(base string, records []difyRecord, query engine.KnowledgeQuery) (engine.RetrievalResult, error) {
 	result := engine.RetrievalResult{}
-	for index, record := range records {
-		content := record.Content
-		title := record.Title
-		if content == "" {
-			content = record.Segment.Content
-		}
-		if title == "" {
-			title = record.Segment.Document.Name
-		}
+	seen := map[string]bool{}
+	for _, record := range records {
+		segment := record.Segment
+		content := cmp.Or(record.Content, segment.Content)
 		if strings.TrimSpace(content) == "" {
 			continue
 		}
-		documentID := record.Segment.DocumentID
-		if documentID == "" {
-			documentID = record.Segment.Document.ID
+		metadata := record.Metadata
+		if metadata == nil {
+			metadata = segment.Document.Metadata
 		}
-		if documentID == "" {
-			documentID = stringValue(record.Metadata["document_id"])
+		uri := cmp.Or(record.SourceURI, sourceURI(metadata), sourceURI(segment.Document.Metadata))
+		doc := cmp.Or(segment.DocumentID, segment.Document.ID, record.DocumentID, stringValue(metadata["document_id"]))
+		title := cmp.Or(record.Title, segment.Document.Name, doc)
+		if doc == "" {
+			// A title alone cannot identify a document.
+			doc = fmt.Sprintf("source:%x", sha256.Sum256([]byte(cmp.Or(uri, content))))
 		}
-		if documentID == "" {
-			documentID = title
+		part := cmp.Or(segment.ID, record.ID)
+		if part == "" {
+			part = fmt.Sprintf("content:%x", sha256.Sum256([]byte(content)))
 		}
-		if title == "" {
-			title = documentID
-		}
-		if title == "" {
+		id := url.QueryEscape(base) + ":" + url.QueryEscape(doc) + ":" + url.QueryEscape(part)
+		if seen[id] {
 			continue
 		}
-		id := fmt.Sprintf("%s:agent:%d", knowledgeBaseID, index)
-		uri := sourceURI(record.Metadata)
-		if uri == "" {
-			uri = sourceURI(record.Segment.Document.Metadata)
-		}
-		result.Chunks = append(result.Chunks, engine.KnowledgeChunk{ID: id, KnowledgeBaseID: knowledgeBaseID, DocumentID: documentID, Title: title, Content: content, SourceURI: uri, Score: valueScore(record.Score), Untrusted: true})
-		result.Citations = append(result.Citations, engine.KnowledgeCitation{ChunkID: id, Title: title, SourceURI: uri, End: len(content), Score: valueScore(record.Score)})
+		seen[id] = true
+		score := valueScore(record.Score)
+		result.Chunks = append(result.Chunks, engine.KnowledgeChunk{ID: id, KnowledgeBaseID: base, DocumentID: doc, Title: title, Content: content, SourceURI: uri, Score: score, Metadata: metadata, Untrusted: true})
+		result.Citations = append(result.Citations, engine.KnowledgeCitation{ChunkID: id, Title: title, SourceURI: uri, Score: score})
 	}
-	result = result.Normalize()
-	return result, result.Validate(query)
+	return result.Normalize(), result.Validate(query)
 }
+
 func stringValue(value any) string { text, _ := value.(string); return strings.TrimSpace(text) }
 func valueScore(score *float64) float64 {
 	if score == nil {
 		return 0
 	}
 	return *score
-}
-
-func maxFloat(left, right float64) float64 {
-	if left > right {
-		return left
-	}
-	return right
 }
 
 func (r ResourceRetriever) readKnowledgeBaseSource(ctx context.Context, filter authorization.ResourceFilter, id string) (resource.KnowledgeBaseSource, error) {
@@ -596,7 +501,7 @@ func (r ResourceRetriever) readKnowledgeBaseSource(ctx context.Context, filter a
 		return resource.KnowledgeBaseSource{}, err
 	}
 	return resource.KnowledgeBaseSource{ID: item.ID, ScopeID: item.ScopeID, Kind: item.Kind, Status: item.Status,
-		SourceHash: hash, EmbeddingProviderID: config.EmbeddingProviderID, EmbeddingModel: config.EmbeddingModel,
+		SourceType: "local", SourceHash: hash, EmbeddingProviderID: config.EmbeddingProviderID, EmbeddingModel: config.EmbeddingModel,
 		DocumentCount: len(config.Documents)}, nil
 }
 

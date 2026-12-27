@@ -7,12 +7,28 @@ import {
 } from './observationController';
 import {
   diagramBlocks,
+  groupSavedEvidence,
   flattenObservabilitySteps
 } from './observabilityPresentation';
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('groups multiple saved records only after their parent arrives', () => {
+  const parent = { id: 'lookup', kind: 'knowledge', name: 'search' };
+  const evidence = ['a', 'b'].map((id) => ({
+    id,
+    parent_id: parent.id,
+    kind: 'evidence',
+    name: id,
+    status: 'succeeded'
+  }));
+  expect(groupSavedEvidence(evidence).steps).toEqual(evidence);
+  const grouped = groupSavedEvidence([...evidence, parent]);
+  expect(grouped.steps).toEqual([parent]);
+  expect(grouped.savedEvidence.get(parent.id)).toEqual(evidence);
 });
 
 it('distinguishes zero duration from unrecorded and active events', () => {
@@ -22,11 +38,11 @@ it('distinguishes zero duration from unrecorded and active events', () => {
     kind: 'tool',
     status: 'succeeded'
   };
-  expect(formatDuration({ ...step, duration_ms: 0 })).toBe('0 ms');
+  expect(formatDuration({ ...step, duration_ms: 0 })).toBe('0 毫秒');
   expect(
     formatDuration({ ...step, duration_ms: 0, metadata: { duration_us: 325 } })
-  ).toBe('325 μs');
-  expect(formatDuration({ ...step, duration_ms: 16 })).toBe('16 ms');
+  ).toBe('325 微秒');
+  expect(formatDuration({ ...step, duration_ms: 16 })).toBe('16 毫秒');
   expect(formatDuration({ ...step, duration_ms: 1456 })).toBe('1.46 秒');
   expect(formatDuration({ ...step, duration_ms: 59999 })).toBe('1 分');
   expect(formatDuration({ ...step, duration_ms: 74123 })).toBe('1 分 14 秒');
@@ -110,6 +126,7 @@ it('keeps the current stream live when continuation fails', async () => {
     has_more: true,
     summary: {
       total: 2,
+      kind_counts: { diagnosis: 2, inspection: 0, workflow: 0 },
       active: 1,
       failed: 0,
       succeeded: 1,
@@ -162,6 +179,7 @@ it('resumes detail on follow-up and replaces steps on reconnect', async () => {
     has_more: false,
     summary: {
       total: 1,
+      kind_counts: { diagnosis: 1, inspection: 0, workflow: 0 },
       active: 0,
       succeeded: 1,
       failed: 0,
@@ -187,11 +205,17 @@ it('resumes detail on follow-up and replaces steps on reconnect', async () => {
   expect(streams.length).toBe(2);
   const steps = [{ id: 'a', name: 'model.started', kind: 'model' }];
   send(1, 'snapshot', { record: updated, steps });
+  vi.mocked(api.observabilityExecutions).mockResolvedValue({
+    ...page,
+    items: [updated]
+  });
+  c.load('s', {});
+  await vi.waitFor(() => expect(streams).toHaveLength(3));
   send(1, 'delta', { record: updated, steps: [{ ...steps[0], id: 'b' }] });
   expect(get(c).steps.map((s) => s.id)).toEqual(['a', 'b']);
   send(1, 'snapshot', { record: updated, steps });
   expect(get(c).steps).toEqual(steps);
-  send(0, 'delta', { ...page, items: [], order: [] });
+  send(2, 'delta', { ...page, items: [], order: [] });
   expect(get(c).selected).toBeNull();
   c.destroy();
 });
