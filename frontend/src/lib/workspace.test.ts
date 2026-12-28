@@ -2,12 +2,35 @@ import { describe, expect, it } from 'vitest';
 import {
   initialWorkspaceSelection,
   projectSelection,
+  defaultProviderModel,
   providerModelSelection,
   resourceInWorkspace,
   teamSelection
 } from './workspace';
 
 describe('workspace helpers', () => {
+  it('uses the default available channel and skips empty channels', () => {
+    const first = {
+      provider_id: 'a',
+      name: 'A',
+      default: false,
+      models: [{ name: 'one', capabilities: [] }]
+    };
+    const preferred = {
+      provider_id: 'b',
+      name: 'B',
+      default: true,
+      models: [{ name: 'two', capabilities: [] }]
+    };
+    expect(defaultProviderModel([first, preferred])).toEqual({
+      providerId: 'b',
+      modelName: 'two'
+    });
+    expect(defaultProviderModel([{ ...preferred, models: [] }, first])).toEqual(
+      { providerId: 'a', modelName: 'one' }
+    );
+    expect(defaultProviderModel([])).toEqual({ providerId: '', modelName: '' });
+  });
   it('chooses the first platform role over team and project roles', () => {
     expect(
       initialWorkspaceSelection(

@@ -1974,14 +1974,14 @@ WITH project_scope AS (
     FROM resources resource JOIN project_scope scope ON resource_scope_contains(resource.scope_id,scope.scope_id)
    WHERE resource.deleted_at IS NULL
 )
-SELECT event.id::text,target.resource_id::text,event.level,event.title,
+SELECT event.id::text,target.resource_id::text,event.level,event.task,
        CASE WHEN event.level IN ('critical','warning','notice') THEN 'warning' ELSE 'normal' END
   FROM inspection_events event
-  JOIN inspection_run_targets target ON target.run_id=event.run_id
+  JOIN inspection_run_targets target ON target.run_id=event.id AND target.status='succeeded'
 	JOIN project_resources project_resource ON project_resource.id=target.resource_id
 	JOIN resources bound_resource ON bound_resource.id=target.resource_id
  WHERE bound_resource.deleted_at IS NULL`, []any{projectID}, ctx, "bound_resource")
-	rows, err := s.pool.Query(ctx, query+` ORDER BY event.created_at DESC,event.id DESC,target.resource_id`, args...)
+	rows, err := s.pool.Query(ctx, query+` ORDER BY event.ctime DESC,event.id DESC,target.resource_id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list project workspace events: %w", err)
 	}

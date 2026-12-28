@@ -33,23 +33,6 @@ func (s *store) CreateConfiguredChannel(ctx context.Context, item NotificationCh
 	item.UpdatedBy = item.CreatedBy
 	return item, nil
 }
-func (s *store) ListConfiguredChannels(ctx context.Context, scopeID string) ([]encryptedChannel, error) {
-	rows, err := s.pool.Query(ctx, `SELECT channel.id::text,channel.scope_id::text,channel.name,channel.kind,channel.status,channel.rate_limit_per_minute,channel.config_version,version.provider_config_ciphertext,version.key_version,COALESCE(channel.created_by,''),COALESCE(channel.updated_by,'') FROM notification_channels channel JOIN notification_channel_versions version ON version.channel_id=channel.id AND version.scope_id=channel.scope_id AND version.version=channel.config_version WHERE channel.deleted_at IS NULL AND resource_scope_contains(channel.scope_id,$1::text) ORDER BY lower(channel.name),channel.id`, scopeID)
-	if err != nil {
-		return nil, mapError(err)
-	}
-	defer rows.Close()
-	items := []encryptedChannel{}
-	for rows.Next() {
-		var item encryptedChannel
-		if err := rows.Scan(&item.Channel.ID, &item.Channel.ScopeID, &item.Channel.Name, &item.Channel.Kind, &item.Channel.Status, &item.Channel.RateLimitPerMinute, &item.Channel.ConfigVersion, &item.Ciphertext, &item.KeyVersion, &item.Channel.CreatedBy, &item.Channel.UpdatedBy); err != nil {
-			return nil, err
-		}
-		item.Channel.Inherited = item.Channel.ScopeID != scopeID
-		items = append(items, item)
-	}
-	return items, rows.Err()
-}
 
 func (s *store) ListConfiguredChannelsPage(ctx context.Context, scopeID, query string, page, pageSize int) (Page[encryptedChannel], error) {
 	paged := page != 0 || pageSize != 0

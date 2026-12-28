@@ -37,6 +37,11 @@ func MaxResultLevel(left, right string) string {
 	return left
 }
 
+type EventFilter struct {
+	Query, Content, Task string
+	Levels               []string
+}
+
 type RunFilter struct {
 	TaskID string
 	IDs    []string
@@ -44,7 +49,10 @@ type RunFilter struct {
 
 // Task defines a scheduled AI inspection. Description is optional, but when
 // present it is the highest-priority business instruction for the execution.
+type TaskFilter struct{ Query, Name, Schedule, Status, Target string }
 type TaskPatch struct {
+	RefreshVersions      bool               `json:"refresh_versions"`
+	Revision             *int64             `json:"revision"`
 	Status               *string            `json:"status"`
 	ScopeID              string             `json:"scope_id"`
 	Name                 *string            `json:"name"`
@@ -56,12 +64,8 @@ type TaskPatch struct {
 	TargetResourceIDs    *[]string          `json:"target_resource_ids"`
 	TargetApplicationIDs *[]string          `json:"target_application_ids"`
 	ExpertID             *string            `json:"expert_id"`
-	ExpertVersionID      *string            `json:"expert_version_id"`
 	ExpertGroupID        *string            `json:"expert_group_id"`
-	ExpertGroupVersionID *string            `json:"expert_group_version_id"`
 	SkillID              *string            `json:"skill_id"`
-	SkillVersionID       *string            `json:"skill_version_id"`
-	TargetLabels         *map[string]string `json:"target_labels"`
 	Labels               *map[string]string `json:"labels"`
 	TimeoutSeconds       *int               `json:"timeout_seconds"`
 	Retries              *int               `json:"retries"`
@@ -100,29 +104,14 @@ func (p TaskPatch) apply(v Task) Task {
 	if p.ExpertID != nil {
 		v.ExpertID = *p.ExpertID
 	}
-	if p.ExpertVersionID != nil {
-		v.ExpertVersionID = *p.ExpertVersionID
-	}
 	if p.ExpertGroupID != nil {
 		v.ExpertGroupID = *p.ExpertGroupID
-	}
-	if p.ExpertGroupVersionID != nil {
-		v.ExpertGroupVersionID = *p.ExpertGroupVersionID
 	}
 	if p.SkillID != nil {
 		v.SkillID = *p.SkillID
 	}
-	if p.SkillVersionID != nil {
-		v.SkillVersionID = *p.SkillVersionID
-	}
-	if p.TargetLabels != nil {
-		v.TargetLabels = *p.TargetLabels
-	}
 	if p.Labels != nil {
 		v.Labels = *p.Labels
-	}
-	if p.TimeoutSeconds != nil {
-		v.TimeoutSeconds = *p.TimeoutSeconds
 	}
 	if p.Retries != nil {
 		v.Retries = *p.Retries
@@ -134,12 +123,15 @@ func (p TaskPatch) apply(v Task) Task {
 		v.MaxTokens = *p.MaxTokens
 	}
 	if p.TimeoutSeconds != nil {
+		v.TimeoutSeconds = *p.TimeoutSeconds
 		v.Timeout = time.Duration(*p.TimeoutSeconds) * time.Second
 	}
 	return v
 }
 
 type Task struct {
+	debugTaskID          string
+	Revision             int64             `json:"revision"`
 	ID                   string            `json:"id"`
 	ScopeID              string            `json:"scope_id"`
 	Name                 string            `json:"name"`
@@ -151,7 +143,6 @@ type Task struct {
 	TargetScopeIDs       []string          `json:"target_scope_ids"`
 	TargetResourceIDs    []string          `json:"target_resource_ids"`
 	TargetApplicationIDs []string          `json:"target_application_ids"`
-	TargetLabels         map[string]string `json:"target_labels"`
 	Labels               map[string]string `json:"labels"`
 	ExpertID             string            `json:"expert_id,omitempty"`
 	ExpertVersionID      string            `json:"expert_version_id,omitempty"`
@@ -184,33 +175,33 @@ type RunBinding struct {
 }
 
 type Run struct {
-	Applications          []RunApplication  `json:"-"`
-	CompletedBatches      []ExecutionResult `json:"-"`
-	Attempt               int               `json:"-"`
-	ID                    string            `json:"id"`
-	TaskID                string            `json:"task_id"`
-	TaskName              string            `json:"task_name,omitempty"`
-	ScopeID               string            `json:"scope_id"`
-	Trigger               string            `json:"trigger"`
-	Status                string            `json:"status"`
-	WindowStart           time.Time         `json:"window_start"`
-	WindowEnd             time.Time         `json:"window_end"`
-	ReportMarkdown        string            `json:"report_markdown,omitempty"`
-	ResultLevel           string            `json:"result_level"`
-	NotificationRequested bool              `json:"notification_requested"`
-	NotificationReason    string            `json:"notification_reason,omitempty"`
-	NotificationLevel     string            `json:"notification_level,omitempty"`
-	NotificationContent   string            `json:"notification_content,omitempty"`
-	ToolCallCount         int               `json:"tool_call_count,omitempty"`
-	TotalTokens           int64             `json:"total_tokens,omitempty"`
-	Partial               bool              `json:"partial,omitempty"`
-	ErrorCode             string            `json:"error_code,omitempty"`
-	ErrorMessage          string            `json:"error_message,omitempty"`
-	StartedAt             *time.Time        `json:"started_at,omitempty"`
-	CompletedAt           *time.Time        `json:"completed_at,omitempty"`
-	TargetStates          []TargetState     `json:"target_states,omitempty"`
-	ExecutionIDs          []string          `json:"execution_ids,omitempty"`
-	EvidenceIDs           []string          `json:"evidence_ids,omitempty"`
+	ExecutorName          string           `json:"executor_name,omitempty"`
+	TriggeredBy           string           `json:"triggered_by,omitempty"`
+	Applications          []RunApplication `json:"-"`
+	Attempt               int              `json:"-"`
+	ID                    string           `json:"id"`
+	TaskID                string           `json:"task_id"`
+	TaskName              string           `json:"task_name,omitempty"`
+	ScopeID               string           `json:"scope_id"`
+	Trigger               string           `json:"trigger"`
+	Status                string           `json:"status"`
+	WindowStart           time.Time        `json:"window_start"`
+	WindowEnd             time.Time        `json:"window_end"`
+	Unchecked             []string         `json:"unchecked"`
+	ReportMarkdown        string           `json:"report_markdown,omitempty"`
+	ResultLevel           string           `json:"result_level"`
+	NotificationRequested bool             `json:"notification_requested"`
+	NotificationReason    string           `json:"notification_reason,omitempty"`
+	ToolCallCount         int              `json:"tool_call_count,omitempty"`
+	TotalTokens           int64            `json:"total_tokens,omitempty"`
+	Partial               bool             `json:"partial,omitempty"`
+	ErrorCode             string           `json:"error_code,omitempty"`
+	ErrorMessage          string           `json:"error_message,omitempty"`
+	StartedAt             *time.Time       `json:"started_at,omitempty"`
+	CompletedAt           *time.Time       `json:"completed_at,omitempty"`
+	TargetStates          []TargetState    `json:"target_states,omitempty"`
+	ExecutionIDs          []string         `json:"execution_ids,omitempty"`
+	EvidenceIDs           []string         `json:"evidence_ids,omitempty"`
 }
 
 type TargetState struct {
@@ -232,36 +223,35 @@ type ExecutionResult struct {
 	ResultLevel           string
 	NotificationRequested bool
 	NotificationReason    string
-	NotificationLevel     string
-	NotificationContent   string
 	ToolCallCount         int
 	TotalTokens           int64
 	Partial               bool
-	Events                []EventInput
 	TargetStates          []TargetState
 	ExecutionIDs          []string
 	EvidenceIDs           []string
-	VerifiedEvidenceIDs   []string
-	Recovered             bool
-	Facts                 []string
-	Sources               []string
 	Unchecked             []string
 }
 
-type EventInput struct {
-	Level string `json:"level"`
-	Title string `json:"statement"`
-}
-
+// Event is the final result of a successful non-debug run. ID is the run ID.
 type Event struct {
-	ID        string    `json:"id"`
-	RunID     string    `json:"run_id"`
-	TaskID    string    `json:"task_id"`
-	TaskName  string    `json:"task_name"`
-	ScopeID   string    `json:"scope_id"`
-	Level     string    `json:"level"`
-	Title     string    `json:"title"`
-	CreatedAt time.Time `json:"created_at"`
+	ID         string            `json:"id"`
+	TaskID     string            `json:"tid"`
+	TaskName   string            `json:"task"`
+	TaskLabels map[string]string `json:"labels"`
+	ScopeID    string            `json:"sid"`
+	Scope      string            `json:"scope"`
+	ScopeName  string            `json:"sname"`
+	Trigger    string            `json:"trigger"`
+	ActorID    string            `json:"uid"`
+	Actor      string            `json:"actor"`
+	CreatedAt  time.Time         `json:"ctime"`
+	Duration   int64             `json:"duration"` // milliseconds
+	Status     string            `json:"status"`
+	Level      string            `json:"level"`
+	Unchecked  []string          `json:"unchecked"`
+	Content    string            `json:"content"`
+	Notify     bool              `json:"notify"`
+	Reason     string            `json:"reason"`
 }
 
 type RunCursor struct {

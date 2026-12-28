@@ -49,15 +49,21 @@ func TestInspectionScopeBindings(t *testing.T) {
 	('empty','off','virtual_machine','off','{"process_command_line":"disabled"}')`)
 	store := inspection.NewStore(pool)
 	svc := inspection.NewService(store, nil)
-	task := inspection.Task{ScopeID: team.Scope.ID, Name: "巡检", Status: inspection.TaskActive, Cron: "* * * * *", Timeout: time.Minute, MaxToolCalls: 12, MaxTokens: 1000, TargetLabels: map[string]string{}, Labels: map[string]string{}}
+	task := inspection.Task{ScopeID: team.Scope.ID, Name: "巡检", Status: inspection.TaskActive, ProviderID: "channel", ModelName: "model", Cron: "* * * * *", Timeout: time.Minute, MaxToolCalls: 12, MaxTokens: 1000, Labels: map[string]string{}}
 	if ids, err := store.ResolveTargets(ctx, task); err != nil || len(ids) != 0 {
 		t.Fatalf("owner expanded: %v %v", ids, err)
 	}
-	task.TargetScopeIDs = []string{team.Scope.ID}
-	preview, err := svc.PreviewTargets(ctx, task)
-	if err != nil || preview != (inspection.TargetPreview{Applications: 4, Resources: 3, MinimumToolCalls: 4, UnboundApplications: 1}) {
-		t.Fatalf("preview: %+v %v", preview, err)
+	task.TargetResourceIDs = []string{"host"}
+	if ids, err := store.ResolveTargets(ctx, task); err != nil || !slices.Equal(ids, []string{"host"}) {
+		t.Fatalf("resource alone: %v %v", ids, err)
 	}
+	task.TargetResourceIDs = nil
+	task.TargetApplicationIDs = []string{"orders"}
+	if ids, err := store.ResolveTargets(ctx, task); err != nil || !slices.Equal(ids, []string{"host", "team-db"}) {
+		t.Fatalf("application runtime and dependencies: %v %v", ids, err)
+	}
+	task.TargetResourceIDs = []string{"host", "team-db"}
+	task.TargetScopeIDs = []string{team.Scope.ID, project.Scope.ID}
 	saved, err := store.CreateTask(ctx, task, "")
 	if err != nil {
 		t.Fatal(err)
@@ -81,14 +87,19 @@ func TestInspectionScopeBindings(t *testing.T) {
 			t.Fatalf("application snapshot: %+v %v", got.Applications, err)
 		}
 	}
-	options, _, _ := inspection.InspectionBindings(run.Applications, resources)
+	options := inspection.InspectionBindings(run.Applications, resources)
+	if len(run.Applications) != 4 {
+		t.Fatalf("overlapping selections: apps=%v", run.Applications)
+	}
 	if len(options["team-db"]) != 2 || len(options["team-db"][0].Applications) != 2 || len(options["team-db"][0].Locator) != 1 || len(options["host"]) != 1 || len(options["host"][0].Locator) != 1 {
 		t.Fatalf("options: %+v", options)
 	}
-	manual, err := svc.StartManualRun(ctx, task.ScopeID, saved.ID, now)
+	manual, err := svc.StartManualRun(authorization.WithScopeFilter(ctx, authorization.ScopeFilter{SubjectID: "operator", ScopeIDs: []string{task.ScopeID}}), task.ScopeID, saved.ID, now)
 	if err != nil {
 		t.Fatal(err)
 	}
+	task.TargetResourceIDs = nil
+	task.TargetApplicationIDs = nil
 	task.ScopeID = project.Scope.ID
 	task.TargetScopeIDs = []string{project.Scope.ID}
 	if ids, err := store.ResolveTargets(ctx, task); err != nil || !slices.Equal(ids, resources) {
@@ -100,7 +111,7 @@ func TestInspectionScopeBindings(t *testing.T) {
 	}
 	task.TargetScopeIDs = nil
 	task.TargetApplicationIDs = []string{"orders", "payments", "empty", "reports"}
-	debug, err := store.CreateManualRun(ctx, task, now, nil)
+	debug, err := store.CreateManualRun(ctx, task, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,20 +119,28 @@ func TestInspectionScopeBindings(t *testing.T) {
 	check(scheduled)
 	check(manual)
 	check(debug)
-	if p, err := svc.PreviewTargets(ctx, task); err != nil || p.MinimumToolCalls != 2 {
-		t.Fatalf("updated preview: %+v %v", p, err)
-	}
-	task.TargetApplicationIDs = []string{"empty"}
-	task.CreatedBy = "user"
-	empty, err := store.CreateManualRun(ctx, task, now.Add(time.Minute), nil)
+	updated, err := store.CreateManualRun(ctx, task, now.Add(time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.DebugProgress(limited, task.ScopeID, empty, "user"); err != nil {
+	newRun, _, newResources, err := store.GetRun(ctx, updated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count := len(inspection.InspectionBindings(newRun.Applications, newResources)["team-db"]); count != 1 {
+		t.Fatalf("expected shared database binding to be deduplicated, got %d bindings", count)
+	}
+	task.TargetApplicationIDs = []string{"empty"}
+	task.CreatedBy = "user"
+	empty, err := store.CreateManualRun(ctx, task, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DebugProgress(limited, task.ScopeID, empty, "user", ""); err != nil {
 		t.Fatal(err)
 	}
 	var budget int
-	if err := pool.QueryRow(ctx, `INSERT INTO inspection_tasks(scope_id,name,cron) VALUES($1,'默认预算','* * * * *') RETURNING max_tool_calls`, task.ScopeID).Scan(&budget); err != nil || budget != 24 {
+	if err := pool.QueryRow(ctx, `INSERT INTO inspection_tasks(scope_id,name,cron,status) VALUES($1,'默认预算','* * * * *','draft') RETURNING max_tool_calls`, task.ScopeID).Scan(&budget); err != nil || budget != 24 {
 		t.Fatalf("default budget: %d %v", budget, err)
 	}
 }

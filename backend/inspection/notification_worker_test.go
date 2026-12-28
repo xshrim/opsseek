@@ -3,7 +3,6 @@ package inspection
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -42,14 +41,5 @@ func TestCancelledNotificationStillFinishesLease(t *testing.T) {
 	claimed, err := NewNotificationWorker(store, cipher, NotifySender{}, "worker", time.Minute).Process(ctx, "job")
 	if !claimed || err != nil || !store.finished || store.finishContextErr != nil || !errors.Is(store.deliveryErr, context.Canceled) {
 		t.Fatalf("claim=%v err=%v store=%+v", claimed, err, store)
-	}
-}
-
-func TestNotificationMessagePreservesReport(t *testing.T) {
-	message := notificationMessage(Run{Status: RunFailed, NotificationReason: "任务说明要求通知", ReportMarkdown: "## 已获得证据\n查询超时"}, Task{Name: "数据库状态"})
-	for _, expected := range []string{"# 数据库状态", "执行状态：failed", "任务说明要求通知", "## 已获得证据"} {
-		if !strings.Contains(message, expected) {
-			t.Errorf("notification message does not contain %q: %s", expected, message)
-		}
 	}
 }

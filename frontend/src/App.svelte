@@ -885,7 +885,11 @@
   function resourceScopeChoicesForPermission(
     workspaceScopeId: string,
     scopes: ScopeChoice[],
-    permission: 'resource:create' | 'resource:update' | 'inspection:manage',
+    permission:
+      | 'resource:create'
+      | 'resource:update'
+      | 'inspection:manage'
+      | 'inspection:execute',
     platformAdmin: boolean,
     userId: string | undefined,
     roleList: RoleDefinition[],
@@ -915,6 +919,17 @@
     selectedScopeId,
     scopeChoices,
     'inspection:manage',
+    isPlatformAdmin,
+    currentUser?.id,
+    roles,
+    groups,
+    groupMembers,
+    bindings
+  );
+  $: inspectionExecuteScopes = resourceScopeChoicesForPermission(
+    selectedScopeId,
+    scopeChoices,
+    'inspection:execute',
     isPlatformAdmin,
     currentUser?.id,
     roles,
@@ -1514,6 +1529,7 @@
         {#if InspectionPage}<InspectionPage
             scopes={scopeChoices}
             manageScopes={inspectionManageScopes}
+            executeScopes={inspectionExecuteScopes}
             scopeId={selectedScopeId}
             {executableTargets}
             {teams}

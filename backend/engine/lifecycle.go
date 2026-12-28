@@ -92,7 +92,7 @@ func (l *executionLifecycle) configureEvidenceSink() {
 
 func (l *executionLifecycle) addDelegatedEvidence(items []EvidenceReference) {
 	l.addEvidence(items)
-	if l.request.Context.TrackTargetStates && !l.request.Context.RequireCoverage && l.request.Context.coverage != nil {
+	if l.request.Context.TrackTargetStates && l.request.Context.coverage != nil {
 		for _, e := range items {
 			if e.Type == "tool" && e.ResourceID != "" {
 				l.request.Context.coverage.observe(ToolObservation{Target: e.Target, ResourceID: e.ResourceID, ToolName: e.Source, Status: e.Status, EvidenceID: e.ID, ErrorCode: e.ErrorCode, Result: ToolResult{Truncated: e.Partial}})

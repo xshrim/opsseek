@@ -249,7 +249,7 @@ func (r *Runtime) setupDynamicContext(ctx context.Context, request *Request) (fu
 		registry = NewTargetRegistry()
 		cfg.Targets = registry
 	}
-	if cfg.TrackTargetStates || cfg.RequireCoverage {
+	if cfg.TrackTargetStates {
 		cfg.coverage = newExecutionCoverage()
 	}
 	if registry.delegated {
@@ -272,7 +272,7 @@ func (r *Runtime) setupDynamicContext(ctx context.Context, request *Request) (fu
 			}
 		}
 	}
-	discovery := !registry.delegated && !cfg.RequireCoverage && slices.ContainsFunc(request.InternalTools, func(tool Tool) bool { return tool.Definition().Source == "diagnosis-scope" })
+	discovery := !registry.delegated && slices.ContainsFunc(request.InternalTools, func(tool Tool) bool { return tool.Definition().Source == "diagnosis-scope" })
 	if discovery {
 		cfg.registerResources = func(resources []ContextResource) map[string]any {
 			page := make([]executionTarget, 0, min(len(resources), targetPageSize))
@@ -404,8 +404,5 @@ func (r *Runtime) setupDynamicContext(ctx context.Context, request *Request) (fu
 		item := resolved.Resources[0]
 		return ToolResult{Output: map[string]any{"targets": []string{key}, "resource": map[string]string{"name": item.Name, "kind": item.Kind}, "tool_count": len(resolved.Tools), "facts": summarizeObservation(resolved.Facts)}}, nil
 	}})
-	if cfg.RequireCoverage {
-		request.InternalTools = append(request.InternalTools, cfg.coverage.finishTool())
-	}
 	return active.close, nil
 }

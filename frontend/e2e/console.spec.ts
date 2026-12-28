@@ -482,7 +482,7 @@ async function pageData(
           status: 'active',
           target_resource_ids: [],
           target_application_ids: [],
-          target_labels: { env: 'prod' },
+
           expert_id: '',
           expert_group_id: '',
           skill_id: '',
@@ -2009,16 +2009,6 @@ test('inspection debug tracks one run across close and reopen and shows early fa
   );
   let posts = 0;
   let finished = false;
-  await page.route('**/inspection-tasks/preview', (route) =>
-    route.fulfill({
-      json: {
-        applications: 1,
-        resources: 20,
-        minimum_tool_calls: 25,
-        unbound_applications: 0
-      }
-    })
-  );
   await page.route('**/inspection-tasks/debug', (route) => {
     expect(route.request().postDataJSON()).toMatchObject({
       timeout_seconds: 300,
@@ -2033,15 +2023,81 @@ test('inspection debug tracks one run across close and reopen and shows early fa
   await page.route('**/inspection-runs/debug-1/debug?**', (route) =>
     route.fulfill({
       json: finished
-        ? { status: 'succeeded', steps: [], report_markdown: '## 运行正常' }
+        ? {
+            status: 'succeeded',
+            steps: [
+              {
+                sequence: 4,
+                type: 'tool.completed',
+                call_id: 'db',
+                tool: 'database_status',
+                text: '',
+                output: '{"status":"ok"}',
+                duration_ms: 123
+              },
+              {
+                sequence: 5,
+                type: 'knowledge.completed',
+                call_id: 'kb',
+                tool: 'search',
+                text: '',
+                output: '{"hits":1}',
+                duration_ms: 78
+              },
+              {
+                sequence: 6,
+                type: 'model.completed',
+                iteration: 1,
+                text: '',
+                input_tokens: 24,
+                output_tokens: 8,
+                duration_ms: 50
+              }
+            ],
+            event: {
+              id: 'debug-1',
+              tid: '',
+              task: '调试巡检',
+              labels: { env: 'prod' },
+              sid: 'team',
+              scope: 'team',
+              sname: '运维',
+              trigger: 'debug',
+              uid: 'admin',
+              actor: '管理员',
+              ctime: '2026-01-01T10:00:00Z',
+              duration: 400,
+              status: 'succeeded',
+              level: 'normal',
+              content: '## 运行正常',
+              unchecked: [],
+              notify: false,
+              reason: '仅生成报告'
+            }
+          }
         : {
             status: 'running',
             steps: [
-              { type: 'model.started', text: 'test-model' },
               {
+                sequence: 1,
+                type: 'model.started',
+                iteration: 1,
+                text: 'test-model'
+              },
+              {
+                sequence: 2,
+                call_id: 'db',
+                input: '{"db":"orders"}',
                 type: 'tool.requested',
                 tool: 'database_status',
                 text: '查询数据库状态'
+              },
+              {
+                sequence: 3,
+                type: 'knowledge.requested',
+                call_id: 'kb',
+                tool: 'search',
+                text: '查询手册'
               },
               { type: 'report', text: '正在生成的报告内容' }
             ]
@@ -2059,6 +2115,7 @@ test('inspection debug tracks one run across close and reopen and shows early fa
   const form = page.locator('#inspection-task-form');
   await form.getByLabel('任务名称').fill('调试巡检');
   const model = form.getByRole('button', { name: '巡检模型', exact: true });
+  await expect(model).toHaveText('渠道甲 · 同名模型');
   await model.click();
   await form.getByRole('button', { name: '渠道乙', exact: true }).click();
   await form.getByRole('button', { name: '同名模型', exact: true }).click();
@@ -2069,8 +2126,8 @@ test('inspection debug tracks one run across close and reopen and shows early fa
   await page.getByText('调试应用', { exact: true }).first().click();
   await page.keyboard.press('Escape');
   await expect(
-    form.getByRole('status').filter({ hasText: '至少需要 25 次采集' })
-  ).toContainText('当前工具预算为 24 次');
+    form.locator('.inspection-target-fields > .form-field')
+  ).toHaveCount(2);
   const button = form.locator('.inspection-debug-button');
   const secondary = page.getByRole('button', { name: '暂存', exact: true });
   for (const prop of [
@@ -2110,10 +2167,35 @@ test('inspection debug tracks one run across close and reopen and shows early fa
   );
   await form.getByText('查看详情').click();
   await expect(details).toContainText('test-model');
+  const tool = details
+    .locator('details')
+    .filter({ hasText: 'database_status' });
+  await tool.locator('summary').click();
+  await expect(tool).toContainText('orders');
   finished = true;
+  await expect(tool).toHaveCount(1);
+  await expect(tool).toContainText('123 ms');
+  await expect(tool.locator('pre').last()).toBeVisible();
+  await expect(tool.locator('pre').last()).toContainText('ok');
+  await expect(details.locator('aside dt')).toHaveCount(18);
+  await expect(details.locator('summary')).toHaveCount(3);
+  await expect(details.getByText('检索知识', { exact: true })).toBeVisible();
   await expect(
     details.getByRole('heading', { name: '运行正常' })
   ).toBeVisible();
+  const stream = details.locator('.debug-stream');
+  const preview = details.locator('aside');
+  const desktop = await stream.boundingBox();
+  expect((await preview.boundingBox())!.x).toBeGreaterThanOrEqual(
+    desktop!.x + desktop!.width - 1
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobile = await stream.boundingBox();
+  expect((await preview.boundingBox())!.y).toBeGreaterThanOrEqual(
+    mobile!.y + mobile!.height - 1
+  );
+  await expect(preview).toBeInViewport();
+  await page.setViewportSize({ width: 1280, height: 800 });
   expect(posts).toBe(1);
   await page.keyboard.press('Escape');
   await expect(button).toBeEnabled();
@@ -2233,7 +2315,7 @@ test.describe('I009 inspection console', () => {
               target_scope_ids: [],
               target_resource_ids: [],
               target_application_ids: [],
-              target_labels: {},
+
               labels: {}
             }
           ],

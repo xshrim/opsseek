@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"opsseek/backend/secret"
@@ -75,17 +74,4 @@ func decryptNotificationConfig(cipher secret.Cipher, item encryptedChannel) (map
 		return nil, err
 	}
 	return config, nil
-}
-
-func notificationMessage(run Run, task Task) string {
-	parts := []string{"# " + task.Name, "", "执行状态：" + run.Status}
-	if strings.TrimSpace(run.NotificationReason) != "" {
-		parts = append(parts, "通知原因："+run.NotificationReason)
-	}
-	if strings.TrimSpace(run.ReportMarkdown) != "" {
-		parts = append(parts, "", run.ReportMarkdown)
-	} else if strings.TrimSpace(run.ErrorMessage) != "" {
-		parts = append(parts, "", "执行错误："+run.ErrorMessage)
-	}
-	return strings.Join(parts, "\n")
 }

@@ -90,6 +90,16 @@ export function providerModelGroups(providers: ProviderAvailability[]) {
   }));
 }
 
+export function defaultProviderModel(providers: ProviderAvailability[]) {
+  const provider =
+    providers.find((item) => item.default && item.models.length) ??
+    providers.find((item) => item.models.length);
+  return {
+    providerId: provider?.provider_id ?? '',
+    modelName: provider?.models[0]?.name ?? ''
+  };
+}
+
 export function providerModelSelection(
   providers: Array<{ provider_id: string; models: Array<{ name?: unknown }> }>,
   providerId: string,

@@ -12,12 +12,10 @@ import (
 	"opsseek/backend/observability"
 )
 
-type Checkpoint func(context.Context, ExecutionResult) error
-
 // Runner turns a frozen task snapshot into a report. It receives only the
 // authorized targets resolved for this run.
 type Runner interface {
-	Run(context.Context, Run, Task, []string, Checkpoint) (ExecutionResult, error)
+	Run(context.Context, Run, Task, []string) (ExecutionResult, error)
 }
 
 type Worker struct {
@@ -83,18 +81,6 @@ func (w *Worker) run(ctx context.Context, job Job) (ExecutionResult, error) {
 	if err := w.store.StartRun(ctx, job); err != nil {
 		return ExecutionResult{}, err
 	}
-	completed := make(map[string]struct{}, len(run.TargetStates))
-	for _, target := range run.TargetStates {
-		if target.Status == "succeeded" {
-			completed[target.ResourceID] = struct{}{}
-		}
-	}
-	remaining := make([]string, 0, len(targets))
-	for _, targetID := range targets {
-		if _, done := completed[targetID]; !done {
-			remaining = append(remaining, targetID)
-		}
-	}
 	run.Attempt = job.Attempt
 	ctx, cancel := context.WithTimeout(ctx, task.Timeout)
 	defer cancel()
@@ -128,9 +114,7 @@ func (w *Worker) run(ctx context.Context, job Job) (ExecutionResult, error) {
 		}
 	}()
 
-	result, runErr := w.runner.Run(ctx, run, task, remaining, func(ctx context.Context, batch ExecutionResult) error {
-		return w.store.Checkpoint(ctx, job, batch)
-	})
+	result, runErr := w.runner.Run(ctx, run, task, targets)
 	once.Do(func() { close(stop) })
 	<-heartbeatDone
 	if ctx.Err() != nil {

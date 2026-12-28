@@ -1,7 +1,8 @@
 package inspection
 
 import (
-	"github.com/robfig/cron/v3"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -23,12 +24,15 @@ func normalizeTask(input Task) (Task, error) {
 	if input.Status == "" {
 		input.Status = TaskActive
 	}
+	if input.Status != TaskDraft && input.ModelName == "" {
+		return Task{}, invalid("请选择巡检模型")
+	}
 	if input.Status != TaskDraft && input.Cron == "" {
-		return Task{}, invalid("task cron is required")
+		return Task{}, invalid("请设置定时计划")
 	}
 	if input.Cron != "" {
-		if _, err := cron.ParseStandard(input.Cron); err != nil {
-			return Task{}, invalid("task cron is invalid")
+		if _, err := nextInspectionRun(input.Cron, time.Now()); err != nil {
+			return Task{}, err
 		}
 	}
 	if input.Status != TaskActive && input.Status != TaskDisabled && input.Status != TaskDraft {
@@ -37,15 +41,12 @@ func normalizeTask(input Task) (Task, error) {
 	input.TargetResourceIDs = distinctIDs(input.TargetResourceIDs)
 	input.TargetScopeIDs = distinctIDs(input.TargetScopeIDs)
 	var err error
-	if input.TargetLabels, err = normalizeLabels(input.TargetLabels); err != nil {
-		return Task{}, err
-	}
 	if input.Labels, err = normalizeLabels(input.Labels); err != nil {
 		return Task{}, err
 	}
 	input.TargetApplicationIDs = distinctIDs(input.TargetApplicationIDs)
-	if input.Status != TaskDraft && len(input.TargetScopeIDs) == 0 && len(input.TargetResourceIDs) == 0 && len(input.TargetApplicationIDs) == 0 && len(input.TargetLabels) == 0 {
-		return Task{}, invalid("task requires team, project, resource, application or label targets")
+	if input.Status != TaskDraft && len(input.TargetScopeIDs) == 0 && len(input.TargetResourceIDs) == 0 && len(input.TargetApplicationIDs) == 0 {
+		return Task{}, invalid("请至少选择一个团队、项目、应用或资源作为巡检目标")
 	}
 	input.Description = strings.TrimSpace(input.Description)
 	input.SkillID = strings.TrimSpace(input.SkillID)
@@ -62,9 +63,6 @@ func normalizeTask(input Task) (Task, error) {
 	if input.Retries < 0 || input.Retries > 10 || input.MaxToolCalls < 1 || input.MaxToolCalls > 100 || input.MaxTokens < 1000 || input.MaxTokens > 1000000 {
 		return Task{}, invalid("task retries or budget is out of range; token budget must be between 1000 and 1000000")
 	}
-	if input.Status != TaskDraft && input.MaxToolCalls < len(input.TargetResourceIDs) {
-		return Task{}, invalid("工具预算不能低于所选资源数")
-	}
 	return input, nil
 }
 
@@ -80,6 +78,9 @@ func normalizeLabels(values map[string]string) (map[string]string, error) {
 		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
 		if key == "" || value == "" || len([]rune(key)) > 120 || len([]rune(value)) > 500 {
 			return nil, invalid("label keys and values must be non-empty and within length limits")
+		}
+		if _, exists := normalized[key]; exists {
+			return nil, invalid("duplicate label key")
 		}
 		normalized[key] = value
 	}
@@ -146,10 +147,10 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 		input.Conditions[i] = condition
 	}
 	if input.SubjectTemplate == "" {
-		input.SubjectTemplate = "OpsSeek 巡检 · {{ .Task.Name }} · {{ .Result.LevelLabel }}"
+		input.SubjectTemplate = "OpsSeek 巡检 · {{task}} · {{level}}"
 	}
 	if input.BodyTemplate == "" {
-		input.BodyTemplate = "# {{ .Task.Name }}\n\n结果级别：{{ .Result.LevelLabel }}\n\n{{ .Result.Reason }}\n\n{{ .Result.Content }}"
+		input.BodyTemplate = "# {{task}} · {{level}}\n\n{{content}}\n\n未核实项\n{{unchecked}}"
 	}
 	input.ChannelIDs = distinctIDs(input.ChannelIDs)
 	if len(input.ChannelTemplates) == 0 {
@@ -197,12 +198,7 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 	if input.Priority < -1000 || input.Priority > 1000 {
 		return NotificationRule{}, invalid("rule priority must be between -1000 and 1000")
 	}
-	if input.SubjectTemplate == "" {
-		input.SubjectTemplate = "OpsSeek 巡检 · {{ .Task.Name }} · {{ .Result.LevelLabel }}"
-	}
-	if input.BodyTemplate == "" {
-		input.BodyTemplate = "# {{ .Task.Name }}\n\n结果级别：{{ .Result.LevelLabel }}\n\n{{ .Result.Reason }}\n\n{{ .Result.Content }}"
-	}
+
 	if len([]rune(input.SubjectTemplate)) > 500 || len([]rune(input.BodyTemplate)) > 20000 {
 		return NotificationRule{}, invalid("rule template exceeds length limit")
 	}
@@ -223,16 +219,20 @@ func normalizeRuleCondition(input RuleCondition) (RuleCondition, error) {
 	if input.JoinWithPrevious != "all" && input.JoinWithPrevious != "any" {
 		return RuleCondition{}, invalid("rule condition relation is invalid")
 	}
-	if input.Field != "scope_type" && input.Field != "result_level" && input.Field != "task_label" {
+	if _, ok := (Event{}).fields()[input.Field]; !ok {
 		return RuleCondition{}, invalid("rule condition field is invalid")
 	}
-	if input.Field == "task_label" && (input.LabelKey == "" || len([]rune(input.LabelKey)) > 120) {
-		return RuleCondition{}, invalid("task_label conditions require a label key")
+	if input.Field == "labels" && len([]rune(input.LabelKey)) > 120 {
+		return RuleCondition{}, invalid("label key exceeds length limit")
 	}
-	if input.Field != "task_label" {
+	if input.Field != "labels" {
 		input.LabelKey = ""
 	}
-	if input.Operator != "equals" && input.Operator != "not_equals" && input.Operator != "contains" && input.Operator != "not_contains" && input.Operator != "prefix" && input.Operator != "suffix" {
+	operators := []string{"equals", "not_equals", "contains", "not_contains", "prefix", "suffix"}
+	if input.Field == "duration" {
+		operators = []string{"equals", "not_equals", "gt", "gte", "lt", "lte"}
+	}
+	if !slices.Contains(operators, input.Operator) {
 		return RuleCondition{}, invalid("rule condition operator is invalid")
 	}
 	input.Values = distinctIDs(input.Values)
@@ -243,11 +243,19 @@ func normalizeRuleCondition(input RuleCondition) (RuleCondition, error) {
 		if len([]rune(value)) > 500 {
 			return RuleCondition{}, invalid("rule condition value exceeds length limit")
 		}
-		if input.Field == "scope_type" && value != "platform" && value != "team" && value != "project" {
-			return RuleCondition{}, invalid("scope_type condition value is invalid")
+		if input.Field == "duration" {
+			if _, err := strconv.ParseUint(value, 10, 63); err != nil {
+				return RuleCondition{}, invalid("duration must be non-negative milliseconds")
+			}
 		}
-		if input.Field == "result_level" && !validResultLevel(value) {
-			return RuleCondition{}, invalid("result_level condition value is invalid")
+		if input.Operator != "equals" && input.Operator != "not_equals" {
+			continue
+		}
+		if input.Field == "scope" && value != "platform" && value != "team" && value != "project" {
+			return RuleCondition{}, invalid("scope condition value is invalid")
+		}
+		if input.Field == "level" && !validResultLevel(value) {
+			return RuleCondition{}, invalid("level condition value is invalid")
 		}
 	}
 	if input.ValueMatch == "" {

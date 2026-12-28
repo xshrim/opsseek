@@ -59,9 +59,8 @@
   let query = '';
   let searchFields: Record<string, string> = {};
   let selectedKinds: string[] = [];
-  let status = '';
   let timeRange: TimeRange = null;
-  $: hasFilters = Boolean(query || selectedKinds.length || status || timeRange);
+  $: hasFilters = Boolean(query || selectedKinds.length || timeRange);
   let loadedScope = '';
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let collapsedStepIDs = new Set<string>();
@@ -219,7 +218,6 @@
       model: searchFields.model,
       engine: searchFields.engine,
       kinds: selectedKinds,
-      status,
       ...timeRangeParams(timeRange)
     };
   }
@@ -231,7 +229,6 @@
     query = '';
     searchFields = {};
     selectedKinds = [];
-    status = '';
     timeRange = null;
     void load();
   }
@@ -351,16 +348,6 @@
         selected={selectedKinds}
         onChange={changeKinds}
       />
-      <select
-        bind:value={status}
-        on:change={() => void load()}
-        aria-label="状态筛选"
-      >
-        <option value="">全部状态</option>
-        {#each Object.entries(statusLabels) as [value, text]}<option {value}
-            >{text}</option
-          >{/each}
-      </select>
       <TimeRangePicker
         value={timeRange}
         ariaLabel="选择执行时间范围"
@@ -839,14 +826,6 @@
     width: 235px;
     max-width: 235px;
     min-width: 160px;
-  }
-  .observability-toolbar select {
-    width: 110px;
-    min-width: 110px;
-    height: 29px;
-    min-height: 29px;
-    padding: 0 20px 0 7px;
-    font-size: 10px;
   }
   .clear-filter {
     display: inline-flex;
@@ -1512,7 +1491,7 @@
       transform: rotate(360deg);
     }
   }
-  @container (max-width: 1060px) {
+  @container (max-width: 950px) {
     .observability-title {
       flex: none;
     }
@@ -1542,7 +1521,7 @@
       min-height: 0;
     }
   }
-  @container (max-width: 900px) {
+  @container (max-width: 790px) {
     .observability-toolbar {
       flex-wrap: wrap;
     }

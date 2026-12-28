@@ -2,7 +2,7 @@
   export let ariaLabel: string;
   export let options: string[];
   export let labels: Record<string, string> = {};
-  export let counts: Record<string, number>;
+  export let counts: Record<string, number> | undefined = undefined;
   export let selected: string[];
   export let onChange: (values: string[]) => void;
 
@@ -23,7 +23,7 @@
       aria-pressed={selected.includes(value)}
       on:click={() => toggle(value)}
     >
-      {labels[value] ?? value} <span>{counts[value] ?? 0}</span>
+      {labels[value] ?? value}{#if counts}<span>{counts[value] ?? 0}</span>{/if}
     </button>
   {/each}
 </div>
@@ -46,7 +46,7 @@
     align-items: center;
     gap: 7px;
     min-height: 29px;
-    padding: 0 9px;
+    padding: 0 var(--count-filter-padding, 9px);
     border: 0;
     border-radius: 3px;
     background: transparent;

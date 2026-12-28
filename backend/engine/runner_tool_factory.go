@@ -302,7 +302,7 @@ func (factory *agentToolFactory) internalTools() ([]tool.Tool, error) {
 			}
 			exceeded := count > int64(request.Budget.MaxToolCalls) || sharedBudget != nil && sharedBudget.exceededToolCalls()
 			if management {
-				exceeded = count > int64(3*request.Budget.MaxToolCalls+TargetBatchSize)
+				exceeded = count > int64(3*request.Budget.MaxToolCalls+8)
 			}
 			if exceeded {
 				if budgetExceeded != nil {

@@ -195,7 +195,7 @@ func (execution *agentExecution) run(prompt string) (result Result, err error) {
 		result.PromptTokens, result.CompletionTokens, result.TotalTokens = state.promptTokens, state.completionTokens, state.totalTokens
 	}()
 	interactiveDiagnosis := request.interactiveDiagnosis()
-	checkApplication := request.conversationText() && request.Context.InvestigateApplication && request.Context.coverage != nil && !request.Context.RequireCoverage && request.Context.Targets != nil && request.ToolGateway != nil
+	checkApplication := request.conversationText() && request.Context.InvestigateApplication && request.Context.coverage != nil && request.Context.Targets != nil && request.ToolGateway != nil
 	// Open each turn before ADK builds its input, including provider latency.
 	callbacks.beginModelTurn = func() bool {
 		if state.turn.open {

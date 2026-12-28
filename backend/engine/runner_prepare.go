@@ -52,9 +52,6 @@ func prepareRunnerRequest(request Request) (instruction, prompt string, err erro
 	}
 	if request.Context.DynamicResources {
 		instruction += "\n\n从本轮 targets 数组选择编号，details 给出对应资源和应用。可调用 list_resource_targets 分页查询。load_resource_context 每次只传一个编号组成的 targets 数组。不要编造编号，也不要并行切换目标。能力摘要仅供选取目标，加载后以实际声明的只读工具为准。"
-		if request.Context.RequireCoverage {
-			instruction += " 逐一检查所有目标，同一资源的不同编号也要分别取证。每次 finish_resource_check 用单元素 targets 数组和 status 登记一个目标的检查结果。"
-		}
 	}
 	prompt, err = executionPrompt(request)
 	if err != nil {

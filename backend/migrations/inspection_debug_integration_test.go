@@ -17,7 +17,7 @@ import (
 
 type debugRunner func(context.Context, inspection.Run, inspection.Task, []string) (inspection.ExecutionResult, error)
 
-func (f debugRunner) Run(ctx context.Context, run inspection.Run, task inspection.Task, targets []string, _ inspection.Checkpoint) (inspection.ExecutionResult, error) {
+func (f debugRunner) Run(ctx context.Context, run inspection.Run, task inspection.Task, targets []string) (inspection.ExecutionResult, error) {
 	return f(ctx, run, task, targets)
 }
 
@@ -38,8 +38,8 @@ func TestInspectionDebugTimeoutMigration(t *testing.T) {
 			}
 		}
 		var seconds int
-		if err := pool.QueryRow(ctx, `INSERT INTO inspection_tasks(scope_id,name,cron)
-			SELECT id,$1,'0 * * * *' FROM scopes WHERE scope_type='platform' LIMIT 1 RETURNING timeout_seconds`,
+		if err := pool.QueryRow(ctx, `INSERT INTO inspection_tasks(scope_id,name,cron,status)
+			SELECT id,$1,'0 * * * *','draft' FROM scopes WHERE scope_type='platform' LIMIT 1 RETURNING timeout_seconds`,
 			[]string{"initial", "existing", "new"}[i]).Scan(&seconds); err != nil || seconds != []int{300, 120, 300}[i] {
 			t.Fatalf("migration %s: %d %v", name, seconds, err)
 		}
@@ -67,21 +67,22 @@ func TestInspectionDebugLiveProgress(t *testing.T) {
 	service := inspection.NewService(store, nil)
 	task := inspection.Task{Name: "调试", CreatedBy: "actor", ScopeID: scope, Timeout: 120 * time.Second}
 	task.ProviderID, task.ModelName = "channel", "debug-model"
-	id, err := store.CreateManualRun(ctx, task, time.Now(), []string{target})
+	task.TargetResourceIDs = []string{target}
+	id, err := store.CreateManualRun(ctx, task, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	user := authorization.WithResourceUseFilter(ctx, authorization.ResourceFilter{ResourceIDs: []string{target}})
-	if _, err = service.DebugProgress(user, scope, id, "another"); !errors.Is(err, inspection.ErrNotFound) {
+	if _, err = service.DebugProgress(user, scope, id, "another", ""); !errors.Is(err, inspection.ErrNotFound) {
 		t.Fatalf("foreign user: %v", err)
 	}
-	if _, err = service.DebugProgress(user, "other", id, "actor"); !errors.Is(err, inspection.ErrNotFound) {
+	if _, err = service.DebugProgress(user, "other", id, "actor", ""); !errors.Is(err, inspection.ErrNotFound) {
 		t.Fatalf("foreign scope: %v", err)
 	}
-	if _, err = service.DebugProgress(authorization.WithResourceUseFilter(ctx, authorization.ResourceFilter{}), scope, id, "actor"); !errors.Is(err, authorization.ErrForbidden) {
+	if _, err = service.DebugProgress(authorization.WithResourceUseFilter(ctx, authorization.ResourceFilter{}), scope, id, "actor", ""); !errors.Is(err, authorization.ErrForbidden) {
 		t.Fatalf("missing permission: %v", err)
 	}
-	if p, err := service.DebugProgress(user, scope, id, "actor"); err != nil || p.Status != "queued" {
+	if p, err := service.DebugProgress(user, scope, id, "actor", ""); err != nil || p.Status != "queued" || p.ExecutorName != "actor" {
 		t.Fatalf("queued: %+v %v", p, err)
 	}
 	var job string
@@ -96,12 +97,12 @@ func TestInspectionDebugLiveProgress(t *testing.T) {
 		if !ok || time.Until(deadline) < 110*time.Second || snapshot.Timeout != task.Timeout || len(targets) != 1 {
 			t.Errorf("deadline %v timeout %v targets %v", deadline, snapshot.Timeout, targets)
 		}
-		execution := engine.AttemptExecutionID("inspection", run.ID, run.Attempt, "batch-1", 1)
+		execution := engine.AttemptExecutionID("inspection", run.ID, run.Attempt, "report", 1)
 		events := engine.NewPostgresStore(pool)
 		for i, event := range []engine.Event{
 			{Type: "model.started", Payload: map[string]any{"model_name": "test"}},
-			{Type: "tool.requested", Payload: map[string]any{"tool": "db_status", "purpose": "检查数据库", "arguments": "private"}},
-			{Type: "tool.completed", Payload: map[string]any{"tool": "db_status", "output": "private"}},
+			{Type: "tool.requested", Payload: map[string]any{"tool": "db_status", "purpose": "检查数据库", "call_id": "db1", "arguments": map[string]any{"password": "private", "name": "db"}}},
+			{Type: "tool.completed", Payload: map[string]any{"tool": "db_status", "call_id": "db1", "duration_ms": 23, "output": map[string]any{"token": "private", "state": "ready"}}},
 			{Type: "model.started", Payload: map[string]any{"model_name": "test"}},
 			{Type: "assistant.delta", Payload: map[string]any{"text": `{"reason":"private","report_markdown":"数据库\n`}},
 			{Type: "assistant.delta", Payload: map[string]any{"text": `正常\u4e`}},
@@ -112,18 +113,33 @@ func TestInspectionDebugLiveProgress(t *testing.T) {
 				return inspection.ExecutionResult{}, err
 			}
 		}
-		p, err := service.DebugProgress(user, scope, id, "actor")
+		p, err := service.DebugProgress(user, scope, id, "actor", "")
+		delta, deltaErr := service.DebugProgress(user, scope, id, "actor", p.Cursor)
+		if deltaErr != nil || len(delta.Steps) != 0 || delta.Cursor != p.Cursor {
+			t.Fatalf("incremental: %+v %v", delta, deltaErr)
+		}
+		if err := events.AppendEvent(ctx, engine.Event{ExecutionID: execution, ActorID: task.CreatedBy, ScopeID: scope, Timestamp: time.Now(), Sequence: 7, Type: "assistant.delta", Payload: map[string]any{"text": "00"}}); err != nil {
+			t.Fatal(err)
+		}
+		next, errNext := service.DebugProgress(user, scope, id, "actor", delta.Cursor)
+		if errNext != nil || len(next.Steps) != 1 || next.Steps[0].Type != "report" || next.Steps[0].Text != "数据库\n正常一" {
+			t.Fatalf("changed draft: %+v %v", next, errNext)
+		}
 		body, _ := json.Marshal(p)
-		if err != nil || p.Status != "running" || len(p.Steps) != 5 || p.Steps[4].Text != "数据库\n正常" || strings.Contains(string(body), "private") {
+		if err != nil || p.Status != "running" || len(p.Steps) != 5 || p.Steps[4].Text != "数据库\n正常" || strings.Contains(string(body), "private") || p.Steps[1].CallID != "db1" || !strings.Contains(p.Steps[1].Input, "db") || !strings.Contains(p.Steps[2].Output, "ready") || p.Steps[2].Duration == nil || *p.Steps[2].Duration != 23 {
 			t.Errorf("live progress: %s %v", body, err)
 		}
-		return inspection.ExecutionResult{ReportMarkdown: "报告完成", ResultLevel: inspection.ResultNormal, ExecutionIDs: []string{execution}, TargetStates: []inspection.TargetState{{ResourceID: target, Status: "succeeded", ExecutionID: execution, EvidenceIDs: []string{"e1"}}}}, nil
+		return inspection.ExecutionResult{ReportMarkdown: "报告完成", NotificationRequested: true, NotificationReason: "日报", ResultLevel: inspection.ResultNormal, ExecutionIDs: []string{execution}, TargetStates: []inspection.TargetState{{ResourceID: target, Status: "succeeded", ExecutionID: execution, EvidenceIDs: []string{"e1"}}}}, nil
 	})
 	if claimed, err := inspection.NewWorker(store, runner, "worker", time.Minute).Process(ctx, job); err != nil || !claimed {
 		t.Fatalf("worker: %v %v", claimed, err)
 	}
-	p, err := service.DebugProgress(user, scope, id, "actor")
-	if err != nil || p.Status != "succeeded" || p.Report != "报告完成" || len(p.Steps) != 4 {
+	p, err := service.DebugProgress(user, scope, id, "actor", "")
+	if err != nil || p.Status != "succeeded" || p.Event == nil || p.Event.Content != "报告完成" || p.Event.Trigger != "debug" || p.Event.ActorID != "actor" || p.Event.ID != id || !p.Event.Notify || len(p.Steps) != 4 {
 		t.Fatalf("final: %+v %v", p, err)
+	}
+	var count int
+	if err := pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM inspection_events)+(SELECT count(*) FROM inspection_run_notifications)").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("debug leaked: %v %v", count, err)
 	}
 }

@@ -6,10 +6,17 @@
     CheckCircle2,
     AlertCircle,
     Wrench,
+    BookOpen,
+    ChevronRight,
     Bot
   } from 'lucide-svelte';
   import ModalDialog from '../../components/ModalDialog.svelte';
-  import { api, ApiError, type InspectionDebugProgress } from '../../lib/api';
+  import {
+    api,
+    ApiError,
+    type InspectionDebugStep,
+    type InspectionDebugProgress
+  } from '../../lib/api';
   import { errorMessage } from '../../lib/errorMessage';
   import { renderDiagnosisMarkdown } from '../diagnosis/diagnosisMarkdown';
 
@@ -17,8 +24,9 @@
   export let disabled: boolean;
   export let debugging = false;
   export let submit: () => Promise<{ run_id: string }>;
-  export let onFinished: () => void;
 
+  import { fieldLabels, eventKeys } from './inspectionEvent';
+  import { mergeDebugSteps } from './inspectionHistory';
   const labels = {
     queued: '排队中',
     running: '巡检中',
@@ -32,11 +40,36 @@
   let reconnecting = false;
   let stream: HTMLDivElement | undefined;
   let follow = true;
+  let clock = Date.now();
+  let ticker: ReturnType<typeof setInterval> | undefined;
+  $: if (visible && debugging) {
+    if (!ticker) ticker = setInterval(() => (clock = Date.now()), 250);
+  } else {
+    clearInterval(ticker);
+    ticker = undefined;
+  }
+  function elapsed(step: InspectionDebugStep, now: number) {
+    const ms =
+      step.duration_ms ??
+      (step.at && /\.(requested|started)$/.test(step.type)
+        ? Math.max(0, now - Date.parse(step.at))
+        : undefined);
+    if (ms == null || !Number.isFinite(ms)) return '—';
+    return ms < 1000 ? ms + ' ms' : Number((ms / 1000).toFixed(2)) + ' s';
+  }
+  function stateLabel(type: string) {
+    if (type.endsWith('.completed')) return '已完成';
+    if (type.endsWith('.failed')) return '失败';
+    if (type.endsWith('.interrupted')) return '未完成';
+    return '执行中';
+  }
+
   let timer: ReturnType<typeof setTimeout>;
   const requests = new AbortController();
   const { signal } = requests;
 
   onDestroy(() => {
+    clearInterval(ticker);
     requests.abort();
     clearTimeout(timer);
   });
@@ -85,15 +118,19 @@
       const next = await api.inspectionDebugProgress(
         scopeId,
         id,
-        AbortSignal.any([signal, AbortSignal.timeout(15000)])
+        AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+        progress?.cursor
       );
       if (signal.aborted) return;
       reconnecting = false;
-      progress = next;
+      progress = {
+        ...next,
+        steps: mergeDebugSteps(progress?.steps ?? [], next)
+      };
       void scrollToLatest();
       if (next.status !== 'queued' && next.status !== 'running') {
         debugging = false;
-        onFinished();
+
         return;
       }
     } catch (e) {
@@ -101,7 +138,7 @@
       if (e instanceof ApiError && [400, 401, 403, 404].includes(e.status)) {
         error =
           errorMessage(e, '无法读取调试进度') +
-          '。巡检可能仍在执行，请在观测页面核实。';
+          '。调试可能仍在执行，请检查当前权限。';
         debugging = false;
         return;
       }
@@ -138,7 +175,7 @@
   <ModalDialog
     title="巡检调试详情"
     description="本次调试不保存任务、不发送通知"
-    size="large"
+    size="wide"
     dialogClass="inspection-debug-dialog"
     autoHeight={false}
     overflowMode="clip"
@@ -156,61 +193,152 @@
           size={16}
         />{/if}
       {status}
+      {#if progress?.executor_name}<small>执行人 {progress.executor_name}</small
+        >{/if}
       {#if reconnecting}<small>进度连接中断，正在重连</small>{/if}
     </strong>
-    <div
-      class="debug-stream"
-      bind:this={stream}
-      on:scroll={(event) => {
-        const el = event.currentTarget;
-        follow = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-      }}
-    >
-      {#if progress?.status === 'queued' && !error}<p>
-          等待巡检执行器接收任务
-        </p>{/if}
-      {#if progress?.status === 'running' && !progress.steps.length && !error}<p
-        >
-          正在准备巡检目标
-        </p>{/if}
-      {#each progress?.steps ?? [] as step}
-        {#if step.type === 'report'}
-          <h3>{step.batch ?? ''} 报告草稿</h3>
+    <div class="debug-body" class:complete={!!progress?.event}>
+      <div
+        class="debug-stream"
+        bind:this={stream}
+        on:scroll={(event) => {
+          const el = event.currentTarget;
+          follow = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+        }}
+      >
+        {#if progress?.status === 'queued' && !error}<p>
+            等待巡检执行器接收任务
+          </p>{/if}
+        {#if progress?.status === 'running' && !progress.steps.length && !error}<p
+          >
+            正在准备巡检目标
+          </p>{/if}
+        {#each progress?.steps ?? [] as step, index (step.sequence ?? step.type + index)}
+          {#if step.type === 'report'}
+            <h3>报告草稿</h3>
+            <div class="diagnosis-markdown">
+              {@html renderDiagnosisMarkdown(step.text)}
+            </div>
+          {:else if step.type === 'assistant.progress'}
+            <p>{step.text}</p>
+          {:else}
+            {@const model = step.type.startsWith('model.')}
+            {@const knowledge = step.type.startsWith('knowledge.')}
+            <details
+              class="debug-step"
+              on:toggle={(e) => {
+                if (e.currentTarget.open) follow = false;
+              }}
+            >
+              <summary>
+                <ChevronRight size={13} class="chevron" />
+                {#if model}<Bot size={15} />{:else if knowledge}<BookOpen
+                    size={14}
+                  />{:else}<Wrench size={14} />{/if}
+                <span class="action"
+                  >{model
+                    ? '模型分析'
+                    : knowledge
+                      ? '检索知识'
+                      : '调用工具'}</span
+                >
+                <span
+                  class="purpose"
+                  data-tooltip={[step.tool, step.text]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  >{[step.tool, step.text].filter(Boolean).join(' · ')}</span
+                >
+                <span
+                  class:done={step.type.endsWith('.completed')}
+                  class:failed={step.type.endsWith('.failed')}
+                  >{stateLabel(step.type)}</span
+                >
+                <small>{elapsed(step, clock)}</small>
+              </summary>
+              <div class="debug-detail">
+                {#if model}
+                  <div>
+                    <small>模型信息</small>
+                    <pre>{[
+                        step.provider,
+                        step.text,
+                        step.iteration ? '第 ' + step.iteration + ' 轮' : ''
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}</pre>
+                  </div>
+                  <div>
+                    <small>分析结果</small>
+                    <pre>{step.output ??
+                        (step.has_tool_calls == null
+                          ? stateLabel(step.type)
+                          : step.has_tool_calls
+                            ? '发起调用'
+                            : '生成回答')}{step.input_tokens != null
+                        ? '\n输入 ' + step.input_tokens + ' tokens'
+                        : ''}{step.output_tokens != null
+                        ? ' · 输出 ' + step.output_tokens + ' tokens'
+                        : ''}</pre>
+                  </div>
+                {:else}
+                  <div>
+                    <small>入参</small>
+                    <pre>{step.input ?? '暂无入参'}</pre>
+                  </div>
+                  <div>
+                    <small>出参</small>
+                    <pre>{step.output ??
+                        (step.type.endsWith('.requested')
+                          ? '等待返回'
+                          : '暂无出参')}</pre>
+                  </div>
+                {/if}
+              </div>
+            </details>
+          {/if}
+        {/each}
+        {#if failed}
+          <p class="failed" role="alert">
+            {error ||
+              (progress?.error_code === 'timeout'
+                ? '巡检超时，请检查目标响应或调整超时时间。'
+                : progress?.error_message || status)}
+          </p>
+        {/if}
+        {#if progress?.report_markdown}
+          <h3>{failed ? '部分报告' : '巡检报告'}</h3>
           <div class="diagnosis-markdown">
-            {@html renderDiagnosisMarkdown(step.text)}
-          </div>
-        {:else if step.type === 'assistant.progress'}
-          <p>{step.batch ?? ''} {step.text}</p>
-        {:else}
-          <div class="debug-step" class:failed={step.type.endsWith('.failed')}>
-            {#if step.type === 'model.started'}
-              <Bot size={15} />{step.batch ?? ''} 模型分析 {step.text}
-            {:else}
-              <Wrench size={14} />{step.batch ?? ''}
-              {step.type.endsWith('.failed')
-                ? '调用失败'
-                : step.type.endsWith('.completed')
-                  ? '调用完成'
-                  : '调用工具'}
-              {step.tool ?? ''}
-              {step.text}
-            {/if}
+            {@html renderDiagnosisMarkdown(progress.report_markdown)}
           </div>
         {/if}
-      {/each}
-      {#if failed}
-        <p class="failed" role="alert">
-          {error ||
-            (progress?.error_code === 'timeout'
-              ? '巡检超时，请检查目标响应或调整超时时间。'
-              : progress?.error_message || status)}
-        </p>
-      {/if}
-      {#if progress?.report_markdown}
-        <h3>{failed ? '部分报告' : '巡检报告'}</h3>
-        <div class="diagnosis-markdown">
-          {@html renderDiagnosisMarkdown(progress.report_markdown)}
-        </div>
+      </div>
+      {#if progress?.event}
+        {@const result = progress.event}
+        <aside aria-label="巡检事件预览">
+          <h3>巡检事件 <small>调试预览</small></h3>
+          <dl>
+            {#each eventKeys as key}
+              <dt>{fieldLabels[key]} <code>{key}</code></dt>
+              <dd>
+                {#if key === 'content'}<div class="diagnosis-markdown">
+                    {@html renderDiagnosisMarkdown(result.content)}
+                  </div>
+                {:else if key === 'unchecked'}{result.unchecked.join('\n') ||
+                    '无'}
+                {:else if key === 'labels'}{Object.entries(result.labels)
+                    .map(([k, v]) => k + '=' + v)
+                    .join(' · ') || '无'}
+                {:else if key === 'tid' && !result.tid}尚未保存
+                {:else if key === 'notify'}{result.notify ? '是' : '否'}
+                {:else if key === 'ctime'}{new Date(
+                    result.ctime
+                  ).toLocaleString()}
+                {:else}{result[key] || (result[key] === 0 ? '0' : '—')}{/if}
+              </dd>
+            {/each}
+          </dl>
+        </aside>
       {/if}
     </div>
   </ModalDialog>
@@ -222,8 +350,7 @@
   }
   .debug-actions,
   .debug-result,
-  .debug-status,
-  .debug-step {
+  .debug-status {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -262,13 +389,140 @@
     line-height: 1.6;
     padding: 8px 8px 8px 0;
   }
+  .debug-body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    container-type: inline-size;
+  }
+  .debug-body.complete {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .debug-stream,
+  aside {
+    min-width: 0;
+    scrollbar-width: thin;
+  }
   .debug-step {
     font-size: 12px;
     color: var(--theme-fg-muted);
-    padding: 4px 0;
+    border-bottom: 1px solid var(--theme-divider);
   }
-  .debug-step :global(svg) {
+  summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    padding: 7px 3px;
+    white-space: nowrap;
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary :global(svg) {
     flex: none;
+    color: var(--theme-action);
+  }
+  details[open] :global(.chevron) {
+    transform: rotate(90deg);
+  }
+  .purpose {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+  summary small {
+    min-width: 48px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .action {
+    color: var(--theme-fg);
+    font-weight: 600;
+  }
+  .done {
+    color: var(--theme-accent);
+  }
+  .debug-detail {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 0 4px 8px 20px;
+  }
+  pre {
+    background: var(--theme-bg-surface);
+    padding: 8px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 210px;
+    overflow: auto;
+    margin: 3px 0;
+    color: var(--theme-fg);
+    font-size: 11px;
+    border: 1px solid var(--theme-border);
+    border-radius: 5px;
+  }
+  aside {
+    overflow: auto;
+    border-left: 1px solid var(--theme-border);
+    padding: 0 12px 12px 16px;
+    font-size: 12px;
+  }
+  aside h3 {
+    margin: 8px 0;
+  }
+  aside small,
+  dt code {
+    font-size: 11px;
+    color: var(--theme-fg-muted);
+    font-weight: 400;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    margin: 0;
+    align-items: baseline;
+  }
+  dt,
+  dd {
+    padding: 6px 0;
+    overflow-wrap: anywhere;
+  }
+  dt {
+    padding-right: 12px;
+    font-weight: 600;
+  }
+  dd {
+    margin: 0;
+    white-space: pre-wrap;
+    min-width: 0;
+  }
+  dd .diagnosis-markdown {
+    white-space: normal;
+    overflow: auto;
+  }
+  @container (max-width:850px) {
+    .debug-detail {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 800px) {
+    .debug-body.complete {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
+    }
+    aside {
+      border-left: none;
+      border-top: 1px solid var(--theme-border);
+      padding: 0 4px;
+    }
+    dt code {
+      display: block;
+    }
   }
   .failed {
     color: var(--theme-danger);

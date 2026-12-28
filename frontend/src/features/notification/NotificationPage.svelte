@@ -82,17 +82,51 @@
   ];
   let ruleActiveDatesText = '';
   let rulePriority = 0;
-  let ruleSubjectTemplate =
-    'OpsSeek 巡检 · {{ .Task.Name }} · {{ .Result.LevelLabel }}';
-  let ruleBodyTemplate =
-    '# {{ .Task.Name }}\n\n结果级别：{{ .Result.LevelLabel }}\n\n{{ .Result.Reason }}\n\n{{ .Result.Content }}';
+  const defaultSubject = 'OpsSeek 巡检 · {{task}} · {{level}}';
+  const defaultBody =
+    '# {{task}} · {{level}}\n\n{{content}}\n\n未核实项\n{{unchecked}}';
+  let ruleSubjectTemplate = defaultSubject;
+  let ruleBodyTemplate = defaultBody;
   let ruleChannelIds: string[] = [];
   let ruleChannelTemplates: InspectionNotificationRule['channel_templates'] =
     [];
-  const notificationTemplateHelp = `支持 Go 模板语法：变量、条件和循环。模板在保存时校验，运行后会渲染为投递快照。
-根变量：.Task、.Scope、.Run、.Result、.Targets、.Events。
-常用字段：{{ .Task.Name }}、{{ .Scope.Type }}、{{ .Run.WindowStart }}、{{ .Result.Content }}、{{ .Result.LevelLabel }}。
-示例：{{ if eq .Result.Level "critical" }}立即处理{{ end }}；{{ range .Events }}- [{{ .Level }}] {{ .Title }}{{ end }}`;
+  import { fieldLabels } from '../inspection/inspectionEvent';
+  const fieldOptions = Object.entries(fieldLabels).map(([value, label]) => ({
+    value,
+    label
+  }));
+  const notificationTemplateHelp = fieldOptions
+    .map(({ label, value }) => label + ' {{' + value + '}}')
+    .join(' · ');
+  const examples: Partial<Record<InspectionRuleCondition['field'], string>> = {
+    level: 'warning, critical',
+    scope: 'platform, team, project',
+    trigger: 'schedule, manual',
+    status: 'succeeded',
+    duration: '毫秒，例如 30000',
+    notify: 'true, false',
+    ctime: '2026-12-29'
+  };
+  const opLabels: Record<InspectionRuleCondition['operator'], string> = {
+    equals: '等于',
+    not_equals: '不等于',
+    contains: '包含',
+    not_contains: '不包含',
+    prefix: '前缀',
+    suffix: '后缀',
+    gt: '大于',
+    gte: '大于等于',
+    lt: '小于',
+    lte: '小于等于'
+  };
+  const operators = Object.entries(opLabels).map(([value, label]) => ({
+    value,
+    label
+  }));
+  const textOperators = operators.slice(0, 6);
+  const durationOperators = operators.filter(({ value }) =>
+    ['equals', 'not_equals', 'gt', 'gte', 'lt', 'lte'].includes(value)
+  );
   let notificationRecords: NotificationRecord[] = [];
   let recordsLoading = false;
   let recordsLoadingMore = false;
@@ -236,7 +270,7 @@
   function newCondition(): InspectionRuleCondition {
     return {
       join_with_previous: 'all',
-      field: 'result_level',
+      field: 'level',
       operator: 'equals',
       values: ['warning'],
       value_match: 'any'
@@ -275,10 +309,8 @@
     ruleActiveDays = ['workday', 'non_workday', 'holiday', 'specific_date'];
     ruleActiveDatesText = '';
     rulePriority = 0;
-    ruleSubjectTemplate =
-      'OpsSeek 巡检 · {{ .Task.Name }} · {{ .Result.LevelLabel }}';
-    ruleBodyTemplate =
-      '# {{ .Task.Name }}\n\n结果级别：{{ .Result.LevelLabel }}\n\n{{ .Result.Reason }}\n\n{{ .Result.Content }}';
+    ruleSubjectTemplate = defaultSubject;
+    ruleBodyTemplate = defaultBody;
     ruleChannelIds = [];
     ruleChannelTemplates = [];
   }
@@ -311,12 +343,9 @@
   ];
   function conditionText(condition: InspectionRuleCondition) {
     const field =
-      condition.field === 'scope_type'
-        ? '任务层级'
-        : condition.field === 'result_level'
-          ? '结果级别'
-          : `任务标签 ${condition.label_key || ''}`;
-    return `${field} ${condition.operator} ${condition.values.join('、')}`;
+      fieldLabels[condition.field] +
+      (condition.label_key ? ' ' + condition.label_key : '');
+    return `${field} ${opLabels[condition.operator]} ${condition.values.join('、')}`;
   }
   function updateRuleChannels(nextIDs: string[]) {
     ruleChannelIds = nextIDs;
@@ -782,25 +811,21 @@
                         field: eventValue(
                           event
                         ) as InspectionRuleCondition['field'],
-                        label_key:
-                          eventValue(event) === 'task_label'
-                            ? condition.label_key
-                            : ''
+                        label_key: '',
+                        values: [],
+                        operator: 'equals',
+                        value_match: 'any'
                       })}
-                    options={[
-                      { value: 'result_level', label: '结果级别' },
-                      { value: 'scope_type', label: '任务层级' },
-                      { value: 'task_label', label: '任务标签' }
-                    ]}
+                    options={fieldOptions}
                     ariaLabel="条件字段"
                   />
-                  {#if condition.field === 'task_label'}<TextInput
+                  {#if condition.field === 'labels'}<TextInput
                       value={condition.label_key ?? ''}
                       on:input={(event) =>
                         updateCondition(index, {
                           label_key: eventValue(event)
                         })}
-                      placeholder="标签键，例如 env"
+                      placeholder="标签键（可选）"
                       ariaLabel="标签键"
                     />{/if}
                   <DropdownSelect
@@ -810,14 +835,9 @@
                         index,
                         eventValue(event) as InspectionRuleCondition['operator']
                       )}
-                    options={[
-                      { value: 'equals', label: '等于' },
-                      { value: 'not_equals', label: '不等于' },
-                      { value: 'contains', label: '包含' },
-                      { value: 'not_contains', label: '不包含' },
-                      { value: 'prefix', label: '前缀' },
-                      { value: 'suffix', label: '后缀' }
-                    ]}
+                    options={condition.field === 'duration'
+                      ? durationOperators
+                      : textOperators}
                     ariaLabel="条件运算符"
                   />
                   <TextInput
@@ -829,9 +849,8 @@
                           .map((value: string) => value.trim())
                           .filter(Boolean)
                       })}
-                    placeholder={condition.field === 'result_level'
-                      ? 'warning, critical'
-                      : '多个值以逗号分隔'}
+                    placeholder={examples[condition.field] ??
+                      '多个值以逗号分隔'}
                     ariaLabel="条件值"
                   />
                   <DropdownSelect

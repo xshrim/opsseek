@@ -181,7 +181,7 @@ func TestTargetLoadDistinguishesValidationAvailabilityAndAccess(t *testing.T) {
 	if _, err := load.Invoke(t.Context(), args); !errors.Is(err, ErrTargetDisabled) {
 		t.Fatalf("disabled %v", err)
 	}
-	if state := req.Context.coverage.snapshot(false, false)[0]; state.ErrorCode != "target_disabled" {
+	if state := req.Context.coverage.snapshot(false)[0]; state.ErrorCode != "target_disabled" {
 		t.Fatalf("coverage %+v", state)
 	}
 }

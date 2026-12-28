@@ -1,4 +1,74 @@
-import { api, type InspectionRun, type ExecutionEvidence } from '../../lib/api';
+import {
+  api,
+  type InspectionDebugProgress,
+  type InspectionDebugStep,
+  type InspectionRun,
+  type ExecutionEvidence
+} from '../../lib/api';
+
+function pending(step: InspectionDebugStep) {
+  return step.type.endsWith('.requested') || step.type === 'model.started';
+}
+
+export function mergeDebugSteps(
+  previous: InspectionDebugStep[],
+  next: InspectionDebugProgress
+) {
+  const steps = previous.filter((s) => s.type !== 'report');
+  let draft = previous.find((s) => s.type === 'report');
+  for (const step of next.steps) {
+    if (step.type === 'report') {
+      draft = step;
+      continue;
+    }
+    if (step.type === 'model.started') draft = undefined;
+    if (
+      step.sequence !== undefined &&
+      steps.some((s) => s.sequence === step.sequence)
+    )
+      continue;
+    if (step.type.endsWith('.completed') || step.type.endsWith('.failed')) {
+      const kind = step.type.split('.')[0];
+      const index = steps.findIndex(
+        (s) =>
+          pending(s) &&
+          s.type.startsWith(kind + '.') &&
+          (kind === 'model'
+            ? s.iteration === step.iteration
+            : step.call_id
+              ? s.call_id === step.call_id && s.iteration === step.iteration
+              : !s.call_id && s.tool === step.tool)
+      );
+      if (index >= 0) {
+        const start = steps[index];
+        const elapsed =
+          step.at && start.at
+            ? Math.max(0, Date.parse(step.at) - Date.parse(start.at))
+            : undefined;
+        steps[index] = {
+          ...start,
+          ...step,
+          sequence: start.sequence,
+          at: start.at,
+          text: start.text || step.text,
+          output:
+            step.output ||
+            (step.type === 'model.failed' ? step.text : undefined),
+          duration_ms: step.duration_ms ?? elapsed
+        };
+        continue;
+      }
+    }
+    steps.push(step);
+  }
+  if (next.status === 'running' && draft) steps.push(draft);
+  if (next.status !== 'running' && next.status !== 'queued') {
+    return steps.map((s) =>
+      pending(s) ? { ...s, type: s.type.split('.')[0] + '.interrupted' } : s
+    );
+  }
+  return steps;
+}
 
 export function activeRun(run: InspectionRun) {
   return run.status === 'queued' || run.status === 'running';
@@ -25,8 +95,7 @@ export function mergeRuns(
 export async function readActiveRuns(
   scope: string,
   runs: InspectionRun[],
-  signal: AbortSignal,
-  currentOnly = false
+  signal: AbortSignal
 ) {
   const ids = runs.filter(activeRun).map((run) => run.id);
   const updates: InspectionRun[] = [];
@@ -35,8 +104,7 @@ export async function readActiveRuns(
     signal.throwIfAborted();
     const page = await api.inspectionRuns(scope, {
       runIds: batch,
-      signal,
-      ...(currentOnly ? { currentOnly } : {})
+      signal
     });
     updates.push(...page.items);
   }

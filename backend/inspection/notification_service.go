@@ -1,0 +1,337 @@
+package inspection
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"opsseek/backend/authorization"
+	"opsseek/backend/notification"
+	"opsseek/backend/pagination"
+	"opsseek/backend/secret"
+)
+
+type NotificationTester interface {
+	Send(context.Context, string, map[string]string, string, string) (int, string, time.Duration, error)
+}
+
+type encryptedChannel struct {
+	Channel    NotificationChannel
+	Ciphertext []byte
+	KeyVersion string
+}
+
+type notificationChannelStore interface {
+	CreateConfiguredChannel(context.Context, NotificationChannel, []byte, string, string) (NotificationChannel, error)
+	ListConfiguredChannelsPage(context.Context, string, string, int, int) (Page[encryptedChannel], error)
+	GetConfiguredChannel(context.Context, string, string) (encryptedChannel, error)
+	UpdateConfiguredChannel(context.Context, NotificationChannel, []byte, string, string) (NotificationChannel, error)
+	DeleteConfiguredChannel(context.Context, string, string) error
+	ReserveChannelTest(context.Context, string) error
+	GetAccessibleConfiguredChannel(context.Context, string, string) (encryptedChannel, error)
+}
+
+type notificationRuleStore interface {
+	GetNotificationRule(context.Context, string, string) (NotificationRule, error)
+	CreateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
+	UpdateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
+	ListNotificationRulesPage(context.Context, string, string, int, int) (Page[NotificationRule], error)
+
+	ListNotificationRecordsPage(context.Context, string, string, int, *pagination.Position) ([]NotificationRecord, bool, error)
+	DeleteNotificationRule(context.Context, string, string) error
+}
+
+type notificationStore interface {
+	notificationChannelStore
+	notificationRuleStore
+}
+
+type notificationService struct {
+	store     notificationStore
+	cipher    secret.Cipher
+	providers notification.ProviderRegistry
+	tester    NotificationTester
+}
+
+func newNotificationService(store notificationStore) notificationService {
+	return notificationService{store: store, providers: notification.DefaultProviderRegistry(), tester: NotifySender{}}
+}
+
+func (s *Service) WithNotificationSecurity(cipher secret.Cipher, providers notification.ProviderRegistry) *Service {
+	s.cipher = cipher
+	s.providers = providers
+	return s
+}
+
+func (s *notificationService) ListChannelsPage(ctx context.Context, scopeID, query string, page, pageSize int) (Page[NotificationChannel], error) {
+	if err := validateNotificationScope(ctx, scopeID); err != nil {
+		return Page[NotificationChannel]{}, err
+	}
+	store, err := s.channelStore()
+	if err != nil {
+		return Page[NotificationChannel]{}, err
+	}
+	result, err := store.ListConfiguredChannelsPage(ctx, scopeID, query, page, pageSize)
+	if err != nil {
+		return Page[NotificationChannel]{}, err
+	}
+	items := make([]NotificationChannel, 0, len(result.Items))
+	for _, item := range result.Items {
+		config, decryptErr := decryptNotificationConfig(s.cipher, item)
+		if decryptErr != nil {
+			return Page[NotificationChannel]{}, fmt.Errorf("decrypt notification channel configuration")
+		}
+		item.Channel.Config = s.providers.PublicConfig(item.Channel.Kind, config)
+		items = append(items, item.Channel)
+	}
+	return Page[NotificationChannel]{Items: items, Page: result.Page, PageSize: result.PageSize, Total: result.Total}, nil
+}
+
+func (s *notificationService) ListNotificationProviders(ctx context.Context, scopeID string) ([]NotificationProvider, error) {
+	if err := validateNotificationScope(ctx, scopeID); err != nil {
+		return nil, err
+	}
+	return s.providers.List(), nil
+}
+
+func (s *notificationService) CreateNotificationRule(ctx context.Context, input NotificationRule) (NotificationRule, error) {
+	rule, err := s.prepareNotificationRule(ctx, input)
+	if err != nil {
+		return NotificationRule{}, err
+	}
+	return s.store.CreateNotificationRule(ctx, rule)
+}
+
+func (s *notificationService) UpdateNotificationRule(ctx context.Context, id string, patch NotificationRulePatch) (NotificationRule, error) {
+	if err := validateNotificationScope(ctx, patch.ScopeID); err != nil {
+		return NotificationRule{}, err
+	}
+	store := s.store
+	current, err := store.GetNotificationRule(ctx, patch.ScopeID, id)
+	if err != nil {
+		return NotificationRule{}, err
+	}
+	rule, err := s.prepareNotificationRule(ctx, patch.apply(current))
+	if err != nil {
+		return NotificationRule{}, err
+	}
+	return store.UpdateNotificationRule(ctx, rule)
+}
+
+func (s *notificationService) ListNotificationRulesPage(ctx context.Context, scopeID, query string, page, pageSize int) (Page[NotificationRule], error) {
+	if err := validateNotificationScope(ctx, scopeID); err != nil {
+		return Page[NotificationRule]{}, err
+	}
+	return s.store.ListNotificationRulesPage(ctx, scopeID, query, page, pageSize)
+}
+
+func (s *notificationService) ListNotificationRecordsPage(ctx context.Context, scopeID, ruleID string, limit int, cursor *pagination.Position) ([]NotificationRecord, bool, error) {
+	if err := validateNotificationScope(ctx, scopeID); err != nil {
+		return nil, false, err
+	}
+	store := s.store
+	if cursor != nil && (cursor.CreatedAt.IsZero() || strings.TrimSpace(cursor.ID) == "") {
+		return nil, false, invalid("notification record cursor is invalid")
+	}
+	return store.ListNotificationRecordsPage(ctx, scopeID, ruleID, limit, cursor)
+}
+
+func (s *notificationService) DeleteNotificationRule(ctx context.Context, scopeID, id string) error {
+	if err := validateNotificationScope(ctx, scopeID); err != nil {
+		return err
+	}
+	return s.store.DeleteNotificationRule(ctx, id, scopeID)
+}
+
+func (s *notificationService) prepareNotificationRule(ctx context.Context, input NotificationRule) (NotificationRule, error) {
+	rule, err := normalizeNotificationRule(input)
+	if err != nil {
+		return NotificationRule{}, err
+	}
+	if err = validateNotificationScope(ctx, rule.ScopeID); err != nil {
+		return NotificationRule{}, err
+	}
+	channels, err := s.channelStore()
+	if err != nil {
+		return NotificationRule{}, err
+	}
+	for _, channelID := range rule.ChannelIDs {
+		channel, readErr := channels.GetAccessibleConfiguredChannel(ctx, channelID, rule.ScopeID)
+		if readErr != nil {
+			return NotificationRule{}, readErr
+		}
+		if channel.Channel.Status != "active" {
+			return NotificationRule{}, ErrConflict
+		}
+	}
+	return rule, nil
+}
+
+func (s *notificationService) CreateConfiguredChannel(ctx context.Context, item NotificationChannel, config map[string]string) (NotificationChannel, error) {
+	item.ScopeID, item.Name = strings.TrimSpace(item.ScopeID), strings.TrimSpace(item.Name)
+	item.Kind = strings.TrimSpace(item.Kind)
+	if err := validateNotificationScope(ctx, item.ScopeID); err != nil {
+		return NotificationChannel{}, err
+	}
+	if item.Name == "" || len(item.Name) > 120 {
+		return NotificationChannel{}, invalid("channel name must contain 1 to 120 characters")
+	}
+	if err := s.providers.Validate(item.Kind, config); err != nil {
+		return NotificationChannel{}, invalid(err.Error())
+	}
+	if item.Status == "" {
+		item.Status = "active"
+	}
+	if item.Status != "active" && item.Status != "disabled" {
+		return NotificationChannel{}, invalid("invalid channel status")
+	}
+	if item.RateLimitPerMinute == 0 {
+		item.RateLimitPerMinute = 30
+	}
+	if item.RateLimitPerMinute < 1 || item.RateLimitPerMinute > 600 {
+		return NotificationChannel{}, invalid("channel rate limit must be between 1 and 600 per minute")
+	}
+	store, err := s.channelStore()
+	if err != nil {
+		return NotificationChannel{}, err
+	}
+	ciphertext, keyVersion, hash, err := s.encryptConfig(config)
+	if err != nil {
+		return NotificationChannel{}, err
+	}
+	created, err := store.CreateConfiguredChannel(ctx, item, ciphertext, keyVersion, hash)
+	if err == nil {
+		created.Config = s.providers.PublicConfig(created.Kind, config)
+	}
+	return created, err
+}
+
+func (s *notificationService) UpdateConfiguredChannel(ctx context.Context, id string, patch NotificationChannelPatch) (NotificationChannel, error) {
+	scopeID := patch.ScopeID
+	if err := validateNotificationScope(ctx, scopeID); err != nil {
+		return NotificationChannel{}, err
+	}
+	store, err := s.channelStore()
+	if err != nil {
+		return NotificationChannel{}, err
+	}
+	current, err := store.GetConfiguredChannel(ctx, id, scopeID)
+	if err != nil {
+		return NotificationChannel{}, err
+	}
+	if current.Channel.ScopeID != scopeID {
+		return NotificationChannel{}, authorization.ErrForbidden
+	}
+	currentConfig, err := decryptNotificationConfig(s.cipher, current)
+	if err != nil {
+		return NotificationChannel{}, fmt.Errorf("decrypt notification channel configuration")
+	}
+	merged := s.providers.MergeConfig(current.Channel.Kind, currentConfig, patch.Config)
+	if err := s.providers.Validate(current.Channel.Kind, merged); err != nil {
+		return NotificationChannel{}, invalid(err.Error())
+	}
+	if patch.Name != nil {
+		name := strings.TrimSpace(*patch.Name)
+		if name == "" || len(name) > 120 {
+			return NotificationChannel{}, invalid("channel name must contain 1 to 120 characters")
+		}
+		current.Channel.Name = name
+	}
+	if patch.Status != nil {
+		if *patch.Status != "active" && *patch.Status != "disabled" {
+			return NotificationChannel{}, invalid("invalid channel status")
+		}
+		current.Channel.Status = *patch.Status
+	}
+	if patch.RateLimitPerMinute != nil {
+		if *patch.RateLimitPerMinute < 1 || *patch.RateLimitPerMinute > 600 {
+			return NotificationChannel{}, invalid("channel rate limit must be between 1 and 600 per minute")
+		}
+		current.Channel.RateLimitPerMinute = *patch.RateLimitPerMinute
+	}
+	ciphertext, keyVersion, hash, err := s.encryptConfig(merged)
+	if err != nil {
+		return NotificationChannel{}, err
+	}
+	updated, err := store.UpdateConfiguredChannel(ctx, current.Channel, ciphertext, keyVersion, hash)
+	if err != nil {
+		return NotificationChannel{}, err
+	}
+	updated.Config = s.providers.PublicConfig(updated.Kind, merged)
+	return updated, nil
+}
+
+func (s *notificationService) DeleteConfiguredChannel(ctx context.Context, scopeID, id string) error {
+	if err := validateNotificationScope(ctx, scopeID); err != nil {
+		return err
+	}
+	store, err := s.channelStore()
+	if err != nil {
+		return err
+	}
+	return store.DeleteConfiguredChannel(ctx, id, scopeID)
+}
+
+func (s *notificationService) TestConfiguredChannel(ctx context.Context, scopeID, id string) error {
+	if err := validateNotificationScope(ctx, scopeID); err != nil {
+		return err
+	}
+	store, err := s.channelStore()
+	if err != nil {
+		return err
+	}
+	item, err := store.GetConfiguredChannel(ctx, id, scopeID)
+	if err != nil {
+		return err
+	}
+	if item.Channel.Status != "active" {
+		return ErrConflict
+	}
+	config, err := decryptNotificationConfig(s.cipher, item)
+	if err != nil {
+		return fmt.Errorf("decrypt notification channel configuration")
+	}
+	if err := store.ReserveChannelTest(ctx, id); err != nil {
+		return err
+	}
+	if s.tester == nil {
+		return invalid("notification test sender is unavailable")
+	}
+	_, _, _, err = s.tester.Send(ctx, item.Channel.Kind, config, "OpsSeek notification test", "This is a test notification from OpsSeek.")
+	if err != nil {
+		return fmt.Errorf("notification channel test failed")
+	}
+	return nil
+}
+
+func (s *notificationService) channelStore() (notificationChannelStore, error) {
+	if s.cipher == nil {
+		return nil, invalid("notification configuration encryption is unavailable")
+	}
+	return s.store, nil
+}
+
+func (s *notificationService) encryptConfig(config map[string]string) ([]byte, string, string, error) {
+	encoded, err := json.Marshal(config)
+	if err != nil {
+		return nil, "", "", err
+	}
+	ciphertext, keyVersion, err := s.cipher.Encrypt(encoded)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("encrypt notification channel configuration")
+	}
+	hash := sha256.Sum256(encoded)
+	return ciphertext, keyVersion, hex.EncodeToString(hash[:]), nil
+}
+
+func validateNotificationScope(ctx context.Context, scopeID string) error {
+	filter, restricted := authorization.ScopeFilterFromContext(ctx)
+	if strings.TrimSpace(scopeID) == "" || !restricted || !filter.Allows(scopeID) {
+		return authorization.ErrForbidden
+	}
+	return nil
+}

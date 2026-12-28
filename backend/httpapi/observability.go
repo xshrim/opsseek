@@ -16,8 +16,8 @@ import (
 	"opsseek/backend/pagination"
 )
 
-func registerObservabilityRoutes(router chi.Router, query *observability.Query, requirePermission func(authorization.Permission) func(http.Handler) http.Handler) {
-	if query == nil {
+func registerObservabilityRoutes(router chi.Router, query *observability.Query, requirePermission func(authorization.Permission) func(http.Handler) http.Handler, access authorizationService) {
+	if query == nil || access == nil {
 		return
 	}
 	guard := func(next http.Handler) http.Handler { return next }
@@ -25,10 +25,30 @@ func registerObservabilityRoutes(router chi.Router, query *observability.Query, 
 		guard = requirePermission(authorization.DiagnosisRead)
 	}
 	h := observabilityHandler{query: query}
+	router = router.With(guard)
+	guard = withInspectionVisibility(access)
 	router.With(guard).Get("/observability/executions", h.list(false))
 	router.With(guard).Get("/observability/executions/stream", h.list(true))
 	router.With(guard).Get("/observability/executions/{kind}/{id}", h.detail(false))
 	router.With(guard).Get("/observability/executions/{kind}/{id}/stream", h.detail(true))
+}
+
+func withInspectionVisibility(access authorizationService) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if access == nil {
+				writeError(w, r, http.StatusForbidden, "forbidden", "Execution access is unavailable")
+				return
+			}
+			filter, err := access.ResourceFilter(r.Context(), authorization.Subject{UserID: currentUser(r).ID}, authorization.InspectionManage)
+			if err != nil {
+				writeInternalError(w, r, "inspection visibility", err)
+				return
+			}
+			ctx := authorization.WithCapabilityFilter(r.Context(), authorization.ScopeFilter{Permission: authorization.InspectionManage, ScopeIDs: filter.ScopeIDs})
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
 }
 
 type observabilityHandler struct{ query *observability.Query }

@@ -16,10 +16,11 @@ import (
 )
 
 type stubInspectionHTTPService struct {
+	inspectionService
 	channelPage, channelSize int
 	createCalls              int
 	created                  inspection.Task
-	eventLevel               string
+	eventFilter              inspection.EventFilter
 	eventLimit               int
 	eventCursor              *pagination.Position
 	runFilter                inspection.RunFilter
@@ -31,7 +32,7 @@ func (s *stubInspectionHTTPService) CreateTask(_ context.Context, task inspectio
 	s.created = task
 	return task, nil
 }
-func (*stubInspectionHTTPService) ListTasksPage(context.Context, string, string, int, int) (inspection.Page[inspection.Task], error) {
+func (*stubInspectionHTTPService) ListTasksPage(context.Context, string, inspection.TaskFilter, int, int) (inspection.Page[inspection.Task], error) {
 	return inspection.Page[inspection.Task]{Items: []inspection.Task{}, Page: 1}, nil
 }
 func (*stubInspectionHTTPService) StartManualRun(context.Context, string, string, time.Time) (string, error) {
@@ -42,8 +43,8 @@ func (s *stubInspectionHTTPService) ListRunsPage(_ context.Context, _ string, fi
 	s.runFilter = filter
 	return []inspection.Run{{ID: "run-last", WindowStart: time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)}}, true, nil
 }
-func (s *stubInspectionHTTPService) ListEventsPage(_ context.Context, _ string, level string, limit int, cursor *pagination.Position) ([]inspection.Event, bool, error) {
-	s.eventLevel, s.eventLimit, s.eventCursor = level, limit, cursor
+func (s *stubInspectionHTTPService) ListEventsPage(_ context.Context, _ string, filter inspection.EventFilter, limit int, cursor *pagination.Position) ([]inspection.Event, bool, error) {
+	s.eventFilter, s.eventLimit, s.eventCursor = filter, limit, cursor
 	return []inspection.Event{}, false, nil
 }
 func (*stubInspectionHTTPService) Summary(context.Context, string) (inspection.Summary, error) {
@@ -73,6 +74,25 @@ func TestInspectionRejectsExplicitSelectionWithoutUsePermission(t *testing.T) {
 				t.Fatalf("response=%d createCalls=%d body=%s", response.Code, service.createCalls, response.Body.String())
 			}
 		})
+	}
+}
+
+func TestInspectionSchedulePreview(t *testing.T) {
+	for body, want := range map[string]int{`{"cron":"*/15 * * * *"}`: http.StatusOK, `{"cron":"0 30 9 * * *"}`: http.StatusBadRequest} {
+		req := httptest.NewRequest(http.MethodPost, "/inspection-tasks/schedule-preview", strings.NewReader(body))
+		res := httptest.NewRecorder()
+		previewInspectionSchedule(res, req)
+		if res.Code != want {
+			t.Fatalf("response=%d body=%s", res.Code, res.Body.String())
+		}
+		if want == http.StatusOK {
+			var preview struct {
+				Times []time.Time `json:"times"`
+			}
+			if err := json.Unmarshal(res.Body.Bytes(), &preview); err != nil || len(preview.Times) != 3 || preview.Times[0].Minute()%15 != 0 {
+				t.Fatalf("preview=%v err=%v", preview, err)
+			}
+		}
 	}
 }
 
@@ -121,13 +141,13 @@ func TestInspectionEventsUseBoundedFilteredPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/inspection-events?scope_id=scope-1&level=warning&limit=25&cursor="+cursorToken, nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/inspection-events?scope_id=scope-1&level=warning&level=notice&q=slow&content=latency&task=orders&limit=25&cursor="+cursorToken, nil)
 	response := httptest.NewRecorder()
 
 	handler.listEvents(response, request)
 
-	if response.Code != http.StatusOK || service.eventLevel != "warning" || service.eventLimit != 25 || service.eventCursor == nil || service.eventCursor.ID != "event-1" {
-		t.Fatalf("status=%d level=%q limit=%d cursor=%+v body=%s", response.Code, service.eventLevel, service.eventLimit, service.eventCursor, response.Body.String())
+	if response.Code != http.StatusOK || strings.Join(service.eventFilter.Levels, ",") != "warning,notice" || service.eventFilter.Query != "slow" || service.eventFilter.Content != "latency" || service.eventFilter.Task != "orders" || service.eventLimit != 25 || service.eventCursor == nil || service.eventCursor.ID != "event-1" {
+		t.Fatalf("status=%d filter=%+v limit=%d cursor=%+v body=%s", response.Code, service.eventFilter, service.eventLimit, service.eventCursor, response.Body.String())
 	}
 	if !strings.Contains(response.Body.String(), `"has_more":false`) || !strings.Contains(response.Body.String(), `"total":null`) || !strings.Contains(response.Body.String(), `"next":null`) {
 		t.Fatalf("event page payload = %s", response.Body.String())
@@ -237,5 +257,19 @@ func TestInspectionUpdateReturnsOK(t *testing.T) {
 	router.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), authenticatedUserContextKey{}, testDiagnosisHTTPUser)))
 	if w.Code != http.StatusOK || service.created.ID != "task-1" || service.createCalls != 0 {
 		t.Fatalf("status=%d task=%+v creates=%d", w.Code, service.created, service.createCalls)
+	}
+}
+
+func TestInspectionRejectsWritableVersionIDs(t *testing.T) {
+	h := inspectionHandler{}
+	for _, field := range []string{"expert_version_id", "expert_group_version_id", "skill_version_id"} {
+		for _, handle := range []http.HandlerFunc{h.createTask, h.updateTask, h.debugTask} {
+			request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("{\""+field+"\":\"override\"}"))
+			response := httptest.NewRecorder()
+			handle(response, request)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("%s: %d", field, response.Code)
+			}
+		}
 	}
 }

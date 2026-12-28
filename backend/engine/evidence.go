@@ -162,7 +162,7 @@ func filterStructuredCitations(raw string, clean func(string) string) string {
 			continue
 		}
 		switch field {
-		case "report_markdown", "reason", "notification_content", "facts", "statement", "unchecked", "inferences", "suggestions":
+		case "report_markdown", "reason", "facts", "statement", "unchecked", "inferences", "suggestions":
 		default:
 			continue
 		}

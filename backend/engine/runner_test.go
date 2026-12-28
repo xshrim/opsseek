@@ -421,16 +421,16 @@ func TestAgentLoadsToolsForResourceDiscoveredByScopeQuery(t *testing.T) {
 	}
 }
 
-func TestRuntimeCoverageRequirementFailsOnUnloadedTarget(t *testing.T) {
+func TestRuntimeAllowsUnusedTargets(t *testing.T) {
 	resolver := fakeRuntimeContextResolver{resolved: ResolvedContext{Resources: []ContextResource{{ID: "resource-1", ScopeID: "scope-1", Name: "one"}, {ID: "resource-2", ScopeID: "scope-1", Name: "two"}}}}
 	runtime := NewWithContext(fakeRunner{run: func(context.Context, Request) (Result, error) {
 		return Result{Status: StatusSucceeded, Output: "done"}, nil
 	}}, resolver, NewPolicyGateway(nil, 0, 0, 0))
-	result, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", Task: "inspect", Context: ContextRequest{ResourceIDs: []string{"resource-1", "resource-2"}, DynamicResources: true, RequireCoverage: true}})
+	result, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", Task: "inspect", Context: ContextRequest{ResourceIDs: []string{"resource-1", "resource-2"}, DynamicResources: true, TrackTargetStates: true}})
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	if result.Status != StatusFailed || result.ErrorCode != "target_coverage_incomplete" || len(result.TargetStates) != 2 {
+	if result.Status != StatusSucceeded || len(result.TargetStates) != 2 {
 		t.Fatalf("coverage result = %+v", result)
 	}
 }
@@ -447,8 +447,8 @@ func TestRuntimeDynamicCoverageRetainsUnavailableTarget(t *testing.T) {
 		}
 		return Result{Status: StatusSucceeded, Output: "done"}, nil
 	}}, resolver, NewPolicyGateway(nil, 0, 0, 0))
-	result, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", Task: "inspect", Context: ContextRequest{ResourceIDs: []string{"resource-1", "resource-2"}, DynamicResources: true, RequireCoverage: true}})
-	if err != nil || result.Status != StatusFailed || result.ErrorCode != "target_coverage_incomplete" || len(result.TargetStates) != 2 || result.TargetStates[1].ResourceID != "resource-2" || result.TargetStates[1].Status != "failed" {
+	result, err := runtime.Execute(context.Background(), Request{ScopeID: "scope-1", Task: "inspect", Context: ContextRequest{ResourceIDs: []string{"resource-1", "resource-2"}, DynamicResources: true, TrackTargetStates: true}})
+	if err != nil || result.Status != StatusSucceeded || len(result.TargetStates) != 2 || result.TargetStates[1].ResourceID != "resource-2" || result.TargetStates[1].Status != "failed" {
 		t.Fatalf("result=%+v err=%v, want both targets retained and unavailable one failed", result, err)
 	}
 }

@@ -306,6 +306,7 @@ it('keeps clear before search, applies exactly one time mode and clears every fi
   expect(
     document.querySelector('.clear-filter + .search-input-shell')
   ).toBeTruthy();
+  expect(document.querySelector('[aria-label="状态筛选"]')).toBeNull();
   const diagnosis = '[aria-label="执行类型"] button:first-child';
   expect(button(diagnosis)?.getAttribute('aria-pressed')).toBe('false');
   await click(diagnosis);
@@ -343,8 +344,7 @@ it('keeps clear before search, applies exactly one time mode and clears every fi
   expect(button(diagnosis)?.getAttribute('aria-pressed')).toBe('false');
   expect(list.mock.lastCall?.[1]).toEqual({
     q: '',
-    kinds: [],
-    status: ''
+    kinds: []
   });
   expect(button('.clear-filter')?.disabled).toBe(true);
 });

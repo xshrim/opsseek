@@ -314,7 +314,7 @@ func (r *Runtime) prepareKnowledgeContext(ctx context.Context, request *Request,
 		for _, id := range request.Context.ResourceIDs {
 			seenResources[id] = struct{}{}
 		}
-		if !request.Context.RequireCoverage && !request.RestrictTools && (request.Context.Targets == nil || !request.Context.Targets.delegated) {
+		if request.Purpose != PurposeInspection && !request.RestrictTools && (request.Context.Targets == nil || !request.Context.Targets.delegated) {
 			for _, id := range resourceIDs {
 				if _, exists := seenResources[id]; !exists {
 					request.Context.ResourceIDs = append(request.Context.ResourceIDs, id)

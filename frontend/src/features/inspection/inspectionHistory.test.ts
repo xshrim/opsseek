@@ -2,14 +2,91 @@ import { mount, tick, unmount } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api, type InspectionRun } from '../../lib/api';
 import {
+  mergeDebugSteps,
   mergeRuns,
   readActiveRuns,
   readEvidenceDirectory
 } from './inspectionHistory';
 import InspectionPage from './InspectionPage.svelte';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
+it('keeps the current draft until a new turn or completion', () => {
+  const a = { type: 'report', text: 'one' },
+    start = { type: 'model.started', text: 'model' },
+    b = { ...a, text: 'two' };
+  expect(mergeDebugSteps([a], { status: 'running', steps: [] })).toEqual([a]);
+  expect(mergeDebugSteps([a], { status: 'running', steps: [start] })).toEqual([
+    start
+  ]);
+  expect(mergeDebugSteps([a], { status: 'running', steps: [b] })).toEqual([b]);
+  expect(mergeDebugSteps([a], { status: 'succeeded', steps: [] })).toEqual([]);
+});
+
+it('pairs parallel calls by ID in request order and keeps incomplete calls distinct', () => {
+  const start = {
+    sequence: 1,
+    type: 'tool.requested',
+    call_id: 'a',
+    text: 'orders',
+    tool: 'db',
+    input: 'one'
+  };
+  const steps = mergeDebugSteps(
+    [
+      start,
+      { ...start, sequence: 2, call_id: 'b', text: 'payments' },
+      { type: 'model.started', text: 'model', iteration: 3, sequence: 3 }
+    ],
+    {
+      status: 'running',
+      steps: [
+        {
+          type: 'tool.failed',
+          call_id: 'b',
+          tool: 'db',
+          sequence: 4,
+          text: '',
+          output: 'timeout',
+          duration_ms: 0
+        }
+      ]
+    }
+  );
+  expect(steps).toHaveLength(3);
+  expect(steps[0]).toEqual(start);
+  expect(steps[1]).toMatchObject({
+    sequence: 2,
+    type: 'tool.failed',
+    text: 'payments',
+    output: 'timeout',
+    duration_ms: 0
+  });
+  const done = mergeDebugSteps(steps, {
+    status: 'succeeded',
+    steps: [
+      {
+        type: 'tool.completed',
+        call_id: 'a',
+        sequence: 5,
+        text: '',
+        duration_ms: 12,
+        output: 'ok'
+      }
+    ]
+  });
+  expect(done[0]).toMatchObject({
+    sequence: 1,
+    text: 'orders',
+    input: 'one',
+    duration_ms: 12,
+    output: 'ok'
+  });
+  expect(done[2].type).toBe('model.interrupted');
+});
 function run(id: string, status = 'running'): InspectionRun {
   return {
     id,
@@ -71,6 +148,13 @@ it('stops paging evidence when the scope changes', async () => {
 });
 
 it('defers evidence and Markdown until a report is opened and reuses its directory', async () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
   const target = document.createElement('div');
   document.body.append(target);
   const calls: string[] = [];
@@ -84,6 +168,7 @@ it('defers evidence and Markdown until a report is opened and reuses its directo
             {
               id: 'task',
               name: 'Demo',
+              labels: { env: 'prod' },
               scope_id: 'scope',
               status: 'active',
               target_scope_ids: [],
@@ -95,11 +180,14 @@ it('defers evidence and Markdown until a report is opened and reuses its directo
           ? [
               {
                 ...run('1', 'succeeded'),
+                trigger: 'schedule',
+                executor_name: '任务编辑者',
                 execution_ids: ['a'],
                 report_markdown: '**report**'
               },
               {
                 ...run('2', 'succeeded'),
+                executor_name: '手动操作人',
                 execution_ids: ['b'],
                 report_markdown: 'second'
               }
@@ -126,10 +214,31 @@ it('defers evidence and Markdown until a report is opened and reuses its directo
     await vi.waitFor(() =>
       expect(target.querySelector('[aria-label="展开 Demo"]')).toBeTruthy()
     );
+    const headers = Array.from(target.querySelectorAll('thead th')).slice(-7);
+    expect(headers.map((item) => item.textContent?.trim())).toEqual([
+      '任务',
+      '级别',
+      '计划',
+      '目标',
+      '标签',
+      '状态',
+      '操作'
+    ]);
+    const cells = Array.from(
+      target.querySelectorAll('tbody tr:first-child td')
+    );
+    expect(cells.at(-3)?.querySelector('.tag-list')?.textContent?.trim()).toBe(
+      'env=prod'
+    );
+    for (const cell of [...headers.slice(-2), ...cells.slice(-2)]) {
+      expect((cell as HTMLElement).style.textAlign).toBe('right');
+    }
     target
       .querySelector<HTMLButtonElement>('[aria-label="展开 Demo"]')
       ?.click();
     await vi.waitFor(() => expect(target.textContent).toContain('已加载 2 条'));
+    expect(target.textContent).toContain('自动巡检 · 执行人 任务编辑者');
+    expect(target.textContent).toContain('手动触发 · 执行人 手动操作人');
     expect(calls).toEqual([]);
     expect(target.querySelector('.inspection-report')).toBeNull();
     const summaries = [

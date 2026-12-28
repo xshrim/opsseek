@@ -156,7 +156,7 @@ func TestOrchestratorCreatesTraceableReportFromObservedEvidence(t *testing.T) {
 func TestOrchestratorPersistsDiagnosticTargetStatesWithoutRequiringCoverage(t *testing.T) {
 	store := newRecordingStore()
 	orchestrator := NewOrchestrator(&Service{store: store}, fakeEngine{execute: func(_ context.Context, request engine.Request) (engine.Result, error) {
-		if request.Context.RequireCoverage || !request.Context.TrackTargetStates {
+		if !request.Context.TrackTargetStates {
 			t.Fatalf("diagnosis context = %#v, want tracking without mandatory coverage", request.Context)
 		}
 		return engine.Result{Output: "只需分析相关目标。", TargetStates: []engine.TargetExecutionState{{ResourceID: "target-1", Status: "observed", ToolCalls: 1}}}, nil

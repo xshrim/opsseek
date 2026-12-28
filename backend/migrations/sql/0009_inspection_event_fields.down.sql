@@ -1,0 +1,10 @@
+DROP VIEW inspection_events;
+CREATE VIEW inspection_events AS
+SELECT id, task_id, task_snapshot->>'name' AS task_name,
+       (task_snapshot->>'revision')::bigint AS task_revision,
+       COALESCE(NULLIF(task_snapshot->'labels','null'::jsonb),'{}'::jsonb) AS task_labels,
+       scope_id, trigger, completed_at AS created_at,
+       result_level AS level, unchecked, report_markdown AS content,
+       notification_requested AS notify, notification_reason AS reason
+FROM inspection_runs
+WHERE status='succeeded' AND trigger<>'debug';

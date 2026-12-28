@@ -153,7 +153,9 @@ func (s *PostgresStore) ListExecutionEvidence(ctx context.Context, executionID, 
 
 func (s *PostgresStore) CanReadInspectionEvidence(ctx context.Context, executionID string, filter authorization.ScopeFilter) (bool, error) {
 	var scope string
-	err := s.pool.QueryRow(ctx, `SELECT scope_id FROM engine_executions WHERE execution_id=$1 AND purpose='inspection'`, executionID).Scan(&scope)
+	err := s.pool.QueryRow(ctx, `SELECT x.scope_id FROM engine_executions x JOIN inspection_runs r ON r.scope_id=x.scope_id
+ AND r.id=split_part(x.execution_id,':',2) WHERE x.execution_id=$1 AND x.purpose='inspection'
+ AND split_part(x.execution_id,':',1)='inspection' AND r.trigger<>'debug'`, executionID).Scan(&scope)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -196,7 +198,10 @@ func (s *PostgresStore) CanAccessExecution(ctx context.Context, executionID stri
 		return false, nil
 	}
 	var scopeID string
-	err := s.pool.QueryRow(ctx, `SELECT scope_id FROM engine_executions WHERE execution_id=$1`, executionID).Scan(&scopeID)
+	manage, _ := authorization.CapabilityFilterFromContext(ctx, authorization.InspectionManage)
+	err := s.pool.QueryRow(ctx, `SELECT x.scope_id FROM engine_executions x WHERE x.execution_id=$1
+ AND (x.purpose<>'inspection' OR (x.scope_id=ANY($2::text[]) AND split_part(x.execution_id,':',1)='inspection'
+ AND EXISTS (SELECT 1 FROM inspection_runs r WHERE r.scope_id=x.scope_id AND r.id=split_part(x.execution_id,':',2) AND r.trigger<>'debug')))`, executionID, manage.ScopeIDs).Scan(&scopeID)
 	if err == pgx.ErrNoRows {
 		return false, nil
 	}
@@ -381,6 +386,20 @@ func nullableTime(value time.Time) string {
 	return value.UTC().Format(time.RFC3339Nano)
 }
 
+// SafeToolDetail formats structured activity data for a bounded UI preview.
+func SafeToolDetail(value any) string {
+	switch value.(type) {
+	case map[string]any, []any:
+	default:
+		return ""
+	}
+	raw, err := json.MarshalIndent(redactValue(value), "", "  ")
+	if err != nil {
+		return ""
+	}
+	return truncateBytesUTF8(SafeDisplayText(string(raw)), 16<<10)
+}
+
 func redactValue(value any) any {
 	switch item := value.(type) {
 	case map[string]any:
@@ -442,43 +461,3 @@ func sensitiveValueKey(key string) bool {
 
 var _ EventStore = (*PostgresStore)(nil)
 var _ ToolCallStore = (*PostgresStore)(nil)
-
-// InspectionEvidence loads only verified summaries for the original execution,
-// resource and evidence triples recorded by finish_resource_check.
-func (s *PostgresStore) InspectionEvidence(ctx context.Context, scope string, refs []EvidenceReference) ([]EvidenceReference, error) {
-	filter, ok := authorization.ResourceUseFilterFromContext(ctx)
-	if !ok || len(refs) == 0 {
-		return nil, authorization.ErrForbidden
-	}
-	data, err := json.Marshal(refs)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.pool.Query(ctx, `SELECT e.id,e.execution_id,coalesce(e.resource_id,''),coalesce(e.knowledge_base_id,''),e.evidence_type,e.source,e.status,e.collected_at,e.summary
- FROM jsonb_to_recordset($1::jsonb) ref(id text,execution_id text,resource_id text)
- JOIN engine_execution_evidence e ON e.id=ref.id AND e.execution_id=ref.execution_id
- AND (ref.resource_id IS NULL OR (ref.resource_id=e.resource_id AND e.knowledge_base_id IS NULL))
- JOIN engine_executions x ON x.execution_id=e.execution_id AND x.purpose='inspection'
- JOIN resources r ON r.id=coalesce(e.knowledge_base_id,e.resource_id) AND r.deleted_at IS NULL AND r.status<>'disabled'
- WHERE e.scope_id=$2 AND e.status='succeeded' AND NOT e.partial
- AND (r.scope_id=ANY($3::text[]) OR r.id=ANY($4::text[])) ORDER BY e.collected_at,e.id`, data, scope, filter.ScopeIDs, filter.ResourceIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []EvidenceReference
-	for rows.Next() {
-		var e EvidenceReference
-		if err := rows.Scan(&e.ID, &e.ExecutionID, &e.ResourceID, &e.KnowledgeBaseID, &e.Type, &e.Source, &e.Status, &e.CollectedAt, &e.Summary); err != nil {
-			return nil, err
-		}
-		items = append(items, e)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(items) != len(refs) {
-		return nil, fmt.Errorf("inspection evidence missing or no longer authorized")
-	}
-	return items, nil
-}

@@ -141,12 +141,13 @@ func NewRouter(logger *slog.Logger, healthService *health.Service, build version
 				if access, ok := options.EngineEvents.(engine.ExecutionAccessStore); ok {
 					executionAccess = access
 				}
-				registerEngineEventRoutes(aiRouter, options.EngineEvents, executionAccess, requirePermission)
-				registerEngineToolRoutes(aiRouter, options.EngineToolCalls, executionAccess, requirePermission)
+				executionRouter := aiRouter.With(withInspectionVisibility(options.Authorization))
+				registerEngineEventRoutes(executionRouter, options.EngineEvents, executionAccess, requirePermission)
+				registerEngineToolRoutes(executionRouter, options.EngineToolCalls, executionAccess, requirePermission)
 				registerEngineEvidenceRoutes(aiRouter, options.EngineEvidence, requirePermission)
 				registerWorkflowRoutes(aiRouter, options.Resources, options.WorkflowRuns, options.WorkflowExecutor, options.EngineEvents, requirePermission)
 				registerKnowledgeRoutes(aiRouter, options.KnowledgeRetriever, options.KnowledgeIndexManager, requirePermission)
-				registerObservabilityRoutes(aiRouter, options.Observability, requirePermission)
+				registerObservabilityRoutes(aiRouter, options.Observability, requirePermission, options.Authorization)
 			}
 			if options.Identity != nil && options.Diagnosis != nil {
 				diagnosisRouter := router.With(authHandler{service: options.Identity}.requireAuth).With(requireAuthorizationConfigured(options.Authorization))

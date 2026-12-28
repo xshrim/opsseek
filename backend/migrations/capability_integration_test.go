@@ -237,7 +237,7 @@ func TestInspectionDeletePreservesRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := inspection.NewStore(pool)
-	task, err := store.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "任务", Description: "测试", Cron: "* * * * *", Status: inspection.TaskActive, Timeout: time.Minute, TargetLabels: map[string]string{}, MaxTokens: 1000, MaxToolCalls: 2}, "")
+	task, err := store.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "任务", Description: "测试", Cron: "* * * * *", Status: inspection.TaskActive, ProviderID: "channel", ModelName: "model", Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,12 @@ func TestInspectionDeletePreservesRuns(t *testing.T) {
 	if err := pool.QueryRow(ctx, `INSERT INTO resources(scope_id,kind,name) VALUES($1,'PostgreSQL','inspection-history') RETURNING id`, scope).Scan(&target); err != nil {
 		t.Fatal(err)
 	}
-	first, err := store.CreateManualRun(ctx, task, time.Now(), []string{target})
+	task.TargetResourceIDs = []string{target}
+	task, err = store.UpdateTask(ctx, task, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.CreateManualRun(ctx, task, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +262,7 @@ func TestInspectionDeletePreservesRuns(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("claim %v %v", ok, err)
 	}
-	second, err := store.CreateManualRun(ctx, task, time.Now().Add(time.Second), []string{target})
+	second, err := store.CreateManualRun(ctx, task, time.Now().Add(time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +272,7 @@ func TestInspectionDeletePreservesRuns(t *testing.T) {
 	if err = deleter.DeleteTask(ctx, scope, task.ID); err != nil {
 		t.Fatal(err)
 	}
-	if tasks, err := store.ListTasksPage(ctx, scope, "", 1, 10); err != nil || len(tasks.Items) != 0 || tasks.Total != 0 {
+	if tasks, err := store.ListTasksPage(ctx, scope, inspection.TaskFilter{}, 1, 10); err != nil || len(tasks.Items) != 0 || tasks.Total != 0 {
 		t.Fatalf("deleted task visible %v %v", tasks, err)
 	}
 	if run, _, _, err := store.GetRun(ctx, second); err != nil || run.Status != inspection.RunCancelled {
@@ -280,7 +285,7 @@ func TestInspectionDeletePreservesRuns(t *testing.T) {
 	if run, _, _, err := store.GetRun(ctx, first); err != nil || run.ReportMarkdown != "已完成" || run.Status != inspection.RunSucceeded {
 		t.Fatalf("lost report %v %v", run, err)
 	}
-	if _, err = store.CreateManualRun(ctx, task, time.Now(), nil); err == nil {
+	if _, err = store.CreateManualRun(ctx, task, time.Now()); err == nil {
 		t.Fatal("deleted task ran again")
 	}
 	if created, err := store.ScheduleDue(ctx, time.Now().Add(time.Hour)); err != nil || created != 0 {

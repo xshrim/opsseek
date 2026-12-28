@@ -28,7 +28,7 @@ func (s *timeoutStore) CompleteRun(ctx context.Context, _ Job, result ExecutionR
 
 type timeoutRunner struct{ t *testing.T }
 
-func (r timeoutRunner) Run(ctx context.Context, run Run, _ Task, _ []string, _ Checkpoint) (ExecutionResult, error) {
+func (r timeoutRunner) Run(ctx context.Context, run Run, _ Task, _ []string) (ExecutionResult, error) {
 	if run.Attempt != 2 {
 		r.t.Fatalf("retry attempt not passed to engine runner: %d", run.Attempt)
 	}
@@ -63,14 +63,14 @@ func (s *completedTargetsStore) CompleteRun(_ context.Context, _ Job, result Exe
 
 type reportOnlyRunner struct{ t *testing.T }
 
-func (r reportOnlyRunner) Run(_ context.Context, _ Run, _ Task, targets []string, _ Checkpoint) (ExecutionResult, error) {
-	if len(targets) > 0 {
-		r.t.Fatal("retry must not collect completed targets")
+func (r reportOnlyRunner) Run(_ context.Context, _ Run, _ Task, targets []string) (ExecutionResult, error) {
+	if len(targets) != 1 || targets[0] != "resource-1" {
+		r.t.Fatal("retry lost an authorized candidate")
 	}
 	return ExecutionResult{ReportMarkdown: "恢复报告"}, nil
 }
 
-func TestRetryWithAllTargetsSucceededRegeneratesReport(t *testing.T) {
+func TestRetryUsesFullCandidateScope(t *testing.T) {
 	store := &completedTargetsStore{}
 	claimed, err := NewWorker(store, reportOnlyRunner{t}, "worker", time.Minute).Process(context.Background(), "job")
 	if !claimed || err != nil {

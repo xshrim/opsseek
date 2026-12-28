@@ -240,11 +240,20 @@ describe('request', () => {
       )
     );
 
-    await api.inspectionEvents('scope-1', 'warning', 'opaque-token');
+    await api.inspectionEvents('scope-1', {
+      q: '慢',
+      task: '数据库',
+      content: '响应',
+      levels: ['warning', 'notice'],
+      cursor: 'opaque-token'
+    });
 
     const url = new URL(String(fetchMock.mock.calls[0][0]));
     expect(url.searchParams.get('scope_id')).toBe('scope-1');
-    expect(url.searchParams.get('level')).toBe('warning');
+    expect(url.searchParams.getAll('level')).toEqual(['warning', 'notice']);
+    expect(url.searchParams.get('q')).toBe('慢');
+    expect(url.searchParams.get('task')).toBe('数据库');
+    expect(url.searchParams.get('content')).toBe('响应');
     expect(url.searchParams.get('cursor')).toBe('opaque-token');
     expect(url.searchParams.get('limit')).toBe('50');
     document.querySelector('base')?.remove();

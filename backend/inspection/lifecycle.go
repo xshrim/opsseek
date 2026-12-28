@@ -10,13 +10,7 @@ func (s *Service) DeleteTask(ctx context.Context, scopeID, id string) error {
 	if scopeID == "" || !allowsScope(ctx, scopeID) {
 		return authorization.ErrForbidden
 	}
-	writer, ok := s.store.(interface {
-		DeleteTask(context.Context, string, string) error
-	})
-	if !ok {
-		return invalid("inspection task store is unavailable")
-	}
-	return writer.DeleteTask(ctx, scopeID, id)
+	return s.store.DeleteTask(ctx, scopeID, id)
 }
 
 func (s *store) DeleteTask(ctx context.Context, scopeID, id string) error {
@@ -28,7 +22,7 @@ func (s *store) DeleteTask(ctx context.Context, scopeID, id string) error {
 	if err = capability.Lock(ctx, tx); err != nil {
 		return err
 	}
-	tag, err := tx.Exec(ctx, `UPDATE inspection_tasks SET deleted_at=now(),status='disabled',updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL`, id, scopeID)
+	tag, err := tx.Exec(ctx, `UPDATE inspection_tasks SET deleted_at=now(),next_run_at=NULL,updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL`, id, scopeID)
 	if err != nil {
 		return mapError(err)
 	}

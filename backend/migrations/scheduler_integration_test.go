@@ -5,6 +5,7 @@ package migrations
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, second := inspection.NewStore(pool), inspection.NewStore(pool)
-	_, err := first.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "并发调度", Description: "状态报告", Status: inspection.TaskActive, Cron: "* * * * *", TargetLabels: map[string]string{}, TargetResourceIDs: []string{resource}, Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2}, "")
+	_, err := first.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "并发调度", Description: "状态报告", Status: inspection.TaskActive, ProviderID: "channel", ModelName: "model", Cron: "* * * * *", TargetResourceIDs: []string{resource}, Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,5 +225,37 @@ func TestCancelledSchedulerReleasesLock(t *testing.T) {
 			// PostgreSQL may still be processing the cancelled connection's disconnect.
 			time.Sleep(5 * time.Millisecond)
 		}
+	}
+}
+
+func TestScheduleDueIsolatesFailedTasksAcrossBatches(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := t.Context()
+	if err := Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	_, err := pool.Exec(ctx, `
+	WITH platform AS (SELECT id FROM scopes WHERE scope_type='platform' LIMIT 1),
+	resource AS (INSERT INTO resources(scope_id,kind,name) SELECT id,'PostgreSQL','schedule' FROM platform RETURNING id),
+	tasks AS (INSERT INTO inspection_tasks(id,scope_id,name,status,provider_id,model_name,cron,next_run_at)
+	SELECT 'task-'||i,platform.id,'check-'||i,'active','p','m',CASE WHEN i=0 THEN 'broken' ELSE '* * * * *' END,now()-interval '1 minute'
+	FROM platform, generate_series(0,52) i RETURNING id)
+	INSERT INTO inspection_task_targets(task_id,resource_id) SELECT tasks.id,resource.id FROM tasks,resource;
+	ALTER TABLE inspection_runs ADD CONSTRAINT fail_one_run CHECK(task_id<>'task-1');
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := inspection.NewStore(pool)
+	now := time.Now()
+	n, err := store.ScheduleDue(ctx, now)
+	if n != 51 || err == nil || !strings.Contains(err.Error(), "task-0:") || !strings.Contains(err.Error(), "task-1:") {
+		t.Fatalf("scheduled %d: %v", n, err)
+	}
+	if _, err := pool.Exec(ctx, "ALTER TABLE inspection_runs DROP CONSTRAINT fail_one_run; UPDATE inspection_tasks SET cron='* * * * *' WHERE id='task-0'"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := store.ScheduleDue(ctx, now); n != 2 || err != nil {
+		t.Fatalf("retry scheduled %d: %v", n, err)
 	}
 }

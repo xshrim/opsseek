@@ -614,14 +614,8 @@ export interface ExpertGroupVersion {
   published_at?: string;
 }
 
-export interface InspectionTargetPreview {
-  applications: number;
-  resources: number;
-  minimum_tool_calls: number;
-  unbound_applications: number;
-}
-
 export interface InspectionTask {
+  revision: number;
   id: string;
   provider_id?: string;
   model_name?: string;
@@ -633,7 +627,6 @@ export interface InspectionTask {
   target_scope_ids: string[];
   target_resource_ids: string[];
   target_application_ids: string[];
-  target_labels: Record<string, string>;
   labels: Record<string, string>;
   expert_id?: string;
   expert_version_id?: string;
@@ -648,15 +641,36 @@ export interface InspectionTask {
   created_by?: string;
   updated_by?: string;
 }
+export interface InspectionDebugStep {
+  type: string;
+  text: string;
+  sequence?: number;
+  at?: string;
+  tool?: string;
+  iteration?: number;
+  call_id?: string;
+  duration_ms?: number;
+  input?: string;
+  output?: string;
+  provider?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  has_tool_calls?: boolean;
+}
 export interface InspectionDebugProgress {
+  executor_name?: string;
+  cursor?: string;
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
-  steps: { batch?: string; type: string; text: string; tool?: string }[];
+  steps: InspectionDebugStep[];
+  event?: Omit<InspectionEvent, 'trigger'> & { trigger: 'debug' };
   report_markdown?: string;
   error_message?: string;
   error_code?: string;
 }
 
 export interface InspectionRun {
+  executor_name?: string;
+  triggered_by?: string;
   id: string;
   task_id: string;
   task_name?: string;
@@ -666,14 +680,13 @@ export interface InspectionRun {
   window_start: string;
   window_end: string;
   report_markdown?: string;
+  unchecked?: string[];
   execution_ids?: string[];
   evidence_ids?: string[];
   target_states?: CheckTarget[];
   result_level: 'normal' | 'notice' | 'warning' | 'critical';
   notification_requested: boolean;
   notification_reason?: string;
-  notification_level?: string;
-  notification_content?: string;
   tool_call_count?: number;
   total_tokens?: number;
   partial?: boolean;
@@ -683,13 +696,23 @@ export interface InspectionRun {
 
 export interface InspectionEvent {
   id: string;
-  run_id: string;
-  task_id: string;
-  task_name: string;
-  scope_id: string;
-  level: 'critical' | 'warning' | 'notice' | 'info';
-  title: string;
-  created_at: string;
+  tid: string;
+  task: string;
+  labels: Record<string, string>;
+  sid: string;
+  scope: 'platform' | 'team' | 'project';
+  sname: string;
+  trigger: 'schedule' | 'manual';
+  uid: string;
+  actor: string;
+  ctime: string;
+  duration: number;
+  status: 'succeeded';
+  level: InspectionRun['result_level'];
+  unchecked: string[];
+  content: string;
+  notify: boolean;
+  reason: string;
 }
 
 export interface ObservabilityRecord {
@@ -744,10 +767,19 @@ export interface ObservabilityExecutionPage extends ListResult<ObservabilityReco
 
 export interface InspectionRuleCondition {
   join_with_previous?: 'all' | 'any';
-  field: 'scope_type' | 'result_level' | 'task_label';
+  field: keyof InspectionEvent;
   label_key?: string;
   operator:
-    'equals' | 'not_equals' | 'contains' | 'not_contains' | 'prefix' | 'suffix';
+    | 'equals'
+    | 'not_equals'
+    | 'contains'
+    | 'not_contains'
+    | 'prefix'
+    | 'suffix'
+    | 'gt'
+    | 'gte'
+    | 'lt'
+    | 'lte';
   values: string[];
   value_match: 'all' | 'any';
 }
@@ -2484,15 +2516,17 @@ export const api = {
     query = '',
     page?: number,
     pageSize?: number,
-    currentOnly = false
+    fields: Record<string, string> = {}
   ) => {
     const params = new URLSearchParams({ scope_id: scopeId });
     if (page !== undefined && pageSize !== undefined) {
       params.set('page', String(page));
       params.set('page_size', String(pageSize));
     }
-    if (currentOnly) params.set('current_only', 'true');
     if (query.trim()) params.set('q', query.trim());
+    for (const key of ['name', 'status', 'schedule', 'target']) {
+      if (fields[key]?.trim()) params.set(key, fields[key].trim());
+    }
     return request<ListResult<InspectionTask>>(
       `api/v1/inspection-tasks?${params.toString()}`
     );
@@ -2513,14 +2547,12 @@ export const api = {
       limit = 50,
       taskId,
       runIds = [],
-      currentOnly = false,
       signal
     }: {
       cursor?: string;
       limit?: number;
       taskId?: string;
       runIds?: string[];
-      currentOnly?: boolean;
       signal?: AbortSignal;
     } = {}
   ) => {
@@ -2528,7 +2560,6 @@ export const api = {
       scope_id: scopeId,
       limit: String(limit)
     });
-    if (currentOnly) params.set('current_only', 'true');
     if (taskId) params.set('task_id', taskId);
     for (const id of runIds) params.append('run_id', id);
     if (cursor) params.set('cursor', cursor);
@@ -2553,23 +2584,35 @@ export const api = {
     requestItems<ExecutionEvidence>(
       `api/v1/ai-executions/${encodeURIComponent(executionId)}/evidence?id=${encodeURIComponent(evidenceId)}`
     ),
-  inspectionSummary: (scopeId: string, currentOnly = false) =>
+  inspectionSummary: (scopeId: string) =>
     request<InspectionSummary>(
-      `api/v1/inspection-summary?scope_id=${encodeURIComponent(scopeId)}${currentOnly ? '&current_only=true' : ''}`
+      `api/v1/inspection-summary?scope_id=${encodeURIComponent(scopeId)}`
     ),
   inspectionEvents: (
     scopeId: string,
-    level: string,
-    cursor?: string,
-    limit = 50,
-    currentOnly = false
+    {
+      q,
+      content,
+      task,
+      levels = [],
+      cursor,
+      limit = 50
+    }: {
+      q?: string;
+      content?: string;
+      task?: string;
+      levels?: string[];
+      cursor?: string;
+      limit?: number;
+    } = {}
   ) => {
     const params = new URLSearchParams({
       scope_id: scopeId,
       limit: String(limit)
     });
-    if (currentOnly) params.set('current_only', 'true');
-    if (level && level !== 'all') params.set('level', level);
+    for (const [key, value] of Object.entries({ q, content, task }))
+      if (value?.trim()) params.set(key, value.trim());
+    for (const level of levels) params.append('level', level);
     if (cursor) params.set('cursor', cursor);
     return request<ListResult<InspectionEvent>>(
       `api/v1/inspection-events?${params}`
@@ -2699,18 +2742,9 @@ export const api = {
       `api/v1/inspection-tasks/${encodeURIComponent(id)}`,
       patch(body)
     ),
-  previewInspectionTargets: (
-    body: Pick<
-      InspectionTask,
-      | 'scope_id'
-      | 'target_scope_ids'
-      | 'target_resource_ids'
-      | 'target_application_ids'
-    >,
-    signal: AbortSignal
-  ) =>
-    request<InspectionTargetPreview>('api/v1/inspection-tasks/preview', {
-      ...json(body),
+  previewInspectionSchedule: (cron: string, signal: AbortSignal) =>
+    request<{ times: string[] }>('api/v1/inspection-tasks/schedule-preview', {
+      ...json({ cron }),
       signal
     }),
   debugInspectionTask: (body: Record<string, unknown>) =>
@@ -2718,10 +2752,11 @@ export const api = {
   inspectionDebugProgress: (
     scopeId: string,
     runId: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    cursor = ''
   ) =>
     request<InspectionDebugProgress>(
-      `api/v1/inspection-runs/${encodeURIComponent(runId)}/debug?scope_id=${encodeURIComponent(scopeId)}`,
+      `api/v1/inspection-runs/${encodeURIComponent(runId)}/debug?scope_id=${encodeURIComponent(scopeId)}&cursor=${encodeURIComponent(cursor)}`,
       { signal }
     ),
   discoverMCP: (resourceId: string) =>

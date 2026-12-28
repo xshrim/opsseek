@@ -7,7 +7,7 @@ import (
 )
 
 func validTask() Task {
-	return Task{
+	return Task{ProviderID: "channel", ModelName: "model",
 		ScopeID:           "scope-1",
 		Name:              "数据库状态",
 		Description:       "汇总连接数与慢查询。",
@@ -30,6 +30,7 @@ func TestNormalizeTaskRequiresTargetAndBusinessInstruction(t *testing.T) {
 
 	withoutTarget := validTask()
 	withoutTarget.TargetResourceIDs = nil
+	withoutTarget.Labels = map[string]string{"env": "prod"}
 	if _, err := normalizeTask(withoutTarget); !errors.As(err, new(*ValidationError)) {
 		t.Fatalf("missing target error = %v", err)
 	}

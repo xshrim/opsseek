@@ -1,52 +1,14 @@
 package engine
 
 import (
-	"context"
-	"crypto/sha256"
-	"encoding/json"
-	"fmt"
 	"slices"
 	"sync"
 )
-
-const TargetBatchSize = 8
-
-// RunTargetBatches assigns every target to a fixed batch under bounded concurrency.
-func RunTargetBatches[T any](targets []string, run func(int, []string) T) []T {
-	batches := slices.Collect(slices.Chunk(targets, TargetBatchSize))
-	results := make([]T, len(batches))
-	var workers sync.WaitGroup
-	jobs := make(chan int)
-	for range min(3, len(batches)) {
-		workers.Go(func() {
-			for index := range jobs {
-				results[index] = run(index, batches[index])
-			}
-		})
-	}
-	for index := range batches {
-		jobs <- index
-	}
-	close(jobs)
-	workers.Wait()
-	return results
-}
 
 type trackedTarget struct {
 	TargetExecutionState
 	canRead      bool
 	observations map[string]bool
-	latestCalls  map[checkOperation]checkAcquisition
-}
-
-type checkOperation struct {
-	tool         string
-	argumentHash [32]byte
-}
-
-type checkAcquisition struct {
-	sequence int
-	eligible bool
 }
 
 type executionCoverage struct {
@@ -89,7 +51,7 @@ func (c *executionCoverage) add(id, key string) {
 	defer c.mu.Unlock()
 	target := &trackedTarget{
 		TargetExecutionState: TargetExecutionState{ResourceID: id, Targets: []string{key}, Status: "pending"},
-		observations:         make(map[string]bool), latestCalls: make(map[checkOperation]checkAcquisition),
+		observations:         make(map[string]bool),
 	}
 	c.targets = append(c.targets, target)
 	c.byKey[key] = target
@@ -137,54 +99,9 @@ func (c *executionCoverage) observe(observation ToolObservation) {
 	target.ToolCalls++
 	eligible := observation.EvidenceID != "" && observation.Status == StatusSucceeded && !observation.Result.Truncated
 	target.observations[observation.EvidenceID] = eligible
-	// A newer successful retry resolves an earlier acquisition failure of
-	// the same operation. Parallel responses may finish out of order.
-	sequence := observation.CallSequence
-	args, _ := json.Marshal(observation.Arguments)
-	operation := checkOperation{tool: observation.ToolName, argumentHash: sha256.Sum256(args)}
-	if previous := target.latestCalls[operation]; sequence >= previous.sequence {
-		target.latestCalls[operation] = checkAcquisition{sequence: sequence, eligible: eligible}
-	}
 }
 
-func (c *executionCoverage) finishTool() Tool {
-	return ToolFunc{Def: ToolDefinition{
-		Name: "finish_resource_check", Source: "engine-context", ReadOnly: true,
-		Description: "记录已检查目标的结论。系统自动关联该目标的采集记录。若存在未完成、部分或失败的检查，将 status 设为 incomplete。",
-		InputSchema: []byte(`{"type":"object","properties":{"targets":{"type":"array","minItems":1,"maxItems":1,"items":{"type":"string","maxLength":40}},"status":{"type":"string","enum":["complete","incomplete"]}},"required":["targets","status"],"additionalProperties":false}`),
-	}, Fn: func(_ context.Context, args map[string]any) (ToolResult, error) {
-		key, err := singleTarget(args)
-		if err != nil {
-			return ToolResult{}, err
-		}
-		status, _ := args["status"].(string)
-		if len(args) != 2 || status != "complete" && status != "incomplete" {
-			return ToolResult{}, ErrToolInvalid
-		}
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		target := c.byKey[key]
-		if target == nil {
-			return ToolResult{}, ErrUnknownTarget
-		}
-		if status == "complete" {
-			if !hasCompleteObservation(target.observations) || target.Status != "running" {
-				return ToolResult{}, fmt.Errorf("%w: target requires a completed resource observation", ErrToolInvalid)
-			}
-			for _, acquisition := range target.latestCalls {
-				if !acquisition.eligible {
-					return ToolResult{}, fmt.Errorf("%w: the target still contains incomplete acquisitions", ErrToolInvalid)
-				}
-			}
-			target.Status, target.ErrorCode = "succeeded", ""
-		} else if target.ErrorCode == "" {
-			target.Status, target.ErrorCode = "failed", "check_incomplete"
-		}
-		return ToolResult{Output: map[string]any{"targets": []string{key}, "status": target.Status}}, nil
-	}}
-}
-
-func (c *executionCoverage) snapshot(cancelled, requireExplicitCompletion bool) []TargetExecutionState {
+func (c *executionCoverage) snapshot(cancelled bool) []TargetExecutionState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	states := make([]TargetExecutionState, 0, len(c.targets))
@@ -200,24 +117,22 @@ func (c *executionCoverage) snapshot(cancelled, requireExplicitCompletion bool) 
 		case "context_loaded":
 			if cancelled {
 				state.Status, state.ErrorCode = "cancelled", "cancelled"
-			} else if requireExplicitCompletion {
-				state.Status, state.ErrorCode = "failed", "outcome_not_recorded"
 			}
 		case "running":
 			if cancelled {
 				state.Status, state.ErrorCode = "cancelled", "cancelled"
-			} else if !requireExplicitCompletion && hasCompleteObservation(target.observations) {
+			} else if hasCompleteObservation(target.observations) {
 				state.Status, state.ErrorCode = "observed", ""
 			} else {
 				state.Status, state.ErrorCode = "failed", "outcome_not_recorded"
 			}
 		}
-		for id, complete := range target.observations {
-			if id != "" && (state.Status != "succeeded" || complete) {
+		for id := range target.observations {
+			if id != "" {
 				state.EvidenceIDs = append(state.EvidenceIDs, id)
 			}
 		}
-		// Checkpoints and retries operate on resources, not individual bindings.
+		// Preserve observations when other bindings for this resource were unused.
 		if i, ok := byResource[state.ResourceID]; ok {
 			combined := &states[i]
 			combined.Targets = append(combined.Targets, state.Targets...)
@@ -245,8 +160,10 @@ func coveragePriority(status string) int {
 		return 4
 	case "failed":
 		return 3
-	case "not_checked":
+	case "observed":
 		return 2
+	case "not_checked":
+		return 0
 	case "context_loaded":
 		return 1
 	default:

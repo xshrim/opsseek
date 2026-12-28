@@ -50,6 +50,137 @@ func TestExecutionEvidenceReadsRespectSourcePermissions(t *testing.T) {
 	}
 }
 
+func TestInspectionLastEditorAndRevisions(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := t.Context()
+	if err := Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var scope, target string
+	if err := pool.QueryRow(ctx, "SELECT id FROM scopes WHERE scope_type='platform' LIMIT 1").Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO users(id,name,password_hash) VALUES ('author','author','unused'),('editor','task-editor','unused'),('operator','run-operator','unused')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, "INSERT INTO resources(scope_id,kind,name) VALUES($1,'PostgreSQL','orders') RETURNING id", scope).Scan(&target); err != nil {
+		t.Fatal(err)
+	}
+	store := inspection.NewStore(pool)
+	task, err := store.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "orders", Retries: 1, Description: "active", Cron: "* * * * *", Status: "active", ProviderID: "p", ModelName: "m", MaxTokens: 1000, MaxToolCalls: 5, Timeout: time.Minute, TargetResourceIDs: []string{target}}, "author")
+	if err != nil || task.UpdatedBy != "author" {
+		t.Fatalf("create: %+v %v", task, err)
+	}
+	edited, err := store.UpdateTask(ctx, task, "editor")
+	if err != nil || edited.UpdatedBy != "editor" || edited.CreatedBy != "author" {
+		t.Fatalf("edit: %+v %v", edited, err)
+	}
+	if _, err = store.UpdateTask(ctx, task, "author"); !errors.Is(err, inspection.ErrConflict) {
+		t.Fatalf("stale update: %v", err)
+	}
+	if _, err = store.CreateManualRun(ctx, task, time.Now()); err == nil {
+		t.Fatal("stale run")
+	}
+	operator := authorization.WithScopeFilter(ctx, authorization.ScopeFilter{SubjectID: "operator", ScopeIDs: []string{scope}})
+	id, err := inspection.NewService(store, nil).StartManualRun(operator, scope, task.ID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actor string
+	if err := pool.QueryRow(ctx, "SELECT triggered_by FROM inspection_runs WHERE id=$1", id).Scan(&actor); err != nil || actor != "operator" {
+		t.Fatalf("triggered by %s %v", actor, err)
+	}
+	if n, err := store.ScheduleDue(ctx, time.Now().Add(2*time.Minute)); err != nil || n != 1 {
+		t.Fatalf("schedule: %d %v", n, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE users SET name='renamed' WHERE id='editor'"); err != nil {
+		t.Fatal(err)
+	}
+	var scheduled string
+	if err := pool.QueryRow(ctx, "SELECT id FROM inspection_runs WHERE trigger='schedule' AND task_id=$1", task.ID).Scan(&scheduled); err != nil {
+		t.Fatal(err)
+	}
+	var jobID string
+	if err := pool.QueryRow(ctx, "SELECT id FROM inspection_jobs WHERE run_id=$1", scheduled).Scan(&jobID); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		job, ok, err := store.ClaimJob(ctx, jobID, "worker", time.Minute)
+		if err != nil || !ok {
+			t.Fatalf("claim %d: %v", attempt, err)
+		}
+		if err = store.StartRun(ctx, job); err != nil {
+			t.Fatal(err)
+		}
+		if attempt == 1 {
+			err = store.CompleteRun(ctx, job, inspection.ExecutionResult{ReportMarkdown: "部分", ResultLevel: inspection.ResultCritical}, errors.New("interrupted"))
+			if err == nil {
+				_, err = pool.Exec(ctx, "UPDATE inspection_jobs SET available_at=now() WHERE id=$1", jobID)
+			}
+		} else {
+			err = store.CompleteRun(ctx, job, inspection.ExecutionResult{ReportMarkdown: "正常", ResultLevel: inspection.ResultNormal, TargetStates: []inspection.TargetState{{ResourceID: target, Status: "succeeded", ExecutionID: "result", EvidenceIDs: []string{"e"}}}}, nil)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if events, _, err := store.ListEventsPage(ctx, scope, inspection.EventFilter{}, 10, nil); err != nil || len(events) != attempt-1 {
+			t.Fatalf("attempt leaked: %+v %v", events, err)
+		}
+	}
+	events, _, err := store.ListEventsPage(ctx, scope, inspection.EventFilter{}, 10, nil)
+	if err != nil || len(events) != 1 || events[0].ActorID != "editor" || events[0].Actor != "task-editor" || events[0].Scope != "platform" || events[0].ScopeName == "" || events[0].Status != "succeeded" || events[0].Duration < 0 {
+		t.Fatal(events, err)
+	}
+	if r, _, _, err := store.GetRun(ctx, scheduled); err != nil || r.ResultLevel != inspection.ResultNormal || r.Status != "succeeded" {
+		t.Fatalf("retry: %+v %v", r, err)
+	}
+	edited.Status = "disabled"
+	if err := store.SetTaskStatus(ctx, edited, "author"); err != nil {
+		t.Fatal(err)
+	}
+	history, _, err := store.ListRunsPage(ctx, scope, inspection.RunFilter{TaskID: task.ID}, 10, nil)
+	if err != nil || len(history) != 2 {
+		t.Fatalf("history: %v %v", history, err)
+	}
+	for _, run := range history {
+		if run.ExecutorName != map[string]string{id: "run-operator", scheduled: "task-editor"}[run.ID] {
+			t.Fatalf("wrong executor %s for %s", run.ExecutorName, run.ID)
+		}
+	}
+	for _, runID := range []string{id, scheduled} {
+		run, snapshot, _, err := store.GetRun(ctx, runID)
+		if runID == id && run.TriggeredBy != "operator" || runID == scheduled && run.TriggeredBy != "" {
+			t.Fatalf("incorrect trigger: %+v", run)
+		}
+		if err != nil || snapshot.UpdatedBy != "editor" {
+			t.Fatalf("snapshot: %+v %v", snapshot, err)
+		}
+	}
+	disabled, err := store.GetTask(ctx, scope, task.ID)
+	if err != nil || disabled.UpdatedBy != "author" {
+		t.Fatalf("disabled: %+v %v", disabled, err)
+	}
+	disabled.Status = "active"
+	if err := store.SetTaskStatus(ctx, disabled, "editor"); err != nil {
+		t.Fatal(err)
+	}
+	var scheduledLater bool
+	if err := pool.QueryRow(ctx, "SELECT next_run_at>now() AND updated_by='editor' FROM inspection_tasks WHERE id=$1", task.ID).Scan(&scheduledLater); err != nil || !scheduledLater {
+		t.Fatalf("reactivation: %v %v", scheduledLater, err)
+	}
+	for _, tc := range []struct {
+		filter inspection.TaskFilter
+		want   int64
+	}{
+		{inspection.TaskFilter{Name: "active"}, 0}, {inspection.TaskFilter{Status: "active", Target: target, Name: "orders", Schedule: "* * *"}, 1}, {inspection.TaskFilter{Query: "active"}, 1},
+	} {
+		page, err := store.ListTasksPage(ctx, scope, tc.filter, 1, 10)
+		if err != nil || page.Total != tc.want {
+			t.Fatalf("filter %+v: %+v %v", tc.filter, page, err)
+		}
+	}
+}
+
 func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	pool := integrationPool(t)
 	ctx := context.Background()
@@ -67,12 +198,12 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := inspection.NewStore(pool)
-	task := inspection.Task{ScopeID: scope, Name: "草稿", Status: inspection.TaskDraft, TargetLabels: map[string]string{}, Labels: map[string]string{"env": "test"}, Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2}
+	task := inspection.Task{ScopeID: scope, Name: "草稿", Status: inspection.TaskDraft, Labels: map[string]string{"env": "test"}, Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2}
 	saved, err := store.CreateTask(ctx, task, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	tasks, err := store.ListTasksPage(ctx, scope, "", 1, 10)
+	tasks, err := store.ListTasksPage(ctx, scope, inspection.TaskFilter{}, 1, 10)
 	items := tasks.Items
 	if err != nil || len(items) != 1 || items[0].Labels["env"] != "test" {
 		t.Fatalf("task readback: %#v %v", items, err)
@@ -86,13 +217,14 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	if _, err = store.UpdateTask(ctx, saved, ""); err != nil {
 		t.Fatal(err)
 	}
+	taskID := saved.ID
 	saved.ID = ""
 	saved.Retries = 1
 	targets, err := store.ResolveTargets(ctx, saved)
 	if err != nil || len(targets) != 1 {
 		t.Fatalf("snapshot targets: %v %v", targets, err)
 	}
-	id, err := store.CreateManualRun(ctx, saved, time.Now(), targets)
+	id, err := store.CreateManualRun(ctx, saved, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,25 +249,10 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	failure := errors.New("test timeout")
 	stale := job
 	stale.Attempt--
-	states := []inspection.TargetState{{ResourceID: resource, Status: "succeeded", ToolCalls: 2, ExecutionID: "execution", EvidenceIDs: []string{"evidence"}}}
-	batch := inspection.ExecutionResult{TargetStates: states, ExecutionIDs: []string{"execution"}, ResultLevel: inspection.ResultCritical, ReportMarkdown: "已完成的批次", TotalTokens: 42}
-	if err = store.Checkpoint(ctx, stale, batch); !errors.Is(err, inspection.ErrConflict) {
-		t.Fatalf("stale checkpoint: %v", err)
-	}
-	if err = store.Checkpoint(ctx, job, batch); err != nil {
-		t.Fatal(err)
-	}
-	beforeFinish, _, _, err := store.GetRun(ctx, id)
-	if err != nil || len(beforeFinish.TargetStates) != 1 || beforeFinish.TargetStates[0].ExecutionID != "execution" {
-		t.Fatalf("checkpoint missing before completion: %+v %v", beforeFinish, err)
-	}
-	if len(beforeFinish.CompletedBatches) != 1 || beforeFinish.CompletedBatches[0].ReportMarkdown != batch.ReportMarkdown || beforeFinish.CompletedBatches[0].TotalTokens != 42 || len(beforeFinish.CompletedBatches[0].TargetStates) != 1 {
-		t.Fatalf("batch report missing: %+v", beforeFinish.CompletedBatches)
-	}
 	if err = store.CompleteRun(ctx, stale, inspection.ExecutionResult{}, failure); err == nil {
 		t.Fatal("stale lease attempt saved report")
 	}
-	if err = store.CompleteRun(ctx, job, inspection.ExecutionResult{ReportMarkdown: "已有输出", ResultLevel: inspection.ResultCritical, Events: []inspection.EventInput{{Level: inspection.ResultCritical, Title: "严重异常"}, {Level: inspection.ResultCritical, Title: "关联异常"}}}, failure); err != nil {
+	if err = store.CompleteRun(ctx, job, inspection.ExecutionResult{ReportMarkdown: "已有输出", ResultLevel: inspection.ResultCritical}, failure); err != nil {
 		t.Fatal(err)
 	}
 	run, _, _, err = store.GetRun(ctx, id)
@@ -159,21 +276,38 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	if err != nil || run.ReportMarkdown != "已有输出" || !run.Partial || run.Status != inspection.RunFailed || run.NotificationRequested || run.ResultLevel != inspection.ResultCritical {
 		t.Fatalf("empty retry lost previous report: %#v %v", run, err)
 	}
-	events, more, err := store.ListEventsPage(ctx, scope, "critical", 10, nil)
+	if events, _, err := store.ListEventsPage(ctx, scope, inspection.EventFilter{Levels: []string{"critical"}}, 10, nil); err != nil || len(events) != 0 {
+		t.Fatalf("debug events published: %+v %v", events, err)
+	}
+	var attempts int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM inspection_attempts WHERE run_id=$1`, id).Scan(&attempts); err != nil || attempts != 2 {
+		t.Fatalf("attempts: %d %v", attempts, err)
+	}
+	for _, content := range []string{"one", "two", "slow_100%"} {
+		if _, err := pool.Exec(ctx, `INSERT INTO inspection_runs(scope_id,task_id,window_start,window_end,trigger,status,task_snapshot,completed_at,report_markdown,result_level)
+ VALUES($1,$2,clock_timestamp(),clock_timestamp(),'manual','succeeded','{"name":"巡检任务","revision":1}',now(),$3,CASE WHEN $3='slow_100%' THEN 'notice' ELSE 'critical' END)`, scope, taskID, content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events, more, err := store.ListEventsPage(ctx, scope, inspection.EventFilter{Levels: []string{"critical"}}, 10, nil)
 	if err != nil || len(events) != 2 || more {
 		t.Fatalf("retry lost event: %+v more=%t err=%v", events, more, err)
 	}
-	firstPage, more, err := store.ListEventsPage(ctx, scope, "critical", 1, nil)
+	matched, more, err := store.ListEventsPage(ctx, scope, inspection.EventFilter{Levels: []string{"critical", "notice"}, Query: "巡检 SLOW", Content: "_100%", Task: "任务"}, 1, nil)
+	if err != nil || more || len(matched) != 1 || matched[0].Content != "slow_100%" {
+		t.Fatalf("event filters: %v %v %v", matched, more, err)
+	}
+	firstPage, more, err := store.ListEventsPage(ctx, scope, inspection.EventFilter{Levels: []string{"critical"}}, 1, nil)
 	if err != nil || len(firstPage) != 1 || !more {
 		t.Fatalf("first event page: %+v more=%t err=%v", firstPage, more, err)
 	}
 	cursor := &pagination.Position{CreatedAt: firstPage[0].CreatedAt, ID: firstPage[0].ID}
-	secondPage, more, err := store.ListEventsPage(ctx, scope, "critical", 1, cursor)
+	secondPage, more, err := store.ListEventsPage(ctx, scope, inspection.EventFilter{Levels: []string{"critical"}}, 1, cursor)
 	if err != nil || len(secondPage) != 1 || more || secondPage[0].ID == firstPage[0].ID {
 		t.Fatalf("cursor event page: %+v more=%t err=%v", secondPage, more, err)
 	}
-	// Lose the worker after a batch has committed but before a report is saved.
-	id, err = store.CreateManualRun(ctx, saved, time.Now().Add(time.Minute), targets)
+	// Lose the worker before a report is saved.
+	id, err = store.CreateManualRun(ctx, saved, time.Now().Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,9 +321,6 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	if err = store.StartRun(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	if err = store.Checkpoint(ctx, first, batch); err != nil {
-		t.Fatal(err)
-	}
 	if _, err = pool.Exec(ctx, `UPDATE inspection_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1`, jobID); err != nil {
 		t.Fatal(err)
 	}
@@ -200,40 +331,42 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	if err = store.StartRun(ctx, second); err != nil {
 		t.Fatal(err)
 	}
-	if err = store.Checkpoint(ctx, first, batch); !errors.Is(err, inspection.ErrConflict) {
+	if err = store.CompleteRun(ctx, first, inspection.ExecutionResult{}, failure); !errors.Is(err, inspection.ErrConflict) {
 		t.Fatalf("stale owner: %v", err)
 	}
 	run, _, _, err = store.GetRun(ctx, id)
 	if err != nil || len(run.TargetStates) != 1 {
 		t.Fatalf("recovered targets: %+v %v", run, err)
 	}
-	got := run.TargetStates[0]
-	if got.Status != "succeeded" || got.ToolCalls != 2 || got.ExecutionID != "execution" || len(got.EvidenceIDs) != 1 || got.EvidenceIDs[0] != "evidence" {
-		t.Fatalf("lost checkpoint: %+v", got)
-	}
-	// A scheduled status report can request a delivery level independent of the result.
 	var rule string
 	if err = pool.QueryRow(ctx, `INSERT INTO inspection_notification_rules(scope_id,name,conditions,subject_template,body_template)
- VALUES($1,'日报','[{"field":"result_level","operator":"equals","values":["notice"]}]','{{result.level}}','{{report}}') RETURNING id`, scope).Scan(&rule); err != nil {
+ VALUES($1,'日报','[{"field":"level","operator":"equals","values":["normal"]}]','{{level}}','{{content}} {{unchecked}}') RETURNING id`, scope).Scan(&rule); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = pool.Exec(ctx, `INSERT INTO inspection_notification_rule_channels(rule_id,channel_id,subject_template,body_template) VALUES($1,$2,'{{result.level}}','{{report}}')`, rule, channel); err != nil {
+	if _, err = pool.Exec(ctx, `INSERT INTO inspection_notification_rule_channels(rule_id,channel_id,subject_template,body_template) VALUES($1,$2,'{{level}}','{{content}} {{unchecked}}')`, rule, channel); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = pool.Exec(ctx, "UPDATE inspection_runs SET trigger='schedule' WHERE id=$1", id); err != nil {
+	if _, err = pool.Exec(ctx, "UPDATE inspection_runs SET trigger='schedule',task_id=$2 WHERE id=$1", id, taskID); err != nil {
 		t.Fatal(err)
 	}
-	daily := inspection.ExecutionResult{ResultLevel: inspection.ResultNormal, ReportMarkdown: "完整状态报告", NotificationRequested: true, NotificationLevel: inspection.ResultNotice, NotificationContent: "在线 3 台"}
+	daily := inspection.ExecutionResult{ResultLevel: inspection.ResultNormal, ReportMarkdown: "完整状态报告", NotificationRequested: true, Unchecked: []string{"日志缺失"}}
 	if err = store.CompleteRun(ctx, second, daily, nil); err != nil {
 		t.Fatal(err)
 	}
 	var subject, body string
-	if err = pool.QueryRow(ctx, `SELECT subject,message FROM inspection_run_notifications WHERE run_id=$1 AND channel_id=$2`, id, channel).Scan(&subject, &body); err != nil || subject != "提示" || body != "在线 3 台" {
+	if err = pool.QueryRow(ctx, `SELECT subject,message FROM inspection_run_notifications WHERE run_id=$1 AND channel_id=$2`, id, channel).Scan(&subject, &body); err != nil || subject != "normal" || body != "完整状态报告 - 日志缺失" {
 		t.Fatalf("delivery: %q %q %v", subject, body, err)
 	}
 	run, _, _, err = store.GetRun(ctx, id)
-	if err != nil || run.ResultLevel != inspection.ResultNormal || run.NotificationLevel != inspection.ResultNotice || run.ReportMarkdown != daily.ReportMarkdown || run.NotificationContent != body {
+	if err != nil || run.ResultLevel != inspection.ResultNormal || len(run.Unchecked) != 1 || run.ReportMarkdown != daily.ReportMarkdown || run.TargetStates[0].Status != "not_checked" {
 		t.Fatalf("report: %+v %v", run, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE inspection_tasks SET name='变更', labels='{}' WHERE id=$1", taskID); err != nil {
+		t.Fatal(err)
+	}
+	events, _, err = store.ListEventsPage(ctx, scope, inspection.EventFilter{Levels: []string{"normal"}}, 10, nil)
+	if err != nil || len(events) != 1 || events[0].ID != id || events[0].TaskName != "草稿" || events[0].TaskLabels["env"] != "test" || len(events[0].Unchecked) != 1 || !events[0].Notify {
+		t.Fatal(events, err)
 	}
 }
 
@@ -280,17 +413,18 @@ func TestInspectionHistoryExcludesInactiveDescendantScopes(t *testing.T) {
 		"active": activeProject, "inactive-parent": hiddenProject, "deleted": deletedProject,
 	} {
 		var runID string
-		if err := pool.QueryRow(ctx, `INSERT INTO inspection_runs(scope_id,window_start,window_end,trigger,status,task_snapshot) VALUES($1::text,$2,$2,'manual','succeeded','{}'::jsonb) RETURNING id::text`, scope, now).Scan(&runID); err != nil {
+		if err := pool.QueryRow(ctx, `WITH task AS (INSERT INTO inspection_tasks(scope_id,name,status,cron) VALUES($1,'scope-check','draft','') RETURNING id)
+ INSERT INTO inspection_runs(scope_id,window_start,window_end,trigger,status,task_snapshot,task_id,report_markdown,completed_at) SELECT $1::text,$2,$2,'manual','succeeded','{"name":"scope-check","revision":1}'::jsonb,id,'report',now() FROM task RETURNING id::text`, scope, now).Scan(&runID); err != nil {
 			t.Fatal(err)
 		}
 		runs[name] = runID
-		if _, err := pool.Exec(ctx, `INSERT INTO inspection_events(run_id,scope_id,level,title) VALUES($1::text,$2::text,'info',$3)`, runID, scope, "scope-check-"+name); err != nil {
+		if _, err := pool.Exec(ctx, "UPDATE inspection_tasks SET deleted_at=now() WHERE scope_id=$1 AND name='scope-check'", scope); err != nil {
 			t.Fatal(err)
 		}
 	}
 	store := inspection.NewStore(pool)
 	for _, owner := range []string{root, activeTeam, activeProject, hiddenProject, deletedProject} {
-		if _, err := pool.Exec(ctx, `INSERT INTO inspection_tasks(scope_id,name,cron,status,next_run_at) VALUES($1,$1,'0 * * * *','active',now()-interval '1 minute')`, owner); err != nil {
+		if _, err := pool.Exec(ctx, `INSERT INTO inspection_tasks(scope_id,name,cron,status,provider_id,model_name,next_run_at) VALUES($1,$1,'0 * * * *','active','p','m',now()-interval '1 minute')`, owner); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -304,7 +438,7 @@ func TestInspectionHistoryExcludesInactiveDescendantScopes(t *testing.T) {
 		{[]string{root}, 1, 0},
 	} {
 		limited := authorization.WithScopeFilter(ctx, authorization.ScopeFilter{ScopeIDs: tc.ids})
-		page, err := store.ListTasksPage(limited, root, "", 1, 1)
+		page, err := store.ListTasksPage(limited, root, inspection.TaskFilter{}, 1, 1)
 		if err != nil || int(page.Total) != tc.count || len(page.Items) != 1 {
 			t.Fatalf("tasks=%+v err=%v", page, err)
 		}
@@ -316,7 +450,7 @@ func TestInspectionHistoryExcludesInactiveDescendantScopes(t *testing.T) {
 		if err != nil || len(items) != tc.history {
 			t.Fatalf("runs=%v err=%v", items, err)
 		}
-		rows, _, err := store.ListEventsPage(limited, root, "", 200, nil)
+		rows, _, err := store.ListEventsPage(limited, root, inspection.EventFilter{}, 200, nil)
 		if err != nil || len(rows) != tc.history {
 			t.Fatalf("events=%v err=%v", rows, err)
 		}
@@ -328,14 +462,14 @@ func TestInspectionHistoryExcludesInactiveDescendantScopes(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM inspection_tasks WHERE next_run_at <= $1`, now).Scan(&due); err != nil || due != 2 {
 		t.Fatalf("inactive due tasks=%d err=%v", due, err)
 	}
-	events, _, err := store.ListEventsPage(ctx, root, "info", 200, nil)
+	events, _, err := store.ListEventsPage(ctx, root, inspection.EventFilter{Levels: []string{"normal"}}, 200, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, runID := range runs {
 		found := false
 		for _, event := range events {
-			if event.RunID == runID {
+			if event.ID == runID {
 				found = true
 				if name != "active" {
 					t.Errorf("event from %s scope leaked into parent history: %+v", name, event)
@@ -384,7 +518,7 @@ func TestInspectionTaskTargetsLoadForListsAndDirectReads(t *testing.T) {
 	store := inspection.NewStore(pool)
 	first, err := store.CreateTask(ctx, inspection.Task{
 		ScopeID: scope, Name: "目标读取一", Status: inspection.TaskDraft, Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2,
-		TargetResourceIDs: []string{firstResource}, TargetLabels: map[string]string{}, Labels: map[string]string{},
+		TargetResourceIDs: []string{firstResource}, Labels: map[string]string{},
 	}, "")
 	if err != nil {
 		t.Fatal(err)
@@ -393,12 +527,12 @@ func TestInspectionTaskTargetsLoadForListsAndDirectReads(t *testing.T) {
 		ScopeID: scope, Name: "目标读取二", Status: inspection.TaskDraft, Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2,
 		ProviderID: "channel-b", ModelName: "model-b",
 		TargetResourceIDs: []string{secondResource}, TargetScopeIDs: []string{scope},
-		TargetLabels: map[string]string{}, Labels: map[string]string{},
+		Labels: map[string]string{},
 	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	tasks, err := store.ListTasksPage(ctx, scope, "", 1, 10)
+	tasks, err := store.ListTasksPage(ctx, scope, inspection.TaskFilter{}, 1, 10)
 	items := tasks.Items
 	if err != nil || len(items) != 2 {
 		t.Fatalf("tasks=%d error=%v", len(items), err)

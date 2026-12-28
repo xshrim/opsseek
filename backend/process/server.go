@@ -271,7 +271,7 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 	host, _ := os.Hostname()
 	owner := fmt.Sprintf("%s:%s:%d:%d", serviceName, host, os.Getpid(), time.Now().UnixNano())
 	kinds := []string{"diagnosis", "diagnosis-chain", "workflow"}
-	worker := inspection.NewWorker(inspectionStore, inspectionRunner{engine: engineRuntime, evidence: aiStore, resources: resourceService, applications: applicationService, access: authorizationService}, owner, cfg.InspectionLeaseDuration, engineRuntime)
+	worker := inspection.NewWorker(inspectionStore, inspectionRunner{engine: engineRuntime, resources: resourceService, applications: applicationService, access: authorizationService}, owner, cfg.InspectionLeaseDuration, engineRuntime)
 	if cfg.HasRole("worker") {
 		kinds = append(kinds, "inspection")
 		notifier := inspection.NewNotificationWorker(inspectionStore, credentialEncryptor, inspection.NotifySender{}, owner+":notification", cfg.InspectionLeaseDuration)

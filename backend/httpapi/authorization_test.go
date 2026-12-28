@@ -57,6 +57,33 @@ func TestAuthorizationMiddlewareRejectsEmptyScopeFilter(t *testing.T) {
 	}
 }
 
+type inspectionGrants struct{ stubAuthorizationService }
+
+func (inspectionGrants) ResourceFilter(_ context.Context, subject authorization.Subject, p authorization.Permission) (authorization.ResourceFilter, error) {
+	scopes := []string{"execute-only", "both"}
+	if p == authorization.InspectionManage {
+		scopes = []string{"manage-only", "both"}
+	}
+	return authorization.ResourceFilter{SubjectID: subject.UserID, Permission: p, ScopeIDs: scopes}, nil
+}
+func TestInspectionDebugRequiresBothGrantsInSameScope(t *testing.T) {
+	h := authorizationHandler{service: &inspectionGrants{}}
+	req := httptest.NewRequest("POST", "/inspection-tasks/debug", nil)
+	req = req.WithContext(context.WithValue(req.Context(), authenticatedUserContextKey{}, identity.User{ID: "operator"}))
+	w := httptest.NewRecorder()
+	handler := h.requirePermission(authorization.InspectionManage)(h.requirePermission(authorization.InspectionExecute)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f, ok := authorization.ScopeFilterFromContext(r.Context())
+		if !ok || len(f.ScopeIDs) != 1 || !f.Allows("both") {
+			t.Errorf("debug grants: %+v", f)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})))
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("status %d", w.Code)
+	}
+}
+
 func TestAuthenticatedRoutesFailClosedWithoutAuthorizationService(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	router := NewRouter(logger, health.NewService("test-api", time.Second, nil), testBuild, Options{

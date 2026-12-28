@@ -19,7 +19,7 @@ func (r *Runtime) executeAgentAndFinalize(ctx context.Context, request Request, 
 	var persistErr error
 	result.Evidence, persistErr = lifecycle.evidenceSnapshot()
 	if request.Context.coverage != nil {
-		result.TargetStates = request.Context.coverage.snapshot(ctx.Err() != nil || result.Status == StatusCancelled, request.Context.RequireCoverage)
+		result.TargetStates = request.Context.coverage.snapshot(ctx.Err() != nil || result.Status == StatusCancelled)
 	}
 	if (runErr != nil || result.Status == StatusCancelled || result.Status == StatusFailed || ctx.Err() != nil) && request.Purpose == PurposeDiagnosis && request.Stream {
 		// The provider may have timed out. Recheck authorization before publishing partial text.
@@ -107,30 +107,6 @@ func finishAgentResult(ctx context.Context, request Request, lifecycle *executio
 	}
 	if result.Status == "" {
 		result.Status = StatusSucceeded
-	}
-	if result.Status == StatusSucceeded && request.Context.RequireCoverage {
-		if len(result.TargetStates) == 0 {
-			result.Status, result.ErrorCode, result.ErrorMessage = StatusFailed, "target_coverage_incomplete", "no authorized targets were checked"
-		}
-		for _, target := range result.TargetStates {
-			if target.Status != "succeeded" {
-				result.Status = StatusFailed
-				result.ErrorCode = "target_coverage_incomplete"
-				result.ErrorMessage = "one or more targets were not fully checked"
-				break
-			}
-		}
-	}
-	if request.Context.RequireCoverage && len(result.TargetStates) > 0 {
-		completed := 0
-		for _, target := range result.TargetStates {
-			if target.Status == "succeeded" {
-				completed++
-			}
-		}
-		_ = sink(Event{Type: "coverage.completed", Status: StatusRunning, Payload: map[string]any{
-			"checked": completed, "total": len(result.TargetStates), "states": result.TargetStates,
-		}})
 	}
 	if result.Status == StatusFailed {
 		_ = sink(Event{Type: "execution.failed", Status: result.Status, Payload: map[string]any{

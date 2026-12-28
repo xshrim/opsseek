@@ -1,42 +1,36 @@
 package inspection
 
 import (
-	"strings"
+	"encoding/json"
+
 	"testing"
 	"time"
 )
 
 func TestRuleConditionsUseExplicitValueAndConditionRelations(t *testing.T) {
 	rule := NotificationRule{ConditionMatch: "all", Conditions: []RuleCondition{
-		{Field: "scope_type", Operator: "equals", Values: []string{"project", "team"}, ValueMatch: "any"},
-		{Field: "task_label", LabelKey: "env", Operator: "not_equals", Values: []string{"dev", "test"}, ValueMatch: "all"},
-		{Field: "result_level", Operator: "equals", Values: []string{ResultWarning, ResultCritical}, ValueMatch: "any"},
+		{Field: "scope", Operator: "equals", Values: []string{"project", "team"}, ValueMatch: "any"},
+		{Field: "labels", LabelKey: "env", Operator: "not_equals", Values: []string{"dev", "test"}, ValueMatch: "all"},
+		{Field: "level", Operator: "equals", Values: []string{ResultWarning, ResultCritical}, ValueMatch: "any"},
 	}}
-	if !ruleMatches(rule, Task{Labels: map[string]string{"env": "prod"}}, ResultWarning, "project") {
+	if !ruleMatches(rule, Event{TaskLabels: map[string]string{"env": "prod"}, Level: ResultWarning, Scope: "project"}) {
 		t.Fatal("expected rule to match")
 	}
-	if ruleMatches(rule, Task{Labels: map[string]string{"env": "dev"}}, ResultWarning, "project") {
+	if ruleMatches(rule, Event{TaskLabels: map[string]string{"env": "dev"}, Level: ResultWarning, Scope: "project"}) {
 		t.Fatal("negative condition should reject matching value")
-	}
-}
-
-func TestTaskNotificationContentIsLiteral(t *testing.T) {
-	subject, body := renderNotificationTemplate(NotificationRule{SubjectTemplate: "{{result.level}}", BodyTemplate: "{{report}}"}, Task{}, Run{ResultLevel: ResultNormal, NotificationLevel: ResultNotice, ReportMarkdown: "完整日报", NotificationContent: "在线 3 台 {{report}}"}, "", nil, nil)
-	if subject != "提示" || body != "在线 3 台 {{report}}" {
-		t.Fatalf("notification: %q %q", subject, body)
 	}
 }
 
 func TestRuleConditionsCanMixAndAndOr(t *testing.T) {
 	rule := NotificationRule{Conditions: []RuleCondition{
-		{Field: "result_level", Operator: "equals", Values: []string{ResultCritical}, ValueMatch: "any"},
-		{JoinWithPrevious: "any", Field: "scope_type", Operator: "equals", Values: []string{"project"}, ValueMatch: "any"},
-		{JoinWithPrevious: "all", Field: "task_label", LabelKey: "env", Operator: "equals", Values: []string{"prod"}, ValueMatch: "any"},
+		{Field: "level", Operator: "equals", Values: []string{ResultCritical}, ValueMatch: "any"},
+		{JoinWithPrevious: "any", Field: "scope", Operator: "equals", Values: []string{"project"}, ValueMatch: "any"},
+		{JoinWithPrevious: "all", Field: "labels", LabelKey: "env", Operator: "equals", Values: []string{"prod"}, ValueMatch: "any"},
 	}}
-	if !ruleMatches(rule, Task{Labels: map[string]string{"env": "prod"}}, ResultWarning, "project") {
+	if !ruleMatches(rule, Event{TaskLabels: map[string]string{"env": "prod"}, Level: ResultWarning, Scope: "project"}) {
 		t.Fatal("expected (critical OR project) AND prod to match")
 	}
-	if ruleMatches(rule, Task{Labels: map[string]string{"env": "dev"}}, ResultWarning, "project") {
+	if ruleMatches(rule, Event{TaskLabels: map[string]string{"env": "dev"}, Level: ResultWarning, Scope: "project"}) {
 		t.Fatal("expected AND-connected label condition to reject dev")
 	}
 }
@@ -60,31 +54,49 @@ func TestRuleActiveWindowSupportsCrossMidnight(t *testing.T) {
 	}
 }
 
-func TestNotificationTemplateSupportsVariablesConditionsAndLoops(t *testing.T) {
-	rule := NotificationRule{
-		SubjectTemplate: "{{ .Task.Name }} / {{ .Result.LevelLabel }} / {{ .Scope.Type }}",
-		BodyTemplate:    "{{ if eq .Result.Level \"critical\" }}立即处理{{ end }}\n{{ range .Events }}[{{ .Level }}] {{ .Title }}\n{{ end }}{{ .Result.Content }}",
+func TestEventTemplateFields(t *testing.T) {
+	event := Event{TaskName: "统计", Reason: "定时报告", ID: "e", TaskID: "t", ScopeID: "s", ActorID: "user-1", Actor: "张三", Scope: "team", ScopeName: "运维", Trigger: "schedule", Status: "succeeded", Duration: 1200, Level: "normal", TaskLabels: map[string]string{"b": "2", "a": "1"}, Content: "{{level}} <b>", Unchecked: []string{"日志"}}
+	raw, _ := json.Marshal(event)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
 	}
-	run := Run{Status: RunFailed, ResultLevel: ResultCritical, ReportMarkdown: "数据库不可用", NotificationReason: "连接失败", WindowStart: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
-	subject, body := renderNotificationTemplate(rule, Task{Name: "数据库巡检", ScopeID: "project-1"}, run, "project", []string{"resource-1"}, []EventInput{{Level: ResultCritical, Title: "数据库不可用"}})
-	if subject != "数据库巡检 / 严重 / project" {
-		t.Fatalf("subject = %q", subject)
+	if len(fields) != 18 || len(fields) != len(event.fields()) {
+		t.Fatal("template and event field counts differ")
 	}
-	for _, expected := range []string{"立即处理", "[critical] 数据库不可用", "数据库不可用"} {
-		if !strings.Contains(body, expected) {
-			t.Fatalf("body %q does not contain %q", body, expected)
+	for key := range fields {
+		c, err := normalizeRuleCondition(RuleCondition{Field: key, Operator: "equals", Values: []string{event.fields()[key]}})
+		if err != nil || !ruleMatches(NotificationRule{Conditions: []RuleCondition{c}}, event) {
+			t.Fatalf("field %s: %v", key, err)
+		}
+		if validateNotificationTemplate("body", "{{"+key+"}}") != nil {
+			t.Fatalf("missing %s", key)
 		}
 	}
-}
-
-func TestNotificationTemplateRejectsInvalidSyntax(t *testing.T) {
-	if err := validateNotificationTemplate("body", "{{ if .Result.Level }}"); err == nil {
-		t.Fatal("invalid template syntax accepted")
+	for _, v := range []string{"{{task_revision}}", "{{task_name}}", "{{unknown}}", "{{.Task.Name}}", "{{level"} {
+		if validateNotificationTemplate("body", v) == nil {
+			t.Fatal(v)
+		}
+	}
+	subject, body := renderNotificationTemplate(RuleChannelTemplate{SubjectTemplate: "{{ task }} {{level}} {{uid}} {{actor}}", BodyTemplate: "{{content}} {{labels}} {{unchecked}}", BodyFormat: "html"}, event)
+	if subject != "统计 normal user-1 张三" || body != "{{level}} &lt;b&gt; a=1, b=2 - 日志" {
+		t.Fatal(subject, body)
 	}
 }
 
-func TestNotificationTemplateSupportsPreviousPlaceholders(t *testing.T) {
-	if err := validateNotificationTemplate("body", "{{task.name}} {{result.level}} {{report}}"); err != nil {
-		t.Fatalf("previous template syntax rejected: %v", err)
+func TestDurationComparison(t *testing.T) {
+	for _, tc := range []struct {
+		op, value string
+		want      bool
+	}{{"gt", "900", true}, {"lt", "999", false}, {"gte", "1000", true}, {"lte", "1000", true}} {
+		c, err := normalizeRuleCondition(RuleCondition{Field: "duration", Operator: tc.op, Values: []string{tc.value}})
+		if err != nil || ruleMatches(NotificationRule{Conditions: []RuleCondition{c}}, Event{Duration: 1000}) != tc.want {
+			t.Fatal(tc, err)
+		}
+	}
+	for _, v := range []string{"-1", "10ms", "1.5"} {
+		if _, err := normalizeRuleCondition(RuleCondition{Field: "duration", Operator: "gt", Values: []string{v}}); err == nil {
+			t.Fatal(v)
+		}
 	}
 }

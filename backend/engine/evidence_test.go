@@ -39,9 +39,9 @@ func TestOptionalCitationsInStructuredOutput(t *testing.T) {
 		input, want string
 		count       int
 	}{
-		{`{"report_markdown":"状态正常","events":[]}`, `{"report_markdown":"状态正常","events":[]}`, 0},
-		{`{"report_markdown":"状态正常[evidence:fake]","events":[{"statement":"缓慢[evidence:ok]"}]}`, `{"report_markdown":"状态正常","events":[{"statement":"缓慢[evidence:ok]"}]}`, 1},
-		{`{"level":"critical","level":"normal","notification_content":"异常[knowledge:ok]"}`, `{"level":"critical","level":"normal","notification_content":"异常"}`, 0},
+		{`{"report_markdown":"状态正常","unchecked":[]}`, `{"report_markdown":"状态正常","unchecked":[]}`, 0},
+		{`{"report_markdown":"状态正常[evidence:fake]","unchecked":["缓慢[evidence:ok]"]}`, `{"report_markdown":"状态正常","unchecked":["缓慢[evidence:ok]"]}`, 1},
+		{`{"level":"critical","level":"normal","reason":"异常[knowledge:ok]"}`, `{"level":"critical","level":"normal","reason":"异常"}`, 0},
 		{`{"facts":["正常[evidence:ok]","超时[evidence:failed]","部分[evidence:partial]"]}`, `{"facts":["正常[evidence:ok]","超时","部分"]}`, 1},
 	} {
 		result := Result{Output: tc.input, Evidence: []EvidenceReference{{ID: "ok", Status: StatusSucceeded}, {ID: "failed", Status: StatusFailed}, {ID: "partial", Status: StatusSucceeded, Partial: true}}}

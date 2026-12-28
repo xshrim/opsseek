@@ -121,6 +121,13 @@ func (q *Query) Workspace(ctx context.Context, filter authorization.ScopeFilter,
 	return filter, nil
 }
 
+// Running batches are registered before CompleteRun publishes the final IDs.
+const inspectionExecutionIDs = `CASE WHEN r.status='running' THEN ARRAY(
+ SELECT x.execution_id FROM engine_executions x WHERE x.purpose='inspection'
+ AND x.scope_id=r.scope_id AND split_part(x.execution_id,':',1)='inspection'
+ AND split_part(x.execution_id,':',2)=r.id ORDER BY x.created_at,x.execution_id
+ ) ELSE r.execution_ids END`
+
 func (q *Query) List(ctx context.Context, filter authorization.ScopeFilter, actorID string, query ListFilter, after *pagination.Position, limit int) (TracePage, error) {
 	if q == nil || q.pool == nil {
 		return TracePage{}, errors.New("observability query is unavailable")
@@ -133,7 +140,8 @@ func (q *Query) List(ctx context.Context, filter authorization.ScopeFilter, acto
 		return TracePage{}, authorization.ErrForbidden
 	}
 	where := []string{"scope_id = ANY($1::text[])"}
-	args := []any{scopeArg, actorID}
+	inspectionScopes, _ := authorization.CapabilityFilterFromContext(ctx, authorization.InspectionManage)
+	args := []any{scopeArg, actorID, inspectionScopes.ScopeIDs}
 	// Type counts include the other options even when a type is selected.
 	selected := "TRUE"
 	if len(query.Kinds) > 0 {
@@ -183,8 +191,9 @@ func (q *Query) List(ctx context.Context, filter authorization.ScopeFilter, acto
 		UNION ALL
 		SELECT 'inspection', 'inspection:'||r.id, r.scope_id,
 			COALESCE(r.task_snapshot->>'name','巡检运行'), r.status, r.created_at, r.started_at, r.completed_at,
-			COALESCE(r.execution_ids[1],''), r.execution_ids
-		FROM inspection_runs r WHERE r.scope_id=ANY($1::text[])
+			COALESCE(live.ids[1],''), live.ids
+ FROM inspection_runs r CROSS JOIN LATERAL (SELECT ` + inspectionExecutionIDs + ` AS ids) live
+ WHERE r.trigger<>'debug' AND r.scope_id=ANY($1::text[]) AND r.scope_id=ANY($3::text[])
 		UNION ALL
 		SELECT 'workflow', 'workflow:'||r.id, r.scope_id,
 			COALESCE(res.name,'工作流运行'), r.status, r.created_at,
@@ -271,11 +280,11 @@ func (q *Query) Get(ctx context.Context, filter authorization.ScopeFilter, actor
 			WHERE s.id=$1 AND s.scope_id=ANY($2::text[]) AND (s.scope_shared OR s.actor_user_id=$3::text)`, rawID, filter.ScopeIDs, actorID).
 			Scan(&item.Kind, &item.ID, &item.ScopeID, &item.Title, &item.Status, &item.CreatedAt, &item.StartedAt, &item.CompletedAt, &item.ExecutionID)
 	case "inspection":
+		manage, _ := authorization.CapabilityFilterFromContext(ctx, authorization.InspectionManage)
 		err = q.pool.QueryRow(ctx, `SELECT 'inspection', 'inspection:'||r.id, r.scope_id,
 			COALESCE(r.task_snapshot->>'name','巡检运行'), r.status, r.created_at, r.started_at, r.completed_at,
-			COALESCE(r.execution_ids[1],'')
-			FROM inspection_runs r
-			WHERE r.id=$1 AND r.scope_id=ANY($2::text[])`, rawID, filter.ScopeIDs).
+			COALESCE((`+inspectionExecutionIDs+`)[1],'')
+ FROM inspection_runs r WHERE r.id=$1 AND r.scope_id=ANY($2::text[]) AND r.scope_id=ANY($3::text[]) AND r.trigger<>'debug'`, rawID, filter.ScopeIDs, manage.ScopeIDs).
 			Scan(&item.Kind, &item.ID, &item.ScopeID, &item.Title, &item.Status, &item.CreatedAt, &item.StartedAt, &item.CompletedAt, &item.ExecutionID)
 	case "workflow":
 		err = q.pool.QueryRow(ctx, `SELECT 'workflow', 'workflow:'||r.id, r.scope_id,
@@ -309,7 +318,7 @@ func (q *Query) steps(ctx context.Context, filter authorization.ScopeFilter, act
  WHERE s.id=$1 AND s.scope_id=$2 AND (s.scope_shared OR s.actor_user_id=$3) AND ` + visibleDiagnosisExecution
 		args = append(args, actorID)
 	case "inspection":
-		source = `SELECT x.* FROM inspection_runs r JOIN engine_executions x ON x.execution_id=ANY(r.execution_ids) AND x.scope_id=r.scope_id WHERE r.id=$1 AND r.scope_id=$2`
+		source = `SELECT x.* FROM inspection_runs r JOIN engine_executions x ON x.execution_id=ANY(` + inspectionExecutionIDs + `) AND x.scope_id=r.scope_id WHERE r.id=$1 AND r.scope_id=$2 AND r.trigger<>'debug'`
 	case "workflow":
 		source = `SELECT x.* FROM ai_workflow_runs r JOIN engine_executions x ON x.scope_id=r.scope_id AND (x.execution_id=r.execution_id OR (split_part(x.execution_id,':',1)='workflow' AND split_part(x.execution_id,':',2)=r.id)) WHERE r.id=$1 AND r.scope_id=$2`
 	default:

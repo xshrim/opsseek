@@ -41,6 +41,7 @@
   } from '../../lib/api';
   import { api } from '../../lib/api';
   import {
+    defaultProviderModel,
     providerModelGroups,
     providerModelSelection
   } from '../../lib/workspace';
@@ -448,15 +449,10 @@
       const selectedModel = selectedProvider?.models.find(
         (item) => String(item.name ?? '') === String(llmModelName ?? '')
       );
-      const firstModelProvider = diagnosisAvailableProviders.find(
-        (item) => item.models.length > 0
-      );
-      if (!firstModelProvider) {
-        selectedProviderId = '';
-        llmModelName = '';
-      } else if (!selectedModel) {
-        selectedProviderId = firstModelProvider.provider_id;
-        llmModelName = String(firstModelProvider.models[0].name ?? '');
+      if (!selectedModel) {
+        const initial = defaultProviderModel(providers);
+        selectedProviderId = initial.providerId;
+        llmModelName = initial.modelName;
       }
     } catch (error) {
       if (token !== diagnosisLoadToken || targetScopeId !== scopeId) return;

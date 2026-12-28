@@ -113,7 +113,6 @@ type ContextRequest struct {
 	// TrackTargetStates records loaded context and tool observations without
 	// requiring every target to reach a completed check state.
 	TrackTargetStates      bool                          `json:"-"`
-	RequireCoverage        bool                          `json:"-"`
 	InvestigateApplication bool                          `json:"-"`
 	ToolCatalog            func(string) []ToolDefinition `json:"-"`
 	dynamicResourceCount   int

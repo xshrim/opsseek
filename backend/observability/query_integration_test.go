@@ -69,6 +69,59 @@ func TestObservationWorkspace(t *testing.T) {
 	}
 }
 
+func TestInspectionTraceVisibilityAndLiveSteps(t *testing.T) {
+	pool := testdb.Pool(t)
+	ctx := t.Context()
+	var scope string
+	if err := pool.QueryRow(ctx, "SELECT id FROM scopes WHERE scope_type='platform' LIMIT 1").Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	filter := authorization.ScopeFilter{ScopeIDs: []string{scope}, Permission: authorization.InspectionManage}
+	granted := authorization.WithCapabilityFilter(ctx, filter)
+	if _, err := pool.Exec(ctx, `INSERT INTO inspection_runs(id,scope_id,window_start,window_end,trigger,status,task_snapshot)
+ VALUES ('run',$1,now(),now(),'manual','running','{}'),('preview',$1,now(),now(),'debug','running','{}')`, scope); err != nil {
+		t.Fatal(err)
+	}
+	events := engine.NewPostgresStore(pool)
+	id := engine.AttemptExecutionID("inspection", "run", 1, "batch-1", 1)
+	if err := events.EnsureExecution(ctx, engine.Request{ExecutionID: id, ScopeID: scope, ActorID: "editor", Purpose: engine.PurposeInspection}); err != nil {
+		t.Fatal(err)
+	}
+	if err := events.AppendEvent(ctx, engine.Event{ExecutionID: id, ScopeID: scope, ActorID: "editor", Sequence: 1, Type: "model.started", Timestamp: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	q := observability.NewQuery(pool)
+	previewID := engine.AttemptExecutionID("inspection", "preview", 1, "batch-1", 1)
+	if err := events.EnsureExecution(ctx, engine.Request{ExecutionID: previewID, ScopeID: scope, ActorID: "editor", Purpose: engine.PurposeInspection}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := events.CanAccessExecution(ctx, id, filter); err != nil || ok {
+		t.Fatalf("ungranted stream: %v %v", ok, err)
+	}
+	for key, want := range map[string]bool{id: true, previewID: false} {
+		if ok, err := events.CanAccessExecution(granted, key, filter); err != nil || ok != want {
+			t.Fatalf("stream %s: %v %v", key, ok, err)
+		}
+		if ok, err := events.CanReadInspectionEvidence(granted, key, filter); err != nil || ok != want {
+			t.Fatalf("evidence %s: %v %v", key, ok, err)
+		}
+	}
+	if _, _, err := q.Get(ctx, filter, "reader", "inspection", "inspection:run", nil); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("ungranted: %v", err)
+	}
+	if _, _, err := q.Get(granted, filter, "reader", "inspection", "inspection:preview", nil); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("debug: %v", err)
+	}
+	page, err := q.List(granted, filter, "reader", observability.ListFilter{}, nil, 10)
+	if err != nil || len(page.Items) != 1 || page.Items[0].ExecutionID != id {
+		t.Fatalf("list: %+v %v", page, err)
+	}
+	record, steps, err := q.Get(granted, filter, "reader", "inspection", "inspection:run", nil)
+	if err != nil || record.ExecutionID != id || len(steps) == 0 {
+		t.Fatalf("steps: %+v %+v %v", record, steps, err)
+	}
+}
+
 func TestObservationNotifications(t *testing.T) {
 	ctx := t.Context()
 	pool := testdb.Pool(t)

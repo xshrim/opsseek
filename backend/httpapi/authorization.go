@@ -55,6 +55,22 @@ func (h authorizationHandler) permissionGuard(permission authorization.Permissio
 					writeError(writer, request, http.StatusForbidden, "forbidden", "You do not have permission for this operation")
 					return
 				}
+				if permission == authorization.InspectionExecute {
+					if prior, ok := authorization.ScopeFilterFromContext(request.Context()); ok && prior.Permission == authorization.InspectionManage {
+						var scopes []string
+						for _, id := range filter.ScopeIDs {
+							if prior.Allows(id) {
+								scopes = append(scopes, id)
+							}
+						}
+						if len(scopes) == 0 {
+							writeError(writer, request, http.StatusForbidden, "forbidden", "Inspection debug requires both permissions in the same scope")
+							return
+						}
+						filter.ScopeIDs = scopes
+						filter.ResourceIDs = nil
+					}
+				}
 				ctx := authorization.WithResourceFilter(request.Context(), filter)
 				if permission == authorization.DiagnosisStart || permission == authorization.DiagnosisRead || permission == authorization.InspectionManage || permission == authorization.InspectionExecute {
 					useFilter, useErr := h.service.ResourceFilter(request.Context(), authorization.Subject{UserID: user.ID}, authorization.ResourceUse)
