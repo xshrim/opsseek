@@ -98,7 +98,7 @@
   <div class="panel-heading inspection-event-heading">
     <div class="inspection-heading-copy">
       <h2>巡检事件 <small>EVENTS</small></h2>
-      <p>已加载 {events.length} 条巡检事件</p>
+      <p>已加载 {events.length} 条<span>巡检事件</span></p>
     </div>
     <SearchInput
       bind:value={query}
@@ -194,17 +194,14 @@
   }
   .inspection-event-heading {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 8px;
-    --count-filter-padding: 6px;
+    grid-template-columns: max-content minmax(88px, 1fr) minmax(0, max-content);
+    gap: clamp(5px, 3cqi - 7px, 8px);
+    --count-filter-padding: clamp(3px, 3cqi - 9px, 6px);
     align-items: center;
     height: 60px;
     min-height: 60px;
-    padding: 10px 15px;
+    padding: 10px clamp(8px, 7cqi - 20px, 15px);
     border-bottom: 1px solid var(--theme-divider);
-  }
-  .inspection-heading-copy {
-    min-width: 0;
   }
   .inspection-heading-copy h2 {
     margin: 0;
@@ -227,14 +224,16 @@
     line-height: 1.2;
     white-space: nowrap;
   }
-  @container (max-width:490px) {
-    .inspection-event-heading {
-      height: auto;
-      grid-template-columns: auto minmax(0, 1fr);
+  @container (max-width: 390px) {
+    .inspection-heading-copy small,
+    .inspection-heading-copy p span {
+      display: none;
     }
-    .inspection-event-heading :global(.count-filter) {
-      grid-column: 1/-1;
-      justify-self: end;
+  }
+  @container (max-width: 340px) {
+    .inspection-event-heading :global(.search-input) {
+      padding-inline: 4px;
+      gap: 2px;
     }
   }
   .event-list {

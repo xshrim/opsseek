@@ -1875,6 +1875,36 @@ test('observability fills remaining height and scrolls panels independently', as
   }
 });
 
+test('inspection event heading shrinks the search box without wrapping', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  await page.goto('./');
+  await page.getByRole('button', { name: '巡检', exact: true }).click();
+  const panel = page.locator('.inspection-events');
+  const heading = panel.locator('.inspection-event-heading');
+  const desktopWidth = await panel.evaluate((el) => {
+    el.style.width = '600px';
+    return el.querySelector('.search-input-shell')!.getBoundingClientRect()
+      .width;
+  });
+  for (const width of [490, 450, 400, 390, 360, 320]) {
+    await panel.evaluate((el, w) => (el.style.width = w + 'px'), width);
+    const [title, search, filter] = await heading
+      .locator(':scope > *')
+      .evaluateAll((items) =>
+        items.map((item) => item.getBoundingClientRect())
+      );
+    expect(title.right).toBeLessThan(search.left);
+    expect(search.right).toBeLessThan(filter.left);
+    expect(search.top).toBeLessThan(filter.bottom);
+    expect(search.bottom).toBeGreaterThan(filter.top);
+    expect(search.width).toBeLessThan(desktopWidth);
+    expect(filter.right - title.left).toBeLessThan(width);
+    await expect(heading.getByRole('textbox')).toBeVisible();
+  }
+});
+
 test('inspection scope toggle applies to tasks, runs, summary and events', async ({
   page
 }) => {
