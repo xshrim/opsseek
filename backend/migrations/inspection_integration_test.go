@@ -96,7 +96,10 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, _, _, err := store.GetRun(ctx, id)
+	run, frozen, _, err := store.GetRun(ctx, id)
+	if err == nil && frozen.Timeout != time.Minute {
+		t.Fatalf("debug timeout after snapshot round trip = %v, want 1m", frozen.Timeout)
+	}
 	if err != nil || run.Trigger != "debug" || run.TaskID != "" {
 		t.Fatalf("debug: %#v %v", run, err)
 	}
@@ -286,6 +289,45 @@ func TestInspectionHistoryExcludesInactiveDescendantScopes(t *testing.T) {
 		}
 	}
 	store := inspection.NewStore(pool)
+	for _, owner := range []string{root, activeTeam, activeProject, hiddenProject, deletedProject} {
+		if _, err := pool.Exec(ctx, `INSERT INTO inspection_tasks(scope_id,name,cron,status,next_run_at) VALUES($1,$1,'0 * * * *','active',now()-interval '1 minute')`, owner); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		ids     []string
+		count   int
+		history int
+	}{
+		{[]string{root, activeTeam, activeProject, hiddenProject, deletedProject}, 3, 1},
+		{[]string{root, activeProject}, 2, 1},
+		{[]string{root}, 1, 0},
+	} {
+		limited := authorization.WithScopeFilter(ctx, authorization.ScopeFilter{ScopeIDs: tc.ids})
+		page, err := store.ListTasksPage(limited, root, "", 1, 1)
+		if err != nil || int(page.Total) != tc.count || len(page.Items) != 1 {
+			t.Fatalf("tasks=%+v err=%v", page, err)
+		}
+		counts, err := store.Summary(limited, root)
+		if err != nil || int(counts.TaskCount) != tc.count {
+			t.Fatalf("counts=%+v err=%v", counts, err)
+		}
+		items, _, err := store.ListRunsPage(limited, root, inspection.RunFilter{}, 200, nil)
+		if err != nil || len(items) != tc.history {
+			t.Fatalf("runs=%v err=%v", items, err)
+		}
+		rows, _, err := store.ListEventsPage(limited, root, "", 200, nil)
+		if err != nil || len(rows) != tc.history {
+			t.Fatalf("events=%v err=%v", rows, err)
+		}
+	}
+	if _, err := store.ScheduleDue(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	var due int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM inspection_tasks WHERE next_run_at <= $1`, now).Scan(&due); err != nil || due != 2 {
+		t.Fatalf("inactive due tasks=%d err=%v", due, err)
+	}
 	events, _, err := store.ListEventsPage(ctx, root, "info", 200, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -349,6 +391,7 @@ func TestInspectionTaskTargetsLoadForListsAndDirectReads(t *testing.T) {
 	}
 	second, err := store.CreateTask(ctx, inspection.Task{
 		ScopeID: scope, Name: "目标读取二", Status: inspection.TaskDraft, Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2,
+		ProviderID: "channel-b", ModelName: "model-b",
 		TargetResourceIDs: []string{secondResource}, TargetScopeIDs: []string{scope},
 		TargetLabels: map[string]string{}, Labels: map[string]string{},
 	}, "")
@@ -373,6 +416,16 @@ func TestInspectionTaskTargetsLoadForListsAndDirectReads(t *testing.T) {
 	direct, err := store.GetTask(ctx, scope, second.ID)
 	if err != nil || len(direct.TargetResourceIDs) != 1 || direct.TargetResourceIDs[0] != secondResource || len(direct.TargetScopeIDs) != 1 {
 		t.Fatalf("direct task read = %+v error=%v", direct, err)
+	}
+	if byID[second.ID].ModelName != "model-b" || direct.ProviderID != "channel-b" || direct.ModelName != "model-b" {
+		t.Fatalf("model selection was not persisted: %+v", direct)
+	}
+	direct.ProviderID, direct.ModelName = "", ""
+	if _, err := store.UpdateTask(ctx, direct, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.GetTask(ctx, scope, second.ID); err != nil || got.ModelName != "" || got.ProviderID != "" {
+		t.Fatalf("clear model: %+v %v", got, err)
 	}
 	if _, err := store.GetTask(ctx, scope, first.ID+"-missing"); err != inspection.ErrNotFound {
 		t.Fatalf("missing task error = %v, want ErrNotFound", err)

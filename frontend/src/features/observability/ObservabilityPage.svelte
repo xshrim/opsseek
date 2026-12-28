@@ -771,8 +771,10 @@
 
 <style>
   .observability-section {
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
     margin-top: var(--page-content-top-gap);
-    min-height: 0;
     container-type: inline-size;
   }
   .observability-heading-row {
@@ -812,6 +814,9 @@
   }
   .observability-workspace {
     display: grid;
+    flex: 1 0 320px;
+    min-height: 320px;
+    grid-template-rows: minmax(0, 1fr);
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
   }
@@ -893,10 +898,6 @@
     padding: 8px 10px;
     border-radius: 6px;
     font-size: 12px;
-  }
-  .observability-workspace {
-    height: max(320px, min(760px, calc(100dvh - 380px)));
-    min-height: 0;
   }
   .trace-flow {
     grid-column: span 2;
@@ -1532,9 +1533,9 @@
       grid-column: auto;
     }
     .observability-workspace {
-      grid-template-rows: minmax(0, 1fr) minmax(200px, 0.65fr);
-      height: max(420px, min(760px, calc(100dvh - 380px)));
-      min-height: 0;
+      grid-template-rows: repeat(2, minmax(0, 1fr));
+      flex-basis: 420px;
+      min-height: 420px;
     }
     .trace-detail {
       grid-column: 1 / -1;
@@ -1554,7 +1555,8 @@
     .observability-workspace {
       grid-template-columns: 1fr;
       grid-template-rows: repeat(3, minmax(0, 1fr));
-      height: max(720px, min(980px, calc(100dvh - 250px)));
+      flex-basis: 720px;
+      min-height: 720px;
     }
     .trace-list,
     .trace-flow,

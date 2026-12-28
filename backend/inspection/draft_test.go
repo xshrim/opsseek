@@ -90,11 +90,12 @@ func TestDebugFreezesFormWithoutSavingOrNotifying(t *testing.T) {
 	task := validTask()
 	task.ID = "saved-task"
 	task.Status = TaskDraft
-	task.Cron = "not a valid schedule"
+	task.Cron = "0 * * * *"
+	task.ProviderID, task.ModelName = "channel", "model"
 	task.TargetResourceIDs = nil
 	task.TargetLabels = map[string]string{"env": "prod"}
 	store := &draftStore{}
-	id, err := NewService(store, nil).DebugTask(context.Background(), task, "actor", time.Now())
+	id, err := NewService(store, nil).WithModelValidation(func(context.Context, string, string, string) error { return nil }).DebugTask(context.Background(), task, "actor", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

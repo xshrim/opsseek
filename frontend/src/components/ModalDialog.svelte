@@ -8,6 +8,7 @@
   export let title = '';
   export let description = '';
   export let confirmLabel = '确认';
+  export let cancelLabel = '取消';
   export let busyLabel = '';
   export let busy = false;
   export let confirmDisabled = false;
@@ -79,7 +80,7 @@
         class="secondary"
         type="button"
         disabled={busy}
-        on:click={onCancel}>取消</button
+        on:click={onCancel}>{cancelLabel}</button
       >
       <slot name="actions" />
       {#if backLabel}<button
@@ -189,7 +190,8 @@
     background: var(--color-primary);
     border-color: var(--color-primary);
   }
-  .modal-dialog-actions :global(button.secondary) {
+  .modal-dialog-actions :global(button.secondary),
+  .modal-dialog-content :global(button.modal-action.secondary) {
     color: var(--theme-fg);
     background: var(--theme-bg-surface);
   }

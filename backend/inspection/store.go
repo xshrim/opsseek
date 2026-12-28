@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/robfig/cron/v3"
+	"opsseek/backend/authorization"
 	"opsseek/backend/capability"
 	"opsseek/backend/observability"
 	"opsseek/backend/pagination"
@@ -54,7 +55,7 @@ type store struct{ pool *pgxpool.Pool }
 
 func NewStore(pool *pgxpool.Pool) Store { return &store{pool: pool} }
 
-const taskSelectFields = `id::text,scope_id::text,name,description,cron,status,target_labels,labels,
+const taskSelectFields = `id::text,scope_id::text,name,description,cron,provider_id,model_name,status,target_labels,labels,
 	COALESCE(expert_id::text,''),COALESCE(expert_version_id::text,''),
 	COALESCE(expert_group_id::text,''),COALESCE(expert_group_version_id::text,''),
 	COALESCE(skill_id::text,''),COALESCE(skill_version_id::text,''),timeout_seconds,
@@ -107,15 +108,15 @@ func (s *store) saveTask(ctx context.Context, input Task, actorID string, update
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var id string
-	query := `INSERT INTO inspection_tasks (scope_id,name,description,cron,status,target_labels,labels,expert_id,expert_version_id,expert_group_id,expert_group_version_id,skill_id,skill_version_id,timeout_seconds,retries,max_tool_calls,max_tokens,created_by,updated_by,next_run_at)
-		VALUES ($1::text,$2,$3,$4,$5,$6::jsonb,$7::jsonb,NULLIF($8,'')::text,NULLIF($9,'')::text,NULLIF($10,'')::text,NULLIF($11,'')::text,NULLIF($12,'')::text,NULLIF($13,'')::text,$14,$15,$16,$17,NULLIF($18,'')::text,NULLIF($18,'')::text,$19) RETURNING id::text,COALESCE(created_by::text,''),COALESCE(updated_by::text,'')`
+	query := `INSERT INTO inspection_tasks (scope_id,name,description,cron,status,target_labels,labels,expert_id,expert_version_id,expert_group_id,expert_group_version_id,skill_id,skill_version_id,timeout_seconds,retries,max_tool_calls,max_tokens,created_by,updated_by,next_run_at,provider_id,model_name)
+		VALUES ($1::text,$2,$3,$4,$5,$6::jsonb,$7::jsonb,NULLIF($8,'')::text,NULLIF($9,'')::text,NULLIF($10,'')::text,NULLIF($11,'')::text,NULLIF($12,'')::text,NULLIF($13,'')::text,$14,$15,$16,$17,NULLIF($18,'')::text,NULLIF($18,'')::text,$19,$20,$21) RETURNING id::text,COALESCE(created_by::text,''),COALESCE(updated_by::text,'')`
 	if update {
-		query = `UPDATE inspection_tasks SET name=$2,description=$3,cron=$4,status=$5,target_labels=$6::jsonb,labels=$7::jsonb,expert_id=NULLIF($8,'')::text,expert_version_id=NULLIF($9,'')::text,expert_group_id=NULLIF($10,'')::text,expert_group_version_id=NULLIF($11,'')::text,skill_id=NULLIF($12,'')::text,skill_version_id=NULLIF($13,'')::text,timeout_seconds=$14,retries=$15,max_tool_calls=$16,max_tokens=$17,updated_by=NULLIF($18,'')::text,updated_at=now(),next_run_at=CASE WHEN status=$5 AND cron=$4 THEN next_run_at ELSE $19 END WHERE scope_id=$1::text AND id=$20::text AND deleted_at IS NULL RETURNING id::text,COALESCE(created_by::text,''),COALESCE(updated_by::text,'')`
+		query = `UPDATE inspection_tasks SET provider_id=$20,model_name=$21,name=$2,description=$3,cron=$4,status=$5,target_labels=$6::jsonb,labels=$7::jsonb,expert_id=NULLIF($8,'')::text,expert_version_id=NULLIF($9,'')::text,expert_group_id=NULLIF($10,'')::text,expert_group_version_id=NULLIF($11,'')::text,skill_id=NULLIF($12,'')::text,skill_version_id=NULLIF($13,'')::text,timeout_seconds=$14,retries=$15,max_tool_calls=$16,max_tokens=$17,updated_by=NULLIF($18,'')::text,updated_at=now(),next_run_at=CASE WHEN status=$5 AND cron=$4 THEN next_run_at ELSE $19 END WHERE scope_id=$1::text AND id=$22::text AND deleted_at IS NULL RETURNING id::text,COALESCE(created_by::text,''),COALESCE(updated_by::text,'')`
 	}
 	args := []any{
 		input.ScopeID, input.Name, input.Description, input.Cron, input.Status, targetLabels, labels,
 		input.ExpertID, input.ExpertVersionID, input.ExpertGroupID, input.ExpertGroupVersionID, input.SkillID, input.SkillVersionID,
-		int(input.Timeout.Seconds()), input.Retries, input.MaxToolCalls, input.MaxTokens, actorID, nextRunAt}
+		int(input.Timeout.Seconds()), input.Retries, input.MaxToolCalls, input.MaxTokens, actorID, nextRunAt, input.ProviderID, input.ModelName}
 	if update {
 		args = append(args, input.ID)
 	}
@@ -158,22 +159,38 @@ func (s *store) saveTask(ctx context.Context, input Task, actorID string, update
 	return input, nil
 }
 
+// Filter after walking the tree so an intermediate scope need not be readable.
+func visibleInspectionScopes(ctx context.Context, parameter int) (string, []string) {
+	var allowed []string
+	if filter, ok := authorization.ScopeFilterFromContext(ctx); ok {
+		allowed = append([]string{}, filter.ScopeIDs...)
+	}
+	return fmt.Sprintf(`WITH RECURSIVE descendants(id) AS (
+		SELECT id FROM scopes WHERE id=$1::text AND status='active' AND deleted_at IS NULL
+		UNION
+		SELECT child.id FROM scopes child JOIN descendants parent ON child.parent_scope_id=parent.id WHERE child.status='active' AND child.deleted_at IS NULL
+	), visible_scopes AS (
+		SELECT id FROM descendants WHERE $%[1]d::text[] IS NULL OR id=ANY($%[1]d::text[])
+	) `, parameter), allowed
+}
+
 func (s *store) ListTasksPage(ctx context.Context, scopeID, query string, page, pageSize int) (Page[Task], error) {
 	if page < 1 || pageSize < 1 || pageSize > pagination.MaxLimit {
 		return Page[Task]{}, invalid("page must be positive and page_size must be between 1 and 200")
 	}
-	where := ` FROM inspection_tasks task WHERE task.scope_id=$1::text AND task.deleted_at IS NULL`
-	args := []any{scopeID}
+	cte, allowed := visibleInspectionScopes(ctx, 2)
+	where := ` FROM inspection_tasks task WHERE task.scope_id IN (SELECT id FROM visible_scopes) AND task.deleted_at IS NULL`
+	args := []any{scopeID, allowed}
 	for _, term := range strings.Fields(query) {
 		args = append(args, "%"+term+"%")
 		position := fmt.Sprint(len(args))
 		where += ` AND (to_jsonb(task)::text ILIKE $` + position + ` OR EXISTS (SELECT 1 FROM inspection_task_targets target WHERE target.task_id=task.id AND (COALESCE(target.resource_id::text,'') ILIKE $` + position + ` OR COALESCE(target.scope_id::text,'') ILIKE $` + position + ` OR COALESCE(target.application_id::text,'') ILIKE $` + position + `)))`
 	}
 	var total int64
-	if err := s.pool.QueryRow(ctx, `SELECT count(*)`+where, args...).Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx, cte+`SELECT count(*)`+where, args...).Scan(&total); err != nil {
 		return Page[Task]{}, mapError(err)
 	}
-	queryText := `SELECT ` + taskSelectFields + where + ` ORDER BY task.created_at DESC,task.id`
+	queryText := cte + `SELECT ` + taskSelectFields + where + ` ORDER BY task.created_at DESC,task.id`
 	queryText += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
 	queryArgs := append(args, pageSize, (page-1)*pageSize)
 	rows, err := s.pool.Query(ctx, queryText, queryArgs...)
@@ -221,7 +238,7 @@ func scanTask(row taskScanner) (Task, error) {
 	var item Task
 	var targetLabels, labels []byte
 	var seconds int
-	if err := row.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Description, &item.Cron, &item.Status, &targetLabels, &labels, &item.ExpertID, &item.ExpertVersionID, &item.ExpertGroupID, &item.ExpertGroupVersionID, &item.SkillID, &item.SkillVersionID, &seconds, &item.Retries, &item.MaxToolCalls, &item.MaxTokens, &item.CreatedBy, &item.UpdatedBy); err != nil {
+	if err := row.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Description, &item.Cron, &item.ProviderID, &item.ModelName, &item.Status, &targetLabels, &labels, &item.ExpertID, &item.ExpertVersionID, &item.ExpertGroupID, &item.ExpertGroupVersionID, &item.SkillID, &item.SkillVersionID, &seconds, &item.Retries, &item.MaxToolCalls, &item.MaxTokens, &item.CreatedBy, &item.UpdatedBy); err != nil {
 		return Task{}, err
 	}
 	item.Timeout = time.Duration(seconds) * time.Second
@@ -270,49 +287,11 @@ func loadTaskTargets(ctx context.Context, queryer taskTargetQueryer, tasks []Tas
 	return rows.Err()
 }
 
-func (s *store) ResolveTargets(ctx context.Context, task Task) ([]string, error) {
-	return resolveTargets(ctx, s.pool, task)
-}
-
-func resolveTargets(ctx context.Context, queryer taskTargetQueryer, task Task) ([]string, error) {
-	labels, err := json.Marshal(task.TargetLabels)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := queryer.Query(ctx, `WITH selected_scopes AS (
-		SELECT scope.id FROM scopes scope WHERE scope.id=ANY($4::text[])
-		UNION
-		SELECT project.scope_id FROM projects project WHERE project.deleted_at IS NULL AND $2::jsonb<>'null'::jsonb AND $2::jsonb<>'{}'::jsonb AND project.labels @> $2::jsonb
-		UNION
-		SELECT team.scope_id FROM teams team WHERE team.deleted_at IS NULL AND $2::jsonb<>'null'::jsonb AND $2::jsonb<>'{}'::jsonb AND team.labels @> $2::jsonb
-	), selected_applications AS (
-		SELECT app.id FROM applications app JOIN projects project ON project.id=app.project_id AND project.deleted_at IS NULL
-		WHERE app.deleted_at IS NULL AND resource_scope_contains($1::text,project.scope_id)
-		AND (app.id=ANY($5::text[]) OR ($2::jsonb<>'null'::jsonb AND $2::jsonb<>'{}'::jsonb AND app.labels @> $2::jsonb) OR EXISTS (SELECT 1 FROM selected_scopes scope WHERE resource_scope_contains(scope.id,project.scope_id)))
-	)
-	SELECT DISTINCT target_id::text FROM (
-		SELECT resource.id target_id FROM resources resource
-		WHERE resource.deleted_at IS NULL AND resource_scope_contains($1::text,resource.scope_id)
-		AND (resource.id=ANY($3::text[]) OR EXISTS (SELECT 1 FROM selected_scopes scope WHERE resource_scope_contains(scope.id,resource.scope_id)) OR ($2::jsonb<>'null'::jsonb AND $2::jsonb<>'{}'::jsonb AND resource.labels @> $2::jsonb))
-		UNION
-		SELECT relation.target_resource_id FROM selected_applications app
-		JOIN (SELECT application_id,target_resource_id,status FROM application_instances UNION ALL SELECT application_id,target_resource_id,status FROM application_dependencies) relation ON relation.application_id=app.id AND relation.status<>'disabled'
-		JOIN resources resource ON resource.id=relation.target_resource_id AND resource.deleted_at IS NULL
-	) targets ORDER BY target_id::text`, task.ScopeID, labels, task.TargetResourceIDs, task.TargetScopeIDs, task.TargetApplicationIDs)
-	if err != nil {
-		return nil, mapError(err)
-	}
-	defer rows.Close()
-	values := []string{}
-	for rows.Next() {
-		var value string
-		if err := rows.Scan(&value); err != nil {
-			return nil, err
-		}
-		values = append(values, value)
-	}
-	return values, rows.Err()
-}
+const activeScheduleScopes = `WITH RECURSIVE active_scopes(id) AS (
+	SELECT id FROM scopes WHERE parent_scope_id IS NULL AND status='active' AND deleted_at IS NULL
+	UNION
+	SELECT child.id FROM scopes child JOIN active_scopes parent ON child.parent_scope_id=parent.id WHERE child.status='active' AND child.deleted_at IS NULL
+) `
 
 func (s *store) ScheduleDue(ctx context.Context, now time.Time) (created int, runErr error) {
 	tx, err := s.pool.Begin(ctx)
@@ -335,7 +314,7 @@ func (s *store) ScheduleDue(ctx context.Context, now time.Time) (created int, ru
 	if err := initializeInspectionSchedules(ctx, tx, now.UTC()); err != nil {
 		return 0, err
 	}
-	rows, err := tx.Query(ctx, `SELECT `+taskSelectFields+` FROM inspection_tasks WHERE status='active' AND deleted_at IS NULL AND next_run_at <= $1 ORDER BY next_run_at,id`, now.UTC())
+	rows, err := tx.Query(ctx, activeScheduleScopes+`SELECT `+taskSelectFields+` FROM inspection_tasks WHERE scope_id IN (SELECT id FROM active_scopes) AND status='active' AND deleted_at IS NULL AND next_run_at <= $1 ORDER BY next_run_at,id`, now.UTC())
 	if err != nil {
 		return 0, mapError(err)
 	}
@@ -375,7 +354,7 @@ func (s *store) ScheduleDue(ctx context.Context, now time.Time) (created int, ru
 		if err != nil {
 			return 0, err
 		}
-		if len(targets) == 0 {
+		if targets.empty() {
 			continue
 		}
 		if id, err := insertRun(ctx, tx, task, windowStart, windowStart.Add(time.Minute), targets, "schedule"); err != nil {
@@ -391,7 +370,7 @@ func (s *store) ScheduleDue(ctx context.Context, now time.Time) (created int, ru
 }
 
 func initializeInspectionSchedules(ctx context.Context, tx pgx.Tx, now time.Time) error {
-	rows, err := tx.Query(ctx, `SELECT id::text,cron FROM inspection_tasks WHERE status='active' AND deleted_at IS NULL AND next_run_at IS NULL`)
+	rows, err := tx.Query(ctx, activeScheduleScopes+`SELECT id::text,cron FROM inspection_tasks WHERE scope_id IN (SELECT id FROM active_scopes) AND status='active' AND deleted_at IS NULL AND next_run_at IS NULL`)
 	if err != nil {
 		return mapError(err)
 	}
@@ -450,15 +429,31 @@ func (s *store) CreateManualRun(ctx context.Context, task Task, now time.Time, t
 			return "", ErrNotFound
 		}
 	}
-	id, err := insertRun(ctx, tx, task, now.UTC(), now.UTC().Add(time.Nanosecond), targets, trigger)
+	selection := targetSelection{resources: targets}
+	if targets == nil || len(task.TargetScopeIDs)+len(task.TargetApplicationIDs)+len(task.TargetLabels) > 0 {
+		selection, err = resolveTargets(ctx, tx, task)
+		if err != nil {
+			return "", err
+		}
+	}
+	if selection.empty() {
+		if task.ID != "" {
+			return "", ErrConflict
+		}
+		return "", invalid("no executable inspection targets")
+	}
+	id, err := insertRun(ctx, tx, task, now.UTC(), now.UTC().Add(time.Nanosecond), selection, trigger)
 	if err != nil {
 		return "", err
 	}
 	return id, tx.Commit(ctx)
 }
 
-func insertRun(ctx context.Context, tx pgx.Tx, task Task, start, end time.Time, targets []string, trigger string) (string, error) {
-	taskRaw, err := json.Marshal(task)
+func insertRun(ctx context.Context, tx pgx.Tx, task Task, start, end time.Time, targets targetSelection, trigger string) (string, error) {
+	if task.Timeout > 0 {
+		task.TimeoutSeconds = int(task.Timeout / time.Second)
+	}
+	taskRaw, err := json.Marshal(runSnapshot{Task: task, Applications: targets.applications})
 	if err != nil {
 		return "", err
 	}
@@ -475,11 +470,8 @@ func insertRun(ctx context.Context, tx pgx.Tx, task Task, start, end time.Time, 
 	if err != nil {
 		return "", mapError(err)
 	}
-	if len(targets) == 0 {
-		return "", fmt.Errorf("inspection run requires at least one frozen target")
-	}
 	if _, err := tx.Exec(ctx, `INSERT INTO inspection_run_targets(run_id,resource_id)
-		SELECT $1,resource_id FROM unnest($2::text[]) AS target(resource_id) ON CONFLICT DO NOTHING`, id, targets); err != nil {
+		SELECT $1,resource_id FROM unnest($2::text[]) AS target(resource_id) ON CONFLICT DO NOTHING`, id, targets.resources); err != nil {
 		return "", mapError(err)
 	}
 	key := task.ID + ":" + trigger + ":" + start.UTC().Format(time.RFC3339Nano)
@@ -535,10 +527,14 @@ func (s *store) GetRun(ctx context.Context, id string) (Run, Task, []string, err
 	if err != nil {
 		return Run{}, Task{}, nil, mapError(err)
 	}
-	var task Task
-	if err := json.Unmarshal(taskRaw, &task); err != nil {
+	var snapshot runSnapshot
+	if err := json.Unmarshal(taskRaw, &snapshot); err != nil {
 		return Run{}, Task{}, nil, err
 	}
+	task := snapshot.Task
+	run.Applications = snapshot.Applications
+	// Only timeout_seconds survives the JSON snapshot.
+	task.Timeout = time.Duration(task.TimeoutSeconds) * time.Second
 	targetStates, err := s.listRunTargets(ctx, []string{id})
 	if err != nil {
 		return Run{}, Task{}, nil, err
@@ -864,12 +860,9 @@ func (s *store) ListRunsPage(ctx context.Context, scopeID string, filter RunFilt
 	if cursor != nil {
 		beforeCreatedAt, beforeID = cursor.WindowStart, cursor.ID
 	}
-	query := `WITH RECURSIVE visible_scopes(id) AS (
-		SELECT id FROM scopes WHERE id=$1::text AND status='active' AND deleted_at IS NULL
-		UNION
-		SELECT child.id FROM scopes child JOIN visible_scopes parent ON child.parent_scope_id=parent.id WHERE child.status='active' AND child.deleted_at IS NULL
-	) SELECT id::text,COALESCE(task_id::text,''),COALESCE(task_snapshot->>'name','巡检任务'),scope_id::text,trigger,status,window_start,window_end,report_markdown,result_level,notification_requested,notification_reason,notification_level,notification_content,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids FROM inspection_runs WHERE scope_id IN (SELECT id FROM visible_scopes) AND ($2 = '' OR task_id=$2::text) AND (coalesce(cardinality($6::text[]),0)=0 OR id=ANY($6)) AND ($3::timestamptz IS NULL OR (window_start,id)<($3::timestamptz,$4::text)) ORDER BY window_start DESC,id DESC LIMIT $5`
-	args := []any{scopeID, filter.TaskID, beforeCreatedAt, beforeID, limit + 1, filter.IDs}
+	cte, allowed := visibleInspectionScopes(ctx, 7)
+	query := cte + `SELECT id::text,COALESCE(task_id::text,''),COALESCE(task_snapshot->>'name','巡检任务'),scope_id::text,trigger,status,window_start,window_end,report_markdown,result_level,notification_requested,notification_reason,notification_level,notification_content,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids FROM inspection_runs WHERE scope_id IN (SELECT id FROM visible_scopes) AND ($2 = '' OR task_id=$2::text) AND (coalesce(cardinality($6::text[]),0)=0 OR id=ANY($6)) AND ($3::timestamptz IS NULL OR (window_start,id)<($3::timestamptz,$4::text)) ORDER BY window_start DESC,id DESC LIMIT $5`
+	args := []any{scopeID, filter.TaskID, beforeCreatedAt, beforeID, limit + 1, filter.IDs, allowed}
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, false, mapError(err)
@@ -927,16 +920,13 @@ func (s *store) ListEventsPage(ctx context.Context, scopeID, level string, limit
 		limit = 50
 	}
 	beforeCreatedAt, beforeID := cursor.Values()
-	query := `WITH RECURSIVE visible_scopes(id) AS (
-		SELECT id FROM scopes WHERE id=$1::text AND status='active' AND deleted_at IS NULL
-		UNION
-		SELECT child.id FROM scopes child JOIN visible_scopes parent ON child.parent_scope_id=parent.id WHERE child.status='active' AND child.deleted_at IS NULL
-	) SELECT event.id::text,event.run_id::text,COALESCE(event.task_id::text,''),COALESCE(run.task_snapshot->>'name','巡检任务'),event.scope_id::text,event.level,event.title,event.created_at
+	cte, allowed := visibleInspectionScopes(ctx, 6)
+	query := cte + `SELECT event.id::text,event.run_id::text,COALESCE(event.task_id::text,''),COALESCE(run.task_snapshot->>'name','巡检任务'),event.scope_id::text,event.level,event.title,event.created_at
 	FROM inspection_events event JOIN inspection_runs run ON run.id=event.run_id
 	WHERE event.scope_id IN (SELECT id FROM visible_scopes) AND ($2='' OR event.level=$2)
 	AND ($3::timestamptz IS NULL OR (event.created_at,event.id)<($3::timestamptz,$4::text))
 	ORDER BY event.created_at DESC,event.id DESC LIMIT $5`
-	args := []any{scopeID, level, beforeCreatedAt, beforeID, limit + 1}
+	args := []any{scopeID, level, beforeCreatedAt, beforeID, limit + 1, allowed}
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, false, mapError(err)
@@ -964,18 +954,15 @@ func (s *store) Summary(ctx context.Context, scopeID string) (Summary, error) {
 	var item Summary
 	now := time.Now().In(time.Local)
 	localDayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local).UTC()
-	err := s.pool.QueryRow(ctx, `WITH RECURSIVE visible_scopes(id) AS (
-		SELECT id FROM scopes WHERE id=$1::text AND status='active' AND deleted_at IS NULL
-		UNION
-		SELECT child.id FROM scopes child JOIN visible_scopes parent ON child.parent_scope_id=parent.id WHERE child.status='active' AND child.deleted_at IS NULL
-	) SELECT
+	cte, allowed := visibleInspectionScopes(ctx, 3)
+	err := s.pool.QueryRow(ctx, cte+`SELECT
 		(SELECT count(*) FROM inspection_tasks WHERE deleted_at IS NULL AND scope_id IN (SELECT id FROM visible_scopes)),
 		(SELECT count(*) FROM inspection_tasks WHERE deleted_at IS NULL AND status='active' AND scope_id IN (SELECT id FROM visible_scopes)),
 		(SELECT count(*) FROM inspection_runs WHERE status='queued' AND window_start>=$2 AND scope_id IN (SELECT id FROM visible_scopes)),
 		(SELECT count(*) FROM inspection_runs WHERE window_start>=$2 AND scope_id IN (SELECT id FROM visible_scopes)),
 		(SELECT count(*) FROM inspection_runs WHERE status='succeeded' AND window_start>=$2 AND scope_id IN (SELECT id FROM visible_scopes)),
 		(SELECT count(*) FROM inspection_runs WHERE status='failed' AND window_start>=$2 AND scope_id IN (SELECT id FROM visible_scopes)),
-		(SELECT count(*) FROM inspection_events WHERE created_at>=$2 AND scope_id IN (SELECT id FROM visible_scopes))`, scopeID, localDayStart).Scan(&item.TaskCount, &item.ActiveTaskCount, &item.TodayQueuedRuns, &item.TodayRunCount, &item.TodaySucceededRuns, &item.TodayFailedRuns, &item.TodayEventCount)
+		(SELECT count(*) FROM inspection_events WHERE created_at>=$2 AND scope_id IN (SELECT id FROM visible_scopes))`, scopeID, localDayStart, allowed).Scan(&item.TaskCount, &item.ActiveTaskCount, &item.TodayQueuedRuns, &item.TodayRunCount, &item.TodaySucceededRuns, &item.TodayFailedRuns, &item.TodayEventCount)
 	if err != nil {
 		return Summary{}, mapError(err)
 	}

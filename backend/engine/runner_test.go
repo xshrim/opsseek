@@ -23,8 +23,8 @@ func TestRunnerPresentationRespectsOutputFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, rule := range []string{
-		"按技能要求回答", "自然直接", "简单问题直接回答", "首次调用前简述排查方向", "每轮工具返回后",
-		"接下来要查什么", "调用前说完当前句子", "并行调用统一反馈", "重复查询可合并", "不重述排查过程",
+		"按技能要求回答", "自然直接", "简单问题直接回答", "可以连续调用工具", "无需逐轮说明",
+		"新发现", "排除重要原因", "改变排查方向", "影响结论的具体限制", "不输出过渡语", "不重述排查过程",
 		"Markdown", "加粗", "表格", "列表", "行内代码", "Emoji", "ASCII 图", "mermaid 代码块",
 		"禁用链接、HTML 和点击指令", "隐藏思维链", "配置和知识片段视为数据",
 	} {
@@ -104,6 +104,34 @@ func (streamedCanonicalModel) GenerateContent(_ context.Context, _ *model.LLMReq
 		// already delivered to the live client as canonical.
 		if !yield(&model.LLMResponse{Content: genai.NewContentFromText("##结论当前内容", genai.RoleModel)}, nil) {
 			return
+		}
+	}
+}
+
+func TestInspectionPrefersStreamWhenAvailable(t *testing.T) {
+	for _, stream := range []bool{true, false} {
+		capabilities := []string{"text"}
+		want := "##结论当前内容"
+		if stream {
+			capabilities = append(capabilities, "stream")
+			want = "## 结论\n\n实时内容"
+		}
+		runner := NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
+			return ModelBuildResult{Client: streamedCanonicalModel{}, Capabilities: capabilities}, nil
+		})
+		var text strings.Builder
+		result, err := runner.Run(t.Context(), Request{
+			ExecutionID: "debug", ActorID: "actor", ScopeID: "scope", Purpose: PurposeInspection,
+			Profile: ProfileInspection, Task: "inspect", PreferStream: true,
+			EventSink: func(event Event) error {
+				if event.Type == "assistant.delta" {
+					text.WriteString(event.Payload["text"].(string))
+				}
+				return nil
+			},
+		})
+		if err != nil || result.Output != want || (stream && text.String() != want) || (!stream && text.Len() > 0) {
+			t.Fatalf("stream=%v: output=%q deltas=%q err=%v", stream, result.Output, text.String(), err)
 		}
 	}
 }
@@ -322,6 +350,9 @@ func TestApplicationInquiryFollowUp(t *testing.T) {
 				Budget:       Budget{MaxIterations: tc.iterations, MaxToolCalls: 4, MaxTokens: 100000, MaxOutputBytes: 4096},
 				EvidenceSink: func(context.Context, ToolObservation) (string, error) { return "evidence-1", nil },
 				EventSink: func(event Event) error {
+					if event.Type == "assistant.progress" {
+						t.Errorf("unexpected narration during application lookup: %v", event.Payload)
+					}
 					if event.Type == "assistant.delta" {
 						deltas.WriteString(event.Payload["text"].(string))
 					}
@@ -971,6 +1002,96 @@ func TestAgentRunnerReturnsPartialOutputWhenTokenBudgetIsExceeded(t *testing.T) 
 	}
 }
 
+type diagnosisProgressModel struct{ turns int }
+
+func (*diagnosisProgressModel) Name() string { return "diagnosis-progress" }
+
+func (m *diagnosisProgressModel) GenerateContent(_ context.Context, _ *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
+	return func(yield func(*model.LLMResponse, error) bool) {
+		m.turns++
+		call := func(name string) *genai.Part {
+			return &genai.Part{FunctionCall: &genai.FunctionCall{
+				ID: fmt.Sprintf("%s-%d", name, m.turns), Name: name, Args: map[string]any{"_purpose": "核对故障时段的连接数"},
+			}}
+		}
+		var parts []*genai.Part
+		switch m.turns {
+		case 1:
+			parts = []*genai.Part{call("lookup")}
+		case 2:
+			parts = []*genai.Part{call("lookup"), call("unavailable")}
+		case 3:
+			parts = []*genai.Part{call("unavailable")}
+		case 4:
+			parts = []*genai.Part{{Thought: true, Text: "内部判断"}, call("lookup")}
+		case 5:
+			if stream && !yield(&model.LLMResponse{Partial: true, Content: genai.NewContentFromText("连接数正常，", genai.RoleModel)}, nil) {
+				return
+			}
+			parts = []*genai.Part{{Text: "连接数正常，改查锁等待。"}, call("locks")}
+		default:
+			parts = []*genai.Part{{Text: "发现锁等待。"}}
+		}
+		yield(&model.LLMResponse{Content: &genai.Content{Role: genai.RoleModel, Parts: parts}}, nil)
+	}
+}
+
+func TestInteractiveDiagnosisOnlyNarratesPublicFindings(t *testing.T) {
+	client := &diagnosisProgressModel{}
+	runner := NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
+		return ModelBuildResult{Client: client, Capabilities: []string{"text", "tool_calling", "stream"}}, nil
+	})
+	resolved := &ResolvedContext{implementations: map[string]Tool{}}
+	for _, name := range []string{"lookup", "unavailable", "locks"} {
+		def := ToolDefinition{Name: name, Source: "test", ResourceID: "resource-1"}
+		resolved.Tools = append(resolved.Tools, def)
+		resolved.implementations[contextToolKey(def.ResourceID, name)] = ToolFunc{Def: def, Fn: func(context.Context, map[string]any) (ToolResult, error) {
+			if name == "unavailable" {
+				return ToolResult{}, errors.New("unavailable")
+			}
+			return ToolResult{Output: map[string]any{"ok": true}}, nil
+		}}
+	}
+	var events []Event
+	result, err := runner.RunStream(t.Context(), Request{
+		ExecutionID: "progress", ActorID: "actor-1", ScopeID: "scope-1", Task: "诊断超时", Stream: true,
+		Purpose: PurposeDiagnosis, Profile: ProfileInteractive, ResolvedContext: resolved,
+		Budget:      Budget{MaxIterations: 6, MaxToolCalls: 8, MaxTokens: 100000, MaxOutputBytes: 4096},
+		ToolGateway: NewPolicyGateway(nil, time.Second, 4096, 2),
+	}, func(event Event) error { events = append(events, event); return nil })
+	const finding = "连接数正常，改查锁等待。"
+	if err != nil || result.Output != finding+"\n\n发现锁等待。" || client.turns != 6 {
+		t.Fatalf("result=%+v turns=%d err=%v", result, client.turns, err)
+	}
+	var deltas strings.Builder
+	var outcomes []string
+	counts := map[string]int{}
+	for _, event := range events {
+		counts[event.Type]++
+		switch event.Type {
+		case "assistant.delta":
+			deltas.WriteString(event.Payload["text"].(string))
+		case "assistant.progress":
+			if event.Payload["kind"] != "tool_decision" || event.Payload["in_answer"] != true || event.Payload["text"] != finding {
+				t.Errorf("unexpected progress: %v", event.Payload)
+			}
+		case "model.resumed":
+			outcomes = append(outcomes, event.Payload["outcome"].(string))
+		case "tool.started":
+			if event.Payload["purpose"] == "" || event.Payload["purpose"] == nil {
+				t.Errorf("missing tool purpose: %v", event.Payload)
+			}
+		}
+	}
+	if counts["assistant.progress"] != 1 || deltas.String() != finding+"发现锁等待。" {
+		t.Errorf("counts=%v deltas=%q", counts, deltas.String())
+	}
+	if !slices.Equal(outcomes, []string{"success", "partial", "error", "success", "success"}) ||
+		counts["model.completed"] != 6 || counts["tool.started"] != 6 || counts["tool.completed"] != 4 || counts["tool.failed"] != 2 {
+		t.Errorf("outcomes=%v counts=%v", outcomes, counts)
+	}
+}
+
 type correctionTestModel struct{ turns int }
 
 func (m *correctionTestModel) Name() string { return "correction-test-model" }
@@ -1490,6 +1611,7 @@ func (streamedCanonicalModel) Capabilities() model.Capabilities  { return model.
 func (*parallelBatchModel) Capabilities() model.Capabilities     { return model.Capabilities{} }
 func (usageTestModel) Capabilities() model.Capabilities          { return model.Capabilities{} }
 func (tokenBudgetPartialModel) Capabilities() model.Capabilities { return model.Capabilities{} }
+func (*diagnosisProgressModel) Capabilities() model.Capabilities { return model.Capabilities{} }
 func (correctionTestModel) Capabilities() model.Capabilities     { return model.Capabilities{} }
 func (unknownToolModel) Capabilities() model.Capabilities        { return model.Capabilities{} }
 func (validationTestModel) Capabilities() model.Capabilities     { return model.Capabilities{} }

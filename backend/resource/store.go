@@ -14,7 +14,19 @@ import (
 	"opsseek/backend/authorization"
 )
 
-type store struct{ pool *pgxpool.Pool }
+type resourceDB interface {
+	Begin(context.Context) (pgx.Tx, error)
+	QueryRow(context.Context, string, ...any) pgx.Row
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
+type store struct{ pool resourceDB }
+
+// WithTx binds resource validation and persistence to the caller's transaction.
+func (s *Service) WithTx(tx pgx.Tx) *Service {
+	return NewService(&store{pool: tx}, s.encryptor)
+}
 
 var _ Store = (*store)(nil)
 

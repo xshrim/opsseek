@@ -502,6 +502,15 @@
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
+.main-content.observability-main-content {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  padding-bottom: 24px;
+}
+.observability-main-content > .topbar {
+  flex: none;
+}
 .topbar {
   min-height: 88px;
   border-bottom-color: var(--theme-divider);
@@ -620,6 +629,15 @@
     height: auto;
     overflow: visible;
     scrollbar-gutter: auto;
+  }
+  .app-shell:has(> .observability-main-content) {
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+  }
+  .main-content.observability-main-content {
+    height: auto;
+    flex: 1 0 auto;
   }
 }
 

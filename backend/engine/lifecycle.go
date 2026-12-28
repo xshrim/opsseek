@@ -136,7 +136,7 @@ func (l *executionLifecycle) emit(event Event) error {
 
 	// Deliver the first delta immediately. Coalesce bursts before both
 	// persistence sinks, flushing before any other lifecycle event.
-	if event.Type == "assistant.delta" && l.request.Purpose == PurposeDiagnosis {
+	if event.Type == "assistant.delta" && (l.request.Purpose == PurposeDiagnosis || l.request.PreferStream) {
 		text, _ := event.Payload["text"].(string)
 		if text != "" {
 			if l.deltaText.Len() == 0 {

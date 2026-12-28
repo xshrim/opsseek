@@ -14,6 +14,30 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+func TestBundleDraftPreviewMigrationRoundTrip(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := t.Context()
+	if err := Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO repository_bundle_drafts(owner_id,bundle) VALUES('tester','original')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"0002_bundle_draft_preview.down.sql", "0002_bundle_draft_preview.sql"} {
+		sql, err := migrationFiles.ReadFile("sql/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pool.Exec(ctx, string(sql)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var intact bool
+	if err := pool.QueryRow(ctx, `SELECT bundle='original' AND validated_preview IS NULL FROM repository_bundle_drafts WHERE owner_id='tester'`).Scan(&intact); err != nil || !intact {
+		t.Fatal("draft lost during rollback", err)
+	}
+}
+
 func TestApplyWaitsForAdvisoryLock(t *testing.T) {
 	pool := integrationPool(t)
 	blocker, err := pool.Acquire(context.Background())

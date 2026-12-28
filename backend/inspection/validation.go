@@ -9,6 +9,10 @@ import (
 func normalizeTask(input Task) (Task, error) {
 	input.ID, input.ScopeID, input.Name = strings.TrimSpace(input.ID), strings.TrimSpace(input.ScopeID), strings.TrimSpace(input.Name)
 	input.Cron, input.Status = strings.TrimSpace(input.Cron), strings.TrimSpace(input.Status)
+	input.ProviderID, input.ModelName = strings.TrimSpace(input.ProviderID), strings.TrimSpace(input.ModelName)
+	if (input.ProviderID == "") != (input.ModelName == "") {
+		return Task{}, invalid("巡检渠道和模型必须同时指定或同时清空")
+	}
 	input.ExpertID, input.ExpertGroupID = strings.TrimSpace(input.ExpertID), strings.TrimSpace(input.ExpertGroupID)
 	if input.ExpertID != "" && input.ExpertGroupID != "" {
 		return Task{}, invalid("expert_id and expert_group_id are mutually exclusive")

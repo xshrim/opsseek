@@ -9,6 +9,7 @@ import (
 
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 
+	"opsseek/backend/application"
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
 	"opsseek/backend/inspection"
@@ -90,10 +91,56 @@ func (inspectionTestAuthorizationStore) EnsureBootstrapAdmin(context.Context, st
 	return nil
 }
 
+type inspectionTestApps []application.Application
+
+func (a inspectionTestApps) GetMetadataMany(context.Context, []string) ([]application.Application, error) {
+	return a, nil
+}
+func (inspectionTestApps) DiagnosticContexts(context.Context, []string) ([]application.DiagnosticContext, error) {
+	return nil, errors.New("frozen bindings must not be reloaded")
+}
+
+func TestInspectionFrozenAppCoverage(t *testing.T) {
+	stub := &inspectionEngineStub{}
+	apps := inspectionTestApps{{ID: "a", ProjectScopeID: "scope-1"}, {ID: "b", ProjectScopeID: "scope-1"}}
+	runner := inspectionRunner{engine: stub, applications: apps, access: authorization.NewService(inspectionTestAuthorizationStore{}), resources: inspectionTestResources{"resource-1": {ID: "resource-1", ScopeID: "scope-1"}}}
+	task := inspection.Task{ScopeID: "scope-1", CreatedBy: "user", MaxToolCalls: 1}
+	run := inspection.Run{ID: "run", Attempt: 1, Applications: []inspection.RunApplication{
+		{ID: "a", Name: "Orders", ProjectScopeID: "scope-1", ProjectName: "Sales", RuntimeKind: application.RuntimeDocker, Bindings: []inspection.RunBinding{
+			{ResourceID: "resource-1", Locator: map[string]any{"database": "orders"}},
+			{ResourceID: "resource-1", Locator: map[string]any{"database": "payments"}},
+		}},
+		{ID: "b", Name: "Empty", ProjectScopeID: "scope-1", ProjectName: "Sales"},
+	}}
+	ids := []string{"resource-1"}
+	if _, err := runner.Run(t.Context(), run, task, ids, nil); !inspection.IsInvalid(err) || stub.calls != 0 {
+		t.Fatalf("binding budget: %v", err)
+	}
+	task.MaxToolCalls = 24
+	out, err := runner.Run(t.Context(), run, task, ids, nil)
+	if err != nil || out.ResultLevel != inspection.ResultWarning || len(out.Unchecked) != 1 || !strings.Contains(out.ReportMarkdown, "Empty 无可采集资源") {
+		t.Fatalf("mixed report: %+v %v", out, err)
+	}
+	options := stub.request.Context.BindingOptions["resource-1"]
+	if len(options) != 2 || options[0].Applications[0] != "Sales / Orders (Docker)" || stub.request.SkillSelection.ObjectKinds[0] != "application" {
+		t.Fatalf("missing app context: %+v", options)
+	}
+	apps[0].Status = "disabled"
+	if _, err := runner.Run(t.Context(), run, task, ids, nil); !errors.Is(err, authorization.ErrForbidden) || stub.calls != 1 {
+		t.Fatalf("disabled app: %v", err)
+	}
+	run.Applications = run.Applications[1:]
+	runner.applications = apps[1:]
+	out, err = runner.Run(t.Context(), run, task, nil, nil)
+	if !inspection.IsInvalid(err) || !out.Partial || !strings.Contains(out.ReportMarkdown, "未核实应用") || stub.calls != 1 {
+		t.Fatalf("unbound: %+v %v", out, err)
+	}
+}
+
 func TestInspectionRunnerRemovesBulkIDsAndMapsCoverage(t *testing.T) {
 	engineStub := &inspectionEngineStub{}
 	runner := inspectionRunner{engine: engineStub, access: authorization.NewService(inspectionTestAuthorizationStore{}), resources: inspectionTestResources{"resource-1": {ID: "resource-1", ScopeID: "scope-1", Kind: "PostgreSQL", Name: "db"}}}
-	result, err := runner.Run(context.Background(), inspection.Run{ID: "run-1", Attempt: 1}, inspection.Task{ID: "task-1", ScopeID: "scope-1", CreatedBy: "user-1", Name: "database", MaxToolCalls: 5, MaxTokens: 1000}, []string{"resource-1"}, func(_ context.Context, batch inspection.ExecutionResult) error {
+	result, err := runner.Run(context.Background(), inspection.Run{ID: "run-1", Attempt: 1}, inspection.Task{ID: "task-1", ScopeID: "scope-1", CreatedBy: "user-1", Name: "database", ProviderID: "provider", ModelName: "inspect-model", MaxToolCalls: 5, MaxTokens: 1000}, []string{"resource-1"}, func(_ context.Context, batch inspection.ExecutionResult) error {
 		states := batch.TargetStates
 		if len(states) != 1 || states[0].Status != "succeeded" {
 			return errors.New("expected one successful checkpoint")
@@ -102,6 +149,9 @@ func TestInspectionRunnerRemovesBulkIDsAndMapsCoverage(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
+	}
+	if engineStub.request.ProviderID != "provider" || engineStub.request.ModelName != "inspect-model" || len(engineStub.request.OutputSchema) == 0 {
+		t.Fatalf("unexpected model or schema: %s %s", engineStub.request.ProviderID, engineStub.request.ModelName)
 	}
 	if _, exists := engineStub.request.Input["target_resource_ids"]; exists {
 		t.Fatalf("raw target IDs entered model input: %#v", engineStub.request.Input)

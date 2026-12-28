@@ -18,6 +18,8 @@
 
 ## 当前设计与迭代
 
+- [Bundle 首次创建](design/resource-model.md#bundle-首次创建) 的验证见 [I0012](iterations/I0012-bundle-publish/iteration.md)。
+
 - [技能、专家与专家组设计](design/skills-and-experts.md)：已确认目标设计，实施状态见 [I008 标准技能与专家体系](iterations/I008-skills-experts/iteration.md)。
 - [智能巡检第二版设计](design/intelligent-inspection-v2.md)：任务描述驱动、草稿与调试、只读查询及通用技能路由，实施与验证见 [I009 智能巡检第二版](iterations/I009-intelligent-inspection-v2/iteration.md)。
 - [Engine 多 Agent Runtime 候选方案](design/ai-engine.md#19-多-agent-runtime-候选方案)：ADK 默认、Ingenimax 实验性验证与外部 Harness 协议边界，实施规划见 [I0010 统一运行时协议与双引擎验证](iterations/I0010-runtime-protocol/iteration.md)。

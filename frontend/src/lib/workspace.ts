@@ -1,4 +1,4 @@
-import type { Resource } from './api';
+import type { ProviderAvailability, Resource } from './api';
 import type { Project, RoleBinding, Team } from './api';
 
 export function initialWorkspaceSelection(
@@ -80,6 +80,14 @@ export function resourceInWorkspace(
     resource.scope_id === selectedTeamScopeId ||
     resource.scope_id === selectedProjectScopeId
   );
+}
+
+export function providerModelGroups(providers: ProviderAvailability[]) {
+  return providers.map((provider) => ({
+    value: provider.provider_id,
+    label: provider.name,
+    options: provider.models.map(({ name }) => ({ value: name, label: name }))
+  }));
 }
 
 export function providerModelSelection(

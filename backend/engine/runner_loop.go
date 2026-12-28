@@ -25,8 +25,12 @@ type agentLoopState struct {
 	holdDraft                                   bool
 }
 
+func (request Request) interactiveDiagnosis() bool {
+	return request.Purpose == PurposeDiagnosis && request.Profile == ProfileInteractive
+}
+
 func (request Request) conversationText() bool {
-	return request.Purpose == PurposeDiagnosis && request.Profile == ProfileInteractive &&
+	return request.interactiveDiagnosis() &&
 		len(request.OutputSchema) == 0 && (request.ResolvedExpert == nil || len(request.ResolvedExpert.OutputSchema) == 0)
 }
 
@@ -190,7 +194,7 @@ func (execution *agentExecution) run(prompt string) (result Result, err error) {
 		}
 		result.PromptTokens, result.CompletionTokens, result.TotalTokens = state.promptTokens, state.completionTokens, state.totalTokens
 	}()
-	var previousOutcome string
+	interactiveDiagnosis := request.interactiveDiagnosis()
 	checkApplication := request.conversationText() && request.Context.InvestigateApplication && request.Context.coverage != nil && !request.Context.RequireCoverage && request.Context.Targets != nil && request.ToolGateway != nil
 	// Open each turn before ADK builds its input, including provider latency.
 	callbacks.beginModelTurn = func() bool {
@@ -261,7 +265,7 @@ func (execution *agentExecution) run(prompt string) (result Result, err error) {
 				if event.Content.Role == genai.RoleUser {
 					observations := execution.observeFunctionResponses(event.Content)
 					if len(observations) > 0 && sink != nil {
-						previousOutcome = emitModelResumed(sink, request.ExecutionID, state.iterations, observations)
+						emitModelResumed(sink, request.ExecutionID, state.iterations, observations)
 					}
 					// A batch of function responses does not close another model turn.
 					continue
@@ -274,23 +278,13 @@ func (execution *agentExecution) run(prompt string) (result Result, err error) {
 							decisionText = strings.TrimSpace(state.turn.partialText.String())
 						}
 						decisionText = safeProgressText(decisionText, 2000)
-						if decisionText == "" {
+						if decisionText == "" && !interactiveDiagnosis {
 							decisionText = toolDecisionProgressText(state.turn.toolNames)
-							if request.Purpose == PurposeDiagnosis && request.Profile == ProfileInteractive {
-								switch previousOutcome {
-								case "success":
-									decisionText = "上一步有了返回结果，" + decisionText
-								case "partial":
-									decisionText = "上一步只拿到了部分结果，" + decisionText
-								case "error":
-									decisionText = "上一步没拿到可用结果，" + decisionText
-								}
-							}
 						}
-						if sink != nil {
+						if sink != nil && decisionText != "" {
 							_ = sink(Event{ExecutionID: request.ExecutionID, Type: "assistant.progress", Status: StatusRunning, Payload: map[string]any{"text": decisionText, "iteration": state.iterations, "kind": "tool_decision", "tool_count": len(state.turn.toolNames), "parallel": len(state.turn.toolNames) > 1, "in_answer": request.conversationText() && strings.TrimSpace(state.turn.output(true)) != ""}})
 						}
-					} else if state.turn.output(sink != nil) == "" && sink != nil {
+					} else if sink != nil && !interactiveDiagnosis && state.turn.output(true) == "" {
 						_ = sink(Event{ExecutionID: request.ExecutionID, Type: "assistant.progress", Status: StatusRunning, Payload: map[string]any{"text": "正在分析当前目标并评估下一步", "iteration": state.iterations, "kind": "analysis"}})
 					}
 					state.commitTurn(sharedBudget, callbacks)
@@ -340,9 +334,6 @@ func (execution *agentExecution) run(prompt string) (result Result, err error) {
 		}
 		checkApplication = false
 		prompt = "继续处理原问题，上一版草稿未发送。本轮尚未获得关联资源的直接观察。遵守原问题的范围和工具限制，选择最相关的 targets，加载后调用具体只读工具核实；如只问静态信息、用户限制调用或无法核验，直接回答并说明必要的限制。给出完整答复。"
-		if sink != nil {
-			_ = sink(Event{ExecutionID: request.ExecutionID, Type: "assistant.progress", Status: StatusRunning, Payload: map[string]any{"kind": "analysis", "iteration": state.iterations, "text": "正在核对应用关联资源的可用信息。"}})
-		}
 	}
 	// The model's final text is returned to API callers and may be persisted by
 	// a business adapter. Apply the same credential redaction used for streamed

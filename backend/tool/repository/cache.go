@@ -147,6 +147,31 @@ func temporaryRepository(populate func(string) error) (string, func(), error) {
 	return repositoryRoot, func() { _ = os.RemoveAll(directory) }, nil
 }
 
+// PromotePostgresDraft reuses an idle draft without disturbing active readers.
+// A miss is harmless since the committed Bundle can always be materialized.
+func (c *BundleCache) PromotePostgresDraft(draftID, resourceID string, updatedAt time.Time) {
+	if c == nil {
+		return
+	}
+	from := c.entryPath("draft", draftID)
+	to := c.entryPath(postgresCacheSource(resourceID), updatedAt.UTC().Format(time.RFC3339Nano))
+	c.capacityMu.Lock()
+	defer c.capacityMu.Unlock()
+	c.mu.Lock()
+	busy := c.refs[from] > 0 || c.refs[to] > 0
+	c.mu.Unlock()
+	if busy || !cacheRepositoryValid(filepath.Join(from, "repo.git")) || cacheRepositoryValid(filepath.Join(to, "repo.git")) {
+		return
+	}
+	if os.MkdirAll(filepath.Dir(to), 0700) == nil && os.Rename(from, to) == nil {
+		c.touch(to)
+	}
+}
+
+func postgresCacheSource(key string) string {
+	return "postgres\x00" + strings.TrimSpace(key)
+}
+
 func (c *BundleCache) entryPath(source, version string) string {
 	return filepath.Join(c.root, cacheHash(source), cacheHash(version))
 }

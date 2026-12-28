@@ -614,8 +614,17 @@ export interface ExpertGroupVersion {
   published_at?: string;
 }
 
+export interface InspectionTargetPreview {
+  applications: number;
+  resources: number;
+  minimum_tool_calls: number;
+  unbound_applications: number;
+}
+
 export interface InspectionTask {
   id: string;
+  provider_id?: string;
+  model_name?: string;
   scope_id: string;
   name: string;
   description?: string;
@@ -639,6 +648,14 @@ export interface InspectionTask {
   created_by?: string;
   updated_by?: string;
 }
+export interface InspectionDebugProgress {
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+  steps: { batch?: string; type: string; text: string; tool?: string }[];
+  report_markdown?: string;
+  error_message?: string;
+  error_code?: string;
+}
+
 export interface InspectionRun {
   id: string;
   task_id: string;
@@ -2466,13 +2483,15 @@ export const api = {
     scopeId: string,
     query = '',
     page?: number,
-    pageSize?: number
+    pageSize?: number,
+    currentOnly = false
   ) => {
     const params = new URLSearchParams({ scope_id: scopeId });
     if (page !== undefined && pageSize !== undefined) {
       params.set('page', String(page));
       params.set('page_size', String(pageSize));
     }
+    if (currentOnly) params.set('current_only', 'true');
     if (query.trim()) params.set('q', query.trim());
     return request<ListResult<InspectionTask>>(
       `api/v1/inspection-tasks?${params.toString()}`
@@ -2494,12 +2513,14 @@ export const api = {
       limit = 50,
       taskId,
       runIds = [],
+      currentOnly = false,
       signal
     }: {
       cursor?: string;
       limit?: number;
       taskId?: string;
       runIds?: string[];
+      currentOnly?: boolean;
       signal?: AbortSignal;
     } = {}
   ) => {
@@ -2507,6 +2528,7 @@ export const api = {
       scope_id: scopeId,
       limit: String(limit)
     });
+    if (currentOnly) params.set('current_only', 'true');
     if (taskId) params.set('task_id', taskId);
     for (const id of runIds) params.append('run_id', id);
     if (cursor) params.set('cursor', cursor);
@@ -2531,20 +2553,22 @@ export const api = {
     requestItems<ExecutionEvidence>(
       `api/v1/ai-executions/${encodeURIComponent(executionId)}/evidence?id=${encodeURIComponent(evidenceId)}`
     ),
-  inspectionSummary: (scopeId: string) =>
+  inspectionSummary: (scopeId: string, currentOnly = false) =>
     request<InspectionSummary>(
-      `api/v1/inspection-summary?scope_id=${encodeURIComponent(scopeId)}`
+      `api/v1/inspection-summary?scope_id=${encodeURIComponent(scopeId)}${currentOnly ? '&current_only=true' : ''}`
     ),
   inspectionEvents: (
     scopeId: string,
     level: string,
     cursor?: string,
-    limit = 50
+    limit = 50,
+    currentOnly = false
   ) => {
     const params = new URLSearchParams({
       scope_id: scopeId,
       limit: String(limit)
     });
+    if (currentOnly) params.set('current_only', 'true');
     if (level && level !== 'all') params.set('level', level);
     if (cursor) params.set('cursor', cursor);
     return request<ListResult<InspectionEvent>>(
@@ -2675,8 +2699,31 @@ export const api = {
       `api/v1/inspection-tasks/${encodeURIComponent(id)}`,
       patch(body)
     ),
+  previewInspectionTargets: (
+    body: Pick<
+      InspectionTask,
+      | 'scope_id'
+      | 'target_scope_ids'
+      | 'target_resource_ids'
+      | 'target_application_ids'
+    >,
+    signal: AbortSignal
+  ) =>
+    request<InspectionTargetPreview>('api/v1/inspection-tasks/preview', {
+      ...json(body),
+      signal
+    }),
   debugInspectionTask: (body: Record<string, unknown>) =>
     request<{ run_id: string }>('api/v1/inspection-tasks/debug', json(body)),
+  inspectionDebugProgress: (
+    scopeId: string,
+    runId: string,
+    signal: AbortSignal
+  ) =>
+    request<InspectionDebugProgress>(
+      `api/v1/inspection-runs/${encodeURIComponent(runId)}/debug?scope_id=${encodeURIComponent(scopeId)}`,
+      { signal }
+    ),
   discoverMCP: (resourceId: string) =>
     request<MCPSnapshot>(`api/v1/mcp-servers/${resourceId}/discover`, {
       method: 'POST'

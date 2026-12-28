@@ -26,6 +26,7 @@ type inspectionRunner struct {
 		GetMetadataMany(context.Context, []string) ([]resource.Resource, error)
 	}
 	applications interface {
+		GetMetadataMany(context.Context, []string) ([]application.Application, error)
 		DiagnosticContexts(context.Context, []string) ([]application.DiagnosticContext, error)
 	}
 }
@@ -51,41 +52,25 @@ func (r inspectionRunner) Run(ctx context.Context, run inspection.Run, task insp
 	if err != nil {
 		return inspection.ExecutionResult{TargetStates: uncheckedInspectionTargets(targets, err)}, err
 	}
-	resourceIDs := slices.Clone(targets)
-	bindings := engine.BindingOptions{}
-	if len(task.TargetApplicationIDs) > 0 {
-		if r.applications == nil {
-			return inspection.ExecutionResult{Partial: true}, fmt.Errorf("inspection application reader is unavailable")
-		}
-		contexts, err := r.applications.DiagnosticContexts(ctx, task.TargetApplicationIDs)
-		if err != nil {
-			return inspection.ExecutionResult{Partial: true}, fmt.Errorf("resolve inspection applications: %w", err)
-		}
-		filter, restricted := authorization.ResourceUseFilterFromContext(ctx)
-		for _, appContext := range contexts {
-			if appContext.Application.Status == "disabled" || (restricted && !filter.Allows(appContext.Project.ScopeID, "")) {
-				return inspection.ExecutionResult{Partial: true}, authorization.ErrForbidden
-			}
-			for _, item := range appContext.Resources {
-				if !slices.Contains(resourceIDs, item.ID) {
-					continue
-				}
-				if item.Status != "disabled" {
-					bindings.Add(item.ID, item.Binding, appContext.Application.Name)
-				}
-			}
+	if task.ProviderID != "" {
+		if err := r.access.Authorize(ctx, subject, authorization.ProviderUse, task.ScopeID); err != nil {
+			return inspection.ExecutionResult{TargetStates: uncheckedInspectionTargets(targets, err)}, err
 		}
 	}
-
-	minimum := 0
-	for _, id := range resourceIDs {
-		minimum += max(1, len(bindings[id]))
+	resourceIDs := slices.Clone(targets)
+	apps, err := r.inspectionApplications(ctx, run, task)
+	if err != nil {
+		return inspection.ExecutionResult{Partial: true, TargetStates: uncheckedInspectionTargets(targets, err)}, err
+	}
+	bindings, minimum, unchecked := inspection.InspectionBindings(apps, resourceIDs)
+	if len(unchecked) > 0 && len(run.TargetStates) == 0 && len(resourceIDs) == 0 {
+		return withUncheckedApplications(inspection.ExecutionResult{Partial: true}, unchecked), &inspection.ValidationError{Message: "巡检应用没有可采集资源"}
 	}
 	if task.MaxToolCalls > 0 && task.MaxToolCalls < minimum {
-		return inspection.ExecutionResult{Partial: true}, &inspection.ValidationError{Message: fmt.Sprintf("巡检至少需要 %d 次采集，当前工具预算为 %d，请提高预算或缩小范围", minimum, task.MaxToolCalls)}
+		return withUncheckedApplications(inspection.ExecutionResult{Partial: true}, unchecked), &inspection.ValidationError{Message: fmt.Sprintf("巡检至少需要 %d 次采集，当前工具预算为 %d，请提高预算或缩小范围", minimum, task.MaxToolCalls)}
 	}
 	objectKinds := []string{}
-	if len(task.TargetApplicationIDs) > 0 {
+	if len(apps) > 0 {
 		objectKinds = append(objectKinds, "application")
 	}
 	budget := engine.Budget{MaxToolCalls: task.MaxToolCalls, MaxTokens: task.MaxTokens, Timeout: task.Timeout}
@@ -103,6 +88,8 @@ func (r inspectionRunner) Run(ctx context.Context, run inspection.Run, task insp
 	}
 	ctx = engine.WithExecutionBudget(ctx, budget)
 	base := engine.Request{
+		PreferStream: run.Trigger == "debug",
+		ProviderID:   task.ProviderID, ModelName: task.ModelName,
 		ActorID: task.CreatedBy, ScopeID: task.ScopeID, Profile: engine.ProfileInspection, Purpose: engine.PurposeInspection,
 		Task: "执行巡检任务：" + task.Name, Instruction: inspectionReportInstruction(task.Description), Budget: budget,
 		SkillID: task.SkillID, SkillVersionID: task.SkillVersionID, ExpertID: task.ExpertID, ExpertVersionID: task.ExpertVersionID,
@@ -149,7 +136,71 @@ func (r inspectionRunner) Run(ctx context.Context, run inspection.Run, task insp
 		results = append(results, batch.result)
 		failures = append(failures, batch.err)
 	}
-	return r.aggregate(ctx, run, base, results, errors.Join(failures...))
+	result, err := r.aggregate(ctx, run, base, results, errors.Join(failures...))
+	return withUncheckedApplications(result, unchecked), err
+}
+
+func withUncheckedApplications(result inspection.ExecutionResult, unchecked []string) inspection.ExecutionResult {
+	if len(unchecked) == 0 {
+		return result
+	}
+	result.Unchecked = append(result.Unchecked, unchecked...)
+	result.ResultLevel = inspection.MaxResultLevel(result.ResultLevel, inspection.ResultWarning)
+	report := "## 未核实应用\n\n- " + strings.Join(unchecked, "\n- ")
+	if result.ReportMarkdown != "" {
+		report += "\n\n## 已采集资源\n\n" + result.ReportMarkdown
+	}
+	result.ReportMarkdown = report
+	return result
+}
+
+func (r inspectionRunner) inspectionApplications(ctx context.Context, run inspection.Run, task inspection.Task) ([]inspection.RunApplication, error) {
+	apps := run.Applications
+	if len(apps) == 0 && (apps != nil || len(task.TargetApplicationIDs) == 0) {
+		return nil, nil
+	}
+	if r.applications == nil {
+		return nil, errors.New("inspection application reader is unavailable")
+	}
+	filter, restricted := authorization.ResourceUseFilterFromContext(ctx)
+	if apps == nil {
+		// Runs queued before application snapshots only recorded explicit IDs.
+		contexts, err := r.applications.DiagnosticContexts(ctx, task.TargetApplicationIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range contexts {
+			a := item.Application
+			if a.Status == "disabled" || restricted && !filter.Allows(item.Project.ScopeID, "") {
+				return nil, authorization.ErrForbidden
+			}
+			app := inspection.RunApplication{ID: a.ID, Name: a.Name, ProjectScopeID: item.Project.ScopeID, ProjectName: item.Project.Name, RuntimeKind: a.RuntimeKind}
+			for _, b := range item.Resources {
+				if b.Status != "disabled" {
+					app.Bindings = append(app.Bindings, inspection.RunBinding{ResourceID: b.ID, Locator: b.Binding})
+				}
+			}
+			apps = append(apps, app)
+		}
+		return apps, nil
+	}
+	ids := make([]string, len(apps))
+	for i, app := range apps {
+		ids[i] = app.ID
+	}
+	current, err := r.applications.GetMetadataMany(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("check inspection applications: %w", err)
+	}
+	if len(current) != len(apps) {
+		return nil, authorization.ErrForbidden
+	}
+	for i, a := range current {
+		if a.ID != apps[i].ID || a.ProjectScopeID != apps[i].ProjectScopeID || a.Status == "disabled" || restricted && !filter.Allows(a.ProjectScopeID, "") {
+			return nil, authorization.ErrForbidden
+		}
+	}
+	return apps, nil
 }
 
 const inspectionCollect = `自主完成本批巡检，仅使用已授权的只读工具。围绕任务逐一检查目标，优先保证覆盖，避免重复采集。发现异常时，在范围和预算内结合相关数据交叉核实，评估影响及可能原因。
@@ -235,7 +286,13 @@ func (r inspectionRunner) runInspectionBatch(
 	request.ExecutionID = engine.AttemptExecutionID("inspection", run.ID, run.Attempt, fmt.Sprintf("batch-%d", index+1), 1)
 	request.SkillSelection = selection
 	request.Instruction = inspectionCollect + request.Instruction
-	request.Context = engine.ContextRequest{ResourceIDs: batch, BindingOptions: bindings, DynamicResources: true, RequireCoverage: true}
+	batchBindings := engine.BindingOptions{}
+	for _, id := range batch {
+		if len(bindings[id]) > 0 {
+			batchBindings[id] = bindings[id]
+		}
+	}
+	request.Context = engine.ContextRequest{ResourceIDs: batch, BindingOptions: batchBindings, DynamicResources: true, RequireCoverage: true}
 	result, err := r.executeInspectionBatch(ctx, request)
 	result.TargetStates = append(result.TargetStates, denied...)
 	return inspectionBatchResult{result: result, err: errors.Join(err, authErr)}

@@ -27,7 +27,7 @@
     resourceDomainFor,
     resourceCatalogDomainOrder
   } from '../resource/resourceCatalog';
-  import { diagnosisApplicationRuntimeLabel } from './diagnosisUtils';
+  import { applicationRuntimeLabel } from '../../lib/applicationRuntime';
 
   let details: Partial<Record<string, Promise<DiagnosisEvidence>>> = {};
   let detailSession = '';
@@ -331,7 +331,7 @@
       ...applications.map((application) => ({
         id: `application:${application.id}`,
         name: application.name,
-        kind: diagnosisApplicationRuntimeLabel(application.runtime_kind),
+        kind: applicationRuntimeLabel(application.runtime_kind),
         ownershipName: projectName(application),
         ownershipType: '项目',
         selected: selectedApplications.has(application.id),
@@ -626,10 +626,10 @@
                       >
                       <span
                         class="diagnosis-resource-kind"
-                        data-tooltip={diagnosisApplicationRuntimeLabel(
+                        data-tooltip={applicationRuntimeLabel(
                           application.runtime_kind
                         )}
-                        >{diagnosisApplicationRuntimeLabel(
+                        >{applicationRuntimeLabel(
                           application.runtime_kind
                         )}</span
                       >

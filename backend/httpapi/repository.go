@@ -195,6 +195,12 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 		}
 		writeJSON(w, 201, out)
 	}
+	recordCreation := func(r *http.Request, created resource.Resource) {
+		if auditor != nil {
+			user := currentUser(r)
+			_ = auditor.Record(r.Context(), audit.Event{ActorUserID: user.ID, Action: "resource.create", TargetType: "resource", TargetID: created.ID, ScopeID: created.ScopeID, Result: "success", RequestID: middleware.GetReqID(r.Context()), ClientIP: requestClientIP(r)})
+		}
+	}
 	createAndUpload := func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxBundleBytes+repositoryBundleMultipartOverhead)
 		reader, err := r.MultipartReader()
@@ -204,6 +210,7 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 		}
 		var body createResourceRequest
 		var hasResource bool
+		var draftID string
 		var bundle io.ReadCloser
 		var finish func(bool)
 		saved := false
@@ -236,12 +243,12 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 				}
 				hasResource = true
 			case part.FormName() == "draft_id" && hasResource:
-				bundle, finish, err = claimDraft(r, service, part)
-				if err != nil {
-					writeError(w, r, 400, "invalid_draft", err.Error())
+				id, readErr := io.ReadAll(io.LimitReader(part, 64))
+				if readErr != nil || len(id) == 0 {
+					writeError(w, r, 400, "invalid_draft", repositorysvc.ErrDraft.Error())
 					return
 				}
-				break
+				draftID = string(id)
 			case part.FormName() == "bundle" && part.FileName() != "":
 				if !hasResource {
 					_ = part.Close()
@@ -253,8 +260,47 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 			default:
 				_ = part.Close()
 			}
-			if bundle != nil {
+			if bundle != nil || draftID != "" {
 				break
+			}
+		}
+		if body.Kind != "Repository" || !strings.EqualFold(body.Form, "Bundle") {
+			writeError(w, r, http.StatusBadRequest, "invalid_upload", "resource must be a Bundle Repository")
+			return
+		}
+		if draftID != "" {
+			if publisher, ok := service.(bundleDraftPublisher); ok {
+				created, out, publishErr := publisher.CreateFromDraft(r.Context(), draftID, resourceCreateInput(body))
+				if publishErr == nil {
+					recordCreation(r, created)
+					result := bundleCreateResult{describeResource(created), out}
+					w.Header().Set("Location", r.URL.Path+"/"+created.ID)
+					if wantsBundleUploadStream(r, service) {
+						writer := repositoryBundleUploadStream{writer: w, request: r, statusCode: http.StatusCreated}
+						writer.write(repositoryBundleUploadEvent{Result: result})
+					} else {
+						writeJSON(w, http.StatusCreated, result)
+					}
+					return
+				}
+				if !errors.Is(publishErr, repositorysvc.ErrImportRequired) {
+					if errors.Is(publishErr, repositorysvc.ErrDraft) {
+						writeError(w, r, 400, "invalid_draft", publishErr.Error())
+					} else {
+						writeResourceError(w, r, publishErr)
+					}
+					return
+				}
+			}
+			drafts, ok := service.(bundleDraftService)
+			if !ok {
+				writeError(w, r, 400, "invalid_draft", repositorysvc.ErrDraft.Error())
+				return
+			}
+			bundle, finish, err = drafts.ClaimBundle(r.Context(), "", draftID)
+			if err != nil {
+				writeError(w, r, 400, "invalid_draft", err.Error())
+				return
 			}
 		}
 		if bundle == nil {
@@ -262,20 +308,13 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 			return
 		}
 		defer bundle.Close()
-		if body.Kind != "Repository" || !strings.EqualFold(body.Form, "Bundle") {
-			writeError(w, r, http.StatusBadRequest, "invalid_upload", "resource must be a Bundle Repository")
-			return
-		}
 		created, err := resources.Create(r.Context(), resourceCreateInput(body))
 		if err != nil {
 			writeResourceError(w, r, err)
 			return
 		}
 		response := func(out repositorysvc.UploadResult) any {
-			return struct {
-				Resource resourceResponse           `json:"resource"`
-				Upload   repositorysvc.UploadResult `json:"upload"`
-			}{Resource: describeResource(created), Upload: out}
+			return bundleCreateResult{Resource: describeResource(created), Upload: out}
 		}
 		out, err, stream := uploadBundleResponse(w, r, service, created.ID, bundle, response)
 		saved = err == nil
@@ -290,9 +329,8 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 				}
 				stream.fail("bundle_upload_failed", err)
 			}
-			if err == nil && auditor != nil {
-				user := currentUser(r)
-				_ = auditor.Record(r.Context(), audit.Event{ActorUserID: user.ID, Action: "resource.create", TargetType: "resource", TargetID: created.ID, ScopeID: created.ScopeID, Result: "success", RequestID: middleware.GetReqID(r.Context()), ClientIP: requestClientIP(r)})
+			if err == nil {
+				recordCreation(r, created)
 			}
 			return
 		}
@@ -307,10 +345,7 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 			writeError(w, r, http.StatusBadRequest, "bundle_upload_failed", fmt.Sprint(err))
 			return
 		}
-		if auditor != nil {
-			user := currentUser(r)
-			_ = auditor.Record(r.Context(), audit.Event{ActorUserID: user.ID, Action: "resource.create", TargetType: "resource", TargetID: created.ID, ScopeID: created.ScopeID, Result: "success", RequestID: middleware.GetReqID(r.Context()), ClientIP: requestClientIP(r)})
-		}
+		recordCreation(r, created)
 		w.Header().Set("Location", r.URL.Path+"/"+created.ID)
 		writeJSON(w, http.StatusCreated, response(out))
 	}
@@ -370,6 +405,15 @@ func registerRepositoryRoutes(router chi.Router, service repositoryBundleService
 		}
 		writeJSON(w, http.StatusOK, out)
 	})
+}
+
+type bundleDraftPublisher interface {
+	CreateFromDraft(context.Context, string, resource.CreateInput) (resource.Resource, repositorysvc.UploadResult, error)
+}
+
+type bundleCreateResult struct {
+	Resource resourceResponse           `json:"resource"`
+	Upload   repositorysvc.UploadResult `json:"upload"`
 }
 
 type bundleDraftService interface {

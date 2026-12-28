@@ -76,6 +76,30 @@ func TestInspectionRejectsExplicitSelectionWithoutUsePermission(t *testing.T) {
 	}
 }
 
+func TestInspectionToolBudgetDefaultAndOverride(t *testing.T) {
+	for body, want := range map[string]int{`{}`: 24, `{"max_tool_calls":12}`: 12, `{"max_tool_calls":0}`: 0} {
+		req := httptest.NewRequest(http.MethodPost, "/inspection-tasks/debug", strings.NewReader(body))
+		task, ok := (inspectionHandler{}).decodeTaskInput(httptest.NewRecorder(), req)
+		if !ok || task.MaxToolCalls != want {
+			t.Fatalf("%s: got %d want %d", body, task.MaxToolCalls, want)
+		}
+	}
+}
+
+func TestInspectionTimeoutDefaultAndOverride(t *testing.T) {
+	for body, want := range map[string]time.Duration{
+		`{}`:                      300 * time.Second,
+		`{"timeout_seconds":120}`: 120 * time.Second,
+		`{"timeout_seconds":0}`:   0,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/inspection-tasks/debug", strings.NewReader(body))
+		task, ok := (inspectionHandler{}).decodeTaskInput(httptest.NewRecorder(), request)
+		if !ok || task.Timeout != want {
+			t.Fatalf("%s: got %v, want %v", body, task.Timeout, want)
+		}
+	}
+}
+
 func TestInspectionTaskPassesScopeTargets(t *testing.T) {
 	service := &stubInspectionHTTPService{}
 	handler := inspectionHandler{service: service}

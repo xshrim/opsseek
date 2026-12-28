@@ -116,6 +116,32 @@ func TestEmbedUsesAuthorizedModelAndRestoresResponseOrder(t *testing.T) {
 	}
 }
 
+func TestInspectionModelDoesNotRequireNativeStructuredOutput(t *testing.T) {
+	p := Provider{ID: "provider", ScopeID: "scope", Status: "active", Config: ProviderConfig{
+		ProviderType: "openai_compatible", BaseURL: "https://example.test/v1", DefaultModel: "tools",
+		Models: []ProviderModel{
+			{Name: "tools", Status: "active", ContextWindowTokens: 8192, Tags: []string{"text", "tool_calling"}},
+			{Name: "text", Status: "active", ContextWindowTokens: 8192, Tags: []string{"text"}},
+		},
+	}}
+	svc := NewService(embeddingStoreStub{}, embeddingProviderStub{provider: p})
+	if _, err := svc.SetBinding(t.Context(), "actor", p.ScopeID, PurposeInspection, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ValidateInspectionModel(t.Context(), p.ScopeID, p.ID, "tools"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Resolve(t.Context(), p.ScopeID, p.ID, "", PurposeInspection); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ValidateInspectionModel(t.Context(), p.ScopeID, p.ID, "text"); err == nil {
+		t.Fatal("accepted model without tool calling")
+	}
+	if _, err := svc.Resolve(t.Context(), p.ScopeID, p.ID, "tools", PurposeWorkflow); err == nil {
+		t.Fatal("workflow lost structured output requirement")
+	}
+}
+
 func TestValidateDiagnosisModel(t *testing.T) {
 	p := Provider{ID: "provider", ScopeID: "allowed", Status: "active", Config: ProviderConfig{Models: []ProviderModel{
 		{Name: "active", Status: "active", Tags: requiredCapabilities(PurposeDiagnosis)},

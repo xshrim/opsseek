@@ -188,7 +188,15 @@ func (s *Service) Available(ctx context.Context, scopeID string, purpose Purpose
 }
 
 func (s *Service) ValidateDiagnosisModel(ctx context.Context, scopeID, providerID, modelName string) error {
-	providers, err := s.Available(ctx, scopeID, PurposeDiagnosis)
+	return s.validateAvailableModel(ctx, scopeID, providerID, modelName, PurposeDiagnosis, "诊断")
+}
+
+func (s *Service) ValidateInspectionModel(ctx context.Context, scopeID, providerID, modelName string) error {
+	return s.validateAvailableModel(ctx, scopeID, providerID, modelName, PurposeInspection, "巡检")
+}
+
+func (s *Service) validateAvailableModel(ctx context.Context, scopeID, providerID, modelName string, purpose Purpose, label string) error {
+	providers, err := s.Available(ctx, scopeID, purpose)
 	if err != nil {
 		return err
 	}
@@ -202,7 +210,7 @@ func (s *Service) ValidateDiagnosisModel(ctx context.Context, scopeID, providerI
 			}
 		}
 	}
-	return invalid("当前范围内不可用的诊断渠道或模型")
+	return invalid("当前范围内不可用的" + label + "渠道或模型")
 }
 
 func NewService(store Store, providers ProviderReader) *Service {
@@ -680,7 +688,10 @@ func requiredCapabilities(purpose Purpose) []string {
 	switch purpose {
 	case PurposeDiagnosis:
 		return []string{"text", "tool_calling", "stream"}
-	case PurposeInspection, PurposeWorkflow:
+	case PurposeInspection:
+		// Inspection supplies a schema in the prompt and validates the report locally.
+		return []string{"text", "tool_calling"}
+	case PurposeWorkflow:
 		return []string{"text", "tool_calling", "structured_output"}
 	default:
 		return []string{"text"}

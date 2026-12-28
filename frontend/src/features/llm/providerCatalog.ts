@@ -86,7 +86,7 @@ export const providerPurposeOptions: ProviderPurposeOption[] = [
   {
     value: 'inspection',
     label: '巡检',
-    requiredCapabilities: ['text', 'tool_calling', 'structured_output']
+    requiredCapabilities: ['text', 'tool_calling']
   },
   {
     value: 'workflow',

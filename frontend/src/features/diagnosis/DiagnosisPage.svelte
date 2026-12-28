@@ -40,7 +40,10 @@
     Team
   } from '../../lib/api';
   import { api } from '../../lib/api';
-  import { providerModelSelection } from '../../lib/workspace';
+  import {
+    providerModelGroups,
+    providerModelSelection
+  } from '../../lib/workspace';
   import DiagnosisComposer from './DiagnosisComposer.svelte';
   import { renderDiagnosisMarkdown } from './diagnosisMarkdown';
   import { createDiagnosisSessionController } from './diagnosisSessionController';
@@ -58,9 +61,9 @@
   import DiagnosisConversationMessages from './DiagnosisConversationMessages.svelte';
   import DiagnosisGuidanceQueue from './DiagnosisGuidanceQueue.svelte';
   import DiagnosisSessionHistory from './DiagnosisSessionHistory.svelte';
+  import { applicationRuntimeLabel } from '../../lib/applicationRuntime';
   import {
     diagnosisActionLabel,
-    diagnosisApplicationRuntimeLabel,
     diagnosisCausalEvidenceIDs,
     diagnosisCausalNodes,
     diagnosisHasRunningActions,
@@ -1075,7 +1078,7 @@
         id: `application:${application.id}`,
         name: application.name,
         kind: 'application',
-        tooltip: `类型：${diagnosisApplicationRuntimeLabel(application.runtime_kind)}\n归属：项目 · ${diagnosisApplicationProjectName(application)}`
+        tooltip: `类型：${applicationRuntimeLabel(application.runtime_kind)}\n归属：项目 · ${diagnosisApplicationProjectName(application)}`
       });
       for (const resourceID of applicationResourceIDs(application)) {
         if (
@@ -1396,14 +1399,7 @@
     );
   }
 
-  $: modelGroups = diagnosisAvailableProviders.map((provider) => ({
-    value: provider.provider_id,
-    label: provider.name,
-    options: provider.models.map((model) => ({
-      value: String(model.name ?? ''),
-      label: String(model.name ?? '')
-    }))
-  }));
+  $: modelGroups = providerModelGroups(diagnosisAvailableProviders);
 
   $: diagnosisAvailableModelCount = diagnosisAvailableProviders.reduce(
     (count, provider) => count + provider.models.length,

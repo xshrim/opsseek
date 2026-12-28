@@ -90,8 +90,6 @@
     type SkillVersion,
     type ExpertVersion,
     type SkillCatalogItem,
-    type ExpertCatalogItem,
-    type ExpertGroupCatalogItem,
     type User,
     type UserPreferences,
     type Provider
@@ -169,11 +167,9 @@
   let mockErrorBusy = false;
   let providers: Provider[] = [];
   let skills: SkillCatalogItem[] = [];
-  let experts: ExpertCatalogItem[] = [];
-  let expertGroups: ExpertGroupCatalogItem[] = [];
+
   let expertCount = 0;
-  let expertOptionsScopeID = '';
-  let expertOptionsGeneration = 0;
+
   let catalogGeneration = 0;
   let workspaceGeneration = 0;
   let resourceGeneration = 0;
@@ -557,18 +553,10 @@
   $: if (
     currentUser &&
     selectedScopeId &&
-    ['skill', 'expert', 'inspection'].includes(view) &&
+    ['skill', 'expert'].includes(view) &&
     selectedScopeId !== skillOptionsScopeID
   ) {
     void loadSkillOptions(selectedScopeId);
-  }
-  $: if (
-    currentUser &&
-    selectedScopeId &&
-    view === 'inspection' &&
-    selectedScopeId !== expertOptionsScopeID
-  ) {
-    void loadExpertOptions(selectedScopeId);
   }
 
   async function loadScope(scopeID: string) {
@@ -607,7 +595,7 @@
     ++skillGeneration;
     skills = [];
     skillOptionsScopeID = '';
-    invalidateExpertOptions();
+
     try {
       const [providerResult, skillResult, expertCountResult] =
         await Promise.all([
@@ -639,34 +627,6 @@
     }
   }
 
-  async function loadExpertOptions(scopeID: string) {
-    const generation = ++expertOptionsGeneration;
-    experts = [];
-    expertGroups = [];
-    expertOptionsScopeID = '';
-    try {
-      const [expertResult, groupResult] = await Promise.all([
-        api.expertOptions(scopeID),
-        api.expertGroupOptions(scopeID)
-      ]);
-      if (generation !== expertOptionsGeneration || selectedScopeId !== scopeID)
-        return;
-      experts = expertResult;
-      expertGroups = groupResult;
-      expertOptionsScopeID = scopeID;
-    } catch (error) {
-      if (generation === expertOptionsGeneration)
-        errorMessage = describeError(error, '专家选择项加载失败');
-    }
-  }
-
-  function invalidateExpertOptions() {
-    expertOptionsGeneration += 1;
-    expertOptionsScopeID = '';
-    experts = [];
-    expertGroups = [];
-  }
-
   async function refreshDiagnosisContextResources() {
     const generation = ++contextGeneration;
     contextResources = [];
@@ -693,7 +653,7 @@
       contextResources = [];
       resources = [];
       skills = [];
-      invalidateExpertOptions();
+
       currentUser = null;
       memberDataAvailable = false;
       isPlatformAdmin = false;
@@ -925,7 +885,7 @@
   function resourceScopeChoicesForPermission(
     workspaceScopeId: string,
     scopes: ScopeChoice[],
-    permission: 'resource:create' | 'resource:update',
+    permission: 'resource:create' | 'resource:update' | 'inspection:manage',
     platformAdmin: boolean,
     userId: string | undefined,
     roleList: RoleDefinition[],
@@ -951,6 +911,17 @@
     });
   }
 
+  $: inspectionManageScopes = resourceScopeChoicesForPermission(
+    selectedScopeId,
+    scopeChoices,
+    'inspection:manage',
+    isPlatformAdmin,
+    currentUser?.id,
+    roles,
+    groups,
+    groupMembers,
+    bindings
+  );
   $: resourceCreateScopeOptions = resourceScopeChoicesForPermission(
     selectedScopeId,
     scopeChoices,
@@ -1286,6 +1257,7 @@
     <main
       class="main-content"
       class:diagnosis-main-content={view === 'diagnosis'}
+      class:observability-main-content={view === 'observability'}
     >
       <Topbar
         breadcrumb={view === 'access'
@@ -1540,13 +1512,12 @@
           </div>{/if}
       {:else if view === 'inspection'}
         {#if InspectionPage}<InspectionPage
+            scopes={scopeChoices}
+            manageScopes={inspectionManageScopes}
             scopeId={selectedScopeId}
             {executableTargets}
             {teams}
             {projects}
-            {experts}
-            {expertGroups}
-            {skills}
             {scopeName}
             onNotice={(message) => (notice = message)}
             onError={(message) => (errorMessage = message)}

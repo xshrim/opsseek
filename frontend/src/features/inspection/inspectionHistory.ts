@@ -25,14 +25,19 @@ export function mergeRuns(
 export async function readActiveRuns(
   scope: string,
   runs: InspectionRun[],
-  signal: AbortSignal
+  signal: AbortSignal,
+  currentOnly = false
 ) {
   const ids = runs.filter(activeRun).map((run) => run.id);
   const updates: InspectionRun[] = [];
   for (let i = 0; i < ids.length; i += 50) {
     const batch = ids.slice(i, i + 50);
     signal.throwIfAborted();
-    const page = await api.inspectionRuns(scope, { runIds: batch, signal });
+    const page = await api.inspectionRuns(scope, {
+      runIds: batch,
+      signal,
+      ...(currentOnly ? { currentOnly } : {})
+    });
     updates.push(...page.items);
   }
   const returned = new Set(updates.map((run) => run.id));

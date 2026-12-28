@@ -370,7 +370,7 @@ func materializePostgres(ctx context.Context, in ConnectionInput) (string, func(
 	if strings.TrimSpace(in.StorageKey) == "" {
 		return "", func() {}, errors.New("PostgreSQL repository storage key is required")
 	}
-	source := "postgres\x00" + strings.TrimSpace(in.StorageKey)
+	source := postgresCacheSource(in.StorageKey)
 	if in.Cache != nil {
 		var updatedAt time.Time
 		if err := pool.QueryRow(ctx, `SELECT updated_at FROM repository_bundles WHERE resource_id=$1::text`, in.StorageKey).Scan(&updatedAt); err != nil {

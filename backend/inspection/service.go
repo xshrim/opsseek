@@ -39,16 +39,22 @@ type executionExpertResolver interface {
 }
 
 type Service struct {
-	store        taskStore
-	resources    ResourceReader
-	applications applicationReader
-	experts      ExpertReader
-	expertGroups ExpertGroupReader
-	execution    executionExpertResolver
-	plans        engine.PlanResolver
-	cipher       secret.Cipher
-	providers    notification.ProviderRegistry
-	tester       NotificationTester
+	store         taskStore
+	resources     ResourceReader
+	applications  applicationReader
+	experts       ExpertReader
+	expertGroups  ExpertGroupReader
+	execution     executionExpertResolver
+	plans         engine.PlanResolver
+	cipher        secret.Cipher
+	providers     notification.ProviderRegistry
+	tester        NotificationTester
+	validateModel func(context.Context, string, string, string) error
+}
+
+func (s *Service) WithModelValidation(validate func(context.Context, string, string, string) error) *Service {
+	s.validateModel = validate
+	return s
 }
 
 type applicationReader interface {
@@ -140,6 +146,9 @@ func (s *Service) WithNotificationSecurity(cipher secret.Cipher, providers notif
 }
 
 func (s *Service) CreateTask(ctx context.Context, input Task, actorID string) (Task, error) {
+	if input.Status != TaskDraft && strings.TrimSpace(input.ModelName) == "" {
+		return Task{}, invalid("请选择巡检模型")
+	}
 	input.SkillVersionID, input.ExpertVersionID, input.ExpertGroupVersionID = "", "", ""
 	task, err := s.prepareTask(ctx, input)
 	if err != nil {
@@ -155,6 +164,11 @@ func (s *Service) prepareTask(ctx context.Context, input Task) (Task, error) {
 	}
 	if !allowsScope(ctx, task.ScopeID) {
 		return Task{}, authorization.ErrForbidden
+	}
+	if task.ProviderID != "" {
+		if s.validateModel == nil || s.validateModel(ctx, task.ScopeID, task.ProviderID, task.ModelName) != nil {
+			return Task{}, invalid("所选巡检模型在当前范围不可用，请重新选择")
+		}
 	}
 	for _, targetID := range task.TargetScopeIDs {
 		if err := s.validateTargetScope(ctx, task.ScopeID, targetID); err != nil {
@@ -270,6 +284,9 @@ func (s *Service) UpdateTask(ctx context.Context, id string, patch TaskPatch, ac
 		return Task{}, err
 	}
 	input := patch.apply(existing)
+	if input.Status != TaskDraft && (patch.ProviderID != nil || patch.ModelName != nil) && strings.TrimSpace(input.ModelName) == "" {
+		return Task{}, invalid("请选择巡检模型")
+	}
 	// Version fields are execution snapshots, not editable selectors. Preserve
 	// the frozen version while the selected object stays the same. A changed
 	// object always resolves its current published version in prepareTask,
@@ -307,7 +324,9 @@ func (s *Service) DebugTask(ctx context.Context, input Task, actorID string, now
 	input.ID, input.Status, input.CreatedBy = "", TaskActive, actorID
 	input.SkillVersionID, input.ExpertVersionID, input.ExpertGroupVersionID = "", "", ""
 	input.Retries = 0
-	input.Cron = "0 * * * *"
+	if strings.TrimSpace(input.ModelName) == "" {
+		return "", invalid("请选择巡检模型")
+	}
 	task, err := s.prepareTask(ctx, input)
 	if err != nil {
 		return "", err
@@ -316,14 +335,7 @@ func (s *Service) DebugTask(ctx context.Context, input Task, actorID string, now
 	if !ok {
 		return "", invalid("inspection run store is unavailable")
 	}
-	targets, err := store.ResolveTargets(ctx, task)
-	if err != nil {
-		return "", err
-	}
-	if len(targets) == 0 {
-		return "", invalid("no executable inspection targets")
-	}
-	return store.CreateManualRun(ctx, task, now, targets)
+	return store.CreateManualRun(ctx, task, now, nil)
 }
 
 func (s *Service) ListTasksPage(ctx context.Context, scopeID, query string, page, pageSize int) (Page[Task], error) {
@@ -336,7 +348,6 @@ func (s *Service) ListTasksPage(ctx context.Context, scopeID, query string, page
 
 type operationalStore interface {
 	taskStore
-	ResolveTargets(context.Context, Task) ([]string, error)
 	CreateManualRun(context.Context, Task, time.Time, []string) (string, error)
 
 	ListRunsPage(context.Context, string, RunFilter, int, *RunCursor) ([]Run, bool, error)
@@ -361,14 +372,7 @@ func (s *Service) StartManualRun(ctx context.Context, scopeID, taskID string, no
 	if item.Status != TaskActive {
 		return "", ErrConflict
 	}
-	targets, err := store.ResolveTargets(ctx, item)
-	if err != nil {
-		return "", err
-	}
-	if len(targets) == 0 {
-		return "", ErrConflict
-	}
-	return store.CreateManualRun(ctx, item, now, targets)
+	return store.CreateManualRun(ctx, item, now, nil)
 }
 
 func (s *Service) ListRunsPage(ctx context.Context, scopeID string, filter RunFilter, limit int, cursor *RunCursor) ([]Run, bool, error) {

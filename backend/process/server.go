@@ -224,7 +224,8 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 	expertGroupCatalog := expert.NewExpertGroupCatalog(pool)
 	expertService := expert.NewService(expertVersions, expertCatalog)
 	expertResolver := expert.NewResolver(expertCatalog, expertVersions)
-	inspectionService := inspection.NewService(inspection.NewStore(pool), resourceService, expertCatalog).WithApplications(applicationService).WithExpertGroups(expertGroupCatalog).WithExecutionResolver(expertResolver).WithPlanResolver(skillService).WithNotificationSecurity(credentialEncryptor, notification.DefaultProviderRegistry())
+	inspectionService := inspection.NewService(inspection.NewStore(pool), resourceService, expertCatalog).WithApplications(applicationService).WithExpertGroups(expertGroupCatalog).WithExecutionResolver(expertResolver).WithPlanResolver(skillService).
+		WithModelValidation(llmService.ValidateInspectionModel).WithNotificationSecurity(credentialEncryptor, notification.DefaultProviderRegistry())
 	mcpService := mcp.NewServiceWithSecurity(resourceService, mcp.NewStore(pool), cfg.MCPEnhancedSecurity)
 	connectorService.SetAgentHealthTester(mcpService)
 	connectorProvider := connectorService.EngineProvider()

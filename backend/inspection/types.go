@@ -50,6 +50,8 @@ type TaskPatch struct {
 	Name                 *string            `json:"name"`
 	Description          *string            `json:"description"`
 	Cron                 *string            `json:"cron"`
+	ProviderID           *string            `json:"provider_id"`
+	ModelName            *string            `json:"model_name"`
 	TargetScopeIDs       *[]string          `json:"target_scope_ids"`
 	TargetResourceIDs    *[]string          `json:"target_resource_ids"`
 	TargetApplicationIDs *[]string          `json:"target_application_ids"`
@@ -79,6 +81,12 @@ func (p TaskPatch) apply(v Task) Task {
 	}
 	if p.Cron != nil {
 		v.Cron = *p.Cron
+	}
+	if p.ProviderID != nil {
+		v.ProviderID = *p.ProviderID
+	}
+	if p.ModelName != nil {
+		v.ModelName = *p.ModelName
 	}
 	if p.TargetScopeIDs != nil {
 		v.TargetScopeIDs = *p.TargetScopeIDs
@@ -137,6 +145,8 @@ type Task struct {
 	Name                 string            `json:"name"`
 	Description          string            `json:"description,omitempty"`
 	Cron                 string            `json:"cron"`
+	ProviderID           string            `json:"provider_id,omitempty"`
+	ModelName            string            `json:"model_name,omitempty"`
 	Status               string            `json:"status"`
 	TargetScopeIDs       []string          `json:"target_scope_ids"`
 	TargetResourceIDs    []string          `json:"target_resource_ids"`
@@ -158,7 +168,23 @@ type Task struct {
 	UpdatedBy            string            `json:"updated_by,omitempty"`
 }
 
+// RunApplication records only the identity and allowed locators needed for this run.
+type RunApplication struct {
+	ID             string       `json:"id"`
+	Name           string       `json:"name"`
+	ProjectScopeID string       `json:"project_scope_id"`
+	ProjectName    string       `json:"project_name"`
+	RuntimeKind    string       `json:"runtime_kind"`
+	Bindings       []RunBinding `json:"bindings,omitempty"`
+}
+
+type RunBinding struct {
+	ResourceID string         `json:"resource_id"`
+	Locator    map[string]any `json:"locator,omitempty"`
+}
+
 type Run struct {
+	Applications          []RunApplication  `json:"-"`
 	CompletedBatches      []ExecutionResult `json:"-"`
 	Attempt               int               `json:"-"`
 	ID                    string            `json:"id"`

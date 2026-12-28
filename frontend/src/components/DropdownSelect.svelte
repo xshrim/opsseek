@@ -231,7 +231,11 @@
       const edge = upward
         ? `bottom:${window.innerHeight - rect.top + gap}px`
         : `top:${rect.bottom + gap}px`;
-      menuStyle += `position:fixed;inset:auto;margin:0;left:${rect.left}px;width:${rect.width}px;${edge};`;
+      const width =
+        groups.length && menuWidth
+          ? `min(${menuWidth}, calc(100vw - 16px))`
+          : `${rect.width}px`;
+      menuStyle += `position:fixed;inset:auto;margin:0;left:clamp(8px, ${rect.left}px, calc(100vw - ${width} - 8px));width:${width};${edge};`;
     } else {
       menuStyle += `position:absolute;top:${upward ? 'auto' : 'calc(100% + 5px)'};bottom:${upward ? 'calc(100% + 5px)' : 'auto'};left:0;width:100%;`;
     }

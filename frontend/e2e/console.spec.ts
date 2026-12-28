@@ -1795,18 +1795,366 @@ test.describe('T10 and T11 workbenches', () => {
   });
 });
 
+test('observability fills remaining height and scrolls panels independently', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  const records = Array.from({ length: 50 }, (_, i) => ({
+    id: String(i),
+    title: '服务状态检查 ' + i,
+    kind: 'inspection',
+    status: 'succeeded',
+    created_at: user.created_at
+  }));
+  const steps = records.map(({ id }) => ({
+    id,
+    kind: 'tool',
+    name: '读取资源 ' + id,
+    status: 'succeeded',
+    started_at: user.created_at,
+    error: '详细记录 '.repeat(600)
+  }));
+  await page.route('**/observability/executions**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/stream'))
+      return route.fulfill({
+        contentType: 'text/event-stream',
+        body: ': connected\n\n'
+      });
+    return route.fulfill({
+      json: path.endsWith('/executions')
+        ? {
+            ...collection(records),
+            summary: {
+              total: 50,
+              succeeded: 50,
+              active: 0,
+              failed: 0,
+              kind_counts: { inspection: 50 }
+            }
+          }
+        : { record: records[0], steps }
+    });
+  });
+  await page.goto('./');
+  await page.getByRole('button', { name: '观测', exact: true }).click();
+  await expect(page.locator('.trace-detail-heading')).toBeVisible();
+  const workspace = page.locator('.observability-workspace');
+  for (const [width, height] of [
+    [1600, 900],
+    [1600, 1440],
+    [1600, 1600],
+    [960, 1150],
+    [390, 1450],
+    [1280, 540]
+  ]) {
+    await page.setViewportSize({ width, height });
+    const box = await workspace.evaluate((el) => ({
+      heights: Array.from(el.children, (c) => c.getBoundingClientRect().height),
+      bottom: el.getBoundingClientRect().bottom,
+      overflow: document.documentElement.scrollWidth - innerWidth
+    }));
+    expect(Math.max(...box.heights) - Math.min(...box.heights)).toBeLessThan(1);
+    expect(box.overflow).toBeLessThanOrEqual(0);
+    if (height > 540)
+      expect(Math.abs(height - box.bottom - 24)).toBeLessThan(2);
+    else expect(box.heights[0]).toBeGreaterThanOrEqual(320);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const scrolls = workspace.locator(
+    '.trace-list-scroll,.trace-flow-scroll,.trace-detail-scroll'
+  );
+  await expect(scrolls).toHaveCount(3);
+  for (let i = 0; i < 3; i++) {
+    const positions = await scrolls.evaluateAll((els, index) => {
+      els[index].scrollTop = 40;
+      return els.map((el) => el.scrollTop);
+    }, i);
+    expect(positions[i]).toBe(40);
+    expect(positions.slice(i + 1).every((top) => top === 0)).toBeTruthy();
+  }
+});
+
+test('inspection scope toggle applies to tasks, runs, summary and events', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  await page.goto('./');
+  await page.getByRole('button', { name: '巡检', exact: true }).click();
+  const requests = ['tasks', 'runs', 'summary', 'events'].map((name) =>
+    page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname.endsWith('/inspection-' + name) &&
+        url.searchParams.get('current_only') === 'true'
+      );
+    })
+  );
+  await page.getByRole('checkbox', { name: '仅当前范围' }).check();
+  await Promise.all(requests);
+});
+
+test('inspection editor fills its row and displays localized application types', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  await page.route('**/inspection-applications?**', (route) =>
+    route.fulfill({
+      json: collection(
+        ['virtual_machine', 'containerized', 'cloud_native'].map(
+          (runtime_kind, i) => ({
+            id: String(i),
+            name: '测试应用' + i,
+            runtime_kind,
+            instances: []
+          })
+        )
+      )
+    })
+  );
+  await page.goto('./');
+  await page.getByRole('button', { name: '巡检', exact: true }).click();
+  await page.getByRole('button', { name: '新增巡检', exact: true }).click();
+  const form = page.locator('#inspection-task-form');
+  const fields = form.locator('.inspection-primary-fields > .form-field');
+  await expect(fields).toHaveCount(4);
+  await expect(fields.nth(2)).toContainText('巡检模型');
+  await expect(fields.nth(3)).toContainText('任务级别');
+  const second = form.locator('.inspection-target-fields > .form-field');
+  await expect(second).toHaveCount(2);
+  await expect(second.nth(0)).toContainText('巡检目标');
+  await expect(second.nth(1)).toContainText('任务标签');
+  const [target, tags] = await second.evaluateAll((els) =>
+    els.map((el) => el.getBoundingClientRect().toJSON())
+  );
+  expect(Math.abs(target.width - tags.width)).toBeLessThan(1);
+  expect(target.top).toBe(tags.top);
+  const boxes = await fields.evaluateAll((els) =>
+    els.map((el) => el.getBoundingClientRect().toJSON())
+  );
+  for (const box of boxes) {
+    expect(Math.abs(box.width - boxes[0].width)).toBeLessThan(1);
+    expect(Math.abs(box.top - boxes[0].top)).toBeLessThan(1);
+  }
+  const link = form
+    .locator('.form-field-heading')
+    .getByRole('button', { name: '插入描述模板' });
+  await expect(link).toHaveCSS('font-size', '12px');
+  const advanced = form.getByRole('button', { name: '高级设置' });
+  await expect(advanced).toHaveCSS('font-size', '13px');
+  const checkDebugAlignment = async () => {
+    const [toggle, debug, container] = await Promise.all([
+      advanced.boundingBox(),
+      form.locator('.inspection-debug-button').boundingBox(),
+      form.boundingBox()
+    ]);
+    if (!toggle || !debug || !container)
+      throw new Error('Missing inspection controls');
+    expect(
+      Math.abs(toggle.y + toggle.height / 2 - debug.y - debug.height / 2)
+    ).toBeLessThan(1);
+    expect(
+      Math.abs(container.x + container.width - debug.x - debug.width)
+    ).toBeLessThan(1);
+  };
+  await checkDebugAlignment();
+  await advanced.click();
+  await expect(form.getByLabel('超时（秒）')).toBeVisible();
+  await checkDebugAlignment();
+  await advanced.click();
+  await expect(form.getByLabel('超时（秒）')).toBeHidden();
+  await link.click();
+  await form.getByLabel('巡检目标', { exact: true }).first().click();
+  for (const label of ['虚拟机', '容器化', '云原生'])
+    await expect(
+      page.getByText('应用 · ' + label, { exact: true }).first()
+    ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(fields.first()).toBeVisible();
+  await checkDebugAlignment();
+  expect(
+    await fields.evaluateAll((els) =>
+      els.every((el) => el.clientWidth === els[0].clientWidth)
+    )
+  ).toBeTruthy();
+});
+
+test('inspection debug tracks one run across close and reopen and shows early failures', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  await page.route('**/providers/available?**purpose=inspection', (route) =>
+    route.fulfill({
+      json: collection(
+        ['甲', '乙'].map((name) => ({
+          provider_id: name,
+          name: '渠道' + name,
+          models: [{ name: '同名模型' }]
+        }))
+      )
+    })
+  );
+  await page.route('**/inspection-applications?**', (route) =>
+    route.fulfill({
+      json: collection([
+        {
+          id: 'app-debug',
+          name: '调试应用',
+          runtime_kind: 'containerized',
+          instances: []
+        }
+      ])
+    })
+  );
+  let posts = 0;
+  let finished = false;
+  await page.route('**/inspection-tasks/preview', (route) =>
+    route.fulfill({
+      json: {
+        applications: 1,
+        resources: 20,
+        minimum_tool_calls: 25,
+        unbound_applications: 0
+      }
+    })
+  );
+  await page.route('**/inspection-tasks/debug', (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({
+      timeout_seconds: 300,
+      max_tool_calls: 24
+    });
+    expect(route.request().postDataJSON()).toMatchObject({
+      provider_id: '乙',
+      model_name: '同名模型'
+    });
+    return route.fulfill({ status: 202, json: { run_id: 'debug-' + ++posts } });
+  });
+  await page.route('**/inspection-runs/debug-1/debug?**', (route) =>
+    route.fulfill({
+      json: finished
+        ? { status: 'succeeded', steps: [], report_markdown: '## 运行正常' }
+        : {
+            status: 'running',
+            steps: [
+              { type: 'model.started', text: 'test-model' },
+              {
+                type: 'tool.requested',
+                tool: 'database_status',
+                text: '查询数据库状态'
+              },
+              { type: 'report', text: '正在生成的报告内容' }
+            ]
+          }
+    })
+  );
+  await page.route('**/inspection-runs/debug-2/debug?**', (route) =>
+    route.fulfill({
+      json: { status: 'failed', steps: [], error_message: '目标不可用' }
+    })
+  );
+  await page.goto('./');
+  await page.getByRole('button', { name: '巡检', exact: true }).click();
+  await page.getByRole('button', { name: '新增巡检', exact: true }).click();
+  const form = page.locator('#inspection-task-form');
+  await form.getByLabel('任务名称').fill('调试巡检');
+  const model = form.getByRole('button', { name: '巡检模型', exact: true });
+  await model.click();
+  await form.getByRole('button', { name: '渠道乙', exact: true }).click();
+  await form.getByRole('button', { name: '同名模型', exact: true }).click();
+  await expect(model).toHaveText('渠道乙 · 同名模型');
+  await expect(form.getByLabel('超时（秒）')).toHaveValue('300');
+  await form.getByRole('button', { name: '插入描述模板' }).click();
+  await form.getByLabel('巡检目标', { exact: true }).first().click();
+  await page.getByText('调试应用', { exact: true }).first().click();
+  await page.keyboard.press('Escape');
+  await expect(
+    form.getByRole('status').filter({ hasText: '至少需要 25 次采集' })
+  ).toContainText('当前工具预算为 24 次');
+  const button = form.locator('.inspection-debug-button');
+  const secondary = page.getByRole('button', { name: '暂存', exact: true });
+  for (const prop of [
+    'font-size',
+    'font-weight',
+    'border-radius',
+    'color',
+    'background-color',
+    'padding',
+    'height'
+  ]) {
+    await expect(button).toHaveCSS(
+      prop,
+      await secondary.evaluate(
+        (el, key) => getComputedStyle(el).getPropertyValue(key),
+        prop
+      )
+    );
+  }
+  await button.click();
+  const details = page.getByRole('dialog', { name: '巡检调试详情' });
+  await expect(details).toContainText('查询数据库状态');
+  await expect(details).toContainText('正在生成的报告内容');
+  await expect(page.getByText(/已忽略定时计划/)).toHaveCount(0);
+  await details.getByRole('button', { name: '关闭' }).click();
+  await expect(button).toBeDisabled();
+  await expect(form.getByRole('button', { name: '高级设置' })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  );
+  await expect(button).toContainText('巡检中');
+  await expect(form.getByText('查看详情')).toHaveCSS(
+    'color',
+    await form
+      .getByText('插入描述模板')
+      .evaluate((el) => getComputedStyle(el).color)
+  );
+  await form.getByText('查看详情').click();
+  await expect(details).toContainText('test-model');
+  finished = true;
+  await expect(
+    details.getByRole('heading', { name: '运行正常' })
+  ).toBeVisible();
+  expect(posts).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(button).toBeEnabled();
+  await expect(form.getByLabel('任务名称')).toHaveValue('调试巡检');
+  await button.click();
+  await expect(details.getByRole('alert')).toHaveText('目标不可用');
+  await expect(details).not.toContainText('运行正常');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(details.getByRole('button', { name: '关闭' })).toBeInViewport();
+  await details.getByRole('button', { name: '关闭' }).click();
+  await expect(button).toBeEnabled();
+  const heading = form.locator('.inspection-advanced-heading');
+  await expect(heading.getByText('查看详情')).toBeVisible();
+  expect(await heading.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(
+    0
+  );
+  expect(
+    await button.evaluate((el) => el.getBoundingClientRect().height)
+  ).toBeLessThanOrEqual(40);
+  expect(posts).toBe(2);
+});
+
 test.describe('I009 inspection console', () => {
   test('saves and edits a disabled inspection task', async ({ page }) => {
-    await pageData(page);
+    await pageData(page, false, true);
+    await page.route('**/providers/available?**purpose=inspection', (route) =>
+      route.fulfill({
+        json: collection([
+          {
+            provider_id: 'channel',
+            name: '巡检渠道',
+            models: [{ name: '测试模型' }]
+          }
+        ])
+      })
+    );
     await page.route(
       /\/api\/v1\/inspection-(applications|summary|events)\?/,
       (route) =>
         route.fulfill({
-          json: route.request().url().includes('summary')
-            ? {}
-            : route.request().url().includes('events')
-              ? { items: [], total: null, has_more: false, next: null }
-              : []
+          json: route.request().url().includes('summary') ? {} : collection([])
         })
     );
     let task: Record<string, unknown> | undefined;
@@ -1829,13 +2177,33 @@ test.describe('I009 inspection console', () => {
     await page.getByRole('button', { name: '新增巡检', exact: true }).click();
     const form = page.locator('#inspection-task-form');
     await form.getByLabel('任务名称').fill('待配置巡检');
+    await expect(
+      page.getByRole('button', { name: '暂存', exact: true })
+    ).toBeDisabled();
+    const level = form.getByRole('button', { name: '任务级别', exact: true });
+    await expect(level).toContainText('平台 · 验收平台');
+    await level.click();
+    await form.getByText('团队 · 平台工程', { exact: true }).click();
+    await expect(level).toContainText('团队 · 平台工程');
+    const picker = form.getByRole('button', { name: '巡检模型', exact: true });
+    await picker.click();
+    await form.getByRole('button', { name: '测试模型', exact: true }).click();
     await page.getByRole('button', { name: '暂存', exact: true }).click();
     await expect(page.getByText('待配置巡检', { exact: true })).toBeVisible();
     expect(task?.status).toBe('disabled');
+    expect(task?.scope_id).toBe(ids.team);
+    expect(task).toMatchObject({
+      provider_id: 'channel',
+      model_name: '测试模型'
+    });
     await page.getByRole('button', { name: '编辑', exact: true }).click();
+    await expect(picker).toHaveText('巡检渠道 · 测试模型');
+    await expect(level).toBeDisabled();
+    await expect(level).toContainText('团队 · 平台工程');
     await form.getByRole('button', { name: '插入描述模板' }).click();
     await page.getByRole('button', { name: '暂存', exact: true }).click();
     await expect.poll(() => task?.description).toContain('业务目标');
+    expect(task?.scope_id).toBe(ids.team);
   });
   test('shows persisted target coverage in inspection history', async ({
     page

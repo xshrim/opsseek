@@ -1216,6 +1216,14 @@ func cloneLabels(value map[string]string) map[string]string {
 	return result
 }
 
+// InspectionLocator applies the same allowlist used for diagnostic target details.
+func InspectionLocator(instance bool, kind string, value map[string]any) map[string]any {
+	if instance {
+		return sanitizeInstanceSelector(kind, value)
+	}
+	return sanitizeBinding(kind, value)
+}
+
 func sanitizeBinding(kind string, value map[string]any) map[string]any {
 	if value == nil {
 		return nil

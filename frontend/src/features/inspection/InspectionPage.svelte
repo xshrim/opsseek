@@ -1,5 +1,9 @@
 <script lang="ts">
   import { changedFields } from '../../lib/changes';
+  import { scopeContains, type ScopeChoice } from '../../lib/scope';
+  import { tick } from 'svelte';
+  import { providerModelGroups } from '../../lib/workspace';
+  import { applicationRuntimeLabel } from '../../lib/applicationRuntime';
   import { freeSearchQuery } from '../../components/searchInput';
   import {
     activeRun,
@@ -8,6 +12,7 @@
     readEvidenceDirectory
   } from './inspectionHistory';
   import { onDestroy } from 'svelte';
+  import InspectionDebug from './InspectionDebug.svelte';
   import MarkdownEditor from '../../components/MarkdownEditor.svelte';
   import ModalDialog from '../../components/ModalDialog.svelte';
   import DeleteConfirmationDialog from '../../components/DeleteConfirmationDialog.svelte';
@@ -33,6 +38,7 @@
     type ListResult,
     type InspectionSummary,
     type InspectionTask,
+    type InspectionTargetPreview,
     type Project,
     type Resource,
     type SkillCatalogItem,
@@ -40,15 +46,51 @@
   } from '../../lib/api';
   import { errorMessage as formatErrorMessage } from '../../lib/errorMessage';
   import { renderDiagnosisMarkdown } from '../diagnosis/diagnosisMarkdown';
-  import { Plus, Power, PowerOff, RefreshCw, Trash2 } from 'lucide-svelte';
+  import {
+    ChevronRight,
+    Plus,
+    Power,
+    PowerOff,
+    RefreshCw,
+    Trash2
+  } from 'lucide-svelte';
 
   export let scopeId = '';
+  export let scopes: ScopeChoice[] = [];
+  export let manageScopes: ScopeChoice[] = [];
+  let currentOnly = false;
+  let owner = '';
+  let scopeMessage = '';
+  const levelNames: Record<string, string> = {
+    platform: '平台',
+    team: '团队',
+    project: '项目'
+  };
+  function ownerLabel(id: string, choices: ScopeChoice[]) {
+    const item = choices.find((s) => s.id === id);
+    return item ? levelNames[item.type] + ' · ' + item.name : scopeName(id);
+  }
+  function ownerPath(id: string, choices: ScopeChoice[]) {
+    const path: string[] = [];
+    for (
+      let item = choices.find((s) => s.id === id);
+      item;
+      item = choices.find((s) => s.id === item?.parentId)
+    )
+      path.unshift(item.name);
+    return path.join(' / ');
+  }
+  $: ownerOptions = manageScopes
+    .filter((s) => scopeContains(scopes, scopeId, s.id))
+    .map((s) => ({
+      value: s.id,
+      label: ownerLabel(s.id, scopes),
+      description: ownerPath(s.id, scopes)
+    }));
   export let executableTargets: Resource[] = [];
   export let teams: Team[] = [];
   export let projects: Project[] = [];
-  export let experts: ExpertCatalogItem[] = [];
-  export let expertGroups: ExpertGroupCatalogItem[] = [];
-  export let skills: SkillCatalogItem[] = [];
+
   export let scopeName: (id: string) => string;
   export let onNotice: (message: string) => void;
   export let onError: (message: string) => void;
@@ -152,7 +194,7 @@
   let eventLevel = 'all';
   let taskQuery = '';
   let taskSearchFields: Record<string, string> = {};
-  let applications: Application[] = [];
+
   let name = '';
   let description = '';
   let cron = '0 * * * *';
@@ -163,16 +205,111 @@
   let expertId = '';
   let expertGroupId = '';
   let expertChoice = '';
+  let providerId = '';
+  let modelName = '';
+  let providers: ReturnType<typeof providerModelGroups> = [];
+  let modelsLoading = false;
+  let modelsError = false;
+  let modelGeneration = 0;
+  $: modelGroups = providers;
+  $: unavailableModel =
+    Boolean(providerId) &&
+    !providers.some(
+      (p) =>
+        p.value === providerId && p.options.some((m) => m.value === modelName)
+    );
+
+  let localSkills: SkillCatalogItem[] = [];
+  let localExperts: ExpertCatalogItem[] = [];
+  let localGroups: ExpertGroupCatalogItem[] = [];
+  let localApps: Application[] = [];
+  $: missingRequired =
+    !name.trim() ||
+    !cron.trim() ||
+    !owner ||
+    !modelName ||
+    !providerId ||
+    modelsLoading ||
+    unavailableModel;
+  async function loadModels(changed = false) {
+    const generation = ++modelGeneration;
+    modelsLoading = true;
+    modelsError = false;
+    scopeMessage = '';
+    providers = [];
+    const id = owner;
+    const [models, apps, availableSkills, availableExperts, availableGroups] =
+      await Promise.allSettled([
+        api.availableProviders(id, 'inspection'),
+        api.inspectionApplications(id),
+        api.skillOptions(id),
+        api.expertOptions(id),
+        api.expertGroupOptions(id)
+      ]);
+    if (generation !== modelGeneration) return;
+    if (models.status === 'fulfilled')
+      providers = providerModelGroups(models.value);
+    else modelsError = true;
+    localApps = apps.status === 'fulfilled' ? apps.value : [];
+    localSkills =
+      availableSkills.status === 'fulfilled' ? availableSkills.value : [];
+    localExperts =
+      availableExperts.status === 'fulfilled' ? availableExperts.value : [];
+    localGroups =
+      availableGroups.status === 'fulfilled' ? availableGroups.value : [];
+    if (
+      [apps, availableSkills, availableExperts, availableGroups].some(
+        (r) => r.status === 'rejected'
+      )
+    )
+      scopeMessage = '部分选项加载失败，请检查权限或重试。';
+    await tick();
+    if (generation !== modelGeneration) return;
+    if (changed) {
+      const removed: string[] = [];
+      if (unavailableModel) {
+        providerId = '';
+        modelName = '';
+        removed.push('巡检模型');
+      }
+      const valid = selectedTargets.filter((v) =>
+        targetOptions.some((t) => t.value === v)
+      );
+      if (valid.length !== selectedTargets.length) {
+        updateTargets(valid);
+        removed.push('巡检目标');
+      }
+      if (skillId && !skillOptions.some((o) => o.value === skillId)) {
+        skillId = '';
+        removed.push('技能');
+      }
+      if (
+        expertChoice &&
+        !expertChoiceOptions.some((o) => o.value === expertChoice)
+      ) {
+        updateExpertChoice('');
+        removed.push('专家（组）');
+      }
+      if (removed.length)
+        scopeMessage +=
+          '新范围内已移除不可用的' + removed.join('、') + '，请重新确认。';
+    }
+    modelsLoading = false;
+  }
   let skillId = '';
   let taskLabels: string[] = [];
-  let timeoutSeconds = 120;
+  const defaultTimeoutSeconds = 300;
+  let timeoutSeconds = defaultTimeoutSeconds;
   let retries = 1;
-  let maxToolCalls = 12;
+  const defaultMaxToolCalls = 24;
+  let maxToolCalls = defaultMaxToolCalls;
   let maxTokens = 1000000;
   let busy = false;
   let editingId = '';
   let editingTask: InspectionTask | undefined;
   let taskDialogOpen = false;
+  let debugging = false;
+  let advancedOpen = false;
   let deletingTask: InspectionTask | null = null;
   let selectedTaskIds: string[] = [];
   let taskDeleteTargets: InspectionTask[] = [];
@@ -180,7 +317,50 @@
   let poll: ReturnType<typeof setInterval> | undefined;
   let scopeRequests = new AbortController();
   let polling = false;
+  let preview: InspectionTargetPreview | undefined;
+  let previewError = false;
+  let previewTimer: ReturnType<typeof setTimeout> | undefined;
+  let previewRequest: AbortController | undefined;
+
+  $: schedulePreview(
+    taskDialogOpen ? owner : '',
+    targetScopeIds,
+    targetIds,
+    applicationIds
+  );
+  function schedulePreview(
+    scope: string,
+    scopes: string[],
+    resources: string[],
+    apps: string[]
+  ) {
+    clearTimeout(previewTimer);
+    previewRequest?.abort();
+    preview = undefined;
+    previewError = false;
+    if (!scope || !(scopes.length + resources.length + apps.length)) return;
+    const controller = new AbortController();
+    previewRequest = controller;
+    previewTimer = setTimeout(async () => {
+      try {
+        const result = await api.previewInspectionTargets(
+          {
+            scope_id: scope,
+            target_scope_ids: scopes,
+            target_resource_ids: resources,
+            target_application_ids: apps
+          },
+          controller.signal
+        );
+        if (!controller.signal.aborted) preview = result;
+      } catch {
+        if (!controller.signal.aborted) previewError = true;
+      }
+    }, 250);
+  }
   onDestroy(() => {
+    clearTimeout(previewTimer);
+    previewRequest?.abort();
     clearInterval(poll);
     scopeRequests.abort();
   });
@@ -195,14 +375,19 @@
     const { signal } = scopeRequests;
     polling = true;
     try {
-      const { updates, removed } = await readActiveRuns(scopeId, runs, signal);
+      const { updates, removed } = await readActiveRuns(
+        scopeId,
+        runs,
+        signal,
+        currentOnly
+      );
       if (signal.aborted) return;
       const finished =
         updates.some((run) => !activeRun(run)) || removed.length > 0;
       runs = mergeRuns(runs, updates, removed);
       if (finished) {
         void loadEventPage(false, true);
-        const next = await api.inspectionSummary(scopeId);
+        const next = await api.inspectionSummary(scopeId, currentOnly);
         if (!signal.aborted) summary = next;
       }
     } catch (error) {
@@ -212,7 +397,7 @@
     }
   }
   $: filteredEvents = events;
-  $: eventRequestSignature = `${scopeId}|${eventLevel}`;
+  $: eventRequestSignature = `${scopeId}|${currentOnly}|${eventLevel}`;
   let previousEventRequestSignature = '';
   $: if (scopeId && eventRequestSignature !== previousEventRequestSignature) {
     previousEventRequestSignature = eventRequestSignature;
@@ -235,11 +420,12 @@
   let loadedScopeId = '';
   let loading = false;
   const taskColumns: ReadonlyTableColumn[] = [
-    { key: 'name', label: '任务', width: '30%' },
-    { key: 'schedule', label: '计划', width: '19%' },
+    { key: 'name', label: '任务', width: '22%' },
+    { key: 'scope', label: '任务级别', width: '15%' },
+    { key: 'schedule', label: '计划', width: '15%' },
     { key: 'targets', label: '目标', width: '10%' },
     { key: 'status', label: '状态', width: '10%' },
-    { key: 'actions', label: '操作', width: '31%' }
+    { key: 'actions', label: '操作', width: '28%' }
   ];
   const taskSearchOptions = [
     { key: 'name', label: '名称', placeholder: '输入任务名称' },
@@ -256,7 +442,7 @@
   let taskPage = 1;
   $: taskPageSize = $pageSizePreference;
   let previousTaskFilterSignature = '';
-  $: taskFilterSignature = `${scopeId}|${taskQuery}|${JSON.stringify(taskSearchFields)}`;
+  $: taskFilterSignature = `${scopeId}|${currentOnly}|${taskQuery}|${JSON.stringify(taskSearchFields)}`;
   $: if (taskFilterSignature !== previousTaskFilterSignature) {
     previousTaskFilterSignature = taskFilterSignature;
     taskPage = 1;
@@ -267,7 +453,7 @@
   $: taskRequestQuery = [freeTaskQuery, ...Object.values(taskSearchFields)]
     .filter(Boolean)
     .join(' ');
-  $: taskRequestSignature = `${scopeId}|${taskPage}|${taskPageSize}|${taskRequestQuery}`;
+  $: taskRequestSignature = `${scopeId}|${currentOnly}|${taskPage}|${taskPageSize}|${taskRequestQuery}`;
   let previousTaskRequestSignature = '';
   $: if (scopeId && taskRequestSignature !== previousTaskRequestSignature) {
     previousTaskRequestSignature = taskRequestSignature;
@@ -284,7 +470,8 @@
         scopeId,
         taskRequestQuery,
         taskPage,
-        taskPageSize
+        taskPageSize,
+        currentOnly
       );
       if (generation !== taskPageGeneration || scopeId !== loadedScopeId)
         return;
@@ -303,21 +490,21 @@
     }
   }
 
-  $: expertOptions = experts
+  $: expertOptions = localExperts
     .filter((item) => item.status === 'active')
     .map((item) => ({
       value: item.id,
       label: item.name,
       description: scopeName(item.scope_id)
     }));
-  $: expertGroupOptions = expertGroups
+  $: expertGroupOptions = localGroups
     .filter((item) => item.status === 'active')
     .map((item) => ({
       value: item.id,
       label: item.name,
       description: scopeName(item.scope_id)
     }));
-  $: skillOptions = skills
+  $: skillOptions = localSkills
     .filter((item) => item.default_version_id)
     .map((item) => ({
       value: item.id,
@@ -351,34 +538,38 @@
           .join(' ')
       }
     })),
-    ...executableTargets.map((target) => ({
-      value: `resource:${target.id}`,
-      label: target.name,
-      description: `资源 · ${target.kind}`,
-      searchFields: {
-        name: target.name,
-        type: `资源 ${target.kind} ${target.form ?? ''}`,
-        level: scopeName(target.scope_id),
-        endpoint: [
-          target.config.endpoint,
-          target.config.url,
-          target.config.host,
-          ...(Array.isArray(target.config.brokers) ? target.config.brokers : [])
-        ]
-          .filter((item) => typeof item === 'string')
-          .join(' '),
-        label: Object.entries(target.labels ?? {})
-          .map(([key, value]) => `${key}=${value}`)
-          .join(' ')
-      }
-    })),
-    ...applications.map((application) => ({
+    ...executableTargets
+      .filter((target) => scopeContains(scopes, owner, target.scope_id))
+      .map((target) => ({
+        value: `resource:${target.id}`,
+        label: target.name,
+        description: `资源 · ${target.kind}`,
+        searchFields: {
+          name: target.name,
+          type: `资源 ${target.kind} ${target.form ?? ''}`,
+          level: scopeName(target.scope_id),
+          endpoint: [
+            target.config.endpoint,
+            target.config.url,
+            target.config.host,
+            ...(Array.isArray(target.config.brokers)
+              ? target.config.brokers
+              : [])
+          ]
+            .filter((item) => typeof item === 'string')
+            .join(' '),
+          label: Object.entries(target.labels ?? {})
+            .map(([key, value]) => `${key}=${value}`)
+            .join(' ')
+        }
+      })),
+    ...localApps.map((application) => ({
       value: `application:${application.id}`,
       label: application.name,
-      description: `应用 · ${application.runtime_kind}`,
+      description: `应用 · ${applicationRuntimeLabel(application.runtime_kind)}`,
       searchFields: {
         name: application.name,
-        type: `应用 ${application.runtime_kind}`,
+        type: `应用 ${applicationRuntimeLabel(application.runtime_kind)} ${application.runtime_kind}`,
         level: '应用',
         endpoint: application.instances
           .flatMap((instance) => instance.endpoints ?? [])
@@ -408,24 +599,20 @@
       description: `专家组 · ${item.description}`
     }))
   ];
-  $: selectableTeams = teams.filter(
-    (team) => team.scope.id === scopeId || team.scope.parent_id === scopeId
+  $: selectableTeams = teams.filter((t) =>
+    scopeContains(scopes, owner, t.scope.id)
   );
-  $: selectableTeamScopeIds = new Set(
-    selectableTeams.map((team) => team.scope.id)
+  $: selectableProjects = projects.filter((p) =>
+    scopeContains(scopes, owner, p.scope.id)
   );
-  $: selectableProjects = projects.filter(
-    (project) =>
-      project.scope.id === scopeId ||
-      project.scope.parent_id === scopeId ||
-      selectableTeamScopeIds.has(project.scope.parent_id ?? '')
-  );
-  $: if (scopeId && scopeId !== loadedScopeId) {
+  let loadedOnly = false;
+  $: if (scopeId && (scopeId !== loadedScopeId || loadedOnly !== currentOnly)) {
+    loadedOnly = currentOnly;
     scopeRequests.abort();
     scopeRequests = new AbortController();
     polling = false;
     evidenceBusy = new Set();
-    applications = [];
+
     loadedScopeId = scopeId;
     selectedTaskIds = [];
     taskDeleteTargets = [];
@@ -510,28 +697,32 @@
 
   async function load(targetScopeId = scopeId) {
     if (loading) return;
+    const only = currentOnly;
     loading = true;
     try {
-      const [nextRuns, nextApplications, nextSummary] = await Promise.all([
-        api.inspectionRuns(targetScopeId, { signal: scopeRequests.signal }),
-        api.inspectionApplications(targetScopeId),
-        api.inspectionSummary(targetScopeId)
+      const [nextRuns, nextSummary] = await Promise.all([
+        api.inspectionRuns(targetScopeId, {
+          signal: scopeRequests.signal,
+          currentOnly: only
+        }),
+
+        api.inspectionSummary(targetScopeId, only)
       ]);
-      if (targetScopeId !== scopeId) return;
+      if (targetScopeId !== scopeId || only !== currentOnly) return;
       const activeIDs = new Set(runs.filter(activeRun).map((run) => run.id));
       runs = mergeRuns(runs, nextRuns.items);
       if (
         nextRuns.items.some((run) => activeIDs.has(run.id) && !activeRun(run))
       )
         void loadEventPage(false, true);
-      applications = nextApplications;
+
       summary = nextSummary;
     } catch (error) {
       if (targetScopeId === scopeId)
         onError(describeError(error, '巡检数据加载失败'));
     } finally {
       loading = false;
-      if (targetScopeId !== scopeId) void load(scopeId);
+      if (targetScopeId !== scopeId || only !== currentOnly) void load(scopeId);
     }
   }
 
@@ -553,7 +744,8 @@
         requestedScope,
         requestedLevel,
         cursor,
-        eventPageSize
+        eventPageSize,
+        currentOnly
       );
       if (
         generation !== eventPageGeneration ||
@@ -580,7 +772,7 @@
 
   async function loadTaskRuns(task: InspectionTask, append = false) {
     if (taskRunLoading[task.id]) return;
-    const requestedScope = scopeId;
+    const requestedScope = task.scope_id;
     const { signal } = scopeRequests;
     taskRunLoading = { ...taskRunLoading, [task.id]: true };
     taskRunErrors = { ...taskRunErrors, [task.id]: '' };
@@ -618,6 +810,10 @@
   }
 
   function editTask(task: InspectionTask) {
+    owner = task.scope_id;
+    providerId = task.provider_id ?? '';
+    modelName = task.model_name ?? '';
+    void loadModels();
     editingTask = task;
     editingId = task.id;
     name = task.name;
@@ -649,6 +845,13 @@
     taskDialogOpen = true;
   }
   function resetEditor() {
+    owner = '';
+    cron = '0 * * * *';
+    modelGeneration++;
+    providerId = '';
+    modelName = '';
+    advancedOpen = false;
+    debugging = false;
     editingId = '';
     editingTask = undefined;
     name = '';
@@ -662,14 +865,19 @@
     expertId = '';
     expertGroupId = '';
     expertChoice = '';
-    timeoutSeconds = 120;
+    timeoutSeconds = defaultTimeoutSeconds;
     retries = 1;
-    maxToolCalls = 12;
+    maxToolCalls = defaultMaxToolCalls;
     maxTokens = 1000000;
     taskDialogOpen = false;
   }
   function addTask() {
     resetEditor();
+    owner =
+      ownerOptions.find((o) => o.value === scopeId)?.value ??
+      ownerOptions[0]?.value ??
+      '';
+    void loadModels();
     taskDialogOpen = true;
   }
   function updateTargets(values: string[]) {
@@ -699,59 +907,55 @@
       })
     );
   }
-  async function createTask(
-    status = editingTask?.status ?? 'active',
-    debug = false
-  ) {
+  function taskBody(status: string) {
+    return {
+      scope_id: owner,
+      provider_id: providerId,
+      model_name: modelName,
+      status,
+      name,
+      description: description || undefined,
+      cron,
+      target_scope_ids: targetScopeIds,
+      target_resource_ids: targetIds,
+      target_application_ids: applicationIds,
+      target_labels: {},
+      labels: taskLabelsObject(taskLabels),
+      expert_id: expertId || undefined,
+      expert_group_id: expertGroupId || undefined,
+      skill_id: skillId || undefined,
+      timeout_seconds: timeoutSeconds,
+      retries,
+      max_tool_calls: maxToolCalls,
+      max_tokens: maxTokens
+    };
+  }
+  async function createTask(status = editingTask?.status ?? 'active') {
+    if (debugging || busy || missingRequired) return;
     busy = true;
     onError('');
     const submittedScope = scopeId;
     try {
-      const body = {
-        scope_id: scopeId,
-        status,
-        name,
-        description: description || undefined,
-        cron,
-        target_scope_ids: targetScopeIds,
-        target_resource_ids: targetIds,
-        target_application_ids: applicationIds,
-        target_labels: {},
-        labels: taskLabelsObject(taskLabels),
-        expert_id: expertId || undefined,
-        expert_group_id: expertGroupId || undefined,
-        skill_id: skillId || undefined,
-        timeout_seconds: timeoutSeconds,
-        retries,
-        max_tool_calls: maxToolCalls,
-        max_tokens: maxTokens
-      };
-      if (debug) {
-        await api.debugInspectionTask(body);
-        onNotice('已忽略定时计划并立即启动调试，不保存任务、不发送通知。');
-      } else {
-        if (editingId)
-          await api.updateInspectionTask(editingId, {
-            ...changedFields(editingTask ?? {}, {
-              ...body,
-              description,
-              skill_id: skillId,
-              expert_id: expertId,
-              expert_group_id: expertGroupId,
-              target_labels: editingTask?.target_labels ?? {}
-            }),
-            scope_id: scopeId
-          });
-        else await api.createInspectionTask(body);
-        if (submittedScope !== scopeId) return;
-        await loadTaskPage();
-        resetEditor();
-        onNotice(
-          status === 'disabled' ? '巡检任务已暂存并停用。' : '巡检任务已保存。'
-        );
-        return;
-      }
-      await load();
+      const body = taskBody(status);
+      if (editingId)
+        await api.updateInspectionTask(editingId, {
+          ...changedFields(editingTask ?? {}, {
+            ...body,
+            description,
+            skill_id: skillId,
+            expert_id: expertId,
+            expert_group_id: expertGroupId,
+            target_labels: editingTask?.target_labels ?? {}
+          }),
+          scope_id: owner
+        });
+      else await api.createInspectionTask(body);
+      if (submittedScope !== scopeId) return;
+      await Promise.all([loadTaskPage(), load()]);
+      resetEditor();
+      onNotice(
+        status === 'disabled' ? '巡检任务已暂存并停用。' : '巡检任务已保存。'
+      );
     } catch (error) {
       onError(describeError(error, '创建巡检任务失败'));
     } finally {
@@ -763,7 +967,7 @@
     const { signal } = scopeRequests;
     let created = false;
     try {
-      const scope = scopeId;
+      const scope = task.scope_id;
       const { run_id } = await api.startInspectionRun(task.id, scope);
       if (signal.aborted) return;
       created = true;
@@ -776,7 +980,7 @@
       runs = mergeRuns(runs, page.items);
       if (page.items.some((run) => !activeRun(run)))
         void loadEventPage(false, true);
-      const currentSummary = await api.inspectionSummary(scope);
+      const currentSummary = await api.inspectionSummary(scopeId, currentOnly);
       if (!signal.aborted) summary = currentSummary;
     } catch (error) {
       if (!signal.aborted)
@@ -794,7 +998,8 @@
     busy = true;
     try {
       const status = task.status === 'active' ? 'disabled' : 'active';
-      await api.setInspectionTaskStatus(task.id, scopeId, status);
+      await api.setInspectionTaskStatus(task.id, task.scope_id, status);
+      await loadTaskPage();
       await load();
       onNotice(status === 'active' ? '已启用巡检任务。' : '已停用巡检任务。');
     } catch (error) {
@@ -808,7 +1013,8 @@
     busy = true;
     deleteError = '';
     try {
-      await api.deleteInspectionTask(deletingTask.id, scopeId);
+      await api.deleteInspectionTask(deletingTask.id, deletingTask.scope_id);
+      await loadTaskPage();
       if (editingId === deletingTask.id) resetEditor();
       deletingTask = null;
       await load();
@@ -831,7 +1037,7 @@
     try {
       const { removed, failedIds, failure } = await deleteSelected(
         targets,
-        (task) => api.deleteInspectionTask(task.id, scopeId),
+        (task) => api.deleteInspectionTask(task.id, task.scope_id),
         describeError
       );
       if (targets !== taskDeleteTargets) return;
@@ -903,8 +1109,8 @@
     size="wide"
     autoHeight={false}
     {busy}
-    confirmDisabled={!name.trim() ||
-      !cron.trim() ||
+    confirmDisabled={debugging ||
+      missingRequired ||
       selectedTargets.length === 0 ||
       (!description.trim() && !skillId && !expertChoice)}
     onCancel={resetEditor}
@@ -912,7 +1118,7 @@
       <button
         class="secondary"
         type="button"
-        disabled={busy}
+        disabled={busy || debugging || missingRequired}
         on:click={() => createTask('disabled')}>暂存</button
       >
     </svelte:fragment>
@@ -932,10 +1138,68 @@
             placeholder="0 * * * *"
           /></FormField
         >
-        <FormField
-          className="inspection-task-label-field"
-          label="任务标签（通知规则匹配）"
+        <FormField label="巡检模型" required>
+          <DropdownSelect
+            groups={modelGroups}
+            group={providerId}
+            value={unavailableModel ? '__unavailable__' : modelName}
+            ariaLabel="巡检模型"
+            disabled={busy || modelsLoading || !providers.length}
+            placeholder={modelsLoading
+              ? '正在加载可用模型'
+              : modelName
+                ? modelName + '（不可用）'
+                : providers.length
+                  ? '请选择巡检模型'
+                  : '暂无可用模型'}
+            menuWidth="380px"
+            on:groupedchange={({ detail }) => {
+              providerId = detail.group;
+              modelName = detail.value;
+            }}
+          />
+          {#if modelsError}<span role="alert">可用模型加载失败</span>{/if}
+        </FormField>
+        <FormField label="任务级别" required asLabel={false}>
+          <DropdownSelect
+            options={ownerOptions}
+            value={owner}
+            ariaLabel="任务级别"
+            placeholder="请选择任务级别"
+            disabled={busy ||
+              debugging ||
+              Boolean(editingId) ||
+              ownerOptions.length < 2}
+            searchable
+            on:change={({ detail }) => {
+              if (owner !== detail) {
+                owner = String(detail);
+                void loadModels(true);
+              }
+            }}
+          />
+        </FormField>
+      </div>
+      <div
+        class="form-grid inspection-assignment-fields inspection-target-fields"
+      >
+        <FormField label="巡检目标" required
+          ><DropdownSelect
+            value={selectedTargets}
+            options={targetOptions}
+            multiple
+            selectionBehavior="add-only"
+            searchable
+            fieldSearchable
+            fieldOptions={targetSearchFields}
+            taggedSelection
+            placeholder="选择团队、项目、资源或应用，可多选"
+            ariaLabel="巡检目标"
+            on:change={(event) => updateTargets(event.detail as string[])}
+          /></FormField
         >
+
+        <FormField label="任务标签（通知规则匹配）">
           <DropdownSelect
             value={taskLabels}
             options={taskLabels.map((value) => ({ value, label: value }))}
@@ -949,21 +1213,30 @@
           />
         </FormField>
       </div>
-      <FormField label="巡检目标" required
-        ><DropdownSelect
-          value={selectedTargets}
-          options={targetOptions}
-          multiple
-          selectionBehavior="add-only"
-          searchable
-          fieldSearchable
-          fieldOptions={targetSearchFields}
-          taggedSelection
-          placeholder="选择团队、项目、资源或应用，可多选"
-          ariaLabel="巡检目标"
-          on:change={(event) => updateTargets(event.detail as string[])}
-        /></FormField
-      >
+      {#if preview}
+        <small class="target-preview" role="status">
+          预计覆盖 {preview.applications} 个应用、{preview.resources} 个资源，至少需要
+          {preview.minimum_tool_calls} 次采集。
+          {#if preview.minimum_tool_calls > maxToolCalls}
+            <strong
+              >当前工具预算为 {maxToolCalls} 次，{preview.minimum_tool_calls >
+              100
+                ? '请缩小巡检范围。'
+                : '请提高预算或缩小范围。'}</strong
+            >
+          {/if}
+          {#if preview.unbound_applications}
+            <strong
+              >{preview.unbound_applications} 个应用无可采集资源，将标记为未核实。</strong
+            >
+          {:else if !preview.resources}
+            <strong>当前范围内没有可采集的资源。</strong>
+          {/if}
+        </small>
+      {:else if previewError}
+        <small role="status">暂时无法预估巡检范围，执行时将重新计算。</small>
+      {/if}
+      {#if scopeMessage}<span role="status">{scopeMessage}</span>{/if}
       <div class="form-grid inspection-assignment-fields">
         <FormField label="使用技能"
           ><DropdownSelect
@@ -989,15 +1262,9 @@
         label="任务描述（可选）"
         labelNote="描述、技能、专家或专家组至少填写一项。"
         asLabel={false}
-        ><MarkdownEditor
-          rows={12}
-          bind:value={description}
-          ariaLabel="任务描述"
-          disabled={busy}
-        /></FormField
       >
-      <div class="inspection-description-actions">
         <button
+          slot="headingAction"
           type="button"
           class="inspection-template-link"
           disabled={busy}
@@ -1006,9 +1273,35 @@
               ? `${description}\n\n${descriptionTemplate}`
               : descriptionTemplate)}>插入描述模板</button
         >
+        <MarkdownEditor
+          rows={12}
+          bind:value={description}
+          ariaLabel="任务描述"
+          disabled={busy}
+        />
+      </FormField>
+      <div class="inspection-advanced-heading">
+        <button
+          type="button"
+          class="advanced-toggle"
+          aria-expanded={advancedOpen}
+          aria-controls="inspection-advanced-fields"
+          on:click={() => (advancedOpen = !advancedOpen)}
+        >
+          <ChevronRight size={14} />高级设置
+        </button>
+        <InspectionDebug
+          bind:debugging
+          scopeId={owner}
+          disabled={busy || missingRequired || selectedTargets.length === 0}
+          submit={() => api.debugInspectionTask(taskBody('active'))}
+          onFinished={() => {
+            void load();
+            void loadEventPage(false, true);
+          }}
+        />
       </div>
-      <details>
-        <summary>高级设置</summary>
+      <div id="inspection-advanced-fields" hidden={!advancedOpen}>
         <div class="form-grid advanced-fields">
           <FormField label="超时（秒）"
             ><TextInput
@@ -1040,13 +1333,7 @@
             />
           </FormField>
         </div>
-      </details>
-      <button
-        class="secondary inspection-debug-button"
-        type="button"
-        disabled={busy || !name.trim() || selectedTargets.length === 0}
-        on:click={() => createTask('active', true)}>调试执行（立即运行）</button
-      >
+      </div>
     </form></ModalDialog
   >{/if}
 
@@ -1069,6 +1356,12 @@
           on:fields={(event) => (taskSearchFields = event.detail)}
         />
         <div class="searchable-heading-actions">
+          <label class="current-only"
+            ><input
+              type="checkbox"
+              bind:checked={currentOnly}
+            />仅当前范围</label
+          >
           <button
             class="secondary"
             type="button"
@@ -1093,6 +1386,7 @@
           ><button
             class="primary"
             type="button"
+            disabled={!ownerOptions.length}
             on:click={addTask}
             aria-label="新增巡检"
             data-tooltip="新增巡检"
@@ -1122,6 +1416,10 @@
               ><strong>{task.name}</strong><small
                 >{task.description || '未填写任务描述'}</small
               ></span
+            >{:else if column.key === 'scope'}<span
+              class="task-table-value"
+              data-tooltip={ownerPath(task.scope_id, scopes)}
+              >{ownerLabel(task.scope_id, scopes)}</span
             >{:else if column.key === 'schedule'}<span class="task-table-value"
               >{task.cron}</span
             >{:else if column.key === 'targets'}{task.target_scope_ids.length +
@@ -1416,6 +1714,9 @@
 {/if}
 
 <style>
+  .target-preview strong {
+    color: var(--theme-warning);
+  }
   .inspection-task-panel {
     display: flex;
     flex-direction: column;
@@ -1580,37 +1881,54 @@
     color: var(--theme-fg-muted);
   }
   .advanced-fields {
-    margin-top: 0.75rem;
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .inspection-task-form {
     gap: 14px;
   }
+  .current-only {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    font-size: 12px;
+  }
   .inspection-primary-fields {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .inspection-task-label-field {
-    grid-column: span 2;
   }
   .inspection-assignment-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .inspection-description-actions {
+  .inspection-advanced-heading {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px;
   }
-  .inspection-template-link {
+  .advanced-toggle {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
     padding: 0;
     border: 0;
-    color: var(--theme-accent);
+    background: transparent;
+    color: inherit;
+    font-size: 13px;
+  }
+  .advanced-toggle[aria-expanded='true'] :global(svg) {
+    transform: rotate(90deg);
+  }
+  .inspection-template-link {
+    margin-left: auto;
+    font-size: inherit;
+    line-height: 1.4;
+    padding: 0;
+    border: 0;
+    color: var(--theme-action);
     background: transparent;
     text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-  .inspection-debug-button {
-    justify-self: start;
+    text-underline-offset: 3px;
   }
   :global(.dialog.inspection-task-dialog) {
     width: min(960px, calc(100vw - 32px));
@@ -1650,9 +1968,6 @@
   @media (max-width: 640px) {
     .inspection-primary-fields {
       grid-template-columns: 1fr;
-    }
-    .inspection-task-label-field {
-      grid-column: auto;
     }
     .inspection-assignment-fields {
       grid-template-columns: 1fr;

@@ -321,6 +321,7 @@ type Request struct {
 	Requirements         Requirements           `json:"requirements,omitempty"`
 	Budget               Budget                 `json:"budget,omitempty"`
 	Stream               bool                   `json:"stream,omitempty"`
+	PreferStream         bool                   `json:"-"`
 
 	EventSink       EventSink        `json:"-"`
 	ResolvedContext *ResolvedContext `json:"-"`

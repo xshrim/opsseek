@@ -285,6 +285,9 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 	if modelResult.Client == nil {
 		return Result{}, errors.New("Engine model client is unavailable")
 	}
+	if request.PreferStream && slices.Contains(modelResult.Capabilities, "stream") {
+		request.Stream = true
+	}
 	if err := validateRunnerCapabilities(request, modelResult); err != nil {
 		return Result{}, err
 	}
@@ -519,7 +522,7 @@ func functionResponseObservation(request Request, response *genai.FunctionRespon
 // next model turn. It intentionally emits one event for the whole batch: ADK
 // executes same-turn independent calls concurrently, and the model should
 // reason over all of their observations together.
-func emitModelResumed(sink EventSink, executionID string, iteration int, observations []map[string]any) string {
+func emitModelResumed(sink EventSink, executionID string, iteration int, observations []map[string]any) {
 	anyError := false
 	allError := true
 	for _, observation := range observations {
@@ -543,7 +546,6 @@ func emitModelResumed(sink EventSink, executionID string, iteration int, observa
 		"outcome":      outcome,
 	}
 	_ = sink(Event{ExecutionID: executionID, Type: "model.resumed", Status: StatusRunning, Payload: payload})
-	return outcome
 }
 
 func agentToolAllowed(profile *Expert, declared []string, restricted bool, name string) bool {
@@ -845,6 +847,9 @@ func safeStreamingDelta(value string, maxRunes int) string {
 	}
 	return truncateUTF8(value, maxRunes)
 }
+
+// SafeDisplayText redacts a reassembled stream, including secrets split across chunks.
+func SafeDisplayText(value string) string { return scrubVisibleText(value) }
 
 func scrubVisibleText(value string) string {
 	value = sensitiveProgressPattern.ReplaceAllString(value, `$1[REDACTED]`)

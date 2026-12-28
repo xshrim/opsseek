@@ -466,6 +466,14 @@ func (s *Service) updateStorageConfig(ctx context.Context, id string, item resou
 	if !ok {
 		return errors.New("repository resource storage metadata cannot be updated")
 	}
+	cfg := storageConfig(item, backend, key, branch, commitID)
+	if _, err := updater.Update(ctx, id, resource.UpdateInput{Config: &cfg}); err != nil {
+		return fmt.Errorf("update repository storage metadata: %w", err)
+	}
+	return nil
+}
+
+func storageConfig(item resource.Resource, backend, key, branch, commitID string) map[string]any {
 	cfg := make(map[string]any, len(item.Config)+2)
 	for name, value := range item.Config {
 		cfg[name] = value
@@ -481,10 +489,7 @@ func (s *Service) updateStorageConfig(ctx context.Context, id string, item resou
 		cfg["default_branch"] = branch
 		cfg["endpoint"] = repositoryEndpoint(item, branch, commitID)
 	}
-	if _, err := updater.Update(ctx, id, resource.UpdateInput{Config: &cfg}); err != nil {
-		return fmt.Errorf("update repository storage metadata: %w", err)
-	}
-	return nil
+	return cfg
 }
 
 func (s *Service) uploadS3(ctx context.Context, id string, r io.Reader, item resource.Resource, progress BundleUploadProgress) (UploadResult, error) {
