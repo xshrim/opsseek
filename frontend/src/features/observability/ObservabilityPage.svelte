@@ -2,7 +2,7 @@
   import ClearFilters from '../../components/ClearFilters.svelte';
   import CountFilter from '../../components/CountFilter.svelte';
   import { executionStatusColor } from '../../lib/executionStatus';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import {
     Activity,
     AlertCircle,
@@ -14,13 +14,16 @@
     GitBranch,
     ListTree,
     Link2,
+    MessageSquareText,
     Network,
     RefreshCw,
     Search,
     UserSearch,
     Workflow,
     Wrench,
-    X
+    X,
+    ZoomIn,
+    ZoomOut
   } from 'lucide-svelte';
   import TimeRangePicker from '../../components/TimeRangePicker.svelte';
   import { timeRangeParams, type TimeRange } from '../../components/timeRange';
@@ -55,6 +58,13 @@
   $: ({ steps, savedEvidence } = groupSavedEvidence(rawSteps));
   let stepID = '';
   let diagram = true;
+  let flowViewport: HTMLDivElement | undefined;
+  const minZoom = 50;
+  const maxZoom = 200;
+  let zoomLevels = { diagram: 100, waterfall: 100 };
+  let view: keyof typeof zoomLevels;
+  $: view = diagram ? 'diagram' : 'waterfall';
+  $: zoom = zoomLevels[view];
   $: selectedStep = stepID ? steps.find((step) => step.id === stepID) : null;
   let query = '';
   let searchFields: Record<string, string> = {};
@@ -85,6 +95,7 @@
     waiting_approval: '等待审批'
   };
   const stepKindLabels: Record<string, string> = {
+    user_input: '用户输入',
     skill: '技能加载',
     expert: '专家调查',
     model: '模型决策',
@@ -96,6 +107,7 @@
     execution: '任务编排'
   };
   const stepIconMap = {
+    user_input: MessageSquareText,
     skill: BookOpenCheck,
     expert: UserSearch,
     model: BrainCircuit,
@@ -108,6 +120,7 @@
   };
   $: if ((selected?.id ?? '') !== collapsedRecordID) {
     collapsedRecordID = selected?.id ?? '';
+    zoomLevels = { diagram: 100, waterfall: 100 };
     stepID = '';
     collapsedStepIDs = new Set<string>();
   }
@@ -183,7 +196,7 @@
     const observer = new ResizeObserver(() => {
       const center = Math.max(
         0,
-        (canvas.offsetWidth - viewport.clientWidth) / 2
+        (canvas.getBoundingClientRect().width - viewport.clientWidth) / 2
       );
       if (Math.abs(viewport.scrollLeft - previousCenter) < 2)
         viewport.scrollLeft = center;
@@ -193,6 +206,39 @@
     observer.observe(viewport);
     return { destroy: () => observer.disconnect() };
   }
+  async function setZoom(value: number, event?: WheelEvent) {
+    const viewport = flowViewport;
+    const canvas = viewport?.firstElementChild;
+    const next = Math.min(maxZoom, Math.max(minZoom, value));
+    if (!viewport || !canvas || !steps.length || next === zoom) return;
+
+    // Anchor the cursor for wheel zoom and the visible content for buttons.
+    const bounds = viewport.getBoundingClientRect();
+    const before = canvas.getBoundingClientRect();
+    const x = event?.clientX ?? bounds.left + viewport.clientWidth / 2;
+    const y =
+      event?.clientY ??
+      (viewport.scrollTop
+        ? bounds.top + viewport.clientHeight / 2
+        : before.top);
+    const ratio = next / zoom;
+    zoomLevels[view] = next;
+    await tick();
+    if (viewport !== flowViewport) return;
+    const after = canvas.getBoundingClientRect();
+    viewport.scrollLeft +=
+      after.left +
+      after.width / 2 +
+      (x - before.left - before.width / 2) * ratio -
+      x;
+    viewport.scrollTop += after.top + (y - before.top) * ratio - y;
+  }
+  function zoomWithWheel(event: WheelEvent) {
+    if (!(event.ctrlKey || event.metaKey) || !event.deltaY || !steps.length)
+      return;
+    event.preventDefault();
+    void setZoom(zoom - Math.sign(event.deltaY) * 10, event);
+  }
   function childCount(id: string) {
     return steps.filter((step) => step.parent_id === id).length;
   }
@@ -201,6 +247,17 @@
   }
   function closeStepDetail() {
     stepID = '';
+  }
+  function closeOnBlankClick(event: MouseEvent) {
+    const target = event.target;
+    if (!selectedStep || !(target instanceof Element)) return;
+    if (
+      target.closest(
+        '.trace-detail, .flow-card, button, [role="button"], a, input, select, textarea, label, [contenteditable]'
+      )
+    )
+      return;
+    closeStepDetail();
   }
   function activateFlowStep(
     event: KeyboardEvent,
@@ -255,6 +312,7 @@
 </script>
 
 <svelte:window
+  on:click={closeOnBlankClick}
   on:keydown={(event) => {
     if (event.key === 'Escape' && selectedStep) closeStepDetail();
   }}
@@ -293,7 +351,9 @@
             <span class="flow-result"
               ><span style:color={executionStatusColor(step.status)}
                 >{label(step.status, statusLabels)}</span
-              >{formatDuration(step)}</span
+              >{step.kind === 'user_input'
+                ? formatTime(step.started_at)
+                : formatDuration(step)}</span
             >
           </button>
           {#if block.children}
@@ -449,6 +509,36 @@
     <section class="trace-flow panel" aria-label="运行流程">
       <div class="trace-panel-heading">
         <h3>运行流程</h3>
+        <div class="flow-zoom" role="group" aria-label="画布缩放">
+          <button
+            type="button"
+            class="icon-action"
+            aria-label="缩小画布"
+            data-tooltip="缩小"
+            disabled={!steps.length || zoom <= minZoom}
+            on:click={() => setZoom(zoom - 10)}
+          >
+            <ZoomOut size={14} />
+          </button>
+          <button
+            type="button"
+            class="icon-action zoom-value"
+            aria-label="重置画布缩放"
+            data-tooltip="重置为 100%"
+            disabled={!steps.length}
+            on:click={() => setZoom(100)}>{zoom}%</button
+          >
+          <button
+            type="button"
+            class="icon-action"
+            aria-label="放大画布"
+            data-tooltip="放大"
+            disabled={!steps.length || zoom >= maxZoom}
+            on:click={() => setZoom(zoom + 10)}
+          >
+            <ZoomIn size={14} />
+          </button>
+        </div>
         <div class="flow-switch" role="group" aria-label="运行流程视图">
           <button
             type="button"
@@ -501,7 +591,13 @@
           </div>
         </div>
         {#key selected.id + diagram}
-          <div class="trace-flow-scroll compact-scrollbar" class:diagram>
+          <div
+            class="trace-flow-scroll compact-scrollbar"
+            class:diagram
+            bind:this={flowViewport}
+            on:wheel|nonpassive={zoomWithWheel}
+            style:--flow-zoom={zoom / 100}
+          >
             {#if detailLoading && steps.length === 0}<div class="trace-loading">
                 <Activity size={18} class="spin" />正在读取执行步骤…
               </div>
@@ -576,7 +672,9 @@
                         ></span
                       ><span class="trace-node-side">
                         <span class="step-duration"
-                          >{formatDuration(item.step)}</span
+                          >{item.step.kind === 'user_input'
+                            ? ''
+                            : formatDuration(item.step)}</span
                         >
                         <span class={`node-state status-${item.step.status}`}>
                           {label(item.step.status, statusLabels)}</span
@@ -654,97 +752,120 @@
                 <dt>类型</dt>
                 <dd>{stepLabel(selectedStep.kind)}</dd>
               </div>
-              <div>
-                <dt>耗时</dt>
-                <dd>{formatDuration(selectedStep)}</dd>
-              </div>
-              <div>
-                <dt>开始</dt>
-                <dd>{formatTime(selectedStep.started_at)}</dd>
-              </div>
-              {#if selectedStep.kind === 'skill' || selectedStep.kind === 'expert'}
-                {@const meta = selectedStep.metadata ?? {}}
+              {#if selectedStep.kind === 'user_input'}
                 <div>
-                  <dt>版本</dt>
-                  <dd>
-                    {meta.version ??
-                      meta.skill_version_id ??
-                      meta.source_version_id ??
-                      meta.expert_version_id ??
-                      meta.expert_group_version_id ??
-                      '—'}
-                  </dd>
+                  <dt>输入来源</dt>
+                  <dd>{stepName(selectedStep)}</dd>
                 </div>
-                {#if selectedStep.kind === 'skill'}
+                {#if selectedStep.metadata?.trigger}
                   <div>
-                    <dt>来源</dt>
+                    <dt>触发方式</dt>
                     <dd>
-                      {meta.activation === 'on_demand'
-                        ? '按需加载'
-                        : label(String(meta.source ?? 'user'), {
-                            user: '任务指定',
-                            context: '上下文匹配',
-                            expert: '专家绑定'
-                          })}
+                      {label(String(selectedStep.metadata.trigger), {
+                        manual: '手动触发',
+                        schedule: '定时触发',
+                        retry: '重试'
+                      })}
                     </dd>
                   </div>
-                  {#if meta.reason}
-                    <div>
-                      <dt>原因</dt>
-                      <dd>{meta.reason}</dd>
-                    </div>
-                  {/if}
-                {:else}
-                  {#if typeof meta.resolution_us === 'number'}<div>
-                      <dt>配置解析</dt>
-                      <dd>{formatElapsed(meta.resolution_us / 1000)}</dd>
-                    </div>{/if}
-                  {#if meta.member_count != null}
-                    <div>
-                      <dt>专家组成员</dt>
-                      <dd>{meta.member_count} 人</dd>
-                    </div>{/if}
                 {/if}
+              {:else}
+                <div>
+                  <dt>耗时</dt>
+                  <dd>{formatDuration(selectedStep)}</dd>
+                </div>
               {/if}
               <div>
-                <dt>父步骤</dt>
-                <dd>{selectedStep.parent_id || '顶层步骤'}</dd>
+                <dt>
+                  {selectedStep.kind === 'user_input' ? '输入时间' : '开始'}
+                </dt>
+                <dd>{formatTime(selectedStep.started_at)}</dd>
               </div>
-              <div>
-                <dt>子步骤</dt>
-                <dd>{childCount(selectedStep.id)} 个</dd>
-              </div>
-              <div>
-                <dt>调用编号</dt>
-                <dd>{selectedStep.call_id || '—'}</dd>
-              </div>
-              {#each savedEvidence.get(selectedStep.id) ?? [] as evidence (evidence.id)}
+              {#if selectedStep.kind !== 'user_input'}
+                {#if selectedStep.kind === 'skill' || selectedStep.kind === 'expert'}
+                  {@const meta = selectedStep.metadata ?? {}}
+                  <div>
+                    <dt>版本</dt>
+                    <dd>
+                      {meta.version ??
+                        meta.skill_version_id ??
+                        meta.source_version_id ??
+                        meta.expert_version_id ??
+                        meta.expert_group_version_id ??
+                        '—'}
+                    </dd>
+                  </div>
+                  {#if selectedStep.kind === 'skill'}
+                    <div>
+                      <dt>来源</dt>
+                      <dd>
+                        {meta.activation === 'on_demand'
+                          ? '按需加载'
+                          : label(String(meta.source ?? 'user'), {
+                              user: '任务指定',
+                              context: '上下文匹配',
+                              expert: '专家绑定'
+                            })}
+                      </dd>
+                    </div>
+                    {#if meta.reason}
+                      <div>
+                        <dt>原因</dt>
+                        <dd>{meta.reason}</dd>
+                      </div>
+                    {/if}
+                  {:else}
+                    {#if typeof meta.resolution_us === 'number'}<div>
+                        <dt>配置解析</dt>
+                        <dd>{formatElapsed(meta.resolution_us / 1000)}</dd>
+                      </div>{/if}
+                    {#if meta.member_count != null}
+                      <div>
+                        <dt>专家组成员</dt>
+                        <dd>{meta.member_count} 人</dd>
+                      </div>{/if}
+                  {/if}
+                {/if}
                 <div>
-                  <dt>证据编号</dt>
-                  <dd>{evidence.evidence_id || '—'}</dd>
+                  <dt>父步骤</dt>
+                  <dd>{selectedStep.parent_id || '顶层步骤'}</dd>
                 </div>
                 <div>
-                  <dt>证据保存耗时</dt>
-                  <dd>{formatDuration(evidence)}</dd>
+                  <dt>子步骤</dt>
+                  <dd>{childCount(selectedStep.id)} 个</dd>
                 </div>
-              {:else}
-                {#if selectedStep.evidence_id}
+                <div>
+                  <dt>调用编号</dt>
+                  <dd>{selectedStep.call_id || '—'}</dd>
+                </div>
+                {#each savedEvidence.get(selectedStep.id) ?? [] as evidence (evidence.id)}
                   <div>
                     <dt>证据编号</dt>
-                    <dd>{selectedStep.evidence_id}</dd>
+                    <dd>{evidence.evidence_id || '—'}</dd>
                   </div>
-                {/if}
-              {/each}
-              <div>
-                <dt>执行 ID</dt>
-                <dd>
-                  {selectedStep.execution_id || selected?.execution_id || '—'}
-                </dd>
-              </div>
-              <div>
-                <dt>事件序号</dt>
-                <dd>{selectedStep.sequence || '—'}</dd>
-              </div>
+                  <div>
+                    <dt>证据保存耗时</dt>
+                    <dd>{formatDuration(evidence)}</dd>
+                  </div>
+                {:else}
+                  {#if selectedStep.evidence_id}
+                    <div>
+                      <dt>证据编号</dt>
+                      <dd>{selectedStep.evidence_id}</dd>
+                    </div>
+                  {/if}
+                {/each}
+                <div>
+                  <dt>执行 ID</dt>
+                  <dd>
+                    {selectedStep.execution_id || selected?.execution_id || '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>事件序号</dt>
+                  <dd>{selectedStep.sequence || '—'}</dd>
+                </div>
+              {/if}
             </dl>
             {#if selectedStep.error}<div class="trace-detail-error">
                 <AlertCircle size={14} />{selectedStep.error}
@@ -753,10 +874,12 @@
               <h4>输入</h4>
               <pre>{pretty(selectedStep.input)}</pre>
             </section>
-            <section class="trace-payload">
-              <h4>输出</h4>
-              <pre>{pretty(selectedStep.output)}</pre>
-            </section>
+            {#if selectedStep.kind !== 'user_input'}<section
+                class="trace-payload"
+              >
+                <h4>输出</h4>
+                <pre>{pretty(selectedStep.output)}</pre>
+              </section>{/if}
             <details class="trace-payload">
               <summary>元数据</summary>
               <pre>{pretty(selectedStep.metadata)}</pre>
@@ -876,6 +999,33 @@
   }
   .trace-flow {
     grid-column: 2 / -1;
+    container-type: inline-size;
+  }
+  .trace-flow > .trace-panel-heading {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .flow-zoom {
+    display: flex;
+    margin-right: auto;
+    align-items: center;
+  }
+  .flow-zoom .zoom-value {
+    width: 44px;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  @container (max-width: 395px) {
+    .trace-flow > .trace-panel-heading {
+      gap: 4px;
+      padding-inline: 8px;
+    }
+    .flow-zoom .icon-action:not(.zoom-value) {
+      width: 26px;
+    }
+    .flow-switch button :global(svg) {
+      display: none;
+    }
   }
   .trace-list,
   .trace-flow,
@@ -1061,7 +1211,12 @@
   }
   .trace-flow-scroll {
     flex: 1;
+    overflow-anchor: none;
     padding: 20px 26px;
+  }
+  .flow-canvas,
+  .trace-nodes {
+    zoom: var(--flow-zoom);
   }
   .flow-switch {
     display: flex;
@@ -1246,6 +1401,8 @@
   }
   .trace-nodes {
     position: relative;
+    width: calc(100% * var(--flow-zoom));
+    margin-inline: auto;
     display: block;
     gap: 10px;
   }
@@ -1321,14 +1478,17 @@
     box-sizing: border-box;
     margin-bottom: 10px;
   }
+  .trace-node-kind-user_input {
+    --trace-kind-color: var(--theme-trace-input);
+  }
   .trace-node-kind-skill {
-    --trace-kind-color: var(--theme-info, var(--theme-action));
+    --trace-kind-color: var(--theme-trace-skill);
   }
   .trace-node-kind-expert {
-    --trace-kind-color: var(--theme-accent);
+    --trace-kind-color: var(--theme-trace-expert);
   }
   .trace-node-kind-model {
-    --trace-kind-color: var(--theme-action);
+    --trace-kind-color: var(--theme-trace-model);
   }
   .trace-node-kind-causal_chain {
     --trace-kind-color: var(--theme-trace-analysis);
@@ -1337,13 +1497,13 @@
     --trace-kind-color: var(--theme-trace-tool);
   }
   .trace-node-kind-knowledge {
-    --trace-kind-color: var(--theme-warning);
+    --trace-kind-color: var(--theme-trace-knowledge);
   }
   .trace-node-kind-workflow {
-    --trace-kind-color: var(--theme-info, var(--theme-action));
+    --trace-kind-color: var(--theme-trace-workflow-node);
   }
   .trace-node-kind-evidence {
-    --trace-kind-color: var(--theme-evidence);
+    --trace-kind-color: var(--theme-trace-evidence);
   }
   .trace-node-kind-execution {
     --trace-kind-color: var(--theme-trace-execution);

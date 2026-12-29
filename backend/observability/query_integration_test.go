@@ -122,6 +122,63 @@ func TestInspectionTraceVisibilityAndLiveSteps(t *testing.T) {
 	}
 }
 
+func TestObservationUserInputs(t *testing.T) {
+	ctx := t.Context()
+	pool := testdb.Pool(t)
+	var scope string
+	if err := pool.QueryRow(ctx, "SELECT id FROM scopes WHERE scope_type='platform' LIMIT 1").Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	filter := authorization.ScopeFilter{ScopeIDs: []string{scope}, Permission: authorization.InspectionManage}
+	ctx = authorization.WithCapabilityFilter(ctx, filter)
+	for _, sql := range []string{
+		`INSERT INTO diagnosis_sessions(id,scope_id,status,scope_shared) VALUES ('s',$1,'collecting',true)`,
+		`INSERT INTO inspection_runs(id,scope_id,window_start,trigger,status,task_snapshot)
+		 VALUES ('i',$1,now(),'manual','running','{"name":"主机","description":"检查内存"}')`,
+		`INSERT INTO resources(id,scope_id,kind,name) VALUES ('wf',$1,'Workflow','工作流')`,
+		`INSERT INTO ai_workflow_runs(id,workflow_resource_id,workflow_version,execution_id,scope_id,input)
+		 VALUES ('w','wf',1,'workflow-test',$1,'{"task":"检查磁盘","nested":[{"token":"hidden"}]}')`,
+	} {
+		if _, err := pool.Exec(ctx, sql, scope); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO diagnosis_messages(id,session_id,role,content)
+	 VALUES ('m1','s','user','首问'),('m2','s','user','追问'),('m3','s','user','旧问题');
+	 INSERT INTO diagnosis_runs(session_id,sequence,question_message_id,status,superseded)
+	 VALUES ('s',1,'m1','succeeded',false),('s',2,'m2','queued',false),('s',3,'m3','succeeded',true)`); err != nil {
+		t.Fatal(err)
+	}
+	q := observability.NewQuery(pool)
+	cursor := map[string]int64{}
+	read := func(kind, id string) observability.TraceStep {
+		t.Helper()
+		_, steps, err := q.Get(ctx, filter, "actor", kind, kind+":"+id, cursor)
+		if err != nil || len(steps) != 1 || steps[0].Kind != "user_input" || steps[0].Metadata["source"] != kind {
+			t.Fatalf("invalid %s input: %+v %v", kind, steps, err)
+		}
+		return steps[0]
+	}
+	first := read("diagnosis", "s")
+	if first.Input != "首问" || first.Metadata["origin"] != "manual" {
+		t.Fatal(first)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE diagnosis_runs SET status='running' WHERE question_message_id='m2'`); err != nil {
+		t.Fatal(err)
+	}
+	if second := read("diagnosis", "s"); second.ID == first.ID || second.Input != "追问" {
+		t.Fatal(second)
+	}
+	if step := read("inspection", "i"); step.Metadata["origin"] != "automatic" || step.Metadata["trigger"] != "manual" || step.Input != "执行巡检任务：主机\n检查内存" {
+		t.Fatal(step)
+	}
+	step := read("workflow", "w")
+	args := step.Input.(map[string]any)
+	if step.Metadata["origin"] != "automatic" || args["task"] != "检查磁盘" || args["nested"].([]any)[0].(map[string]any)["token"] != "[redacted]" || step.Metadata["content"] != nil {
+		t.Fatal(step)
+	}
+}
+
 func TestObservationNotifications(t *testing.T) {
 	ctx := t.Context()
 	pool := testdb.Pool(t)

@@ -3349,6 +3349,101 @@ test.describe('T10 and T11 workbenches', () => {
   });
 });
 
+test('observability unifies user input and distinguishes every step kind', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  const record = {
+    id: 'inspection:one',
+    title: '主机巡检',
+    kind: 'inspection',
+    status: 'succeeded',
+    created_at: user.created_at
+  };
+  const steps = [
+    { kind: 'user_input', name: '人工输入', input: '检查内存' },
+    {
+      kind: 'user_input',
+      name: '自动输入 · 巡检',
+      input: '检查主机',
+      metadata: { trigger: 'manual' }
+    },
+    ...[
+      'execution',
+      'skill',
+      'expert',
+      'model',
+      'causal_chain',
+      'tool',
+      'knowledge',
+      'workflow',
+      'evidence'
+    ].map((kind) => ({ kind, name: kind }))
+  ].map((step, index) => ({
+    ...step,
+    id: String(index),
+    started_at: user.created_at,
+    status: 'succeeded'
+  }));
+  await page.route('**/observability/executions**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/stream'))
+      return route.fulfill({
+        contentType: 'text/event-stream',
+        body: ': connected\n\n'
+      });
+    return route.fulfill({
+      json: path.endsWith('/executions')
+        ? {
+            ...collection([record]),
+            summary: {
+              total: 1,
+              succeeded: 1,
+              active: 0,
+              failed: 0,
+              kind_counts: { inspection: 1 }
+            }
+          }
+        : { record, steps }
+    });
+  });
+  await page.goto('./');
+  await page.getByRole('button', { name: '观测', exact: true }).click();
+  for (const view of ['流程图', '瀑布图']) {
+    await page.getByRole('button', { name: view, exact: true }).click();
+    const inputs = page.locator('.trace-flow .trace-node-kind-user_input');
+    await expect(inputs.locator('.trace-node-kind-label')).toHaveText([
+      '用户输入',
+      '用户输入'
+    ]);
+    const icons = await inputs
+      .locator('svg')
+      .evaluateAll((nodes) => nodes.map((node) => node.innerHTML));
+    expect(icons).toHaveLength(2);
+    expect(icons[0]).toBe(icons[1]);
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(
+        (value) => (document.documentElement.dataset.theme = value),
+        theme
+      );
+      const colors = await page
+        .locator('.trace-flow .trace-node-kind-label')
+        .evaluateAll((nodes) =>
+          nodes.map((node) => getComputedStyle(node).color)
+        );
+      expect(colors[0]).toBe(colors[1]);
+      expect(new Set(colors).size).toBe(10);
+    }
+    await inputs.first().click();
+    const detail = page.locator('.trace-detail');
+    await expect(detail).toContainText('检查内存');
+    await inputs.last().click();
+    await expect(detail).toContainText('手动触发');
+    await expect(detail).toContainText('自动输入 · 巡检');
+    await page.keyboard.press('Escape');
+  }
+});
+
 test('observability fills remaining height and scrolls panels independently', async ({
   page
 }) => {
@@ -3458,13 +3553,65 @@ test('observability fills remaining height and scrolls panels independently', as
     await expect(detail).toHaveCount(0);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
+  const zoomIn = flow.getByRole('button', { name: '放大画布' });
+  const zoomOut = flow.getByRole('button', { name: '缩小画布' });
+  const resetZoom = flow.getByRole('button', { name: '重置画布缩放' });
+  const initial = (await firstNode.boundingBox())!;
+  await zoomIn.click();
+  await expect(resetZoom).toHaveText('110%');
+  expect((await firstNode.boundingBox())!.width).toBeCloseTo(
+    initial.width * 1.1,
+    0
+  );
+  await firstNode.click();
+  await detail.locator('.trace-detail-heading').click();
+  await expect(detail).toBeVisible();
+  await flow.locator('.flow-select').nth(1).click();
+  await expect(detail.locator('.trace-detail-heading')).toContainText(
+    '读取资源 1'
+  );
+  await flowScroll.click({ position: { x: 15, y: 15 } });
+  await expect(detail).toHaveCount(0);
   await page.getByRole('button', { name: '瀑布图' }).click();
+  await expect(resetZoom).toHaveText('100%');
+  const waterfallNode = flow.locator('.trace-node').first();
+  const original = (await waterfallNode.boundingBox())!;
+  await zoomOut.click();
+  await expect(resetZoom).toHaveText('90%');
+  expect((await waterfallNode.boundingBox())!.height).toBeCloseTo(
+    original.height * 0.9,
+    0
+  );
+  await waterfallNode.click();
+  await expect(detail).toBeVisible();
+  await flowScroll.click({ position: { x: 15, y: 15 } });
+  await expect(detail).toHaveCount(0);
+  const viewportBox = (await flowScroll.boundingBox())!;
+  const wheel = {
+    clientX: viewportBox.x + 150,
+    clientY: viewportBox.y + 90,
+    deltaY: -100,
+    ctrlKey: true
+  };
+  await flowScroll.dispatchEvent('wheel', wheel);
+  await expect(resetZoom).toHaveText('100%');
+  await flowScroll.dispatchEvent('wheel', wheel);
+  await expect(resetZoom).toHaveText('110%');
+  expect((await waterfallNode.boundingBox())!.width).toBeCloseTo(
+    original.width * 1.1,
+    0
+  );
+  await resetZoom.click();
+  await expect(resetZoom).toHaveText('100%');
   await expect(flowScroll).toHaveCSS('scrollbar-width', 'thin');
   await flow.locator('.trace-node').first().click();
   await expect(detail).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(detail).toHaveCount(0);
   await page.getByRole('button', { name: '流程图', exact: true }).click();
+  await expect(resetZoom).toHaveText('110%');
+  await resetZoom.click();
+  await expect(resetZoom).toHaveText('100%');
   await firstNode.click();
   const scrolls = workspace.locator(
     '.trace-list-scroll,.trace-flow-scroll,.trace-detail-scroll'

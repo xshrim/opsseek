@@ -306,7 +306,7 @@ func (q *Query) Get(ctx context.Context, filter authorization.ScopeFilter, actor
 }
 
 func (q *Query) steps(ctx context.Context, filter authorization.ScopeFilter, actorID string, record TraceRecord, runID string, after map[string]int64) ([]TraceStep, error) {
-	var source string
+	var source, inputs string
 	args := []any{runID, record.ScopeID}
 	switch record.Kind {
 	case "diagnosis":
@@ -317,10 +317,23 @@ func (q *Query) steps(ctx context.Context, filter authorization.ScopeFilter, act
  JOIN engine_executions e ON e.scope_id=s.scope_id AND split_part(e.execution_id,':',1)='diagnosis' AND split_part(e.execution_id,':',2)=r.id
  WHERE s.id=$1 AND s.scope_id=$2 AND (s.scope_shared OR s.actor_user_id=$3) AND ` + visibleDiagnosisExecution
 		args = append(args, actorID)
+		inputs = `SELECT 'input:diagnosis:'||r.id, 1, 'user.input', 'succeeded', m.created_at,
+ jsonb_build_object('source','diagnosis','content',m.content,'turn',r.sequence)
+ FROM diagnosis_sessions s JOIN diagnosis_runs r ON r.session_id=s.id
+ JOIN diagnosis_messages m ON m.session_id=s.id AND m.id=r.question_message_id AND m.role='user'
+ WHERE s.id=$1 AND s.scope_id=$2 AND (s.scope_shared OR s.actor_user_id=$3)
+ AND NOT r.superseded AND r.status<>'queued'`
 	case "inspection":
 		source = `SELECT x.* FROM inspection_runs r JOIN engine_executions x ON x.execution_id=ANY(` + inspectionExecutionIDs + `) AND x.scope_id=r.scope_id WHERE r.id=$1 AND r.scope_id=$2 AND r.trigger<>'debug'`
+		inputs = `SELECT 'input:inspection:'||r.id, 1, 'user.input', 'succeeded', r.created_at,
+ jsonb_build_object('source','inspection','trigger',r.trigger,'content',
+ concat_ws(E'\n','执行巡检任务：'||COALESCE(r.task_snapshot->>'name','巡检运行'),NULLIF(r.task_snapshot->>'description','')))
+ FROM inspection_runs r WHERE r.id=$1 AND r.scope_id=$2 AND r.trigger<>'debug'`
 	case "workflow":
 		source = `SELECT x.* FROM ai_workflow_runs r JOIN engine_executions x ON x.scope_id=r.scope_id AND (x.execution_id=r.execution_id OR (split_part(x.execution_id,':',1)='workflow' AND split_part(x.execution_id,':',2)=r.id)) WHERE r.id=$1 AND r.scope_id=$2`
+		inputs = `SELECT 'input:workflow:'||r.id, 1, 'user.input', 'succeeded', r.created_at,
+ jsonb_build_object('source','workflow','content',r.input,'resource_id',r.workflow_resource_id,'scope_id',r.scope_id)
+ FROM ai_workflow_runs r WHERE r.id=$1 AND r.scope_id=$2`
 	default:
 		return nil, pgx.ErrNoRows
 	}
@@ -330,11 +343,12 @@ func (q *Query) steps(ctx context.Context, filter authorization.ScopeFilter, act
  jsonb_strip_nulls(jsonb_build_object('engine_id',x.engine_id,'engine_name',x.engine_name,'engine_revision',x.engine_revision,'build_version',x.build_version,'build_commit',x.build_commit))
  ELSE e.payload END
 	 FROM runs x JOIN engine_execution_events e ON e.execution_id=x.execution_id
- ORDER BY e.occurred_at,e.execution_id,e.sequence`, args...)
-	return scanEventSteps(rows, err, after)
+ UNION ALL `+inputs+`
+ ORDER BY occurred_at,execution_id,sequence`, args...)
+	return scanEventSteps(ctx, rows, err, after)
 }
 
-func scanEventSteps(rows pgx.Rows, err error, after map[string]int64) ([]TraceStep, error) {
+func scanEventSteps(ctx context.Context, rows pgx.Rows, err error, after map[string]int64) ([]TraceStep, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -362,9 +376,17 @@ func scanEventSteps(rows pgx.Rows, err error, after map[string]int64) ([]TraceSt
 		if after != nil {
 			after[executionID] = max(after[executionID], sequence)
 		}
+		// A business input has its own stable cursor, independent of retries and child executions.
+		if typ == "user.input" && previous[executionID] >= sequence {
+			continue
+		}
 		var payload map[string]any
 		if json.Unmarshal(raw, &payload) != nil {
 			payload = map[string]any{}
+		}
+		if typ == "user.input" {
+			steps = append(steps, inputStep(ctx, executionID, occurred, payload))
+			continue
 		}
 		if terminalStatus := eventTerminalStatus(typ, status); terminalStatus != "" && isExecutionBoundary(typ) {
 			terminalByExecution[executionID] = struct {
