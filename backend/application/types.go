@@ -365,11 +365,11 @@ type RelatedResource struct {
 	ApplicationReferenceCount int    `json:"application_reference_count"`
 }
 type Event struct {
-	ID               string `json:"id"`
-	TargetResourceID string `json:"target_resource_id"`
-	Level            string `json:"level"`
-	Title            string `json:"title"`
-	Status           string `json:"status"`
+	ID                string   `json:"id"`
+	TargetResourceIDs []string `json:"target_resource_ids"`
+	Level             string   `json:"level"`
+	Title             string   `json:"title"`
+	Status            string   `json:"status"`
 }
 
 type CreateInput struct {

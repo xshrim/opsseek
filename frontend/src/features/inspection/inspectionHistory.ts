@@ -113,7 +113,7 @@ export async function readActiveRuns(
 }
 
 export async function readEvidenceDirectory(
-  run: InspectionRun,
+  run: Pick<InspectionRun, 'execution_ids'>,
   signal: AbortSignal
 ) {
   const entries: ExecutionEvidence[] = [];

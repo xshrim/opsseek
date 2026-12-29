@@ -2,14 +2,24 @@
   import { changedFields } from '../../lib/changes';
   import EmptyState from '../../components/EmptyState.svelte';
   import { tick } from 'svelte';
-  import { Cpu, Plus, Pencil, X, RefreshCw, Save, Trash2 } from 'lucide-svelte';
+  import {
+    ArrowLeft,
+    Boxes,
+    Cpu,
+    Plus,
+    Pencil,
+    X,
+    RefreshCw,
+    Save,
+    Trash2
+  } from 'lucide-svelte';
+  import ModalDialog from '../../components/ModalDialog.svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import ConnectionTest from '../../components/ConnectionTest.svelte';
-  import EntityBrandIcon from '../../components/EntityBrandIcon.svelte';
+  import ScopeLevelBadge from '../../components/ScopeLevelBadge.svelte';
   import FieldLabel from '../../components/FieldLabel.svelte';
   import IconPicker from '../../components/IconPicker.svelte';
   import SearchInput from '../../components/SearchInput.svelte';
-  import ScopeLevelBadge from '../../components/ScopeLevelBadge.svelte';
   import IconValue from '../../components/IconValue.svelte';
   import MessageBanner from '../../components/MessageBanner.svelte';
   import PasswordInput from '../../components/PasswordInput.svelte';
@@ -17,7 +27,6 @@
   import TextArea from '../../components/TextArea.svelte';
   import TextInput from '../../components/TextInput.svelte';
   import { providerTypeOptions } from './providerCatalog';
-  import ProviderBrandIcon from './ProviderBrandIcon.svelte';
   import { providerBrandIconValue } from '../../lib/iconifyIcons';
   import {
     api,
@@ -77,6 +86,10 @@
   let bindings: Array<{ scope_id: string; engine_id: string; tag: string }> =
     [];
   let selectedEngineId = '';
+  let engineWidth = 0;
+  let showCatalog = false;
+  let engineInfo: EngineCatalogItem | undefined;
+  let showMobileList = true;
   let selectedProviderId = '';
   let drawerOpen = false;
   let editingProvider = false;
@@ -103,6 +116,7 @@
   let capabilityInput: SearchInput;
   let capabilityTerms: string[] = [...fallbackCapabilityTerms];
   let providerDraft: ProviderDraft = emptyProvider();
+  let modelEditorList: HTMLDivElement;
   let engineErrors: Record<string, string> = {};
   let providerErrors: Record<string, string> = {};
   let sourceProviders: Provider[] = providers;
@@ -121,14 +135,13 @@
   $: providerSelectOptions = providerTypeOptions.map((option) => ({
     value: option.value,
     label: option.label,
-    icon: providerBrandIconValue(option.value) || 'lucide:Bot'
+    icon: providerBrandIconValue(option.value)
   }));
 
   type ProviderDraft = {
     id?: string;
     name: string;
     status: string;
-    icon: string;
     tags: string[];
     scopeId: string;
     providerType: string;
@@ -159,7 +172,6 @@
     return {
       name: '',
       status: 'active',
-      icon: 'lucide:Bot',
       tags: ['general'],
       scopeId: '',
       providerType: 'openai_compatible',
@@ -219,27 +231,11 @@
       (!capabilitySearch.trim() ||
         term.toLowerCase().includes(capabilitySearch.trim().toLowerCase()))
   );
-  function defaultModelOf(provider: Provider): ProviderModel | undefined {
-    return (
-      provider.config.models?.find(
-        (model) => model.name === provider.config.default_model
-      ) ?? provider.config.models?.[0]
-    );
-  }
-  function providerModelSummary(provider: Provider) {
-    const models = [...(provider.config.models ?? [])];
-    const defaultName = provider.config.default_model || models[0]?.name;
-    const defaultIndex = models.findIndex(
-      (model) => model.name === defaultName
-    );
-    if (defaultIndex > 0) {
-      const [defaultModel] = models.splice(defaultIndex, 1);
-      models.unshift(defaultModel);
-    }
-    return {
-      visible: models.slice(0, 2),
-      hidden: Math.max(0, models.length - 2)
-    };
+  function channelStatus(provider: Provider) {
+    if (provider.status !== 'active') return '已停用';
+    const test = provider.last_connection_test;
+    if (!test) return '未测试';
+    return test.status === 'succeeded' ? `${test.latency_ms} ms` : '连接失败';
   }
   function modelCapabilityLabels(model: ProviderModel | undefined) {
     return (model ? modelTagsOf(model) : []).map(
@@ -252,11 +248,16 @@
       ...modelTagsOf(model),
       ...modelCapabilityLabels(model)
     ]);
-    return [provider.name, provider.config.base_url, ...modelValues].some(
-      (value) =>
-        String(value ?? '')
-          .toLowerCase()
-          .includes(query)
+    return [
+      provider.name,
+      provider.config.provider_type,
+      providerTypeLabel(provider.config.provider_type),
+      provider.config.base_url,
+      ...modelValues
+    ].some((value) =>
+      String(value ?? '')
+        .toLowerCase()
+        .includes(query)
     );
   }
   function scopeLevelLabel(type: string) {
@@ -305,6 +306,9 @@
   $: selectedProvider = sourceProviders.find(
     (item) => item.id === selectedProviderId
   );
+  $: drawerProviderType = editingProvider
+    ? providerDraft.providerType
+    : selectedProvider?.config.provider_type;
   $: providerDraftTest = providerDraft.id
     ? (providerDraftTestOverride ??
       sourceProviders.find((item) => item.id === providerDraft.id)
@@ -316,8 +320,13 @@
         providerMatches(provider, providerQuery)
       )
     : sourceProviders;
-  $: selectedEngine =
-    engines.find((item) => item.id === selectedEngineId) ?? engines[0];
+  $: primaryEngine =
+    engines.find((item) => item.tags?.includes('general')) ?? engines[0];
+  $: compactEngines =
+    engines.length > 1 &&
+    engines.length <= 4 &&
+    engineWidth >= engines.length * 268;
+  $: selectedEngine = engines.find((item) => item.id === selectedEngineId);
   $: if (scopeId && scopeId !== loadedScopeId) {
     loadedScopeId = scopeId;
     void loadCatalog();
@@ -341,10 +350,7 @@
       sourceProviders = providerResult.items;
       onProvidersChanged(providerResult.items);
       providerSearch = '';
-      selectedEngineId =
-        engines.find((item) => item.tags?.includes('general'))?.id ??
-        engines[0]?.id ??
-        '';
+      showMobileList = true;
       selectedProviderId = sourceProviders[0]?.id ?? '';
       drawerOpen = Boolean(sourceProviders[0]);
     } catch (error) {
@@ -408,6 +414,7 @@
     onError(message);
   }
   function selectProvider(provider: Provider) {
+    showMobileList = false;
     selectedProviderId = provider.id;
     drawerOpen = true;
     editingProvider = false;
@@ -415,18 +422,12 @@
     clearProviderEditorMessage();
     providerDraft = toDraft(provider);
   }
-  function editProviderFromList(provider: Provider) {
-    if (!canManageProvider) return;
-    selectProvider(provider);
-    openEditProvider();
-  }
   function toDraft(provider: Provider): ProviderDraft {
     const config = provider.config;
     return {
       id: provider.id,
       name: provider.name,
       status: provider.status,
-      icon: config.icon || 'lucide:Bot',
       tags: provider.tags?.length ? [...provider.tags] : ['general'],
       scopeId: provider.scope_id,
       providerType: config.provider_type || 'openai_compatible',
@@ -444,6 +445,7 @@
     };
   }
   function openNewProvider() {
+    showMobileList = false;
     if (editingProvider && !providerDraft.id) return;
     providerDraft = { ...emptyProvider(), scopeId };
     providerDraftTestOverride = undefined;
@@ -480,6 +482,9 @@
     };
   }
   function openEditEngine(engine: EngineCatalogItem) {
+    if (!canManageEngine) return;
+    engineInfo = undefined;
+    showCatalog = false;
     selectedEngineId = engine.id;
     setEngineDraft(engine);
     engineErrors = {};
@@ -505,24 +510,6 @@
       engineEditorMessage = '';
       engineEditorMessageTimer = null;
     }, 5_000);
-  }
-  function engineEditorNotice(message: string) {
-    if (editingEngine) {
-      setEngineEditorMessage(message, 'success');
-      onNotice('');
-      onError('');
-      return;
-    }
-    onNotice(message);
-  }
-  function engineEditorError(message: string) {
-    if (editingEngine) {
-      setEngineEditorMessage(message, 'error');
-      onNotice('');
-      onError('');
-      return;
-    }
-    onError(message);
   }
   function cancelEngineEdit() {
     clearEngineEditorMessage();
@@ -595,8 +582,12 @@
       : [...model.tags, tag];
     providerDraft.models = providerDraft.models;
   }
-  function addModel() {
+  async function addModel() {
     providerDraft.models = [...providerDraft.models, emptyModel()];
+    await tick();
+    modelEditorList?.lastElementChild
+      ?.querySelector<HTMLInputElement>('.model-name-field input')
+      ?.focus();
   }
   function removeModel(index: number) {
     if (providerDraft.models.length > 1)
@@ -624,7 +615,6 @@
       rate_limit_per_minute: providerDraft.rateLimitPerMinute,
       default_model:
         providerDraft.defaultModel || providerDraft.models[0]?.name,
-      icon: providerDraft.icon,
       models: providerDraft.models.map((model) => ({
         ...model,
         tags: [...model.tags]
@@ -849,20 +839,8 @@
     engines = engineResult.items;
     bindings = bindingResult;
   }
-  async function toggleProviderStatus(provider: Provider) {
-    const status = provider.status === 'active' ? 'disabled' : 'active';
-    try {
-      const updated = await api.updateProvider(provider.id, { status });
-      sourceProviders = sourceProviders.map((item) =>
-        item.id === updated.id ? updated : item
-      );
-      onProvidersChanged(sourceProviders);
-      onNotice(status === 'active' ? '渠道已启用。' : '渠道已停用。');
-    } catch (error) {
-      onError(describeError(error, '更新渠道状态失败'));
-    }
-  }
   async function saveEngine() {
+    if (!canManageEngine || !selectedEngine || busy) return;
     engineErrors = validateEngineDraft();
     clearEngineEditorMessage();
     if (Object.keys(engineErrors).length > 0) {
@@ -879,51 +857,18 @@
         status: engineDraft.status,
         config: { capabilities }
       };
-      const changes = changedFields(selectedEngine ?? {}, body);
-      const saved =
-        selectedEngineId && selectedEngine
-          ? Object.keys(changes).length
-            ? await api.updateEngine(selectedEngineId, changes)
-            : selectedEngine
-          : await api.createEngine({ scope_id: scopeId, ...body });
+      const changes = changedFields(selectedEngine, body);
+      const saved = Object.keys(changes).length
+        ? await api.updateEngine(selectedEngine.id, changes)
+        : selectedEngine;
       await syncEngineBindings(saved.id, engineDraft.tags);
       await reloadEngineCatalog();
       selectedEngineId = saved.id;
       engineErrors = {};
-      engineEditorNotice('引擎已保存，场景已同步');
+      cancelEngineEdit();
+      onNotice('引擎已保存，场景已同步');
     } catch (error) {
-      engineEditorError(describeError(error, '保存引擎失败'));
-    } finally {
-      busy = false;
-    }
-  }
-  async function bindEngine(tag: string) {
-    if (!canManageEngine || !selectedEngine) return;
-    busy = true;
-    try {
-      await api.setEngineBinding(scopeId, tag, selectedEngine.id);
-      engines = (await api.engines(scopeId)).items;
-      bindings = await api.engineBindings(scopeId);
-      engineEditorNotice(
-        `已将${scenarioTags.find((item) => item.value === tag)?.label}默认引擎切换为 ${selectedEngine.name}`
-      );
-    } catch (error) {
-      engineEditorError(describeError(error, '更新引擎默认场景失败'));
-    } finally {
-      busy = false;
-    }
-  }
-  async function bindProvider(tag: string) {
-    if (!canManageProvider || !selectedProvider) return;
-    busy = true;
-    try {
-      await api.setProviderBinding(scopeId, tag, selectedProvider.id);
-      await reloadProviders();
-      onNotice(
-        `已将${scenarioTags.find((item) => item.value === tag)?.label}默认渠道切换为 ${selectedProvider.name}`
-      );
-    } catch (error) {
-      onError(describeError(error, '更新渠道默认场景失败'));
+      setEngineEditorMessage(describeError(error, '保存引擎失败'), 'error');
     } finally {
       busy = false;
     }
@@ -1008,378 +953,361 @@
   }
 </script>
 
+{#snippet tags(values: string[] | undefined)}
+  {#each scenarioTags.filter((tag) => isBound(values, tag.value)) as tag}
+    <span class={`tag-chip active ${capabilityTagClass(tag.value)}`}
+      >{tag.label}</span
+    >
+  {/each}
+{/snippet}
+
+{#snippet identity(engine: EngineCatalogItem)}
+  <button
+    type="button"
+    class="engine-select"
+    title={engine.description || engine.name}
+    on:click={() =>
+      canManageEngine ? openEditEngine(engine) : (engineInfo = engine)}
+  >
+    <span class="engine-icon"
+      ><IconValue value={engine.icon || 'lucide:Cpu'} size={20} /></span
+    >
+    <strong>{engine.name}</strong>
+  </button>
+  <span class="service-state" class:healthy={engine.status === 'active'}
+    >{engine.status === 'active' ? '运行中' : '已停用'}</span
+  >
+{/snippet}
+
+{#snippet engineActions(engine: EngineCatalogItem)}
+  <div class="engine-actions">
+    <button
+      type="button"
+      class="engine-count"
+      on:click={() => (engineInfo = engine)}
+      >{engineCapabilities(engine).length} 项能力</button
+    >
+    {#if canManageEngine}<button
+        class="icon-action edit-action"
+        type="button"
+        aria-label="编辑引擎"
+        data-tooltip="编辑引擎"
+        on:click={() => openEditEngine(engine)}><Pencil size={15} /></button
+      >{/if}
+  </div>
+{/snippet}
+
+{#snippet engineDetails(engine: EngineCatalogItem)}
+  <p>{engine.description || '未填写引擎说明'}</p>
+  <div class="engine-capabilities" aria-label="引擎能力">
+    {#each engineCapabilities(engine) as term}<span>{term}</span>{:else}<span
+        >暂无能力</span
+      >{/each}
+  </div>
+{/snippet}
+
+{#snippet engineCards(full: boolean)}
+  <div class="engine-directory" class:full>
+    {#each engines as engine (engine.id)}
+      <article class="engine-card">
+        <div class="engine-line">{@render identity(engine)}</div>
+        {#if full}{@render engineDetails(engine)}{/if}
+        <div class="engine-line">
+          <div class="tag-row">{@render tags(engine.tags)}</div>
+          {@render engineActions(engine)}
+        </div>
+      </article>
+    {/each}
+  </div>
+{/snippet}
+
+{#snippet providerLogo(type: string | undefined, size: number)}
+  <span class="provider-logo"
+    ><IconValue value={providerBrandIconValue(type)} {size} /></span
+  >
+{/snippet}
+
 <section class="llm-page">
-  <section class="engine-section">
-    <div class="section-heading">
-      <div>
-        <h2>引擎 <small class="heading-code">ENGINE</small></h2>
-        <p>
-          引擎决定诊断、巡检和工作流的执行能力；场景由当前级别管理员维护，并自动继承上层级别。
-        </p>
+  <section
+    class="engine-section"
+    aria-label="引擎"
+    bind:clientWidth={engineWidth}
+  >
+    {#if compactEngines}
+      {@render engineCards(false)}
+    {:else}
+      <div class="engine-frame">
+        <h2>引擎 <small>ENGINE</small></h2>
+        {#if primaryEngine}
+          {@render identity(primaryEngine)}
+          <div class="tag-row">{@render tags(primaryEngine.tags)}</div>
+          {#if engines.length > 1}
+            <button
+              class="engine-count catalog-button"
+              type="button"
+              on:click={() => (showCatalog = true)}
+              ><Boxes size={15} />全部引擎 ({engines.length})</button
+            >
+          {:else}
+            {@render engineActions(primaryEngine)}
+          {/if}
+        {:else}<span class="service-state">当前级别暂无引擎</span>{/if}
       </div>
-    </div>
-    <div class="engine-directory">
-      {#each engines as engine}
-        <article
-          class="engine-card"
-          class:selected={selectedEngineId === engine.id}
-        >
-          <button
-            class="engine-select"
-            type="button"
-            on:click={() => (selectedEngineId = engine.id)}
-          >
-            <span class="entity-icon engine-icon"
-              ><IconValue value={engine.icon || 'lucide:Cpu'} size={20} /></span
-            ><span class="engine-copy"
-              ><strong>{engine.name}</strong><small
-                >{engine.description || '未填写引擎说明'}</small
-              ></span
-            ><span class="engine-state"
-              >{engine.status === 'active' ? '运行中' : '已停用'}</span
-            >
-          </button>
-          <div class="engine-capabilities">
-            {#each engineCapabilities(engine) as capability}<span
-                >{capability}</span
-              >{/each}
-          </div>
-          <div class="engine-tag-line">
-            <div class="tag-row">
-              {#each scenarioTags.filter( (tag) => isBound(engine.tags, tag.value) ) as tag}<button
-                  type="button"
-                  class={`tag-chip active ${capabilityTagClass(tag.value)}`}
-                  disabled={!canManageEngine || busy}
-                  on:click={() => bindEngine(tag.value)}>{tag.label}</button
-                >{/each}
-            </div>
-            {#if canManageEngine}<button
-                class="icon-action provider-models-action edit-action"
-                type="button"
-                data-tooltip="编辑引擎"
-                aria-label="编辑引擎"
-                on:click={() => openEditEngine(engine)}
-                ><Pencil size={14} /></button
-              >{/if}
-          </div>
-        </article>
-      {:else}<EmptyState>当前级别暂无引擎。</EmptyState>{/each}
-    </div>
-    {#if editingEngine}
-      <form
-        class="engine-editor panel"
-        novalidate
-        on:submit|preventDefault={saveEngine}
+    {/if}
+    {#if engineInfo}
+      {@const engine = engineInfo}
+      <ModalDialog
+        title={engine.name}
+        showConfirm={canManageEngine}
+        confirmLabel="编辑引擎"
+        cancelLabel={showCatalog ? '返回' : '关闭'}
+        onCancel={() => (engineInfo = undefined)}
+        onConfirm={() => openEditEngine(engine)}
       >
-        <div class="editor-heading">
-          <div>
-            <p class="eyebrow">ENGINE EDITOR</p>
-            <h3>编辑引擎</h3>
-          </div>
-          {#if engineEditorMessage}<div class="editor-heading-message">
-              <MessageBanner
-                message={engineEditorMessage}
-                tone={engineEditorMessageTone}
+        <div class="engine-info">
+          {@render engineDetails(engine)}
+          <div class="tag-row">场景绑定 {@render tags(engine.tags)}</div>
+        </div>
+      </ModalDialog>
+    {:else if showCatalog}
+      <ModalDialog
+        title={`全部引擎 · ${engines.length}`}
+        size="large"
+        showConfirm={false}
+        cancelLabel="关闭"
+        onCancel={() => (showCatalog = false)}
+      >
+        {@render engineCards(true)}
+      </ModalDialog>
+    {:else if editingEngine}
+      <ModalDialog
+        title="编辑引擎"
+        size="large"
+        confirmLabel="保存引擎"
+        confirmForm="engine-editor"
+        message={engineEditorMessage}
+        messageTone={engineEditorMessageTone}
+        {busy}
+        onCancel={cancelEngineEdit}
+      >
+        <form
+          id="engine-editor"
+          class="engine-editor"
+          novalidate
+          on:submit|preventDefault={saveEngine}
+        >
+          <div class="engine-editor-identity-row">
+            <div class="engine-icon-field">
+              <FieldLabel text="引擎图标" /><IconPicker
+                value={engineDraft.icon}
+                onSelect={(icon) => (engineDraft.icon = icon)}
+                ariaLabel="选择引擎图标"
               />
-            </div>{/if}
-          <div class="editor-heading-actions">
-            <button class="secondary" type="button" on:click={cancelEngineEdit}
-              ><X size={14} />取消</button
-            ><button class="primary" type="submit" disabled={busy}
-              >保存引擎<Save size={14} /></button
-            >
-          </div>
-        </div>
-        <div class="engine-editor-identity-row">
-          <div class="engine-icon-field">
-            <FieldLabel text="引擎图标" /><IconPicker
-              value={engineDraft.icon}
-              onSelect={(icon) => (engineDraft.icon = icon)}
-              ariaLabel="选择引擎图标"
-            />
-          </div>
-          <label class="engine-name-field"
-            ><FieldLabel
-              text="引擎名称"
-              required
-              invalid={Boolean(engineErrors.name)}
-            /><TextInput
-              bind:value={engineDraft.name}
-              ariaLabel="引擎名称"
-              invalid={Boolean(engineErrors.name)}
-              invalidMode="bubble"
-              invalidMessage={validationMessage(engineErrors.name)}
-              placeholder="引擎名称"
-              required
-            /></label
-          >
-          <div class="engine-tag-editor">
-            <FieldLabel text="场景" />
-            <div class="tag-row">
-              {#each scenarioTags as tag}<button
-                  class={`tag-chip ${capabilityTagClass(tag.value)}`}
-                  class:active={isBound(engineDraft.tags, tag.value)}
-                  type="button"
-                  on:click={() =>
-                    (engineDraft.tags = isBound(engineDraft.tags, tag.value)
-                      ? engineDraft.tags.filter((item) => item !== tag.value)
-                      : [...engineDraft.tags, tag.value])}>{tag.label}</button
-                >{/each}
             </div>
-          </div>
-          <div class="engine-status-switch">
-            <FieldLabel text="状态" /><Switch
-              checked={engineDraft.status === 'active'}
-              ariaLabel="启用引擎"
-              on:change={(event) =>
-                (engineDraft.status = event.detail ? 'active' : 'disabled')}
-            />
-          </div>
-        </div>
-        <div class="engine-editor-content">
-          <div class="capability-field">
-            <FieldLabel text="引擎能力" />
-            <div class="capability-picker">
-              <div class="capability-chip-list" aria-label="引擎能力词条">
-                {#each capabilityTerms as term}<button
-                    class="capability-chip"
-                    class:active={engineDraft.capabilities.includes(term)}
+            <label class="engine-name-field"
+              ><FieldLabel
+                text="引擎名称"
+                required
+                invalid={Boolean(engineErrors.name)}
+              /><TextInput
+                bind:value={engineDraft.name}
+                ariaLabel="引擎名称"
+                invalid={Boolean(engineErrors.name)}
+                invalidMode="bubble"
+                invalidMessage={validationMessage(engineErrors.name)}
+                placeholder="引擎名称"
+                required
+              /></label
+            >
+            <div class="engine-tag-editor">
+              <FieldLabel text="场景" />
+              <div class="tag-row">
+                {#each scenarioTags as tag}<button
+                    class={`tag-chip ${capabilityTagClass(tag.value)}`}
+                    class:active={isBound(engineDraft.tags, tag.value)}
                     type="button"
-                    aria-pressed={engineDraft.capabilities.includes(term)}
-                    on:click={() => toggleCapability(term)}>{term}</button
-                  >{/each}{#if capabilityMenuOpen}<div
-                    class="capability-inline-add"
-                    role="listbox"
-                    aria-label="新增能力词条"
-                  >
-                    <SearchInput
-                      bind:this={capabilityInput}
-                      bind:value={capabilitySearch}
-                      literal
-                      width="100%"
-                      height="28px"
-                      on:keydown={handleCapabilityKeydown}
-                      placeholder="筛选或输入"
-                      ariaLabel="筛选或输入新能力词条"
-                    />
-                    <div class="capability-inline-options">
-                      {#each filteredCapabilityTerms as term}<button
-                          type="button"
-                          role="option"
-                          aria-selected="false"
-                          on:click={() => selectCapability(term)}>{term}</button
-                        >{/each}{#if capabilitySearch.trim() && !capabilityTerms.some((term) => term.toLowerCase() === capabilitySearch
-                              .trim()
-                              .toLowerCase())}<button
-                          class="capability-create"
-                          type="button"
-                          role="option"
-                          aria-selected="false"
-                          on:click={() => selectCapability(capabilitySearch)}
-                          >新增“{capabilitySearch.trim()}”</button
-                        >{:else if filteredCapabilityTerms.length === 0}<span
-                          class="capability-empty"
-                          >没有匹配词条，可直接输入新词条</span
-                        >{/if}
-                    </div>
-                  </div>{:else}<button
-                    class="capability-add"
-                    type="button"
-                    aria-label="新增能力词条"
-                    data-tooltip="新增能力词条"
-                    on:click={openCapabilityMenu}><Plus size={14} /></button
-                  >{/if}
+                    on:click={() =>
+                      (engineDraft.tags = isBound(engineDraft.tags, tag.value)
+                        ? engineDraft.tags.filter((item) => item !== tag.value)
+                        : [...engineDraft.tags, tag.value])}>{tag.label}</button
+                  >{/each}
               </div>
             </div>
+            <div class="engine-status-switch">
+              <FieldLabel text="状态" /><Switch
+                checked={engineDraft.status === 'active'}
+                ariaLabel="启用引擎"
+                on:change={(event) =>
+                  (engineDraft.status = event.detail ? 'active' : 'disabled')}
+              />
+            </div>
           </div>
-          <label class="engine-description-field"
-            ><FieldLabel text="描述" /><TextArea
-              bind:value={engineDraft.description}
-              rows={1}
-              placeholder="可选，说明引擎的运行定位"
-            /></label
-          >
-        </div>
-      </form>
+          <div class="engine-editor-content">
+            <div class="capability-field">
+              <FieldLabel text="引擎能力" />
+              <div class="capability-picker">
+                <div class="capability-chip-list" aria-label="引擎能力词条">
+                  {#each capabilityTerms as term}<button
+                      class="capability-chip"
+                      class:active={engineDraft.capabilities.includes(term)}
+                      type="button"
+                      aria-pressed={engineDraft.capabilities.includes(term)}
+                      on:click={() => toggleCapability(term)}>{term}</button
+                    >{/each}{#if capabilityMenuOpen}<div
+                      class="capability-inline-add"
+                      role="listbox"
+                      aria-label="新增能力词条"
+                    >
+                      <SearchInput
+                        bind:this={capabilityInput}
+                        bind:value={capabilitySearch}
+                        literal
+                        width="100%"
+                        height="28px"
+                        on:keydown={handleCapabilityKeydown}
+                        placeholder="筛选或输入"
+                        ariaLabel="筛选或输入新能力词条"
+                      />
+                      <div class="capability-inline-options">
+                        {#each filteredCapabilityTerms as term}<button
+                            type="button"
+                            role="option"
+                            aria-selected="false"
+                            on:click={() => selectCapability(term)}
+                            >{term}</button
+                          >{/each}{#if capabilitySearch.trim() && !capabilityTerms.some((term) => term.toLowerCase() === capabilitySearch
+                                .trim()
+                                .toLowerCase())}<button
+                            class="capability-create"
+                            type="button"
+                            role="option"
+                            aria-selected="false"
+                            on:click={() => selectCapability(capabilitySearch)}
+                            >新增“{capabilitySearch.trim()}”</button
+                          >{:else if filteredCapabilityTerms.length === 0}<span
+                            class="capability-empty"
+                            >没有匹配词条，可直接输入新词条</span
+                          >{/if}
+                      </div>
+                    </div>{:else}<button
+                      class="capability-add"
+                      type="button"
+                      aria-label="新增能力词条"
+                      data-tooltip="新增能力词条"
+                      on:click={openCapabilityMenu}><Plus size={14} /></button
+                    >{/if}
+                </div>
+              </div>
+            </div>
+            <label class="engine-description-field"
+              ><FieldLabel text="描述" /><TextArea
+                bind:value={engineDraft.description}
+                rows={1}
+                placeholder="可选，说明引擎的运行定位"
+              /></label
+            >
+          </div>
+        </form>
+      </ModalDialog>
     {/if}
   </section>
 
-  <section class="provider-section">
-    <div class="section-heading">
-      <div>
-        <h2>渠道 <small class="heading-code">PROVIDER</small></h2>
-        <p>
-          渠道负责协议、凭据、模型和限流；点击列表项后，详情抽屉直接进入编辑状态。
-        </p>
-      </div>
-      <div class="section-actions">
-        {#if canManageProvider}<button
-            class="primary"
-            type="button"
-            on:click={openNewProvider}><Plus size={14} />新增渠道</button
-          >{/if}
-      </div>
-    </div>
-    <div class="provider-workspace" class:drawer-open={drawerOpen}>
+  <section class="provider-section" aria-label="渠道">
+    <div
+      class="provider-workspace"
+      class:mobile-list={showMobileList || !drawerOpen}
+    >
       <section class="provider-list panel">
         <div class="list-toolbar">
-          <strong>{filteredProviders.length} 个渠道</strong><span
-            class="list-toolbar-actions"
-            ><SearchInput
-              className="provider-search"
-              bind:value={providerSearch}
-              width="100%"
-              height="30px"
-              placeholder="搜索渠道、模型或能力"
-              ariaLabel="搜索渠道"
-            /><button
+          <div class="provider-heading">
+            <h2>渠道 <small>PROVIDER</small></h2>
+            <span>{filteredProviders.length} 个渠道</span>
+          </div>
+          <SearchInput
+            bind:value={providerSearch}
+            width="100%"
+            height="31px"
+            placeholder="搜索渠道或模型"
+            ariaLabel="搜索渠道"
+          />
+          <button
+            class="icon-button"
+            type="button"
+            on:click={reloadProviders}
+            aria-label="刷新渠道"
+            data-tooltip="刷新渠道"><RefreshCw size={15} /></button
+          >
+          {#if canManageProvider}<button
               class="icon-button"
               type="button"
-              on:click={reloadProviders}
-              data-tooltip="刷新渠道"><RefreshCw size={14} /></button
-            >{#if canManageProvider}<button
-                class="icon-button"
-                type="button"
-                on:click={openNewProvider}
-                data-tooltip="新增渠道"
-                aria-label="新增渠道"><Plus size={14} /></button
-              >{/if}
-          </span>
+              on:click={openNewProvider}
+              data-tooltip="新增渠道"
+              aria-label="新增渠道"><Plus size={16} /></button
+            >{/if}
         </div>
-        <div class="provider-list-scroll">
-          {#each filteredProviders as provider}
-            {@const isTesting = Boolean(testingProviders[provider.id])}
+        <div class="provider-list-scroll compact-scrollbar">
+          {#each filteredProviders as provider (provider.id)}
+            {@const status = channelStatus(provider)}
             {@const test = provider.last_connection_test}
-            {@const modelSummary = providerModelSummary(provider)}
-            <div
+            {@const level = scopeType(provider.scope_id)}
+            {@const defaultModel =
+              provider.config.default_model?.trim() || '无默认模型'}
+            <button
+              type="button"
               class="provider-row"
-              class:selected={provider.id === selectedProviderId}
-              class:provider-disabled={provider.status !== 'active'}
-              tabindex="0"
-              role="button"
+              aria-pressed={provider.id === selectedProviderId &&
+                (!editingProvider || !!providerDraft.id)}
               on:click={() => selectProvider(provider)}
-              on:keydown={(event) =>
-                event.key === 'Enter' && selectProvider(provider)}
             >
-              <span class="provider-row-head">
-                <span class="provider-title">
-                  <EntityBrandIcon
-                    kind="AIProvider"
-                    fallback={provider.config.icon ||
-                      providerBrandIconValue(provider.config.provider_type) ||
-                      'lucide:Bot'}
-                    size={24}
-                    className="provider-icon"
+              {@render providerLogo(provider.config.provider_type, 22)}
+              <span class="provider-copy">
+                <span class="provider-line">
+                  <strong title={provider.name}>{provider.name}</strong>
+                  <ScopeLevelBadge
+                    type={level === 'platform' ||
+                    level === 'team' ||
+                    level === 'project'
+                      ? level
+                      : 'scope'}
+                    label={scopeLevelLabel(level)}
                   />
-                  <span class="provider-title-copy">
-                    <span class="provider-name-line">
-                      <strong>{provider.name}</strong>
-                      <span class="provider-scenario-tags">
-                        {#each scenarioTags.filter( (tag) => isBound(provider.tags, tag.value) ) as tag}
-                          <span
-                            class={`tag-chip ${capabilityTagClass(tag.value)} active`}
-                            >{tag.label}</span
-                          >
-                        {/each}
-                      </span>
-                    </span>
-                    <small
-                      data-tooltip={provider.config.base_url ||
-                        '未填写 Base URL'}
-                      >{provider.config.base_url || '未填写 Base URL'}</small
-                    >
+                  <span
+                    class="service-state"
+                    title={status}
+                    class:healthy={provider.status === 'active' &&
+                      test?.status === 'succeeded'}
+                    class:failed={provider.status === 'active' &&
+                      test?.status === 'failed'}>{status}</span
+                  >
+                </span>
+                <span class="provider-line provider-meta">
+                  <small class="provider-default-model" title={defaultModel}
+                    >{defaultModel}</small
+                  >
+                  <span class="provider-model-summary">
+                    <small>{provider.config.models.length} 个模型</small>
+                    {@render tags(provider.tags)}
                   </span>
                 </span>
               </span>
-              <span class="provider-row-top-meta">
-                <ScopeLevelBadge
-                  type={scopeType(provider.scope_id) as
-                    'platform' | 'team' | 'project'}
-                  label={scopeLevelLabel(scopeType(provider.scope_id))}
-                />
-                <Switch
-                  checked={provider.status === 'active'}
-                  disabled={!canManageProvider}
-                  ariaLabel={provider.status === 'active'
-                    ? '停用渠道'
-                    : '启用渠道'}
-                  on:change={() => void toggleProviderStatus(provider)}
-                />
-              </span>
-              <span class="provider-row-foot">
-                <span class="provider-default-capabilities">
-                  {#each modelCapabilityLabels(defaultModelOf(provider)) as capability}
-                    <span class="tag-chip active">{capability}</span>
-                  {/each}
-                </span>
-                <span class="provider-health"
-                  ><ConnectionTest
-                    status={test?.status === 'succeeded'
-                      ? 'succeeded'
-                      : test
-                        ? 'failed'
-                        : ''}
-                    latencyMs={test?.latency_ms ?? 0}
-                    message={test?.message ?? ''}
-                    checkedAt={test?.checked_at ?? ''}
-                    busy={busy || isTesting}
-                    onTest={() => void testProvider(provider)}
-                  /></span
-                >
-              </span>
-              <span class="provider-row-models">
-                {#each modelSummary.visible as model}
-                  {@const isDefaultModel =
-                    (provider.config.default_model ||
-                      provider.config.models?.[0]?.name) === model.name}
-                  <span class:default-model={isDefaultModel} class="model-chip"
-                    ><span class="model-chip-name">{model.name}</span
-                    >{#if isDefaultModel}<em>默认</em>{/if}</span
-                  >
-                {/each}
-                {#if modelSummary.hidden > 0}<span
-                    class="model-chip model-overflow"
-                    >+{modelSummary.hidden}</span
-                  >{/if}
-                {#if canManageProvider}<span
-                    class="icon-action provider-models-action edit-action"
-                    role="button"
-                    tabindex="0"
-                    aria-label={`编辑${provider.name}`}
-                    data-tooltip={`编辑${provider.name}`}
-                    on:click|stopPropagation={() =>
-                      editProviderFromList(provider)}
-                    on:keydown|stopPropagation={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        editProviderFromList(provider);
-                      }
-                    }}><Pencil size={14} /></span
-                  ><span
-                    class="icon-action provider-models-action provider-delete-action delete-action"
-                    role="button"
-                    tabindex="0"
-                    aria-label={`删除${provider.name}`}
-                    data-tooltip={`删除${provider.name}`}
-                    on:click|stopPropagation={() =>
-                      void deleteProvider(provider)}
-                    on:keydown|stopPropagation={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        void deleteProvider(provider);
-                      }
-                    }}><Trash2 size={14} /></span
-                  >{/if}
-              </span>
-            </div>{:else}<EmptyState
+            </button>
+          {:else}<EmptyState
               >{#if providerSearch.trim()}没有匹配的渠道。{:else}当前级别暂无渠道，添加一个渠道开始配置。{/if}</EmptyState
-            >{/each}
+            >
+          {/each}
         </div>
       </section>
+      <button
+        type="button"
+        class="mobile-back"
+        on:click={() => (showMobileList = true)}
+        ><ArrowLeft size={15} />渠道列表</button
+      >
       {#if drawerOpen}
         <aside class="provider-drawer panel">
           <header class="drawer-heading">
             <div class="drawer-title">
+              {@render providerLogo(drawerProviderType, 24)}
               <div>
                 <h2>
                   {editingProvider
@@ -1389,7 +1317,7 @@
                     : selectedProvider?.name}
                 </h2>
                 {#if editingProvider || selectedProvider}<small
-                    >{`${(editingProvider ? providerTypeLabel(providerDraft.providerType) : providerTypeLabel(selectedProvider?.config.provider_type ?? '')).toLowerCase()} · ${editingProvider ? providerDraft.defaultModel || providerDraft.models[0]?.name || '未设置默认模型' : selectedProvider?.config.default_model || selectedProvider?.config.models?.[0]?.name || '未设置默认模型'}`}</small
+                    >{`${providerTypeLabel(drawerProviderType ?? '').toLowerCase()} · ${editingProvider ? providerDraft.defaultModel || providerDraft.models[0]?.name || '未设置默认模型' : selectedProvider?.config.default_model || selectedProvider?.config.models?.[0]?.name || '未设置默认模型'}`}</small
                   >{/if}
               </div>
             </div>
@@ -1417,19 +1345,23 @@
                 class="drawer-heading-actions"
               >
                 {#if canManageProvider}<button
-                    class="secondary"
-                    type="button"
-                    on:click={openEditProvider}><Pencil size={14} />编辑</button
-                  ><button
-                    class="secondary danger-action"
+                    class="danger-button"
                     type="button"
                     on:click={() =>
                       selectedProvider && void deleteProvider(selectedProvider)}
-                    ><Trash2 size={14} />删除</button
+                    ><Trash2 size={15} aria-hidden="true" />删除</button
+                  ><button
+                    class="primary"
+                    type="button"
+                    on:click={openEditProvider}
+                    ><Pencil size={15} aria-hidden="true" />编辑</button
                   >{/if}
               </div>{/if}
           </header>
-          <div class="provider-drawer-scroll">
+          <div
+            class="provider-drawer-scroll compact-scrollbar"
+            class:previewing={!editingProvider && !!selectedProvider}
+          >
             {#if editingProvider}
               <form
                 id="provider-editor"
@@ -1441,98 +1373,63 @@
                   <div class="section-title">
                     <h3>基本信息</h3>
                   </div>
-                  <div class="provider-identity-row">
-                    <div class="provider-identity-primary">
-                      <div class="provider-identity-name">
-                        <div class="provider-icon-field">
-                          <FieldLabel text="图标" /><IconPicker
-                            value={providerDraft.icon}
-                            onSelect={(icon) => (providerDraft.icon = icon)}
-                            ariaLabel="选择图标"
-                          />
-                        </div>
-                        <label class="provider-name-field"
-                          ><FieldLabel
-                            text="名称"
-                            required
-                            invalid={Boolean(providerErrors.name)}
-                          /><TextInput
-                            bind:value={providerDraft.name}
-                            invalid={Boolean(providerErrors.name)}
-                            invalidMode="bubble"
-                            invalidMessage={validationMessage(
-                              providerErrors.name
+                  <div class="provider-basic-grid">
+                    <label class="provider-name-field"
+                      ><FieldLabel
+                        text="名称"
+                        required
+                        invalid={Boolean(providerErrors.name)}
+                      /><TextInput
+                        bind:value={providerDraft.name}
+                        invalid={Boolean(providerErrors.name)}
+                        invalidMode="bubble"
+                        invalidMessage={validationMessage(providerErrors.name)}
+                        required
+                        placeholder="名称"
+                      /></label
+                    >
+                    <label class="provider-level-field"
+                      ><FieldLabel text="级别" /><DropdownSelect
+                        bind:value={providerDraft.scopeId}
+                        options={providerScopeDropdownOptions(
+                          providerDraft.scopeId || scopeId
+                        )}
+                        showIcons
+                        iconTone="scope"
+                        placeholder="请选择级别"
+                        ariaLabel="渠道级别"
+                        disabled={!canManageProvider || busy}
+                      /></label
+                    >
+                    <div class="provider-tag-editor">
+                      <FieldLabel text="场景" />
+                      <div class="tag-row">
+                        {#each scenarioTags as tag}<button
+                            class={`tag-chip ${capabilityTagClass(tag.value)}`}
+                            class:active={isBound(
+                              providerDraft.tags,
+                              tag.value
                             )}
-                            required
-                            placeholder="名称"
-                          /></label
-                        >
-                      </div>
-                      <label class="provider-level-field"
-                        ><FieldLabel text="级别" /><DropdownSelect
-                          bind:value={providerDraft.scopeId}
-                          options={providerScopeDropdownOptions(
-                            providerDraft.scopeId || scopeId
-                          )}
-                          showIcons
-                          iconTone="scope"
-                          placeholder="请选择级别"
-                          ariaLabel="渠道级别"
-                          disabled={!canManageProvider || busy}
-                        /></label
-                      >
-                    </div>
-                    <div class="provider-identity-secondary">
-                      <div class="provider-tag-editor">
-                        <FieldLabel text="场景" />
-                        <div class="tag-row">
-                          {#each scenarioTags as tag}<button
-                              class={`tag-chip ${capabilityTagClass(tag.value)}`}
-                              class:active={isBound(
-                                providerDraft.tags,
-                                tag.value
-                              )}
-                              type="button"
-                              disabled={!canManageProvider || busy}
-                              on:click={() => toggleProviderTag(tag.value)}
-                              >{tag.label}</button
-                            >{/each}
-                        </div>
-                      </div>
-                      <div class="provider-connection-test">
-                        <FieldLabel text="连接" /><ConnectionTest
-                          status={providerDraftTest?.status === 'succeeded'
-                            ? 'succeeded'
-                            : providerDraftTest
-                              ? 'failed'
-                              : ''}
-                          latencyMs={providerDraftTest?.latency_ms ?? 0}
-                          message={providerDraftTest?.message ?? ''}
-                          checkedAt={providerDraftTest?.checked_at ?? ''}
-                          busy={Boolean(
-                            providerDraft.id &&
-                            testingProviders[providerDraft.id]
-                          )}
-                          disabled={!providerDraft.id}
-                          onTest={() => void testProvider()}
-                        />
-                      </div>
-                      <div class="provider-status-switch">
-                        <FieldLabel text="状态" /><Switch
-                          checked={providerDraft.status === 'active'}
-                          className="llm-status-toggle"
-                          ariaLabel="启用渠道"
-                          on:change={(event) => {
-                            const enabled = event.detail;
-                            providerDraft.status = enabled
-                              ? 'active'
-                              : 'disabled';
-                          }}
-                        />
+                            type="button"
+                            disabled={!canManageProvider || busy}
+                            on:click={() => toggleProviderTag(tag.value)}
+                            >{tag.label}</button
+                          >{/each}
                       </div>
                     </div>
-                  </div>
-                  <div class="provider-runtime-grid">
+                    <div class="provider-status-switch">
+                      <FieldLabel text="状态" /><Switch
+                        checked={providerDraft.status === 'active'}
+                        className="llm-status-toggle"
+                        ariaLabel="启用渠道"
+                        on:change={(event) => {
+                          const enabled = event.detail;
+                          providerDraft.status = enabled
+                            ? 'active'
+                            : 'disabled';
+                        }}
+                      />
+                    </div>
                     <label
                       class:invalid={Boolean(providerErrors.timeoutSeconds)}
                       ><FieldLabel
@@ -1582,6 +1479,23 @@
                         min="0"
                       /></label
                     >
+                    <div class="provider-connection-test">
+                      <FieldLabel text="连接" /><ConnectionTest
+                        status={providerDraftTest?.status === 'succeeded'
+                          ? 'succeeded'
+                          : providerDraftTest
+                            ? 'failed'
+                            : ''}
+                        latencyMs={providerDraftTest?.latency_ms ?? 0}
+                        message={providerDraftTest?.message ?? ''}
+                        checkedAt={providerDraftTest?.checked_at ?? ''}
+                        busy={Boolean(
+                          providerDraft.id && testingProviders[providerDraft.id]
+                        )}
+                        disabled={!providerDraft.id}
+                        onTest={() => void testProvider()}
+                      />
+                    </div>
                   </div>
                 </div>
                 <div class="drawer-section">
@@ -1626,8 +1540,6 @@
                         placeholder="https://api.example.com/v1"
                       /></label
                     >
-                  </div>
-                  <div class="provider-connection-row">
                     <label
                       ><FieldLabel text="协议" /><DropdownSelect
                         options={providerDraft.providerType === 'anthropic'
@@ -1659,7 +1571,7 @@
                     >
                   </div>
                 </div>
-                <div class="drawer-section">
+                <div class="drawer-section model-section">
                   <div class="section-title">
                     <h3>模型能力</h3>
                     <button
@@ -1670,7 +1582,10 @@
                       <Plus size={13} />新增模型
                     </button>
                   </div>
-                  <div class="model-editor-list">
+                  <div
+                    class="model-editor-list compact-scrollbar"
+                    bind:this={modelEditorList}
+                  >
                     <div class="model-columns-header" aria-hidden="true">
                       <span
                         >模型<i class="required-mark" aria-hidden="true">*</i
@@ -1838,89 +1753,52 @@
                 <div class="section-title">
                   <h3>基本信息</h3>
                 </div>
-                <div class="provider-preview-identity-row">
-                  <div class="provider-preview-primary">
-                    <div class="provider-preview-name">
-                      <div class="provider-preview-field">
-                        <FieldLabel text="图标" /><span
-                          class="provider-preview-value provider-preview-icon"
-                          ><IconValue
-                            value={selectedProvider.config.icon || 'lucide:Bot'}
-                            size={18}
-                          /></span
-                        >
-                      </div>
-                      <div class="provider-preview-field">
-                        <FieldLabel text="名称" required /><strong
-                          class="provider-preview-value"
-                          >{selectedProvider.name}</strong
-                        >
-                      </div>
-                    </div>
-                    <div
-                      class="provider-preview-field provider-preview-level-field"
+                <div class="provider-basic-grid">
+                  <div class="provider-preview-field">
+                    <FieldLabel text="名称" required /><strong
+                      class="provider-preview-value"
+                      >{selectedProvider.name}</strong
                     >
-                      <FieldLabel text="级别" /><strong
-                        class="provider-preview-value provider-preview-plain"
-                        >{scopeLevelLabel(scopeType(selectedProvider.scope_id))} ·
-                        {scopeName(selectedProvider.scope_id)}</strong
-                      >
-                    </div>
                   </div>
-                  <div class="provider-preview-secondary">
-                    <div class="provider-preview-field provider-preview-tags">
-                      <FieldLabel text="场景" /><span class="tag-row"
-                        >{#each scenarioTags as tag}<span
-                            class={`tag-chip ${capabilityTagClass(tag.value)}`}
-                            class:active={isBound(
-                              selectedProvider.tags,
-                              tag.value
-                            )}
-                            class:preview-tag-hidden={!isBound(
-                              selectedProvider.tags,
-                              tag.value
-                            )}
-                            aria-hidden={!isBound(
-                              selectedProvider.tags,
-                              tag.value
-                            )}>{tag.label}</span
-                          >{/each}</span
-                      >
-                    </div>
-                    <div
-                      class="provider-preview-field provider-preview-connection-test"
+                  <div
+                    class="provider-preview-field provider-preview-level-field"
+                  >
+                    <FieldLabel text="级别" /><strong
+                      class="provider-preview-value provider-preview-plain"
+                      >{scopeLevelLabel(scopeType(selectedProvider.scope_id))} ·
+                      {scopeName(selectedProvider.scope_id)}</strong
                     >
-                      <FieldLabel text="连接" /><ConnectionTest
-                        status={selectedProvider.last_connection_test
-                          ?.status === 'succeeded'
-                          ? 'succeeded'
-                          : selectedProvider.last_connection_test
-                            ? 'failed'
-                            : ''}
-                        latencyMs={selectedProvider.last_connection_test
-                          ?.latency_ms ?? 0}
-                        message={selectedProvider.last_connection_test
-                          ?.message ?? ''}
-                        checkedAt={selectedProvider.last_connection_test
-                          ?.checked_at ?? ''}
-                        busy={Boolean(testingProviders[selectedProvider.id])}
-                        onTest={() => void testProvider()}
-                      />
-                    </div>
-                    <div class="provider-preview-field provider-preview-status">
-                      <FieldLabel text="状态" /><span
-                        class="provider-preview-value provider-preview-switch-value"
-                        ><Switch
-                          checked={selectedProvider.status === 'active'}
-                          disabled
-                          className="llm-status-toggle"
-                          ariaLabel="渠道状态"
-                        /></span
-                      >
-                    </div>
                   </div>
-                </div>
-                <div class="provider-runtime-grid">
+                  <div class="provider-preview-field provider-preview-tags">
+                    <FieldLabel text="场景" /><span class="tag-row"
+                      >{#each scenarioTags as tag}<span
+                          class={`tag-chip ${capabilityTagClass(tag.value)}`}
+                          class:active={isBound(
+                            selectedProvider.tags,
+                            tag.value
+                          )}
+                          class:preview-tag-hidden={!isBound(
+                            selectedProvider.tags,
+                            tag.value
+                          )}
+                          aria-hidden={!isBound(
+                            selectedProvider.tags,
+                            tag.value
+                          )}>{tag.label}</span
+                        >{/each}</span
+                    >
+                  </div>
+                  <div class="provider-preview-field provider-preview-status">
+                    <FieldLabel text="状态" /><span
+                      class="provider-preview-value provider-preview-switch-value"
+                      ><Switch
+                        checked={selectedProvider.status === 'active'}
+                        disabled
+                        className="llm-status-toggle"
+                        ariaLabel="渠道状态"
+                      /></span
+                    >
+                  </div>
                   <div class="provider-preview-field">
                     <FieldLabel text="超时（秒）" /><strong
                       class="provider-preview-value"
@@ -1941,6 +1819,26 @@
                         0}</strong
                     >
                   </div>
+                  <div
+                    class="provider-preview-field provider-preview-connection-test"
+                  >
+                    <FieldLabel text="连接" /><ConnectionTest
+                      status={selectedProvider.last_connection_test?.status ===
+                      'succeeded'
+                        ? 'succeeded'
+                        : selectedProvider.last_connection_test
+                          ? 'failed'
+                          : ''}
+                      latencyMs={selectedProvider.last_connection_test
+                        ?.latency_ms ?? 0}
+                      message={selectedProvider.last_connection_test?.message ??
+                        ''}
+                      checkedAt={selectedProvider.last_connection_test
+                        ?.checked_at ?? ''}
+                      busy={Boolean(testingProviders[selectedProvider.id])}
+                      onTest={() => void testProvider()}
+                    />
+                  </div>
                 </div>
               </div>
               <div class="drawer-section provider-preview-section">
@@ -1952,9 +1850,8 @@
                     <FieldLabel text="类型" required /><strong
                       class="provider-preview-value provider-preview-type"
                       ><span class="provider-preview-provider-icon"
-                        ><ProviderBrandIcon
-                          providerType={selectedProvider.config.provider_type}
-                          label={providerTypeLabel(
+                        ><IconValue
+                          value={providerBrandIconValue(
                             selectedProvider.config.provider_type
                           )}
                           size={16}
@@ -1972,8 +1869,6 @@
                       >{selectedProvider.config.base_url}</strong
                     >
                   </div>
-                </div>
-                <div class="provider-connection-row">
                   <div class="provider-preview-field">
                     <FieldLabel text="协议" /><strong
                       class="provider-preview-value"
@@ -1988,11 +1883,13 @@
                   </div>
                 </div>
               </div>
-              <div class="drawer-section provider-preview-section">
+              <div
+                class="drawer-section provider-preview-section model-section"
+              >
                 <div class="section-title">
                   <h3>模型能力</h3>
                 </div>
-                <div class="model-editor-list">
+                <div class="model-editor-list compact-scrollbar">
                   <div class="model-columns-header" aria-hidden="true">
                     <span
                       >模型<i class="required-mark" aria-hidden="true">*</i
@@ -2087,13 +1984,15 @@
 <style>
   .llm-page {
     display: grid;
-    gap: 28px;
+    grid-template-rows: auto minmax(0, 1fr);
+    flex: 1 1 0;
+    min-height: 0;
+    min-width: 0;
+    gap: var(--summary-content-gap);
     padding-top: var(--page-content-top-gap);
   }
-  .section-heading,
   .drawer-heading,
   .list-toolbar,
-  .editor-heading,
   .section-title,
   .model-editor-head {
     display: flex;
@@ -2101,50 +2000,8 @@
     justify-content: space-between;
     gap: 16px;
   }
-  .eyebrow {
-    margin: 0 0 7px;
-    color: var(--theme-accent);
-    font-size: 10px;
-    font-weight: 800;
-  }
-  .engine-section,
-  .provider-section {
-    display: grid;
-    gap: 14px;
-  }
-  .provider-section {
-    order: 1;
-  }
-  .engine-section {
-    order: 2;
-  }
-  .section-heading {
-    align-items: end;
-  }
-  .section-heading h2 {
-    color: var(--theme-fg-strong);
-    font-size: 16px;
-  }
-  .heading-code {
-    margin-left: 5px;
-    color: var(--theme-fg-muted);
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    vertical-align: middle;
-  }
-  .section-heading p:not(.eyebrow) {
-    max-width: 760px;
-    margin: 5px 0 0;
-    color: var(--theme-fg-muted);
-    font-size: 12px;
-    line-height: 1.5;
-  }
-  .section-actions {
-    display: flex;
-    gap: 8px;
-  }
-  button.primary,
+  button.primary[type='submit'],
+  .section-title-action,
   button.secondary,
   .quiet-button,
   .icon-action,
@@ -2156,20 +2013,13 @@
     border: 1px solid var(--theme-border);
     border-radius: 5px;
   }
-  button.primary,
+  button.primary[type='submit'],
+  .section-title-action,
   button.secondary {
     min-height: 37px;
     padding: 0 14px;
     font-size: 12px;
     font-weight: 700;
-  }
-  button.primary {
-    color: var(--theme-accent-contrast);
-    background: var(--color-primary);
-    border-color: var(--color-primary);
-  }
-  button.primary:hover {
-    background: var(--color-primary-hover);
   }
   button.secondary {
     color: var(--theme-fg);
@@ -2181,11 +2031,18 @@
     color: var(--action-icon-fg, var(--theme-accent));
     border-color: var(--theme-border-focus);
   }
+  .engine-section {
+    min-width: 0;
+  }
   .engine-directory {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr));
     gap: 10px;
   }
+  .engine-directory.full {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
+  }
+  .engine-frame,
   .engine-card,
   .provider-list,
   .provider-drawer,
@@ -2197,68 +2054,143 @@
     border-radius: 7px;
     box-shadow: var(--theme-shadow-soft);
   }
-  .engine-card {
-    display: grid;
-    gap: 12px;
+  .engine-frame,
+  .engine-line,
+  .engine-select,
+  .engine-actions,
+  .engine-count,
+  .service-state,
+  .provider-line,
+  .provider-row,
+  .mobile-back {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     min-width: 0;
-    padding: 14px;
   }
-  .engine-card.selected {
-    border-color: var(--theme-accent);
-    box-shadow:
-      inset 3px 0 0 var(--theme-accent),
-      var(--theme-shadow-soft);
+  .engine-frame {
+    min-height: 64px;
+    padding: 9px 16px;
+    gap: 16px;
   }
-  .engine-select {
+  .engine-frame h2,
+  .provider-heading h2 {
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .engine-frame h2 {
+    flex: none;
+    padding-right: 20px;
+    border-right: 1px solid var(--theme-border);
+  }
+  .provider-heading > span {
+    display: block;
+    font-size: 11px;
+    color: var(--theme-fg-muted);
+    margin-top: 3px;
+  }
+  .engine-frame small,
+  .provider-heading small {
+    color: var(--theme-fg-muted);
+    font-size: 11px;
+    font-weight: 500;
+    margin-left: 4px;
+  }
+  .engine-card,
+  .engine-info {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: start;
-    gap: 9px;
-    padding: 0;
-    color: inherit;
+    min-width: 0;
+    gap: 10px;
+    align-content: start;
+  }
+  .engine-card {
+    padding: 10px 13px;
+    gap: 6px;
+  }
+  .engine-card p,
+  .engine-info p,
+  .engine-info .tag-row {
+    color: var(--theme-fg-muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    align-items: center;
+  }
+  .engine-line {
+    justify-content: space-between;
+    gap: 5px;
+  }
+  .engine-select,
+  .engine-count,
+  .mobile-back {
     background: transparent;
     border: 0;
-    text-align: left;
-  }
-  .entity-icon {
-    display: inline-grid;
-    place-items: center;
-    flex: 0 0 auto;
-    width: 36px;
-    height: 36px;
-    color: var(--theme-icon-fg);
-    background: var(--theme-icon-bg);
-    border-radius: 7px;
-  }
-  .provider-icon {
-    color: var(--theme-fg-muted);
-    background: var(--theme-bg-surface);
-  }
-  .engine-copy {
-    min-width: 0;
-  }
-  .engine-copy strong {
-    display: block;
-    overflow: hidden;
     color: var(--theme-fg-strong);
-    font-size: 13px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    padding: 0;
+    font-size: 14px;
   }
-  .engine-copy small {
-    display: block;
-    margin-top: 4px;
+  .engine-select strong,
+  .provider-line strong {
     overflow: hidden;
-    color: var(--theme-fg-muted);
-    font-size: 10px;
-    line-height: 1.4;
+    white-space: nowrap;
     text-overflow: ellipsis;
-    white-space: nowrap;
+    font-weight: 600;
   }
-  .engine-state {
-    color: var(--theme-success);
-    font-size: 10px;
+  .engine-select:hover,
+  .engine-count:hover,
+  .mobile-back:hover {
+    color: var(--theme-action);
+  }
+  .engine-icon,
+  .provider-logo {
+    display: grid;
+    place-items: center;
+    flex: none;
+    border-radius: 6px;
+  }
+  .engine-icon {
+    width: 34px;
+    height: 34px;
+    color: var(--theme-action);
+    background: var(--theme-bg-accent-soft);
+  }
+  .engine-card .engine-icon {
+    width: 28px;
+    height: 28px;
+  }
+  .engine-actions,
+  .catalog-button {
+    margin-left: auto;
+    flex: none;
+  }
+  .engine-count,
+  .mobile-back {
+    min-height: 28px;
     white-space: nowrap;
+    color: var(--theme-fg-muted);
+    font-size: 12px;
+  }
+  .engine-line .engine-count {
+    font-size: 11px;
+  }
+  .service-state {
+    font-size: 11px;
+    white-space: nowrap;
+    flex: none;
+    gap: 5px;
+    color: var(--theme-fg-muted);
+  }
+  .service-state::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    background: currentColor;
+    border-radius: 50%;
+  }
+  .service-state.healthy {
+    color: var(--theme-success);
+  }
+  .service-state.failed {
+    color: var(--theme-danger);
   }
   .engine-capabilities,
   .tag-row,
@@ -2266,11 +2198,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: 5px;
-  }
-  .engine-capabilities {
-    max-height: 53px;
-    overflow: hidden;
-    align-content: flex-start;
   }
   .engine-capabilities span {
     min-width: 0;
@@ -2325,12 +2252,16 @@
     cursor: not-allowed;
     opacity: 0.65;
   }
-  .engine-tag-line {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    min-width: 0;
+  .engine-line .tag-row,
+  .provider-model-summary {
+    gap: 4px;
+  }
+  .engine-line .tag-chip,
+  .provider-meta .tag-chip {
+    min-height: 20px;
+    font-size: 10px;
+    padding: 0 4px;
+    white-space: nowrap;
   }
   .icon-action,
   .quiet-button {
@@ -2344,346 +2275,149 @@
   .panel {
     padding: 0;
   }
+  .provider-section {
+    container-type: inline-size;
+    display: grid;
+    min-width: 0;
+    min-height: 0;
+  }
   .provider-workspace {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
-    gap: 11px;
-    align-items: stretch;
+    grid-template-columns: minmax(310px, 1fr) minmax(0, 3fr);
+    gap: 12px;
+    min-height: 0;
+    min-width: 0;
   }
-  .provider-list {
+  .provider-list,
+  .provider-drawer {
     display: flex;
     flex-direction: column;
     min-width: 0;
-    height: min(600px, calc(100vh - 32px));
     min-height: 0;
     overflow: hidden;
-    padding: 0;
   }
   .provider-list-scroll {
+    container-type: inline-size;
     min-height: 0;
-    flex: 1 1 auto;
+    flex: 1;
     overflow-y: auto;
-    padding: 0 17px 14px;
+    padding: 6px 9px 10px;
   }
   .list-toolbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     align-items: center;
-    height: 60px;
-    min-height: 60px;
-    overflow: hidden;
-    padding: 10px 17px;
-    margin: 0;
+    gap: 5px;
+    min-height: 59px;
+    padding: 9px 11px;
     color: var(--theme-fg-strong);
     border-bottom: 1px solid var(--theme-divider);
-    font-size: 12px;
+    font-size: 13px;
   }
-  .list-toolbar-actions {
-    display: flex;
-    flex: 1 1 auto;
-    align-items: center;
-    gap: 2px;
+  .list-toolbar :global(.search-input) {
     min-width: 0;
-    margin-left: auto;
   }
-  .list-toolbar-actions .icon-button {
+  .list-toolbar :global(input) {
+    font-size: 11px;
+  }
+  .list-toolbar .icon-button {
+    height: 29px;
     width: 29px;
     min-width: 29px;
-    height: 29px;
     min-height: 29px;
     padding: 0;
-    border: 0;
-    background: var(--action-icon-bg, transparent);
-    color: var(--action-icon-fg, var(--theme-fg-muted));
-  }
-  .list-toolbar-actions .icon-button:hover {
-    color: var(--action-icon-fg, var(--theme-accent));
-    background: var(--action-icon-bg, var(--theme-bg-hover));
-  }
-  :global(:root[data-theme='dark']) .list-toolbar-actions .icon-button:hover {
-    color: var(--action-icon-fg, var(--theme-icon-fg));
-    background: var(--action-icon-bg, var(--theme-bg-accent-soft));
-  }
-  .provider-search {
-    flex: 1 1 auto;
-    width: auto;
-    min-width: 100px;
-    max-width: none;
-    color: var(--theme-fg);
-    border-radius: 4px;
-    font-size: 11px;
-  }
-  .provider-search:focus {
-    border-color: var(--theme-border-focus);
-    outline: none;
-  }
-  .provider-search {
-    min-height: 30px;
-    padding: 0 8px;
-    border: 0;
     background: transparent;
-  }
-  .provider-search :global(input) {
-    font-size: 11px;
-  }
-  .list-toolbar strong {
-    display: block;
-    flex: 0 0 auto;
-    font-size: 15px;
-    line-height: 18px;
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-  }
-  .list-toolbar strong::after {
-    display: block;
-    margin-top: 4px;
+    border: 0;
     color: var(--theme-fg-muted);
-    content: '点击查看详情';
-    font-size: 11px;
-    font-weight: 400;
-    line-height: 12px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
-  .provider-list-scroll > .provider-row {
-    width: 100%;
-    margin-top: 7px;
+  .list-toolbar .icon-button:hover,
+  .provider-row:hover {
+    background: var(--theme-bg-hover);
   }
   .provider-row {
-    position: relative;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) max-content;
-    align-items: stretch;
-    gap: 12px;
     width: 100%;
-    min-height: 0;
-    padding: 13px 12px 5px;
-    color: var(--theme-fg);
-    background: var(--theme-bg-surface);
-    border: 1px solid var(--theme-border);
-    border-radius: 7px;
+    gap: 10px;
     text-align: left;
-  }
-  .provider-row:hover,
-  .provider-row.selected {
-    background: var(--theme-bg-surface);
-    border-color: var(--theme-accent);
-  }
-  .provider-row.selected::before {
-    position: absolute;
-    top: 6px;
-    bottom: 6px;
-    left: -1px;
-    width: 4px;
-    border-radius: 0 2px 2px 0;
-    background: var(--theme-action);
-    content: '';
-  }
-  .provider-row.provider-disabled .entity-icon {
-    filter: grayscale(1);
-    opacity: 0.58;
-  }
-  .provider-row .entity-icon {
-    width: 40px;
-    height: 40px;
+    padding: 12px 10px;
+    border: 1px solid transparent;
+    border-radius: 6px;
     background: transparent;
-    border: 0;
-    border-radius: 0;
+    margin: 3px 0;
+    color: var(--theme-fg);
   }
-  .provider-row .provider-icon {
+  .provider-row[aria-pressed='true'] {
+    background: var(--theme-bg-accent-soft);
+    border-color: var(--theme-border-focus);
+  }
+  .provider-logo {
+    width: 32px;
+    height: 32px;
+    background: transparent;
+    border: 1px solid var(--theme-border);
     color: var(--theme-icon-fg);
   }
-  .provider-title {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    width: 100%;
-    min-width: 0;
-  }
-  .provider-title > span:last-child {
-    min-width: 0;
-  }
-  .provider-title-copy {
+  .provider-copy {
     display: grid;
-    flex: 1 1 auto;
-    gap: 3px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+    flex: 1;
     min-width: 0;
-    width: 100%;
   }
-  .provider-name-line {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    max-width: 100%;
-    width: 100%;
-  }
-  .provider-title strong {
-    display: block;
-    min-width: 0;
-    overflow: hidden;
-    color: var(--theme-fg-strong);
+  .provider-line {
+    gap: 5px;
     font-size: 13px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 20px;
   }
-  .provider-title small {
-    display: block;
+  .provider-line :global(.scope-level-badge) {
+    flex: none;
+  }
+  .provider-line .service-state {
+    margin-left: auto;
+  }
+  .provider-default-model {
+    min-width: 55px;
     overflow: hidden;
-    color: var(--theme-fg-muted);
-    font-size: 10px;
     text-overflow: ellipsis;
-    white-space: nowrap;
   }
-  .provider-scenario-tags {
-    display: flex;
-    flex: 0 1 auto;
-    flex-wrap: nowrap;
-    gap: 4px;
-    min-width: 0;
-    overflow: hidden;
-  }
-  .provider-scenario-tags .tag-chip {
-    flex: 0 0 auto;
-    min-height: 20px;
-    padding: 0 6px;
-  }
-  .provider-row-head {
-    display: grid;
-    width: 100%;
-    min-width: 0;
-    gap: 8px;
-  }
-  .provider-row-top-meta {
+  .provider-model-summary {
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    gap: 8px;
-    width: max-content;
-    max-width: 100%;
-    min-width: 0;
-    padding-top: 1px;
-    white-space: nowrap;
-  }
-  .provider-row-top-meta :global(.switch-control) {
-    flex: 0 0 36px;
-  }
-  .provider-health {
-    display: block;
+    margin-left: auto;
     flex: none;
-  }
-  .provider-row-foot {
-    display: flex;
-    grid-column: 1 / -1;
-    align-items: center;
-    justify-content: space-between;
-    gap: 9px;
-    min-width: 0;
-    padding-top: 2px;
-  }
-  .provider-default-capabilities {
-    display: flex;
+    max-width: calc(100% - 60px);
     flex-wrap: wrap;
-    gap: 5px;
-    min-width: 0;
   }
-  .provider-default-capabilities .tag-chip {
-    min-height: 22px;
-    padding: 0 6px;
-  }
-  .provider-row-models {
-    display: flex;
-    grid-column: 1 / -1;
-    align-items: center;
-    flex-wrap: nowrap;
-    gap: 5px;
-    min-height: 0;
-    min-width: 0;
-    overflow: visible;
-    padding-top: 5px;
-    border-top: 1px solid var(--theme-divider);
-  }
-  .provider-row-models .model-chip {
-    flex: 0 1 auto;
-    max-width: min(230px, 40%);
-  }
-  .provider-row-models .model-overflow {
-    flex: 0 0 auto;
-    max-width: none;
-  }
-  .provider-row-models > .provider-models-action {
-    margin-left: 0;
-  }
-  .provider-row-models > .provider-models-action:not(.provider-delete-action) {
-    margin-left: auto;
-  }
-  .provider-models-action {
-    flex: 0 0 30px;
-    margin-left: auto;
-  }
-  .provider-models-action:hover,
-  .provider-models-action:focus,
-  .provider-models-action:focus-visible,
-  .provider-models-action:active {
-    color: var(--action-icon-fg, var(--theme-accent));
-    background: var(--action-icon-bg, transparent);
-    border-color: transparent;
-    outline: none;
-    box-shadow: none;
-  }
-  :global(:root[data-theme='dark']) .provider-models-action:hover,
-  :global(:root[data-theme='dark']) .provider-models-action:focus,
-  :global(:root[data-theme='dark']) .provider-models-action:focus-visible,
-  :global(:root[data-theme='dark']) .provider-models-action:active {
-    color: var(--action-icon-fg, var(--theme-icon-fg));
-    background: var(--action-icon-bg, var(--theme-bg-accent-soft));
-  }
-  .model-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    min-height: 22px;
-    max-width: 100%;
-    padding: 0 7px;
-    overflow: hidden;
-    color: var(--theme-icon-fg);
-    background: var(--theme-bg-selected);
-    border-radius: 5px;
-    font-size: 10px;
-    font-weight: 700;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .model-chip.default-model {
-    min-width: 54px;
-  }
-  .model-chip-name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .model-chip em {
-    flex: 0 0 auto;
-    white-space: nowrap;
+  .provider-meta small {
+    font-size: 11px;
     color: var(--theme-fg-muted);
-    font-style: normal;
-    font-weight: 400;
+    white-space: nowrap;
   }
-  .provider-drawer {
-    position: sticky;
-    top: 16px;
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    height: min(600px, calc(100vh - 32px));
-    min-height: 0;
-    overflow: hidden;
+  @container (max-width: 330px) {
+    .provider-row {
+      padding: 8px;
+      gap: 8px;
+    }
+    .provider-model-summary {
+      gap: 2px;
+    }
+    .provider-meta .tag-chip {
+      padding-inline: 1px;
+    }
+  }
+  .mobile-back {
+    display: none;
   }
   .provider-drawer-scroll {
     min-height: 0;
-    flex: 1 1 auto;
+    flex: 1 1 0;
     overflow-y: auto;
+  }
+  .provider-drawer-scroll.previewing,
+  .drawer-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(160px, 1fr);
   }
   .drawer-heading {
     position: relative;
@@ -2696,11 +2430,17 @@
   .drawer-heading-actions {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     margin-left: auto;
   }
-  .drawer-heading-message,
-  .editor-heading-message {
+  .drawer-heading-actions > button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    white-space: nowrap;
+  }
+  .drawer-heading-message {
     position: absolute;
     z-index: 2;
     top: 50%;
@@ -2711,16 +2451,24 @@
     place-items: center;
     transform: translate(-50%, -50%);
   }
-  .drawer-heading-message :global(.message-banner),
-  .editor-heading-message :global(.message-banner) {
+  .drawer-heading-message :global(.message-banner) {
     width: fit-content;
     max-width: 100%;
   }
   .drawer-title {
     display: flex;
     align-items: center;
-    gap: 0;
+    gap: 10px;
     min-width: 0;
+  }
+  .drawer-title > div {
+    min-width: 0;
+  }
+  .drawer-title h2,
+  .drawer-title small {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .drawer-title h2 {
     color: var(--theme-fg-strong);
@@ -2735,7 +2483,9 @@
   }
   .drawer-section {
     padding: 15px 17px;
-    border-bottom: 1px solid var(--theme-divider);
+  }
+  .drawer-section + .drawer-section {
+    border-top: 1px solid var(--theme-divider);
   }
   .section-title {
     align-items: baseline;
@@ -2782,62 +2532,27 @@
     margin-left: 0;
     text-align: left;
   }
-  .provider-identity-row {
+  .provider-basic-grid,
+  .provider-connection-row {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
     align-items: start;
-    column-gap: 10px;
-    row-gap: 12px;
-    min-height: 58px;
-    min-width: 0;
-  }
-  .provider-identity-primary {
-    display: contents;
-  }
-  .provider-identity-secondary {
-    display: grid;
-    grid-column: 3;
-    grid-template-columns: minmax(0, 1fr) 80px 46px;
-    min-width: 0;
     gap: 10px;
   }
-  .provider-identity-name {
-    display: grid;
-    grid-column: 1;
-    grid-template-columns: 35px minmax(0, 1fr);
-    gap: 10px;
+  .provider-basic-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) 80px;
   }
-  .provider-identity-primary > .provider-level-field {
-    grid-column: 2;
+  .provider-connection-row {
+    grid-template-columns: repeat(2, minmax(0, 2fr) minmax(0, 3fr));
   }
-  .provider-preview-identity-row {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    align-items: start;
-    column-gap: 10px;
-    row-gap: 12px;
-    min-height: 58px;
+  .provider-basic-grid > *,
+  .provider-connection-row > * {
     min-width: 0;
   }
-  .provider-preview-primary {
-    display: contents;
+  .provider-basic-grid > label,
+  .provider-connection-row > label {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .provider-preview-secondary {
-    display: grid;
-    grid-column: 3;
-    grid-template-columns: minmax(0, 1fr) 80px 46px;
-    min-width: 0;
-    gap: 10px;
-  }
-  .provider-preview-name {
-    display: grid;
-    grid-column: 1;
-    grid-template-columns: 35px minmax(0, 1fr);
-    gap: 10px;
-  }
-  .provider-preview-primary > .provider-preview-level-field {
-    grid-column: 2;
-  }
+
   .provider-preview-field {
     display: grid;
     min-width: 0;
@@ -2867,9 +2582,7 @@
     white-space: nowrap;
   }
   .provider-preview-field
-    > .provider-preview-value:not(.provider-preview-icon):not(
-      .provider-preview-switch-value
-    ) {
+    > .provider-preview-value:not(.provider-preview-switch-value) {
     height: 35px;
     min-height: 35px;
     justify-content: flex-start;
@@ -2878,16 +2591,6 @@
     padding-top: 0;
     padding-bottom: 0;
     text-align: left;
-  }
-  .provider-preview-icon {
-    justify-content: center;
-    width: 35px;
-    min-height: 35px;
-    padding: 0;
-    color: var(--theme-icon-fg);
-    background: transparent;
-    border-color: transparent;
-    transform: none;
   }
   .provider-preview-plain {
     padding-right: 3px;
@@ -2900,38 +2603,22 @@
     text-align: left;
   }
   .provider-status-switch,
-  .provider-preview-status {
+  .provider-preview-status,
+  .provider-connection-test,
+  .provider-preview-connection-test {
     display: grid;
-    grid-template-rows: auto 42px;
-    align-items: start;
-    align-self: end;
-    justify-items: center;
     gap: 5px;
-    width: 46px;
-    min-width: 46px;
-    min-height: 63px;
-  }
-  .provider-status-switch :global(.field-label),
-  .provider-preview-status :global(.field-label) {
-    align-self: stretch;
-    width: 100%;
-    text-align: center;
+    justify-items: center;
+    grid-template-rows: auto 35px;
+    align-items: center;
   }
   .provider-preview-switch-value {
     justify-content: center;
-    width: 46px;
-    min-width: 46px;
-    height: 42px;
-    min-height: 42px;
     padding: 0;
-    transform: translateY(-7px);
   }
-  .provider-preview-connection-test {
-    width: 80px;
-    min-width: 80px;
-  }
-  .provider-preview-connection-test :global(.field-label) {
-    text-align: center;
+  .provider-basic-grid :global(.connection-test) {
+    height: 35px;
+    min-height: 35px;
   }
   .provider-preview-type {
     gap: 7px;
@@ -2941,15 +2628,13 @@
     flex: 0 0 auto;
     color: var(--theme-fg-muted);
   }
-  .provider-preview-provider-icon :global(.provider-brand-monogram) {
-    color: var(--theme-fg-muted);
-    background: transparent;
+  .provider-tag-editor {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
   }
-  .provider-preview-tags {
-    justify-self: stretch;
-    width: 100%;
-  }
-  .provider-preview-tags .tag-row {
+  .provider-preview-tags .tag-row,
+  .provider-tag-editor .tag-row {
     min-height: 35px;
     align-items: center;
     justify-content: flex-start;
@@ -2977,91 +2662,11 @@
     visibility: hidden;
     pointer-events: none;
   }
-  .provider-preview-section
-    .provider-connection-row
-    + .provider-connection-row {
-    margin-top: 10px;
-  }
   .model-preview .model-capability-editor .tag-row {
     justify-content: flex-start;
   }
-  .provider-icon-field,
-  .provider-name-field,
-  .provider-tag-editor,
-  .provider-level-field,
-  .provider-status-switch {
-    min-width: 0;
-  }
-  .provider-icon-field :global(.icon-picker-trigger) {
-    width: 35px;
-    height: 35px;
-  }
-  .provider-icon-field,
-  .provider-tag-editor,
-  .provider-level-field,
-  .provider-connection-test {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
-  .provider-tag-editor .tag-row {
-    min-height: 35px;
-    align-items: center;
-    justify-content: flex-start;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: thin;
-  }
-  .provider-tag-editor {
-    justify-self: start;
-  }
-  .provider-level-field {
-    justify-self: stretch;
-    width: 100%;
-    min-width: 0;
-  }
   .provider-level-field :global(.field-label) {
     text-align: left;
-  }
-  .provider-status-switch :global(.switch-control) {
-    align-self: center;
-    justify-self: center;
-    transform: translateY(-7px);
-  }
-  .provider-connection-test {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 5px;
-    width: 80px;
-    min-width: 80px;
-  }
-  .provider-connection-test :global(.field-label) {
-    text-align: center;
-  }
-  .provider-runtime-grid,
-  .provider-connection-row {
-    display: grid;
-    gap: 10px;
-  }
-  .provider-runtime-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    margin-top: 10px;
-    min-height: 55px;
-  }
-  .provider-connection-row {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  }
-  .provider-connection-row > label,
-  .provider-connection-row > .provider-preview-field {
-    min-height: 55px;
-  }
-  .provider-connection-row + .provider-connection-row {
-    margin-top: 10px;
-  }
-  .provider-type-picker {
-    position: relative;
   }
   .model-primary-row {
     display: grid;
@@ -3077,6 +2682,9 @@
     min-width: 0;
   }
   .model-columns-header {
+    position: sticky;
+    top: 0;
+    z-index: 3;
     display: grid;
     grid-template-columns:
       minmax(130px, 1fr)
@@ -3253,19 +2861,6 @@
   .engine-editor {
     display: grid;
     gap: 16px;
-    padding: 16px;
-  }
-  .editor-heading {
-    position: relative;
-    align-items: center;
-  }
-  .editor-heading h3 {
-    color: var(--theme-fg-strong);
-  }
-  .editor-heading-actions {
-    display: flex;
-    align-items: center;
-    gap: 7px;
   }
   .engine-editor-identity-row {
     display: grid;
@@ -3369,18 +2964,12 @@
     min-width: 0;
   }
   .capability-inline-add {
-    position: relative;
-    z-index: 8;
     display: grid;
+    gap: 5px;
     width: 180px;
-    flex: 0 0 180px;
+    max-width: 100%;
   }
   .capability-inline-options {
-    position: absolute;
-    z-index: 1;
-    top: calc(100% + 4px);
-    right: 0;
-    left: 0;
     display: grid;
     max-height: 190px;
     overflow: auto;
@@ -3435,7 +3024,7 @@
     align-items: center;
   }
   .drawer-form {
-    display: grid;
+    height: 100%;
   }
   .muted-chip {
     padding: 5px 7px;
@@ -3444,8 +3033,18 @@
     border-radius: 4px;
     font-size: 10px;
   }
+  .model-section {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    min-height: 0;
+    min-width: 0;
+  }
   .model-editor-list {
     display: grid;
+    align-content: start;
+    grid-auto-rows: max-content;
+    overflow-y: auto;
+    scroll-padding-top: 37px;
     gap: 9px;
   }
   .model-editor {
@@ -3535,7 +3134,7 @@
     align-items: center;
     justify-content: center;
     gap: 5px;
-    min-height: 360px;
+    min-height: 0;
     color: var(--theme-fg-muted);
     font-size: 12px;
   }
@@ -3545,80 +3144,99 @@
     text-align: center;
     font-size: 12px;
   }
-  @media (max-width: 1100px) {
-    .engine-directory {
+  @container (max-width: 920px) {
+    .provider-workspace {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 5px;
+    }
+    .provider-workspace.mobile-list .provider-drawer,
+    .drawer-placeholder,
+    .provider-workspace:not(.mobile-list) .provider-list {
+      display: none;
+    }
+    .provider-workspace:not(.mobile-list) {
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+    .provider-workspace:not(.mobile-list) .mobile-back {
+      display: flex;
+      justify-self: start;
+    }
+  }
+  @media (max-width: 950px) {
+    .engine-frame h2,
+    .engine-frame .tag-row {
+      display: none;
+    }
+    .engine-frame {
+      gap: 10px;
+    }
+    .provider-row {
+      gap: 6px;
+    }
+    .provider-line .service-state {
+      font-size: 0;
+      gap: 0;
+    }
+  }
+  @media (max-width: 720px) {
+    .llm-page {
+      gap: 10px;
+      padding-top: 12px;
+    }
+    .engine-frame {
+      min-height: 50px;
+      padding: 7px 10px;
+      gap: 6px;
+    }
+    .engine-frame .service-state {
+      font-size: 0;
+      gap: 0;
+    }
+    .engine-frame .engine-icon {
+      height: 26px;
+      width: 26px;
+    }
+    .engine-select {
+      font-size: 12px;
+    }
+    .engine-editor-identity-row,
+    .engine-editor-content {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-height: 560px) {
+    .engine-frame {
+      min-height: 42px;
+      padding-block: 4px;
+    }
+    .llm-page {
+      gap: 7px;
+      padding-top: 8px;
+    }
+  }
+  @container (max-width: 640px) {
+    .provider-basic-grid,
+    .provider-connection-row {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .provider-workspace {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+  }
+  @container (max-width: 420px) {
+    .provider-basic-grid,
+    .provider-connection-row {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
   @media (max-width: 420px) {
-    .section-heading {
-      align-items: stretch;
-      flex-direction: column;
+    .provider-drawer-scroll.previewing,
+    .drawer-form {
+      grid-template-rows: auto auto minmax(65%, 1fr);
     }
-    .engine-directory,
-    .provider-workspace {
-      grid-template-columns: 1fr;
-    }
-    .provider-drawer {
-      position: static;
-      height: auto;
-      min-height: 0;
-      max-height: none;
-      overflow: visible;
-    }
-    .provider-list {
-      height: auto;
-      min-height: 0;
-      overflow: visible;
-    }
-    .provider-list-scroll,
-    .provider-drawer-scroll {
-      flex: none;
-      overflow: visible;
-    }
-    .provider-row {
-      grid-template-columns: 1fr;
-    }
-    .provider-row-top-meta {
-      min-width: 0;
-    }
-    .provider-search {
-      width: auto;
-    }
-    .provider-workspace.drawer-open .provider-list {
-      min-height: 0;
+    .model-editor-list {
+      scroll-padding-top: 0;
     }
     .form-grid,
-    .provider-preview-identity-row,
-    .engine-editor-identity-row,
-    .engine-editor-content,
-    .provider-identity-row,
-    .provider-identity-primary,
-    .provider-identity-secondary,
-    .provider-identity-name,
-    .provider-preview-primary,
-    .provider-preview-secondary,
-    .provider-preview-name,
-    .provider-runtime-grid,
-    .provider-connection-row,
-    .provider-level-field,
     .model-primary-row {
       grid-template-columns: 1fr;
-    }
-    .provider-identity-primary,
-    .provider-identity-secondary,
-    .provider-identity-name,
-    .provider-preview-primary,
-    .provider-preview-secondary,
-    .provider-preview-name {
-      grid-column: auto;
-    }
-    .provider-identity-primary > .provider-level-field,
-    .provider-preview-primary > .provider-preview-level-field {
-      grid-column: auto;
     }
     .model-columns-header {
       display: none;
@@ -3631,30 +3249,6 @@
     }
     .full {
       grid-column: auto;
-    }
-    .editor-heading {
-      flex-wrap: wrap;
-    }
-    .editor-heading-actions {
-      margin-left: auto;
-    }
-    .provider-status-switch {
-      justify-items: center;
-      width: auto;
-      min-width: 0;
-    }
-    .provider-connection-test,
-    .provider-preview-connection-test {
-      width: auto;
-      min-width: 0;
-    }
-    .provider-level-field,
-    .provider-preview-status {
-      width: auto;
-      min-width: 0;
-    }
-    .provider-status-switch :global(.field-label) {
-      text-align: center;
     }
     .model-default-control {
       justify-self: center;

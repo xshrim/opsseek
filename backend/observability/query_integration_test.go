@@ -78,8 +78,8 @@ func TestInspectionTraceVisibilityAndLiveSteps(t *testing.T) {
 	}
 	filter := authorization.ScopeFilter{ScopeIDs: []string{scope}, Permission: authorization.InspectionManage}
 	granted := authorization.WithCapabilityFilter(ctx, filter)
-	if _, err := pool.Exec(ctx, `INSERT INTO inspection_runs(id,scope_id,window_start,window_end,trigger,status,task_snapshot)
- VALUES ('run',$1,now(),now(),'manual','running','{}'),('preview',$1,now(),now(),'debug','running','{}')`, scope); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO inspection_runs(id,scope_id,window_start,trigger,status,task_snapshot)
+ VALUES ('run',$1,now(),'manual','running','{}'),('preview',$1,now(),'debug','running','{}')`, scope); err != nil {
 		t.Fatal(err)
 	}
 	events := engine.NewPostgresStore(pool)

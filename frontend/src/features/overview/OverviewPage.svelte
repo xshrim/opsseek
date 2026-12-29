@@ -43,6 +43,9 @@
   let diagnosisReadFailed = false;
   let inspectionReadFailed = false;
   let requestVersion = 0;
+  let riskHeight = 0;
+  const riskRowHeight = 40;
+  const riskFooterHeight = 30;
 
   $: applicationCount = projects.reduce(
     (sum, project) => sum + project.summary.applications,
@@ -72,9 +75,6 @@
     (sum, project) => sum + project.summary.events,
     0
   );
-  $: projectsWithEvents = projects.filter(
-    (project) => project.summary.events > 0
-  ).length;
   $: connectorResources = visibleResources.filter(resourceHasConnector);
   $: testedResources = connectorResources.filter(
     (resource) => resourceConnectionChecks[resource.id]
@@ -97,6 +97,16 @@
   $: exceptions = projects
     .filter((project) => project.summary.events > 0)
     .sort((left, right) => right.summary.events - left.summary.events);
+  $: projectsWithEvents = exceptions.length;
+  // The single-column layout has no fixed list height.
+  $: riskLimit = !riskHeight
+    ? 4
+    : projectsWithEvents * riskRowHeight <= riskHeight
+      ? projectsWithEvents
+      : Math.max(
+          1,
+          Math.floor((riskHeight - riskFooterHeight) / riskRowHeight)
+        );
   $: activeDiagnosisCount = diagnosisSessions.filter((session) =>
     ['queued', 'planning', 'collecting', 'analyzing'].includes(session.status)
   ).length;
@@ -290,25 +300,31 @@
       </header>
       {#if visibleResources.length}
         <div class="resource-star-content">
-          <button
-            class="resource-orbit"
-            on:click={onOpenResources}
-            aria-label={`查看当前范围的 ${visibleResources.length} 个资源`}
-          >
-            <span class="orbit-ring ring-one"></span><span
-              class="orbit-ring ring-two"
-            ></span><span class="orbit-ring ring-three"></span>
-            <span class="orbit-node node-one"></span><span
-              class="orbit-node node-two"
-            ></span><span class="orbit-node node-three"></span><span
-              class="orbit-node node-four"
-            ></span>
-            <span class="orbit-center"
-              ><strong>{visibleResources.length}</strong><small>可见资源</small
-              ></span
+          <div class="orbit-box">
+            <button
+              class="resource-orbit"
+              on:click={onOpenResources}
+              aria-label={`查看当前范围的 ${visibleResources.length} 个资源`}
             >
-          </button>
-          <div class="resource-kind-list" aria-label="资源类型分布">
+              <span class="orbit-ring ring-one"></span><span
+                class="orbit-ring ring-two"
+              ></span><span class="orbit-ring ring-three"></span>
+              <span class="orbit-node node-one"></span><span
+                class="orbit-node node-two"
+              ></span><span class="orbit-node node-three"></span><span
+                class="orbit-node node-four"
+              ></span>
+              <span class="orbit-center"
+                ><strong>{visibleResources.length}</strong><small
+                  >可见资源</small
+                ></span
+              >
+            </button>
+          </div>
+          <div
+            class="resource-kind-list compact-scrollbar"
+            aria-label="资源类型分布"
+          >
             {#each resourceKinds.slice(0, 6) as [kind, count]}
               <button
                 class="resource-kind-row"
@@ -428,8 +444,13 @@
         >
       </header>
       {#if exceptions.length}
-        <div class="exception-list">
-          {#each exceptions.slice(0, 4) as project (project.id)}
+        <div
+          class="exception-list"
+          bind:clientHeight={riskHeight}
+          style:--risk-row="{riskRowHeight}px"
+          style:--risk-footer="{riskFooterHeight}px"
+        >
+          {#each exceptions.slice(0, riskLimit) as project (project.id)}
             <button
               class="exception-row"
               on:click={() => onOpenProject(project)}
@@ -445,12 +466,12 @@
               <b>{project.summary.events}</b>
             </button>
           {/each}
+          {#if projectsWithEvents > riskLimit}<button
+              class="overview-link card-footer-link"
+              on:click={onOpenInspection}
+              >查看其余 {projectsWithEvents - riskLimit} 个项目 →</button
+            >{/if}
         </div>
-        {#if exceptions.length > 4}<button
-            class="overview-link card-footer-link"
-            on:click={onOpenInspection}
-            >查看其余 {exceptions.length - 4} 个项目 →</button
-          >{/if}
       {:else}
         <div class="empty-exceptions">
           <CircleCheck size={18} aria-hidden="true" /><span
@@ -470,7 +491,7 @@
           >{unhealthyObjectCount}</span
         >
       </header>
-      <div class="health-rate-list">
+      <div class="health-rate-list compact-scrollbar">
         <div class="health-rate">
           <div class="health-rate-heading">
             <span>应用健康率</span><strong
@@ -629,6 +650,9 @@
     --overview-warning: var(--theme-overview-warning);
     --overview-danger: var(--theme-overview-danger);
     display: grid;
+    flex: 1 0 auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
     gap: 14px;
     padding-top: var(--page-content-top-gap);
   }
@@ -720,6 +744,11 @@
   .overview-card {
     overflow: hidden;
   }
+  .overview-middle > .overview-card {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
   .overview-card-heading {
     display: flex;
     align-items: center;
@@ -775,14 +804,17 @@
     grid-template-columns: minmax(160px, 0.9fr) minmax(0, 1.1fr);
     align-items: center;
     gap: 14px;
-    min-height: 280px;
     padding: 14px;
+  }
+  .orbit-box {
+    display: grid;
+    place-items: center;
   }
   .resource-orbit {
     position: relative;
     display: grid;
     place-items: center;
-    width: min(100%, 250px);
+    width: min(100%, 360px);
     aspect-ratio: 1;
     justify-self: center;
     color: var(--theme-fg-strong);
@@ -809,6 +841,8 @@
     z-index: 1;
     display: grid;
     place-items: center;
+    align-content: center;
+    gap: 2px;
     width: 29%;
     aspect-ratio: 1;
     background: var(--theme-bg-surface);
@@ -821,7 +855,6 @@
     line-height: 1;
   }
   .orbit-center small {
-    margin-top: -15px;
     color: var(--theme-fg-muted);
     font-size: 8px;
   }
@@ -856,7 +889,10 @@
   }
   .resource-kind-list {
     display: grid;
-    align-content: center;
+    min-height: 0;
+    max-height: 100%;
+    overflow-y: auto;
+    align-content: safe center;
     gap: 2px;
   }
   .resource-kind-row {
@@ -921,10 +957,12 @@
   }
   .score-table {
     width: 100%;
+    height: 100%;
     border-collapse: collapse;
     text-align: left;
   }
   .score-table th {
+    height: 30px;
     padding: 7px 8px;
     color: var(--theme-fg-muted);
     background: var(--theme-bg-subtle);
@@ -983,15 +1021,20 @@
     color: var(--overview-success);
   }
   .exception-list {
-    padding: 4px 13px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-evenly;
+    padding: 0 13px;
+    margin-block: 4px;
   }
   .exception-row {
     display: flex;
+    flex: 0 0 var(--risk-row);
     align-items: center;
     gap: 8px;
     width: 100%;
     min-width: 0;
-    padding: 7px 0;
+    padding: 5px 0;
     color: var(--theme-fg-strong);
     background: transparent;
     border: 0;
@@ -1035,10 +1078,13 @@
     font-size: 10px;
   }
   .card-footer-link {
-    margin: 2px 13px 7px;
+    align-self: start;
+    flex: 0 0 var(--risk-footer);
+    justify-self: start;
   }
   .empty-exceptions {
     display: flex;
+    justify-content: center;
     align-items: center;
     gap: 8px;
     min-height: 70px;
@@ -1048,6 +1094,8 @@
   }
   .health-rate-list {
     display: grid;
+    align-content: space-evenly;
+    overflow-y: auto;
     gap: 16px;
     padding: 14px;
   }
@@ -1120,6 +1168,35 @@
     font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
+  @media (width > 1080px) {
+    .overview-middle {
+      contain: size;
+    }
+    .resource-star-card {
+      container-type: size;
+    }
+    .resource-star-content {
+      grid-template-rows: minmax(0, 1fr);
+      grid-template-columns: clamp(150px, 44cqh, 58%) minmax(0, 1fr);
+    }
+    .orbit-box {
+      align-self: stretch;
+      container-type: size;
+    }
+    .resource-orbit {
+      width: min(100cqw, 100cqh, 450px);
+    }
+    @container (height >= 650px) {
+      .resource-star-content {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) auto;
+      }
+      .resource-kind-list {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        column-gap: 14px;
+      }
+    }
+  }
   @media (max-width: 1080px) {
     .overview-middle {
       grid-template-columns: minmax(0, 1fr);
@@ -1136,11 +1213,30 @@
     .resource-star-content {
       min-height: 230px;
     }
+    .overview-middle > .overview-card {
+      grid-template-rows: auto auto;
+    }
+    .exception-list {
+      display: contents;
+    }
+    .exception-row,
+    .card-footer-link {
+      padding-inline: 13px;
+    }
     .overview-bottom {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .capability-card {
       grid-column: auto;
+    }
+  }
+  @media (width > 1080px) and (height < 800px) {
+    .resource-kind-row {
+      padding-block: 5px;
+    }
+    .health-rate-list {
+      padding-block: 6px;
+      gap: 6px;
     }
   }
   @media (max-width: 720px) {

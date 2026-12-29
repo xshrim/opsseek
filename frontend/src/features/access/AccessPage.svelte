@@ -589,7 +589,7 @@
       'relation:manage': '管理资源之间的关联关系',
       'diagnosis:start': '启动 AI 诊断',
       'diagnosis:read': '查看诊断记录和结果',
-      'inspection:manage': '管理自动巡检策略',
+      'inspection:manage': '管理自动巡检任务',
       'inspection:execute': '执行自动巡检',
       'audit:read': '查看审计日志'
     };
@@ -1339,7 +1339,7 @@
               on:click={loadAuditLogs}>重试</button
             >
           </div>
-        {:else}<div class="access-audit-list">
+        {:else}<div class="access-audit-list compact-scrollbar">
             <div class="access-audit-row access-audit-head">
               <span>时间</span><span>操作者</span><span>操作</span><span
                 >对象</span
@@ -1425,7 +1425,7 @@
     </button>
     {#if expandedAccessSection === 'roles'}
       <div class="access-accordion-content">
-        <div class="access-role-cards">
+        <div class="access-role-cards compact-scrollbar">
           {#each orderedRoles as role}
             <article class="role-catalog-item">
               <div class="role-card-heading">

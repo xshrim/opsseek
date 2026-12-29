@@ -1,20 +1,21 @@
 <script lang="ts">
   import LoadMore from '../../components/LoadMore.svelte';
-  import { renderDiagnosisMarkdown } from '../diagnosis/diagnosisMarkdown';
+  import InspectionAttemptDetails from './InspectionAttemptDetails.svelte';
 
   import { onMount, onDestroy } from 'svelte';
   import {
     api,
-    type ExecutionEvidence,
     type InspectionTask,
     type InspectionRun,
     type Resource
   } from '../../lib/api';
-  import { readEvidenceDirectory } from './inspectionHistory';
+  import { mergeRuns, readActiveRuns, activeRun } from './inspectionHistory';
   export let task: InspectionTask;
-  export let history: InspectionRun[];
+  export let onReport: (id: string) => void;
+  export let onEvents: () => void;
+  let history: InspectionRun[] = [];
   export let executableTargets: Resource[];
-  export let updateRuns: (items: InspectionRun[]) => void;
+  export let historyTick: number;
   export let describeError: (error: unknown, fallback: string) => string;
   export let statusLabel: (status: string) => string;
   export let levelLabel: (level: string) => string;
@@ -39,7 +40,7 @@
         signal
       });
       if (signal.aborted) return;
-      updateRuns(page.items);
+      history = mergeRuns(history, page.items);
       cursor = page.next ?? undefined;
       loaded = true;
     } catch (error) {
@@ -52,89 +53,49 @@
       loading = false;
     }
   }
-  let evidenceDetails: Record<string, string> = {};
-  let evidenceBusy = new Set<string>();
-  let runEvidence: Record<string, ExecutionEvidence[]> = {};
-  let evidenceErrors: Record<string, string> = {};
+  let seenTick = historyTick;
+  $: if (loaded && !loading && historyTick !== seenTick) {
+    seenTick = historyTick;
+    void refreshHistory();
+  }
 
-  async function loadRunEvidence(run: InspectionRun) {
-    if (
-      evidenceBusy.has(run.id) ||
-      runEvidence[run.id] ||
-      !run.execution_ids?.length
-    )
-      return;
-
-    evidenceBusy = new Set([...evidenceBusy, run.id]);
+  async function refreshHistory() {
+    const newest = task.last_run;
+    const unseen = newest && !history.some((run) => run.id === newest.id);
+    if (!unseen && !history.some(activeRun)) return;
+    loading = true;
     try {
-      const entries = await readEvidenceDirectory(run, signal);
-      if (signal.aborted) return;
-      runEvidence = { ...runEvidence, [run.id]: entries };
-      evidenceErrors = { ...evidenceErrors, [run.id]: '' };
-    } catch {
-      if (!signal.aborted) {
-        evidenceErrors = { ...evidenceErrors, [run.id]: '读取证据目录失败' };
+      if (unseen) {
+        const page = await api.inspectionRuns(task.scope_id, {
+          taskId: task.id,
+          signal
+        });
+        if (signal.aborted) return;
+        history = mergeRuns(history, page.items);
+        if (page.next && !cursor) cursor = page.next;
       }
+      const { updates, removed } = await readActiveRuns(
+        task.scope_id,
+        history,
+        signal
+      );
+      if (!signal.aborted) history = mergeRuns(history, updates, removed);
+      errorMessage = '';
+    } catch (error) {
+      if (!signal.aborted)
+        errorMessage = describeError(error, '刷新执行历史失败');
     } finally {
-      if (!signal.aborted) {
-        const next = new Set(evidenceBusy);
-        next.delete(run.id);
-        evidenceBusy = next;
-      }
+      loading = false;
     }
-  }
-
-  async function readInspectionEvidence(
-    executionId: string,
-    evidenceId: string
-  ) {
-    if (evidenceBusy.has(evidenceId)) return;
-
-    evidenceBusy = new Set([...evidenceBusy, evidenceId]);
-    try {
-      const [item] = await api.executionEvidence(executionId, evidenceId);
-      if (signal.aborted) return;
-      evidenceDetails = {
-        ...evidenceDetails,
-        [evidenceId]: item
-          ? JSON.stringify(item.content ?? item.summary, null, 2)
-          : '证据不可用'
-      };
-    } catch {
-      if (!signal.aborted) {
-        evidenceDetails = { ...evidenceDetails, [evidenceId]: '读取证据失败' };
-      }
-    } finally {
-      const next = new Set(evidenceBusy);
-      next.delete(evidenceId);
-      evidenceBusy = next;
-    }
-  }
-  function inspectionCitationSources(entries: ExecutionEvidence[] = []) {
-    const citations: Record<string, { title: string; href?: string }> = {};
-    for (const item of entries) {
-      citations[item.id] = {
-        title:
-          item.document_title || item.source || `证据 ${item.id.slice(0, 8)}`,
-        href: item.source_uri
-      };
-    }
-    return citations;
-  }
-  let openReports = new Set<string>();
-  function toggleReport(run: InspectionRun, open: boolean) {
-    const next = new Set(openReports);
-    if (open) {
-      next.add(run.id);
-      void loadRunEvidence(run);
-    } else next.delete(run.id);
-    openReports = next;
   }
 </script>
 
 <div class="task-history-list">
   <h3>
     {loaded ? `执行历史（已加载 ${history.length} 条）` : '执行历史'}
+    <button class="quiet-button" type="button" on:click={onEvents}
+      >查看全部事件</button
+    >
   </h3>
   {#if errorMessage}<p class="danger-text">
       {errorMessage}
@@ -145,11 +106,20 @@
           on:click={() => void loadHistory()}>重试</button
         >{/if}
     </p>{/if}
-  {#each history as run (run.id)}<article class="history-run">
+  {#each history as run (run.id)}
+    {@const origin = run.attempts?.find(
+      (item) => item.attempt === run.report_attempt
+    )}
+    <article class="history-run">
       <div>
         <strong
           >{statusLabel(run.status)}{run.partial ? ' · 部分报告' : ''}</strong
         >
+        {#if run.status === 'succeeded'}<button
+            type="button"
+            class="quiet-button"
+            on:click={() => onReport(run.id)}>查看报告</button
+          >{/if}
         <p>
           {run.trigger === 'schedule' ? '自动巡检' : '手动触发'} · 执行人 {run.executor_name ||
             run.triggered_by ||
@@ -157,107 +127,55 @@
         </p>
         <p>
           {new Date(run.window_start).toLocaleString()} · 工具调用 {run.tool_call_count ??
-            0} 次 · {levelLabel(run.result_level)}{run.notification_requested
-            ? ' · 已请求通知'
-            : ''}
+            0} 次 · {run.total_tokens ?? 0} Tokens
+          {#if run.status === 'succeeded'}
+            · {levelLabel(run.result_level)}{/if}
+          {#if run.notification_requested}
+            · {run.trigger === 'manual'
+              ? '建议通知（手动不投递）'
+              : '已请求通知'}{/if}
         </p>
-        {#if run.unchecked?.length}<details>
-            <summary>未核实项 · {run.unchecked.length}</summary>
+        {#if run.notification_reason && run.status === 'succeeded'}<p>
+            通知判断 · {run.notification_reason}
+          </p>{/if}
+        {#if run.attempts?.length}<details>
+            <summary>执行尝试 · {run.attempts.length}</summary>
             <ul>
-              {#each run.unchecked as item}<li>{item}</li>{/each}
+              {#each run.attempts as attempt (attempt.attempt)}<li>
+                  第 {attempt.attempt} 次 · {new Date(
+                    attempt.completed_at
+                  ).toLocaleString()} · {attempt.error_code === 'lease_expired'
+                    ? '租约过期'
+                    : attempt.error_code || '成功'} · 工具调用 {attempt.tool_call_count}
+                  次 · {attempt.total_tokens} Tokens
+                  {#if attempt.attempt === run.report_attempt}
+                    · 报告来源
+                  {:else}
+                    <InspectionAttemptDetails
+                      run={attempt}
+                      {statusLabel}
+                      {executableTargets}
+                    />
+                  {/if}
+                </li>{/each}
             </ul>
           </details>{/if}
-        {#if run.target_states?.length}
-          <details>
-            <summary>候选目标与采集记录</summary>
-            <ul>
-              {#each run.target_states as target (target.resource_id)}
-                <li>
-                  {executableTargets.find(
-                    (resource) => resource.id === target.resource_id
-                  )?.name ?? target.resource_id}
-                  · {statusLabel(target.status)}
-                  {#if target.execution_id}
-                    {#each target.evidence_ids ?? [] as id}
-                      <button
-                        type="button"
-                        class="secondary"
-                        disabled={evidenceBusy.has(id)}
-                        on:click={() =>
-                          readInspectionEvidence(target.execution_id ?? '', id)}
-                        >查看证据</button
-                      >
-                      {#if evidenceDetails[id]}<pre>{evidenceDetails[
-                            id
-                          ]}</pre>{/if}
-                    {/each}
-                  {/if}
-                </li>
-              {/each}
-            </ul>
-          </details>
+        {#if run.report_attempt}<p>
+            报告来自第 {run.report_attempt} 次尝试
+          </p>{/if}
+        {#if run.report_attempt || !run.attempts?.length || activeRun(run)}
+          {#key run.report_attempt ?? run.execution_ids?.join(',')}
+            <InspectionAttemptDetails
+              run={{
+                ...run,
+                target_states: origin?.target_states ?? run.target_states
+              }}
+              {statusLabel}
+              {executableTargets}
+            />
+          {/key}
         {/if}
-        {#if run.execution_ids?.length}
-          <details
-            on:toggle={(event) => {
-              if (event.currentTarget.open) void loadRunEvidence(run);
-            }}
-          >
-            <summary>执行证据</summary>
-            {#if runEvidence[run.id]}
-              <ul>
-                {#each runEvidence[run.id] as item (item.id)}
-                  <li>
-                    <button
-                      type="button"
-                      class="secondary"
-                      disabled={evidenceBusy.has(item.id)}
-                      on:click={() =>
-                        readInspectionEvidence(item.execution_id, item.id)}
-                      >{item.evidence_type === 'knowledge'
-                        ? '知识检索'
-                        : `调用工具 ${item.source}`} · {item.document_title ||
-                        statusLabel(item.status)}</button
-                    >
-                    <small>{item.id}</small>
-                    {#if evidenceDetails[item.id]}<pre>{evidenceDetails[
-                          item.id
-                        ]}</pre>{/if}
-                  </li>
-                {:else}
-                  <li>没有可读取的证据。</li>
-                {/each}
-              </ul>
-            {:else}
-              {#if evidenceBusy.has(run.id)}<p>
-                  正在加载证据目录…
-                </p>{:else}<button
-                  type="button"
-                  class="secondary"
-                  on:click={() => loadRunEvidence(run)}
-                  >{evidenceErrors[run.id]
-                    ? '重试加载证据目录'
-                    : '加载证据目录'}</button
-                >{/if}
-              {#if evidenceErrors[run.id]}<p class="danger-text">
-                  {evidenceErrors[run.id]}
-                </p>{/if}
-            {/if}
-          </details>
-        {/if}
-        {#if run.report_markdown}
-          <details
-            on:toggle={(event) => toggleReport(run, event.currentTarget.open)}
-          >
-            <summary>巡检报告</summary>
-            {#if openReports.has(run.id)}
-              <div class="inspection-report diagnosis-markdown">
-                {@html renderDiagnosisMarkdown(run.report_markdown, {
-                  citations: inspectionCitationSources(runEvidence[run.id])
-                })}
-              </div>{/if}
-          </details>
-        {/if}{#if run.error_message}<p class="danger-text">
+        {#if run.error_message}<p class="danger-text">
             {run.error_message}
           </p>{/if}
       </div>
@@ -278,9 +196,16 @@
 
 <style>
   .task-history-list {
+    width: min(100%, 100cqi - 12px);
+    position: sticky;
+    left: 0;
+    overflow-wrap: anywhere;
     padding: 0.7rem 0;
   }
   .task-history-list h3 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     margin: 0 1.25rem 0.55rem;
     font-size: 0.88rem;
   }
@@ -307,14 +232,6 @@
   .task-history-empty {
     padding: 0.8rem 1.25rem;
     margin: 0;
-  }
-  .inspection-report {
-    max-height: 16rem;
-    overflow: auto;
-    white-space: pre-wrap;
-    margin: 0.55rem 0 0;
-    color: var(--theme-fg-muted);
-    font: inherit;
   }
   .danger-text {
     color: var(--theme-danger);

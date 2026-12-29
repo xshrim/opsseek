@@ -32,7 +32,11 @@ func TestPackagesCoverApplicationAndEveryResourceKind(t *testing.T) {
 				t.Errorf("%s must include %s", pkg.Document.FrontMatter.Name, key)
 			}
 		}
-		for _, heading := range []string{"1. 目标与适用范围", "2. 安全与执行红线", "3. 输入与输出约定", "4. 标准执行工作流", "5. 判定规则与参考映射", "6. 输出报告建议"} {
+		headings := []string{"1. 目标与适用范围", "2. 安全与执行红线", "3. 输入与输出约定", "4. 标准执行工作流", "5. 判定规则与参考映射", "6. 输出报告建议"}
+		if strings.HasSuffix(pkg.Document.FrontMatter.Name, "-inspection-builtin") {
+			headings = []string{"适用范围", "巡检要点", "报告口径"}
+		}
+		for _, heading := range headings {
 			if !strings.Contains(pkg.Document.Body, "\n## "+heading+"\n") {
 				t.Errorf("%s must document %s", pkg.Document.FrontMatter.Name, heading)
 			}

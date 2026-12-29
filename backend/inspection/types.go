@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"opsseek/backend/engine"
 	"opsseek/backend/notification"
 	"opsseek/backend/pagination"
 )
@@ -28,7 +29,7 @@ const (
 	ResultCritical = "critical"
 )
 
-// MaxResultLevel preserves the highest inspection result level across batches and attempts.
+// MaxResultLevel preserves the highest inspection result level across failed attempts.
 func MaxResultLevel(left, right string) string {
 	levels := []string{ResultNormal, ResultNotice, ResultWarning, ResultCritical}
 	if slices.Index(levels, right) > slices.Index(levels, left) {
@@ -38,8 +39,9 @@ func MaxResultLevel(left, right string) string {
 }
 
 type EventFilter struct {
-	Query, Content, Task string
-	Levels               []string
+	Query, Content, Task, TaskID, EventID string
+	From, To                              *time.Time
+	Levels                                []string
 }
 
 type RunFilter struct {
@@ -49,7 +51,7 @@ type RunFilter struct {
 
 // Task defines a scheduled AI inspection. Description is optional, but when
 // present it is the highest-priority business instruction for the execution.
-type TaskFilter struct{ Query, Name, Schedule, Status, Target string }
+type TaskFilter struct{ TaskID, Query, Name, Schedule, Status, Target string }
 type TaskPatch struct {
 	RefreshVersions      bool               `json:"refresh_versions"`
 	Revision             *int64             `json:"revision"`
@@ -124,12 +126,18 @@ func (p TaskPatch) apply(v Task) Task {
 	}
 	if p.TimeoutSeconds != nil {
 		v.TimeoutSeconds = *p.TimeoutSeconds
-		v.Timeout = time.Duration(*p.TimeoutSeconds) * time.Second
 	}
 	return v
 }
 
+type TaskRunSummary struct {
+	ID          string    `json:"id"`
+	WindowStart time.Time `json:"window_start"`
+	Status      string    `json:"status"`
+}
+
 type Task struct {
+	LastRun              *TaskRunSummary `json:"last_run,omitempty"`
 	debugTaskID          string
 	Revision             int64             `json:"revision"`
 	ID                   string            `json:"id"`
@@ -150,7 +158,6 @@ type Task struct {
 	ExpertGroupVersionID string            `json:"expert_group_version_id,omitempty"`
 	SkillID              string            `json:"skill_id,omitempty"`
 	SkillVersionID       string            `json:"skill_version_id,omitempty"`
-	Timeout              time.Duration     `json:"-"`
 	TimeoutSeconds       int               `json:"timeout_seconds"`
 	Retries              int               `json:"retries"`
 	MaxToolCalls         int               `json:"max_tool_calls"`
@@ -158,6 +165,8 @@ type Task struct {
 	CreatedBy            string            `json:"created_by,omitempty"`
 	UpdatedBy            string            `json:"updated_by,omitempty"`
 }
+
+func (t Task) Timeout() time.Duration { return time.Duration(t.TimeoutSeconds) * time.Second }
 
 // RunApplication records only the identity and allowed locators needed for this run.
 type RunApplication struct {
@@ -174,19 +183,34 @@ type RunBinding struct {
 	Locator    map[string]any `json:"locator,omitempty"`
 }
 
+type AttemptSummary struct {
+	TargetStates  []TargetState `json:"target_states,omitempty"`
+	ExecutionIDs  []string      `json:"execution_ids,omitempty"`
+	EvidenceIDs   []string      `json:"evidence_ids,omitempty"`
+	ToolCallCount int           `json:"tool_call_count"`
+	TotalTokens   int64         `json:"total_tokens"`
+	ResultLevel   string        `json:"result_level,omitempty"`
+	Unchecked     []string      `json:"unchecked,omitempty"`
+	Attempt       int           `json:"attempt"`
+	ErrorCode     string        `json:"error_code"`
+	CompletedAt   time.Time     `json:"completed_at"`
+}
 type Run struct {
-	ExecutorName          string           `json:"executor_name,omitempty"`
-	TriggeredBy           string           `json:"triggered_by,omitempty"`
-	Applications          []RunApplication `json:"-"`
-	Attempt               int              `json:"-"`
-	ID                    string           `json:"id"`
-	TaskID                string           `json:"task_id"`
-	TaskName              string           `json:"task_name,omitempty"`
-	ScopeID               string           `json:"scope_id"`
-	Trigger               string           `json:"trigger"`
-	Status                string           `json:"status"`
-	WindowStart           time.Time        `json:"window_start"`
-	WindowEnd             time.Time        `json:"window_end"`
+	ReportEvidence []engine.EvidenceReference `json:"-"`
+	ExecutorName   string                     `json:"executor_name,omitempty"`
+	TriggeredBy    string                     `json:"triggered_by,omitempty"`
+	Applications   []RunApplication           `json:"-"`
+	Attempt        int                        `json:"-"`
+	ID             string                     `json:"id"`
+	TaskID         string                     `json:"task_id"`
+	TaskName       string                     `json:"task_name,omitempty"`
+	ScopeID        string                     `json:"scope_id"`
+	Trigger        string                     `json:"trigger"`
+	Status         string                     `json:"status"`
+	WindowStart    time.Time                  `json:"window_start"`
+
+	ReportAttempt         int              `json:"report_attempt,omitempty"`
+	Attempts              []AttemptSummary `json:"attempts,omitempty"`
 	Unchecked             []string         `json:"unchecked"`
 	ReportMarkdown        string           `json:"report_markdown,omitempty"`
 	ResultLevel           string           `json:"result_level"`
@@ -219,6 +243,8 @@ type Job struct {
 }
 
 type ExecutionResult struct {
+	ReportAttempt         int
+	AllowPreviousReport   bool
 	ReportMarkdown        string
 	ResultLevel           string
 	NotificationRequested bool
@@ -260,13 +286,17 @@ type RunCursor struct {
 }
 
 type Summary struct {
-	TaskCount          int `json:"task_count"`
-	ActiveTaskCount    int `json:"active_task_count"`
-	TodayQueuedRuns    int `json:"today_queued_runs"`
-	TodayRunCount      int `json:"today_run_count"`
-	TodaySucceededRuns int `json:"today_succeeded_runs"`
-	TodayFailedRuns    int `json:"today_failed_runs"`
-	TodayEventCount    int `json:"today_event_count"`
+	LatestEventID      string                     `json:"latest_event_id"`
+	LastRuns           map[string]*TaskRunSummary `json:"last_runs,omitempty"`
+	TodayStart         time.Time                  `json:"today_start"`
+	TomorrowStart      time.Time                  `json:"tomorrow_start"`
+	TaskCount          int                        `json:"task_count"`
+	ActiveTaskCount    int                        `json:"active_task_count"`
+	TodayQueuedRuns    int                        `json:"today_queued_runs"`
+	TodayRunCount      int                        `json:"today_run_count"`
+	TodaySucceededRuns int                        `json:"today_succeeded_runs"`
+	TodayFailedRuns    int                        `json:"today_failed_runs"`
+	TodayEventCount    int                        `json:"today_event_count"`
 }
 
 type NotificationChannelPatch struct {
@@ -300,15 +330,10 @@ type NotificationRulePatch struct {
 	Name             *string                `json:"name"`
 	Status           *string                `json:"status"`
 	Conditions       *[]RuleCondition       `json:"conditions"`
-	ConditionMatch   *string                `json:"condition_match"`
 	ActiveDays       *[]string              `json:"active_days"`
 	ActiveDates      *[]string              `json:"active_dates"`
 	ActiveStart      *string                `json:"active_start"`
 	ActiveEnd        *string                `json:"active_end"`
-	Priority         *int                   `json:"priority"`
-	SubjectTemplate  *string                `json:"subject_template"`
-	BodyTemplate     *string                `json:"body_template"`
-	ChannelIDs       *[]string              `json:"channel_ids"`
 	ChannelTemplates *[]RuleChannelTemplate `json:"channel_templates"`
 }
 
@@ -322,9 +347,6 @@ func (p NotificationRulePatch) apply(v NotificationRule) NotificationRule {
 	if p.Conditions != nil {
 		v.Conditions = *p.Conditions
 	}
-	if p.ConditionMatch != nil {
-		v.ConditionMatch = *p.ConditionMatch
-	}
 	if p.ActiveDays != nil {
 		v.ActiveDays = *p.ActiveDays
 	}
@@ -337,23 +359,8 @@ func (p NotificationRulePatch) apply(v NotificationRule) NotificationRule {
 	if p.ActiveEnd != nil {
 		v.ActiveEnd = *p.ActiveEnd
 	}
-	if p.Priority != nil {
-		v.Priority = *p.Priority
-	}
-	if p.SubjectTemplate != nil {
-		v.SubjectTemplate = *p.SubjectTemplate
-	}
-	if p.BodyTemplate != nil {
-		v.BodyTemplate = *p.BodyTemplate
-	}
-	if p.ChannelIDs != nil {
-		v.ChannelIDs = *p.ChannelIDs
-	}
 	if p.ChannelTemplates != nil {
 		v.ChannelTemplates = *p.ChannelTemplates
-	}
-	if p.ChannelIDs != nil && p.ChannelTemplates == nil {
-		v.ChannelTemplates = slices.DeleteFunc(slices.Clone(v.ChannelTemplates), func(c RuleChannelTemplate) bool { return !slices.Contains(v.ChannelIDs, c.ChannelID) })
 	}
 	return v
 }
@@ -364,23 +371,17 @@ type NotificationRule struct {
 	Name             string                `json:"name"`
 	Status           string                `json:"status"`
 	Conditions       []RuleCondition       `json:"conditions"`
-	ConditionMatch   string                `json:"condition_match"`
 	ActiveDays       []string              `json:"active_days"`
 	ActiveDates      []string              `json:"active_dates"`
 	ActiveStart      string                `json:"active_start,omitempty"`
 	ActiveEnd        string                `json:"active_end,omitempty"`
-	Priority         int                   `json:"priority"`
-	SubjectTemplate  string                `json:"subject_template"`
-	BodyTemplate     string                `json:"body_template"`
-	ChannelIDs       []string              `json:"channel_ids"`
 	ChannelTemplates []RuleChannelTemplate `json:"channel_templates"`
 	Inherited        bool                  `json:"inherited,omitempty"`
 	CreatedBy        string                `json:"created_by,omitempty"`
 	UpdatedBy        string                `json:"updated_by,omitempty"`
 }
 
-// RuleCondition applies an operator to task scope type, task label, or result
-// level. Values match either any or all entries according to ValueMatch.
+// RuleCondition matches one field of an eligible scheduled event.
 type RuleCondition struct {
 	JoinWithPrevious string   `json:"join_with_previous,omitempty"`
 	Field            string   `json:"field"`

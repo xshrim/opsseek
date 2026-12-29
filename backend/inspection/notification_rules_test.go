@@ -8,7 +8,7 @@ import (
 )
 
 func TestRuleConditionsUseExplicitValueAndConditionRelations(t *testing.T) {
-	rule := NotificationRule{ConditionMatch: "all", Conditions: []RuleCondition{
+	rule := NotificationRule{Conditions: []RuleCondition{
 		{Field: "scope", Operator: "equals", Values: []string{"project", "team"}, ValueMatch: "any"},
 		{Field: "labels", LabelKey: "env", Operator: "not_equals", Values: []string{"dev", "test"}, ValueMatch: "all"},
 		{Field: "level", Operator: "equals", Values: []string{ResultWarning, ResultCritical}, ValueMatch: "any"},
@@ -66,7 +66,11 @@ func TestEventTemplateFields(t *testing.T) {
 	}
 	for key := range fields {
 		c, err := normalizeRuleCondition(RuleCondition{Field: key, Operator: "equals", Values: []string{event.fields()[key]}})
-		if err != nil || !ruleMatches(NotificationRule{Conditions: []RuleCondition{c}}, event) {
+		if key == "notify" || key == "status" || key == "trigger" {
+			if err == nil {
+				t.Fatal(key)
+			}
+		} else if err != nil || !ruleMatches(NotificationRule{Conditions: []RuleCondition{c}}, event) {
 			t.Fatalf("field %s: %v", key, err)
 		}
 		if validateNotificationTemplate("body", "{{"+key+"}}") != nil {

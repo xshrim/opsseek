@@ -3,13 +3,14 @@
   border-radius: 7px;
 }
 
-.access-page .access-state {
-  min-height: 180px;
-}
-
 /* Feature styles migrated from app.css. */
 .access-page {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  gap: 14px;
+  color: var(--theme-fg);
   margin-top: var(--page-content-top-gap);
 }
 
@@ -17,6 +18,8 @@
  * AccessPage; this surface only composes the three management collections. */
 .access-management-workbench {
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
   gap: 16px;
 }
 .access-workbench-toolbar {
@@ -193,8 +196,15 @@
   align-items: flex-start;
 }
 .access-accordion-panel {
+  display: flex;
+  flex-direction: column;
+  flex: none;
   min-width: 0;
   overflow: hidden;
+}
+.access-accordion-panel:has(> .access-accordion-content) {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .access-accordion-heading {
   display: flex;
@@ -248,9 +258,15 @@
   transform: rotate(180deg);
 }
 .access-accordion-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
   padding: 0 16px 16px;
 }
 .access-organization-content {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
   padding-top: 14px;
 }
 .access-audit-toolbar {
@@ -267,8 +283,12 @@
   align-items: center;
   gap: 5px;
 }
-.access-audit-list {
-  overflow-x: auto;
+.access-audit-list,
+.access-role-cards,
+.access-scope-team-list {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 .access-audit-load-more {
   margin: 10px;
@@ -305,6 +325,9 @@
   font-size: 10px;
 }
 .access-audit-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   min-height: 36px;
   color: var(--theme-fg-muted);
   background: var(--theme-bg-subtle);
@@ -486,6 +509,8 @@
 /* Scheme A: scope tree on the left, deduplicated member management on the right. */
 .access-scope-desk {
   display: grid;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(230px, 1fr) minmax(0, 3fr);
   gap: 16px;
   align-items: stretch;
@@ -496,7 +521,13 @@
   overflow: hidden;
 }
 .access-scope-tree {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
+}
+.access-scope-tree-head,
+.access-user-desk-head {
+  flex: none;
 }
 .access-scope-tree-head,
 .access-user-desk-head {
@@ -728,10 +759,15 @@
 }
 .access-project-strip {
   display: flex;
-  flex-wrap: wrap;
+  flex: none;
+  overflow-x: auto;
+  overflow-y: hidden;
   gap: 4px 8px;
   padding: 8px 16px;
   border-bottom: 1px solid var(--theme-divider);
+}
+.access-project-strip > * {
+  flex-shrink: 0;
 }
 .access-project-chip {
   display: flex;
@@ -788,13 +824,36 @@
 }
 @media (max-width: 760px) {
   .access-scope-desk {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 2fr);
+    gap: 8px;
   }
-  .access-scope-tree {
-    min-height: 0;
+  .access-role-cards {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .access-user-desk {
-    min-height: 560px;
+}
+@media (max-width: 760px), (max-height: 660px) {
+  .access-page {
+    margin-top: 8px;
+    gap: 6px;
+  }
+  .access-accordion-heading,
+  .access-scope-tree-head {
+    min-height: 40px;
+    height: 40px;
+    padding: 3px 10px;
+  }
+  .access-accordion-heading > span > small {
+    display: none;
+  }
+  .access-accordion-content {
+    padding: 0 6px 6px;
+  }
+  .access-organization-content {
+    padding-top: 6px;
+  }
+  .access-scope-root {
+    padding: 4px 10px;
   }
 }
 @container (max-width: 610px) {
@@ -814,6 +873,33 @@
   }
   .access-user-desk-actions .search-input-shell {
     flex: 1 1 180px;
+  }
+}
+@container (max-width: 480px) {
+  .access-user-desk-head {
+    padding: 5px 8px;
+    gap: 4px;
+  }
+  .access-user-desk-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .access-user-desk-actions {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  .access-user-desk-actions > button {
+    flex: none;
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+  .access-user-desk-actions > button > span {
+    display: none;
+  }
+  .access-project-strip {
+    padding: 3px 8px;
   }
 }
 .access-view-switcher {
@@ -1011,10 +1097,6 @@
   margin-top: 4px;
   color: var(--theme-fg-muted);
   font-size: 11px;
-}
-.access-page {
-  gap: 14px;
-  color: var(--theme-fg);
 }
 .access-filterbar,
 .access-filter-copy,
@@ -1915,19 +1997,8 @@
   color: var(--theme-fg-muted);
 }
 
-/* Member permissions stay readable without making the table a nested scroll container. */
-.access-member-table {
-  min-height: 0;
-  flex: 1 1 auto;
-  overflow: visible;
-}
-.expandable-table-container.access-member-table .expandable-table-scroll {
-  min-height: 0;
-  overflow-x: visible;
-  overflow-y: visible;
-}
 .access-member-table .expandable-table {
-  min-width: 100%;
+  min-width: 650px;
   table-layout: fixed;
 }
 .access-member-table .expandable-table th,
@@ -2164,11 +2235,6 @@
 }
 .permission-card.permission-project .permission-card-object small {
   color: var(--theme-scope-project-fg);
-}
-@media (max-width: 1050px) {
-  .access-member-table {
-    overflow: visible;
-  }
 }
 @media (max-width: 760px) {
   .access-user-details {

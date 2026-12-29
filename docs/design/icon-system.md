@@ -20,6 +20,7 @@
 | Lucide | `lucide:<name>` | `lucide:Cpu` |
 | simple-icons | `iconify:simple-icons:<name>` | `iconify:simple-icons:github` |
 | theSVG | `iconify:thesvg:<name>` | `iconify:thesvg:openai-chatgpt` |
+| MingCute | `iconify:mingcute:<name>` | `iconify:mingcute:openai-fill` |
 | 本地图片 | 现有 `data:image/...` | `data:image/png;base64,...` |
 
 所有默认值和持久化图标值都直接使用命名空间形式，不保留无前缀或 `brand:` 解析分支。资源目录中历史上的 `application`、`metrics` 等语义图标键也会在迁移时转换为对应的 `lucide:` 或 `iconify:` 值。命名空间只作用于保存到图标字段的值，不改变 `provider_type`、资源 `kind` 或显示名称。
@@ -29,9 +30,11 @@
 `frontend/src/lib/iconifyIcons.ts` 是引入图标的唯一注册表。每个实际使用的图标只增加一个静态导入和一条注册项：
 
 - simple-icons 使用命名导入，并保存品牌的 `path`。
-- theSVG 使用单图标模块，并保存 Iconify 的 `body`、尺寸等数据。
-- `IconValue.svelte` 根据注册项来源渲染 simple-icons path 或 theSVG SVG body。
-- `BrandIcon.svelte`、`ResourceBrandIcon.svelte`、`ProviderBrandIcon.svelte` 和 `IconPicker.svelte` 共享这张注册表。
+- theSVG 和 MingCute 使用单图标模块，并保存 Iconify 的 `body`、尺寸等数据。
+- `IconValue.svelte` 根据注册项来源渲染 simple-icons path 或 Iconify SVG body。
+- OpenAI 使用 `thesvg:openai-chatgpt`，OpenAI 兼容使用 `mingcute:openai-fill`，便于在渠道列表和模型菜单中区分。
+- `BrandIcon.svelte`、`ResourceBrandIcon.svelte`、`IconValue.svelte` 和 `IconPicker.svelte` 共享这张注册表。
+- AI 渠道由 `provider_type` 映射品牌图标。可用模型接口只需向诊断和巡检提供渠道类型，模型选择器按渠道分组展示图标，选中结果使用所选渠道的图标。迁移 0013 删除 `providers.config` 中的 `icon` 并禁止重新写入，回退只解除约束。
 
 不要导入完整的图标 JSON，不要根据用户输入动态加载任意图标，也不要让浏览器运行时访问 Iconify CDN。新增图标属于构建时变更，需要重新构建前端后才会出现在图标选择器中。
 
@@ -40,7 +43,7 @@
 `IconPicker.svelte` 提供三个分类：
 
 - 通用图标：Lucide 图标，选择后保存为 `lucide:<name>`。
-- 引入图标：已注册的 simple-icons 和 theSVG 图标，选择后保存为对应的 `iconify:` 值。
+- 引入图标：已注册的 simple-icons、theSVG 和 MingCute 图标，选择后保存为对应的 `iconify:` 值。
 - 本地图片：通过文件选择器读取为现有 `data:image/...` 值。
 
 搜索支持 Lucide 名称、图标名称、别名和注册值。只有已注册的引入图标会显示在引入图标列表中。
@@ -55,6 +58,6 @@ simple-icons 和 theSVG 单色图标统一使用 `currentColor` 或外层 `color
 
 - `lucide-svelte`：通用 UI 图标。
 - `simple-icons`：已使用的品牌图标，按需命名导入。
-- `@iconify/svelte` 与 `@iconify-icons/thesvg`：theSVG 单色补充图标，按需单图标导入。
+- `@iconify/svelte` 与 `@iconify-icons/thesvg`、`@iconify-icons/mingcute`：按需导入单色图标，随前端本地打包。
 
 各依赖的许可证和品牌商标声明随 npm 包保留。新增品牌前应确认图标存在于目标集合，并避免用相近品牌替代缺失图标；确实缺少时使用明确的文字字标或通用 fallback。

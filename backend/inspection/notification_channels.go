@@ -131,7 +131,29 @@ func (s *store) DeleteConfiguredChannel(ctx context.Context, id, scopeID string)
 	}
 	return nil
 }
+
+// Every worker and channel test shares one atomic reservation per send.
+func reserveChannel(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, id string) (bool, error) {
+	var attempts int
+	err := q.QueryRow(ctx, `INSERT INTO notification_channel_limits AS limits(channel_id,scope_id,window_started_at,attempts)
+ SELECT id,scope_id,date_trunc('minute',now()),1 FROM notification_channels WHERE id=$1
+ ON CONFLICT(channel_id) DO UPDATE SET
+ attempts=CASE WHEN limits.window_started_at<excluded.window_started_at THEN 1 ELSE limits.attempts+1 END,
+ window_started_at=excluded.window_started_at
+ WHERE limits.window_started_at<excluded.window_started_at OR
+ (limits.window_started_at=excluded.window_started_at AND limits.attempts<(SELECT rate_limit_per_minute FROM notification_channels WHERE id=$1))
+ RETURNING attempts`, id).Scan(&attempts)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, mapError(err)
+}
 func (s *store) ReserveChannelTest(ctx context.Context, id string) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO notification_channel_test_limits(channel_id,scope_id,window_started_at,attempts) SELECT id,scope_id,now(),1 FROM notification_channels WHERE id=$1::text ON CONFLICT(channel_id) DO UPDATE SET attempts=notification_channel_test_limits.attempts+1`, id)
-	return mapError(err)
+	ok, err := reserveChannel(ctx, s.pool, id)
+	if err == nil && !ok {
+		return ErrChannelLimit
+	}
+	return err
 }

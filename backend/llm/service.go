@@ -154,10 +154,11 @@ type AvailableModel struct {
 	Capabilities        []string `json:"capabilities"`
 }
 type AvailableProvider struct {
-	ID      string           `json:"provider_id"`
-	Name    string           `json:"name"`
-	Models  []AvailableModel `json:"models"`
-	Default bool             `json:"default"`
+	ProviderType string           `json:"provider_type"`
+	ID           string           `json:"provider_id"`
+	Name         string           `json:"name"`
+	Models       []AvailableModel `json:"models"`
+	Default      bool             `json:"default"`
 }
 
 func (s *Service) Available(ctx context.Context, scopeID string, purpose Purpose) ([]AvailableProvider, error) {
@@ -179,7 +180,10 @@ func (s *Service) Available(ctx context.Context, scopeID string, purpose Purpose
 				}
 			}
 			if len(models) > 0 {
-				items = append(items, AvailableProvider{ID: provider.ID, Name: provider.Name, Models: models, Default: binding.ProviderID == provider.ID})
+				items = append(items, AvailableProvider{
+					ID: provider.ID, Name: provider.Name, ProviderType: provider.Config.ProviderType,
+					Models: models, Default: binding.ProviderID == provider.ID,
+				})
 			}
 		}
 		return items, nil
@@ -239,9 +243,6 @@ func (s *Service) CreateProvider(ctx context.Context, input ProviderInput) (Prov
 	if input.Name == "" || !allowsExactScope(ctx, input.ScopeID) {
 		return Provider{}, authorization.ErrForbidden
 	}
-	if input.Config.Icon == "" {
-		input.Config.Icon = "lucide:Bot"
-	}
 	if err := validateProviderConfig(input.Config); err != nil {
 		return Provider{}, err
 	}
@@ -296,11 +297,6 @@ func (s *Service) UpdateProvider(ctx context.Context, id string, patch ProviderP
 	}
 	if patch.Config != nil {
 		config := patch.Config.apply(current.Config)
-		if config.Icon == "" {
-			icon := "lucide:Bot"
-			patch.Config.Icon = &icon
-			config.Icon = icon
-		}
 		if err := validateProviderConfig(config); err != nil {
 			return Provider{}, err
 		}

@@ -1,26 +1,42 @@
 <script lang="ts">
-  import { renderDiagnosisMarkdown } from '../diagnosis/diagnosisMarkdown';
-  let expanded = '';
-  import { api, type InspectionEvent, type ListResult } from '../../lib/api';
   import { onDestroy } from 'svelte';
+  import { ArrowUpRight, RefreshCw, X } from 'lucide-svelte';
+  import { renderDiagnosisMarkdown } from '../diagnosis/diagnosisMarkdown';
+  import { api, type InspectionEvent } from '../../lib/api';
+  import ClearFilters from '../../components/ClearFilters.svelte';
   import CountFilter from '../../components/CountFilter.svelte';
   import SearchInput from '../../components/SearchInput.svelte';
   import { freeSearchQuery } from '../../components/searchInput';
-  import LoadMore from '../../components/LoadMore.svelte';
-  import EmptyState from '../../components/EmptyState.svelte';
+  import ExpandableTable from '../../components/ExpandableTable.svelte';
+  import Pagination from '../../components/Pagination.svelte';
+  import TimeRangePicker from '../../components/TimeRangePicker.svelte';
+  import {
+    localTimestamp,
+    timeRangeParams,
+    type TimeRange
+  } from '../../components/timeRange';
+  import { pageSizePreference } from '../../lib/paginationPreferences';
+  import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
   export let scopeId: string;
   export let onError: (message: string) => void;
   export let levelLabel: (level: string) => string;
   export let describeError: (error: unknown, fallback: string) => string;
-  export function refresh() {
-    if (!eventLoading) return loadEventPage(false, true);
-  }
-  let events: InspectionEvent[] = [];
-  let eventCursor: string | undefined;
-  let eventHasMore = false;
-  let eventLoading = false;
-  let eventError = '';
-  let eventPageGeneration = 0;
+  export let onTask: (id: string, name: string) => void = () => {};
+  export let pending = false;
+  export let active = true;
+  const columns: ReadonlyTableColumn[] = [
+    { key: 'ctime', label: '完成时间 ↓', width: '164px' },
+    { key: 'task', label: '任务名称' },
+    { key: 'scope', label: '所属范围', width: '14%' },
+    { key: 'trigger', label: '触发方式', width: '76px' },
+    { key: 'actor', label: '执行人', width: '10%' },
+    { key: 'level', label: '事件级别', width: '80px' },
+    { key: 'duration', label: '执行耗时', width: '90px', align: 'right' },
+    { key: 'unchecked', label: '未核实项', width: '80px', align: 'right' },
+    { key: 'notify', label: '通知意向', width: '90px' },
+    { key: 'actions', label: '操作', width: '100px', align: 'right' }
+  ];
+  const scopeLabels = { platform: '平台', team: '团队', project: '项目' };
   const levels = ['critical', 'warning', 'notice', 'normal'];
   $: levelLabels = Object.fromEntries(
     levels.map((level) => [level, levelLabel(level)])
@@ -32,276 +48,314 @@
   let selectedLevels: string[] = [];
   let query = '';
   let fields: Record<string, string> = {};
+
+  let events: InspectionEvent[] = [];
+  let linked: { id: string; name: string; eventId?: string } | undefined;
+  let range: TimeRange = null;
+  let bounds: { from?: string; to?: string } = {};
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let generation = 0;
+  let loading = false;
+  let error = '';
+  let cursors: (string | undefined)[] = [undefined];
+  let next: string | undefined;
+  let page = 1;
+  let tableKey = 0;
+  $: hasFilters = Boolean(linked || query || selectedLevels.length || range);
+  $: if (scopeId && $pageSizePreference) restart();
   onDestroy(() => {
     clearTimeout(timer);
-    eventPageGeneration++;
+    generation++;
   });
-  $: if (scopeId) void loadEventPage();
-  function changeLevels(values: string[]) {
-    selectedLevels = values;
-    void loadEventPage();
+  export function revisit() {
+    if (!loading && (pending || error)) restart();
   }
-  function scheduleSearch(values: Record<string, string>) {
-    fields = values;
+  function restart(debounce = false) {
     clearTimeout(timer);
-    eventPageGeneration++;
-    eventLoading = true;
-    eventHasMore = false;
-    eventCursor = undefined;
-    eventError = '';
-    timer = setTimeout(() => void loadEventPage(), 240);
+    generation++;
+    loading = true;
+    events = [];
+    error = '';
+    page = 1;
+    next = undefined;
+    cursors = [undefined];
+    const params = timeRangeParams(range);
+    // Keep the same window when paging back through a relative time range.
+    if (params.recentSeconds) {
+      const now = Math.floor(Date.now() / 1000) * 1000;
+      bounds = {
+        from: new Date(now - (params.recentSeconds - 1) * 1000).toISOString(),
+        to: new Date(now).toISOString()
+      };
+    } else bounds = { from: params.from, to: params.to };
+    if (debounce) timer = setTimeout(() => void loadPage(1), 240);
+    else void loadPage(1);
   }
-  async function loadEventPage(append = false, background = false) {
-    if (append && eventLoading) return;
-    const generation = ++eventPageGeneration;
-    clearTimeout(timer);
-    const cursor = append ? eventCursor : undefined;
-    eventLoading = true;
-    eventError = '';
-    if (!append && !background) {
-      events = [];
-      eventCursor = undefined;
-      eventHasMore = false;
-    }
+  export function show(filter?: typeof linked, time: TimeRange = null) {
+    linked = filter;
+    range = time;
+    query = '';
+    fields = {};
+    selectedLevels = [];
+    restart();
+  }
+  async function loadPage(target: number) {
+    const request = ++generation;
+    loading = true;
+    error = '';
+    const cursor = target > page ? next : cursors[target - 1];
+    const hadPending = pending;
     try {
-      const page: ListResult<InspectionEvent> = await api.inspectionEvents(
-        scopeId,
-        {
-          q: freeSearchQuery(query, searchOptions),
-          content: fields.content,
-          task: fields.task,
-          levels: selectedLevels,
-          cursor
-        }
-      );
-      if (generation !== eventPageGeneration) return;
-      const merged = append
-        ? new Map(events.map((event) => [event.id, event]))
-        : new Map<string, InspectionEvent>();
-      for (const event of page.items) merged.set(event.id, event);
-      events = [...merged.values()];
-      eventCursor = page.next ?? undefined;
-      eventHasMore = page.has_more;
-    } catch (error) {
-      if (generation === eventPageGeneration) {
-        eventError = describeError(error, '巡检事件加载失败');
-        onError(eventError);
-      }
+      const result = await api.inspectionEvents(scopeId, {
+        q: freeSearchQuery(query, searchOptions),
+        task: fields.task,
+        content: fields.content,
+        taskId: linked?.id,
+        eventId: linked?.eventId,
+        levels: selectedLevels,
+        ...bounds,
+        cursor,
+        limit: $pageSizePreference
+      });
+      if (request !== generation) return;
+      events = result.items;
+      page = target;
+      cursors[page - 1] = cursor;
+      next = result.has_more ? (result.next ?? undefined) : undefined;
+      tableKey++;
+      if (target === 1 && hadPending) pending = false;
+    } catch (cause) {
+      if (request !== generation) return;
+      error = describeError(cause, '巡检事件加载失败');
+      onError(error);
     } finally {
-      if (generation === eventPageGeneration) eventLoading = false;
+      if (request === generation) loading = false;
     }
   }
 </script>
 
-<section class="panel inspection-events">
-  <div class="panel-heading inspection-event-heading">
-    <div class="inspection-heading-copy">
-      <h2>巡检事件 <small>EVENTS</small></h2>
-      <p>已加载 {events.length} 条<span>巡检事件</span></p>
-    </div>
+<div
+  class="inspection-view inspection-events"
+  id="inspection-events"
+  role="tabpanel"
+  aria-labelledby="inspection-events-tab"
+  hidden={!active}
+>
+  <div class="inspection-tools inspection-event-heading">
+    <ClearFilters active={hasFilters} onClear={() => show()} />
     <SearchInput
       bind:value={query}
       width="100%"
       height="35px"
-      placeholder="搜索事件"
+      placeholder="搜索任务或结果内容"
       ariaLabel="搜索巡检事件"
       fieldSearchable
       fieldOptions={searchOptions}
       fieldValues={fields}
-      on:fields={(event) => scheduleSearch(event.detail)}
-    />
+      on:fields={(event) => {
+        fields = event.detail;
+        restart(true);
+      }}
+    >
+      <svelte:fragment slot="prefix">
+        {#if linked}
+          <button
+            type="button"
+            class="linked-event"
+            aria-label="取消关联筛选"
+            data-tooltip={linked.name}
+            on:click|preventDefault={() => {
+              linked = undefined;
+              restart();
+            }}
+          >
+            <span>{linked.eventId ? '报告' : '任务'} · {linked.name}</span><X
+              size={12}
+            />
+          </button>
+        {/if}
+      </svelte:fragment>
+    </SearchInput>
+    <div class="searchable-heading-actions">
+      <button
+        class="secondary"
+        type="button"
+        disabled={loading}
+        on:click={() => restart()}
+        data-tooltip="刷新巡检事件"
+        aria-label="刷新巡检事件"
+        ><RefreshCw size={15} class={loading ? 'spin' : ''} /><span>刷新</span
+        ></button
+      >
+    </div>
     <CountFilter
       ariaLabel="事件级别"
       options={levels}
       labels={levelLabels}
       selected={selectedLevels}
-      onChange={changeLevels}
+      onChange={(values) => {
+        selectedLevels = values;
+        restart();
+      }}
+    />
+    <TimeRangePicker
+      value={range}
+      ariaLabel="选择事件完成时间范围"
+      on:change={(event) => {
+        range = event.detail;
+        restart();
+      }}
     />
   </div>
-  <div class="table-list event-list">
-    {#if events.length}
-      {#each events as event (event.id)}
-        <article class="list-row event-row">
-          <button
-            class="event-summary"
-            aria-expanded={expanded === event.id}
-            on:click={() => (expanded = expanded === event.id ? '' : event.id)}
+  {#key tableKey}
+    <ExpandableTable
+      {columns}
+      rows={events}
+      rowLabel={(row) => row.task + ' 的事件'}
+      initialExpandedId={linked?.eventId}
+      expandable
+      singleExpand
+      fillPanel
+      emptyRowBorder={false}
+      emptyText={loading
+        ? '正在加载巡检事件…'
+        : error ||
+          (hasFilters ? '没有匹配的巡检事件。' : '当前范围暂无巡检事件。')}
+    >
+      <svelte:fragment slot="cell" let:row={item} let:column>
+        {#if column.key === 'ctime'}{localTimestamp(
+            new Date(item.ctime)
+          ).replace('T', ' ')}
+        {:else if column.key === 'task'}<strong>{item.task}</strong>
+        {:else if column.key === 'scope'}{scopeLabels[item.scope]} · {item.sname ||
+            item.sid}
+        {:else if column.key === 'trigger'}{item.trigger === 'manual'
+            ? '手动'
+            : '定时'}
+        {:else if column.key === 'actor'}{item.actor || item.uid || '未知'}
+        {:else if column.key === 'level'}<span
+            class="inspection-severity {item.level}"
+            >{levelLabel(item.level)}</span
           >
-            <strong>{event.task}</strong>
-            <span class="event-level {event.level}"
-              >{levelLabel(event.level)}</span
-            >
-            <small
-              >{new Date(event.ctime).toLocaleString()} · {event.trigger ===
-              'manual'
-                ? '手动'
-                : '定时'}{event.unchecked.length
-                ? ' · ' + event.unchecked.length + ' 项未核实'
-                : ''}</small
-            >
-          </button>
-          {#if expanded === event.id}
-            <div class="diagnosis-markdown">
-              {@html renderDiagnosisMarkdown(event.content)}
-            </div>
-            {#if event.unchecked.length}<strong>未核实项</strong>
-              <ul>
-                {#each event.unchecked as item}<li>{item}</li>{/each}
-              </ul>{/if}
-            <p>
-              {{ platform: '平台', team: '团队', project: '项目' }[event.scope]} ·
-              {event.sname} · {event.actor || event.uid}{event.actor &&
-              event.uid
-                ? ` (${event.uid})`
-                : ''} · {event.duration} ms · {event.status === 'succeeded'
-                ? '成功'
-                : event.status} · {event.notify ? '已请求通知' : '未请求通知'} · {event.reason}
-            </p>
-          {/if}
-        </article>{/each}
-    {:else if eventLoading}
-      <p class="event-list-state" role="status">正在加载巡检事件…</p>
-    {:else if eventError}
-      <p class="event-list-state event-list-error" role="alert">
-        {eventError}
-      </p>
-    {:else}
-      <EmptyState className="empty-state">
-        {query.trim() || selectedLevels.length
-          ? '没有匹配的巡检事件。'
-          : '当前范围暂无巡检事件。'}
-      </EmptyState>
-    {/if}
-    {#if eventHasMore || eventError}<div class="event-list-footer">
-        {#if eventError && events.length}<span role="alert">{eventError}</span
-          >{/if}
-        <LoadMore
-          label={eventError ? '重试加载' : '加载更多事件'}
-          loading={eventLoading}
-          failed={!!eventError}
-          loadingLabel="正在加载事件"
-          shownCount={events.length}
-          onClick={() => void loadEventPage(true)}
-        />
-      </div>{/if}
-  </div>
-</section>
+        {:else if column.key === 'duration'}{item.duration >= 1000
+            ? (item.duration / 1000).toFixed(1) + ' s'
+            : item.duration + ' ms'}
+        {:else if column.key === 'unchecked'}{item.unchecked.length}
+        {:else if column.key === 'notify'}{item.notify
+            ? '建议通知'
+            : '无需通知'}
+        {:else if column.key === 'actions'}
+          {#if item.tid}<button
+              class="quiet-button locate-task"
+              on:click={() => onTask(item.tid, item.task)}
+              >查看任务<ArrowUpRight size={13} /></button
+            >{:else}任务已删除{/if}
+        {/if}
+      </svelte:fragment>
+      <svelte:fragment slot="details" let:row={item}>
+        <div class="event-report">
+          <strong>巡检报告</strong>
+          <p>
+            {scopeLabels[item.scope]} · {item.sname || item.sid} · 执行人 {item.actor ||
+              item.uid ||
+              '未知'}{item.actor && item.uid ? ' (' + item.uid + ')' : ''} · {item.duration}
+            ms
+          </p>
+          <div class="diagnosis-markdown">
+            {@html renderDiagnosisMarkdown(item.content)}
+          </div>
+          {#if item.unchecked.length}<strong>未核实项</strong>
+            <ul>
+              {#each item.unchecked as entry}<li>{entry}</li>{/each}
+            </ul>{/if}
+          <p>
+            通知判断 · {item.notify
+              ? item.trigger === 'manual'
+                ? '建议通知（手动不投递）'
+                : '已请求通知'
+              : '未请求通知'}{item.reason ? ' · ' + item.reason : ''}
+          </p>
+        </div>
+      </svelte:fragment>
+    </ExpandableTable>
+  {/key}
+  <Pagination
+    {page}
+    hasMore={!!next}
+    busy={loading}
+    onPageChange={(target) => {
+      if (!loading) void loadPage(target);
+    }}
+  />
+</div>
 
 <style>
-  .inspection-events {
-    container-type: inline-size;
+  .inspection-event-heading :global(.date-range-control) {
+    flex: 1 1 140px;
+    max-width: 265px;
+    min-width: 140px;
   }
-  .inspection-event-heading {
-    display: grid;
-    grid-template-columns: max-content minmax(88px, 1fr) minmax(0, max-content);
-    gap: clamp(5px, 3cqi - 7px, 8px);
-    --count-filter-padding: clamp(3px, 3cqi - 9px, 6px);
+  .linked-event {
+    display: inline-flex;
     align-items: center;
-    height: 60px;
-    min-height: 60px;
-    padding: 10px clamp(8px, 7cqi - 20px, 15px);
-    border-bottom: 1px solid var(--theme-divider);
-  }
-  .inspection-heading-copy h2 {
-    margin: 0;
-    color: var(--theme-fg-strong);
-    font-size: 16px;
-    white-space: nowrap;
-  }
-  .inspection-heading-copy h2 small {
-    margin-left: 5px;
+    gap: 3px;
+    max-width: min(120px, 12cqi);
+    min-width: 28px;
+    padding: 2px 4px;
+    background: var(--theme-bg-subtle);
     color: var(--theme-fg-muted);
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    vertical-align: middle;
-  }
-  .inspection-heading-copy p {
-    margin: 5px 0 0;
-    color: var(--theme-fg-muted);
-    font-size: 12px;
-    line-height: 1.2;
-    white-space: nowrap;
-  }
-  @container (max-width: 390px) {
-    .inspection-heading-copy small,
-    .inspection-heading-copy p span {
-      display: none;
-    }
-  }
-  @container (max-width: 340px) {
-    .inspection-event-heading :global(.search-input) {
-      padding-inline: 4px;
-      gap: 2px;
-    }
-  }
-  .event-list {
-    max-height: min(560px, calc(100vh - 250px));
-    overflow-y: auto;
-  }
-  .event-list-state {
-    padding: 12px 1.25rem;
-    margin: 0;
-    color: var(--theme-fg-muted);
-  }
-  .event-list-error,
-  .event-list-footer [role='alert'] {
-    color: var(--theme-danger);
-  }
-  .event-list-footer {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 12px;
-    padding: 10px 1.25rem;
-    border-top: 1px solid var(--theme-divider);
-  }
-  .event-level {
-    flex: 0 0 auto;
-    color: var(--theme-warning);
-    font-size: 0.78rem;
-    font-weight: 700;
-  }
-  .event-level.normal {
-    color: var(--theme-fg-muted);
-  }
-
-  .event-level.critical {
-    color: var(--theme-danger);
-  }
-  .event-list .event-row {
-    display: block;
-    overflow-wrap: anywhere;
-  }
-  .event-summary {
-    display: grid;
-    width: 100%;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 4px 12px;
-    text-align: left;
-    background: none;
-    color: inherit;
-    border: none;
+    border: 0;
+    border-radius: 4px;
+    font-size: 11px;
     cursor: pointer;
-    padding: 0;
   }
-  .event-summary:hover strong,
-  .event-summary[aria-expanded='true'] strong {
+  .linked-event span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .locate-task {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    white-space: nowrap;
+    font-size: 12px;
+    padding: 0;
+    color: var(--theme-action);
+  }
+  .inspection-severity {
+    font-weight: 650;
+    color: var(--theme-warning);
+  }
+  .inspection-severity.normal {
+    color: var(--theme-success);
+  }
+  .inspection-severity.notice {
     color: var(--theme-accent);
   }
-  .event-summary small {
-    grid-column: 1/-1;
-    color: var(--theme-fg-muted);
+  .inspection-severity.critical {
+    color: var(--theme-danger);
   }
-  .event-row .diagnosis-markdown {
+  .event-report {
+    width: min(100%, 100cqi - 12px);
+    position: sticky;
+    left: 0;
+    padding: 16px 20px;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+  }
+  .event-report p {
+    color: var(--theme-fg-muted);
+    margin: 6px 0;
+    font-size: 12px;
+  }
+  .event-report .diagnosis-markdown {
+    margin: 14px 0;
     overflow: auto;
-    margin: 10px 0;
   }
-  .event-row p {
-    margin: 0.3rem 0 0;
-    color: var(--theme-fg-muted);
-    font-size: 0.82rem;
+  @container (max-width:600px) {
+    .inspection-event-heading :global(.date-range-control) {
+      flex: 1 1 145px;
+    }
   }
 </style>

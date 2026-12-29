@@ -3,7 +3,6 @@ package inspection
 import (
 	"context"
 	"errors"
-
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,9 +18,9 @@ func (s *store) createRunNotifications(ctx context.Context, tx pgx.Tx, runID str
 		return err
 	}
 	for _, matched := range rules {
-		for _, channel := range matched.Templates {
+		for _, channel := range matched.ChannelTemplates {
 			subject, message := renderNotificationTemplate(channel, event)
-			if _, err := tx.Exec(ctx, `INSERT INTO inspection_run_notifications(run_id,scope_id,rule_id,channel_id,subject,message,body_format,max_attempts) VALUES($1::text,$2::text,$3::text,$4::text,$5,$6,$7,3) ON CONFLICT(run_id,rule_id,channel_id) DO NOTHING`, runID, event.ScopeID, matched.Rule.ID, channel.ChannelID, subject, message, channel.BodyFormat); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO inspection_run_notifications(run_id,scope_id,rule_id,channel_id,subject,message,body_format,max_attempts) VALUES($1::text,$2::text,$3::text,$4::text,$5,$6,$7,3) ON CONFLICT(run_id,rule_id,channel_id) DO NOTHING`, runID, event.ScopeID, matched.ID, channel.ChannelID, subject, message, channel.BodyFormat); err != nil {
 				return mapError(err)
 			}
 		}
@@ -31,7 +30,12 @@ func (s *store) createRunNotifications(ctx context.Context, tx pgx.Tx, runID str
 
 func (s *store) ClaimNotification(ctx context.Context, id, owner string, lease time.Duration) (NotificationJob, bool, error) {
 	var item NotificationJob
-	err := s.pool.QueryRow(ctx, `WITH next AS (
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return item, false, err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	err = tx.QueryRow(ctx, `WITH next AS (
 		SELECT id,attempt>=max_attempts AS exhausted FROM inspection_run_notifications
 		WHERE id=$3 AND ((status='queued' AND available_at<=now()) OR (status='leased' AND lease_expires_at<=now()))
 		FOR UPDATE SKIP LOCKED
@@ -47,12 +51,39 @@ func (s *store) ClaimNotification(ctx context.Context, id, owner string, lease t
 	) SELECT id,scope_id,channel_id,subject,message,body_format,attempt,max_attempts FROM claimed WHERE status='leased'`,
 		owner, lease.String(), id).Scan(&item.ID, &item.ScopeID, &item.ChannelID, &item.Subject, &item.Message, &item.BodyFormat, &item.Attempt, &item.MaxAttempts)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return NotificationJob{}, false, nil
+		return NotificationJob{}, false, tx.Commit(ctx)
 	}
 	if err != nil {
 		return NotificationJob{}, false, mapError(err)
 	}
-	return item, true, nil
+	ok, err := reserveChannel(ctx, tx, item.ChannelID)
+	if err != nil {
+		return NotificationJob{}, false, err
+	}
+	if !ok {
+		_, err = tx.Exec(ctx, `UPDATE inspection_run_notifications SET status='queued',attempt=attempt-1,lease_owner='',lease_expires_at=NULL,available_at=date_trunc('minute',now())+interval '1 minute' WHERE id=$1`, id)
+		if err != nil {
+			return NotificationJob{}, false, err
+		}
+		return NotificationJob{}, false, tx.Commit(ctx)
+	}
+	return item, true, tx.Commit(ctx)
+}
+
+func notificationRetryDelay(attempt int, err error) time.Duration {
+	delay := time.Second << (attempt - 1)
+	var response *WebhookError
+	if !errors.As(err, &response) {
+		return delay
+	}
+	switch response.Status {
+	case 408, 425, 429:
+	default:
+		if response.Status < 500 || response.Status >= 600 {
+			return 0
+		}
+	}
+	return max(delay, response.RetryAfter)
 }
 
 func (s *store) FinishNotification(ctx context.Context, job NotificationJob, owner string, sendErr error) error {
@@ -60,8 +91,10 @@ func (s *store) FinishNotification(ctx context.Context, job NotificationJob, own
 	if sendErr != nil {
 		status = "failed"
 		if job.Attempt < job.MaxAttempts {
-			status = "queued"
-			delay = time.Second << (job.Attempt - 1)
+			delay = notificationRetryDelay(job.Attempt, sendErr)
+			if delay > 0 {
+				status = "queued"
+			}
 		}
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE inspection_run_notifications SET

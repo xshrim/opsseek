@@ -105,7 +105,7 @@
     const rect = scopeTriggerButton.getBoundingClientRect();
     const margin = 8;
     const gap = 8;
-    const width = Math.min(250, window.innerWidth - margin * 2);
+    const width = Math.min(rect.width, window.innerWidth - margin * 2);
     const left = Math.max(
       margin,
       Math.min(rect.right - width, window.innerWidth - width - margin)
@@ -116,23 +116,11 @@
     const vertical = openAbove
       ? `bottom:${Math.round(window.innerHeight - rect.top + gap)}px`
       : `top:${Math.round(rect.bottom + gap)}px`;
-    scopeMenuStyle = `position:fixed;inset:auto;${vertical};left:${Math.round(left)}px;width:${Math.round(width)}px;max-height:${Math.round(Math.max(0, Math.min(560, openAbove ? above : below)))}px`;
+    scopeMenuStyle = `position:fixed;inset:auto;${vertical};left:${left}px;width:${width}px;max-height:${Math.round(Math.max(0, Math.min(560, openAbove ? above : below)))}px`;
   }
 
   function handleViewportChange() {
     if (scopeMenuOpen) positionScopeMenu();
-  }
-
-  function teamProjects(teamID: string) {
-    return projects.filter((project) => project.team_id === teamID);
-  }
-
-  function visibleProjects(team: Team) {
-    return teamProjects(team.id).filter(
-      (project) =>
-        !normalizedScopeQuery ||
-        project.name.toLocaleLowerCase().includes(normalizedScopeQuery)
-    );
   }
 
   function selectAllTeams() {
@@ -254,10 +242,21 @@
                 >
               </p>
               {#each visibleTeams as team (team.id)}
-                {@const teamProjectList = visibleProjects(team)}
-                {@const teamNameMatches = team.name
-                  .toLocaleLowerCase()
-                  .includes(normalizedScopeQuery)}
+                {@const filterProjects =
+                  !team.name
+                    .toLocaleLowerCase()
+                    .includes(normalizedScopeQuery) &&
+                  !'全部项目'.includes(normalizedScopeQuery)}
+                {@const teamProjectList = projects.filter(
+                  (project) =>
+                    project.team_id === team.id &&
+                    (!filterProjects ||
+                      project.name
+                        .toLocaleLowerCase()
+                        .includes(normalizedScopeQuery))
+                )}
+                {@const current =
+                  selectedTeamId === team.id && !selectedProjectId}
                 {@const isExpanded =
                   expandedTeamId === team.id ||
                   Boolean(
@@ -266,60 +265,47 @@
                     collapsedAutoTeamId !== team.id
                   )}
                 <div class="global-scope-team-node">
-                  <button
-                    type="button"
-                    class="global-scope-team-row"
-                    class:expanded={isExpanded}
-                    aria-expanded={isExpanded}
-                    on:click={() => toggleTeam(team.id, isExpanded)}
-                  >
-                    <ChevronRight
-                      class="global-scope-disclosure"
-                      size={14}
-                      aria-hidden="true"
-                    />
-                    <Building2
-                      class="global-scope-team-icon"
-                      size={15}
-                      aria-hidden="true"
-                    />
-                    <span class="global-scope-team-name">{team.name}</span>
-                    <span class="global-scope-team-count"
-                      >{#if normalizedScopeQuery && !teamNameMatches && !'全部项目'.includes(normalizedScopeQuery)}{teamProjectList.length}
-                        个匹配{:else}{teamProjects(team.id).length} 个项目{/if}</span
+                  <div class="global-scope-team-row">
+                    <button
+                      type="button"
+                      class="global-scope-option global-scope-team-select"
+                      class:current
+                      aria-pressed={current}
+                      aria-label={`切换到${team.name}下的全部项目`}
+                      on:click={() => selectTeamProjects(team.id)}
                     >
-                  </button>
-
-                  {#if isExpanded}
+                      <Building2
+                        class="global-scope-team-icon"
+                        size={15}
+                        aria-hidden="true"
+                      />
+                      <span class="global-scope-team-name">{team.name}</span>
+                      {#if current}<Check
+                          class="global-scope-check"
+                          size={15}
+                          aria-label="当前范围"
+                        />{/if}
+                    </button>
+                    <button
+                      type="button"
+                      class="global-scope-option global-scope-team-toggle"
+                      aria-expanded={isExpanded}
+                      aria-label={`${isExpanded ? '收起' : '展开'}${team.name}的项目（${teamProjectList.length}）`}
+                      on:click={() => toggleTeam(team.id, isExpanded)}
+                    >
+                      <span class="global-scope-team-count"
+                        >{teamProjectList.length}
+                        {filterProjects ? '个匹配' : '个项目'}</span
+                      >
+                      <ChevronRight
+                        class="global-scope-disclosure"
+                        size={14}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </div>
+                  {#if isExpanded && teamProjectList.length > 0}
                     <div class="global-scope-children">
-                      {#if !normalizedScopeQuery || teamNameMatches || '全部项目'.includes(normalizedScopeQuery)}
-                        <button
-                          type="button"
-                          class="global-scope-option global-scope-project-option"
-                          class:current={selectedTeamId === team.id &&
-                            !selectedProjectId}
-                          aria-pressed={selectedTeamId === team.id &&
-                            !selectedProjectId}
-                          aria-label={`切换到${team.name}下的全部项目`}
-                          on:click={() => selectTeamProjects(team.id)}
-                        >
-                          <span class="global-scope-option-icon"
-                            ><Layers3 size={14} aria-hidden="true" /></span
-                          >
-                          <span class="global-scope-option-copy"
-                            ><strong>全部项目</strong><small>{team.name}</small
-                            ></span
-                          >
-                          {#if selectedTeamId === team.id && !selectedProjectId}<Check
-                              class="global-scope-check"
-                              size={15}
-                              aria-label="当前范围"
-                            />{/if}
-                        </button>
-                      {/if}
-                      {#if normalizedScopeQuery && !teamNameMatches && !'全部项目'.includes(normalizedScopeQuery) && teamProjectList.length === 0}
-                        <p class="global-scope-no-projects">没有匹配的项目</p>
-                      {/if}
                       {#each teamProjectList as project (project.id)}
                         <button
                           type="button"

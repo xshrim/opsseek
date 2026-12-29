@@ -17,7 +17,7 @@ func (*timeoutStore) ClaimJob(context.Context, string, string, time.Duration) (J
 	return Job{ID: "job", RunID: "run", Attempt: 2, MaxAttempts: 2}, true, nil
 }
 func (*timeoutStore) GetRun(context.Context, string) (Run, Task, []string, error) {
-	return Run{ID: "run"}, Task{Timeout: time.Millisecond}, nil, nil
+	return Run{ID: "run"}, Task{TimeoutSeconds: 1}, nil, nil
 }
 func (*timeoutStore) StartRun(context.Context, Job) error { return nil }
 func (s *timeoutStore) CompleteRun(ctx context.Context, _ Job, result ExecutionResult, _ error) error {
@@ -38,7 +38,9 @@ func (r timeoutRunner) Run(ctx context.Context, run Run, _ Task, _ []string) (Ex
 
 func TestTimeoutPersistsPartialOutputWithLiveSaveContext(t *testing.T) {
 	store := &timeoutStore{}
-	claimed, err := NewWorker(store, timeoutRunner{t}, "worker", time.Minute).Process(context.Background(), "job")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	claimed, err := NewWorker(store, timeoutRunner{t}, "worker", time.Minute).Process(ctx, "job")
 	if !claimed || err != nil || store.saveErr != nil || store.saved.ReportMarkdown != "中断前已有输出" {
 		t.Fatalf("claim=%v err=%v saved=%+v", claimed, err, store)
 	}
@@ -53,7 +55,7 @@ func (*completedTargetsStore) ClaimJob(context.Context, string, string, time.Dur
 	return Job{ID: "job", RunID: "run", Attempt: 2, MaxAttempts: 2}, true, nil
 }
 func (*completedTargetsStore) GetRun(context.Context, string) (Run, Task, []string, error) {
-	return Run{ID: "run", ReportMarkdown: "此前报告", ResultLevel: ResultWarning, NotificationRequested: true, NotificationReason: "发现风险", ToolCallCount: 4, TotalTokens: 120, Partial: true, TargetStates: []TargetState{{ResourceID: "resource-1", Status: "succeeded"}}}, Task{Timeout: time.Second}, []string{"resource-1"}, nil
+	return Run{ID: "run", ReportMarkdown: "此前报告", ResultLevel: ResultWarning, NotificationRequested: true, NotificationReason: "发现风险", ToolCallCount: 4, TotalTokens: 120, Partial: true, TargetStates: []TargetState{{ResourceID: "resource-1", Status: "succeeded"}}}, Task{TimeoutSeconds: 1}, []string{"resource-1"}, nil
 }
 func (*completedTargetsStore) StartRun(context.Context, Job) error { return nil }
 func (s *completedTargetsStore) CompleteRun(_ context.Context, _ Job, result ExecutionResult, err error) error {
@@ -128,6 +130,18 @@ func TestInspectionWaitsForEngineAdmissionBeforeClaiming(t *testing.T) {
 	}
 }
 
+func TestPreviousReportUsesItsOwnEvidence(t *testing.T) {
+	previous := ExecutionResult{ReportAttempt: 1, ReportMarkdown: "partial", Unchecked: []string{"logs"}, ExecutionIDs: []string{"first"}, EvidenceIDs: []string{"ev1"}, TotalTokens: 50}
+	current := ExecutionResult{ExecutionIDs: []string{"second"}, EvidenceIDs: []string{"ev2"}, TotalTokens: 12}
+	if got := mergeExecutionAttempt(previous, current, false); got.ReportMarkdown != "" || got.ReportAttempt != 0 || got.EvidenceIDs[0] != "ev2" {
+		t.Fatal(got)
+	}
+	current.AllowPreviousReport = true
+	if got := mergeExecutionAttempt(previous, current, false); got.ReportAttempt != 1 || got.TotalTokens != 62 || got.ExecutionIDs[0] != "first" || got.EvidenceIDs[0] != "ev1" || got.Unchecked[0] != "logs" {
+		t.Fatal(got)
+	}
+}
+
 func TestMergeExecutionAttemptPreservesAccumulatedRunState(t *testing.T) {
 	previous := ExecutionResult{
 		ReportMarkdown:        "首轮发现数据库连接拥塞。",
@@ -144,8 +158,8 @@ func TestMergeExecutionAttemptPreservesAccumulatedRunState(t *testing.T) {
 		ResultLevel:    ResultNormal,
 		ToolCallCount:  2,
 		TotalTokens:    80,
-		ExecutionIDs:   []string{"execution-2", "execution-1"},
-		EvidenceIDs:    []string{"evidence-2", "evidence-1"},
+		ExecutionIDs:   []string{"execution-2"},
+		EvidenceIDs:    []string{"evidence-2"},
 	}
 
 	recovered := mergeExecutionAttempt(previous, current, true)
@@ -159,7 +173,7 @@ func TestMergeExecutionAttemptPreservesAccumulatedRunState(t *testing.T) {
 	if merged.ResultLevel != ResultWarning || merged.NotificationRequested || merged.NotificationReason != "" {
 		t.Fatalf("merged notification state = %+v", merged)
 	}
-	if merged.ToolCallCount != 5 || merged.TotalTokens != 200 || len(merged.ExecutionIDs) != 2 || len(merged.EvidenceIDs) != 2 {
+	if merged.ToolCallCount != 5 || merged.TotalTokens != 200 || len(merged.ExecutionIDs) != 1 || len(merged.EvidenceIDs) != 1 {
 		t.Fatalf("merged execution totals and references = %+v", merged)
 	}
 }

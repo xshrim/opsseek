@@ -453,6 +453,7 @@
       <FormField label="巡检模型" required>
         <DropdownSelect
           groups={providers}
+          showIcons
           group={providerId}
           value={unavailableModel ? '__unavailable__' : modelName}
           ariaLabel="巡检模型"
@@ -702,7 +703,6 @@
   }
   :global(.dialog.inspection-task-dialog) {
     width: min(960px, calc(100vw - 32px));
-    height: min(800px, calc(100vh - 32px));
     max-height: min(800px, calc(100vh - 32px));
   }
   @media (max-width: 760px) {

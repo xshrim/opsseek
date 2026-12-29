@@ -1271,8 +1271,16 @@
 
     <main
       class="main-content"
+      class:fixed-workspace={view === 'access' || view === 'llm'}
       class:diagnosis-main-content={view === 'diagnosis'}
-      class:observability-main-content={view === 'observability'}
+      class:workspace-main-content={view === 'overview' ||
+        view === 'access' ||
+        view === 'llm' ||
+        view === 'inspection' ||
+        view === 'observability' ||
+        view === 'skill' ||
+        view === 'resource' ||
+        view === 'notification'}
     >
       <Topbar
         breadcrumb={view === 'access'

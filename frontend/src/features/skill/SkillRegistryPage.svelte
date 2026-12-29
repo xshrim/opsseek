@@ -708,13 +708,23 @@
 </script>
 
 <section class="skill-page">
-  <div class="skill-stat-grid">
-    {#each [['技能总数', skills.length], ['内置只读', skills.filter((s) => s.source === 'built-in').length], ['已有发布版本', skills.filter((s) => s.default_version_id).length]] as stat}
-      <article class="skill-stat-card">
-        <span>{stat[0]}</span><strong>{stat[1]}</strong>
-      </article>
-    {/each}
-  </div>
+  <section class="skill-stat-grid summary-grid" aria-label="技能统计">
+    <article>
+      <span>技能总数</span>
+      <strong>{skills.length}</strong>
+      <small>当前可见技能</small>
+    </article>
+    <article>
+      <span>内置只读</span>
+      <strong>{skills.filter((s) => s.source === 'built-in').length}</strong>
+      <small>平台内置技能</small>
+    </article>
+    <article>
+      <span>已有发布版本</span>
+      <strong>{skills.filter((s) => s.default_version_id).length}</strong>
+      <small>已设默认版本</small>
+    </article>
+  </section>
   <section class="skill-list-panel panel">
     <div class="skill-list-toolbar">
       <div class="skill-list-title">
@@ -751,26 +761,31 @@
             } catch (e) {
               onError(errorMessage(e, '刷新失败'));
             }
-          }}><RefreshCw size={15} />刷新</button
+          }}><RefreshCw size={15} /><span>刷新</span></button
         >
         {#if manageScopes.length}<button
             class="danger-button"
             type="button"
             disabled={busy || skillPageLoading || selectedSkillIds.length === 0}
+            aria-label="删除技能"
+            data-tooltip="删除技能"
             on:click={requestSelectedSkillsDelete}
-            ><Trash2 size={15} />删除技能</button
+            ><Trash2 size={15} /><span>删除技能</span></button
           >{/if}
         {#if manageScopes.length}<button
             class="primary"
             type="button"
+            aria-label="新增技能"
+            data-tooltip="新增技能"
             on:click={() => (uploadMode = 'new')}
-            ><Plus size={16} />新增技能</button
+            ><Plus size={16} /><span>新增技能</span></button
           >{/if}
       </div>
     </div>
     <ExpandableTable
       {columns}
       rows={pagedSkills}
+      fillPanel
       expandable
       selectable={manageScopes.length > 0}
       selectedIds={selectedSkillIds}

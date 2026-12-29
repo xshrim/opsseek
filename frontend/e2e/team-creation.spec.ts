@@ -137,10 +137,6 @@ test('successive team creation preserves the workspace scope and existing teams 
     .getByRole('button', { name: '切换范围：全部团队，全部项目' })
     .click();
   await page
-    .locator('.global-scope-team-row')
-    .filter({ hasText: '已有团队' })
-    .click();
-  await page
     .getByRole('button', { name: '切换到已有团队下的全部项目', exact: true })
     .click();
   await expect(page.locator('.access-scope-team-node')).toHaveCount(1);

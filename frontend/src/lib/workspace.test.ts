@@ -12,12 +12,14 @@ describe('workspace helpers', () => {
   it('uses the default available channel and skips empty channels', () => {
     const first = {
       provider_id: 'a',
+      provider_type: 'openai',
       name: 'A',
       default: false,
       models: [{ name: 'one', capabilities: [] }]
     };
     const preferred = {
       provider_id: 'b',
+      provider_type: 'deepseek',
       name: 'B',
       default: true,
       models: [{ name: 'two', capabilities: [] }]

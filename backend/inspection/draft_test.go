@@ -59,7 +59,9 @@ func (s *draftStore) ListRunsPage(context.Context, string, RunFilter, int, *RunC
 func (s *draftStore) ListEventsPage(context.Context, string, EventFilter, int, *pagination.Position) ([]Event, bool, error) {
 	return nil, false, nil
 }
-func (s *draftStore) Summary(context.Context, string) (Summary, error) { return Summary{}, nil }
+func (s *draftStore) Summary(context.Context, string, []string) (Summary, error) {
+	return Summary{}, nil
+}
 func (s *draftStore) SetTaskStatus(context.Context, Task, string) error {
 	s.saved++
 	return nil

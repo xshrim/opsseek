@@ -332,7 +332,7 @@
   .date-range-trigger {
     display: inline-flex;
     width: 100%;
-    height: 29px;
+    height: 35px;
     align-items: center;
     gap: 6px;
     padding: 0 7px;

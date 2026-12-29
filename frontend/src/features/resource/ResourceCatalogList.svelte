@@ -94,6 +94,7 @@
     hasResourcePermission(resource, 'resource:delete')}
   onSelectionChange={(ids) => (selectedResourceIds = ids)}
   className="resource-expandable-table"
+  fillPanel
   rowClass={(resource) =>
     `resource-catalog-row ${selectedResourceId === resource.id ? 'selected' : ''} ${resource.kind === 'MCP' ? 'mcp-resource-row' : ''} ${resource.kind === 'Docker' ? 'docker-resource-row' : ''}`}
   emptyText="没有匹配的资源。"

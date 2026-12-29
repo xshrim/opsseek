@@ -299,7 +299,7 @@
   min-height: 0;
   height: 100vh;
   flex-direction: column;
-  padding-bottom: 28px;
+  padding-bottom: var(--workspace-bottom-gap);
 }
 .main-content.diagnosis-main-content > .topbar {
   border-bottom: 1px solid var(--theme-divider);
@@ -346,6 +346,10 @@
   flex-direction: column;
   padding: 15px 14px;
   border-left: 1px solid var(--diagnosis-line);
+}
+.diagnosis-context-panel-f > .diagnosis-panel-top,
+.diagnosis-context-panel-f > .diagnosis-context-tabs {
+  flex-shrink: 0;
 }
 .diagnosis-evidence-pane {
   display: flex;

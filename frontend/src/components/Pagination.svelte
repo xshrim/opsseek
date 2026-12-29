@@ -9,13 +9,16 @@
 
   export let page = 1;
   export let total = 0;
+  export let hasMore: boolean | undefined = undefined;
+  export let busy = false;
   export let onPageChange: (page: number) => void = () => {};
   const preferences = getContext<PaginationPreferencesContext | undefined>(
     paginationPreferencesContext
   );
   $: pageSize = $pageSizePreference;
   $: pageCount = Math.max(1, Math.ceil(total / pageSize));
-  $: currentPage = Math.min(Math.max(1, page), pageCount);
+  $: currentPage =
+    hasMore !== undefined ? page : Math.min(Math.max(1, page), pageCount);
 
   async function changePageSize(event: Event) {
     const input = event.currentTarget as HTMLSelectElement;
@@ -31,14 +34,17 @@
 <nav class="pagination" aria-label="分页">
   <button
     type="button"
-    disabled={currentPage <= 1}
+    disabled={busy || currentPage <= 1}
     on:click={() => onPageChange(currentPage - 1)}>上一页</button
   >
-  <span>第 {currentPage} / {pageCount} 页 · 共 {total} 项</span>
+  {#if hasMore === undefined}<span
+      >第 {currentPage} / {pageCount} 页 · 共 {total} 项</span
+    >{:else}<span>第 {currentPage} 页</span>{/if}
   <label class="page-size-control">
     <span>每页</span>
     <select
       aria-label="每页显示条目数"
+      disabled={busy}
       value={pageSize}
       on:change={changePageSize}
     >
@@ -49,7 +55,7 @@
   </label>
   <button
     type="button"
-    disabled={currentPage >= pageCount}
+    disabled={busy || !(hasMore ?? currentPage < pageCount)}
     on:click={() => onPageChange(currentPage + 1)}>下一页</button
   >
 </nav>

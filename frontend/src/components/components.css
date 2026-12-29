@@ -302,6 +302,12 @@
   border: 1px solid var(--theme-border);
   border-radius: 6px;
 }
+.summary-grid > article > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .summary-grid span,
 .summary-grid small {
   color: var(--theme-fg-muted);

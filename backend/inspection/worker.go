@@ -44,7 +44,7 @@ func (w *Worker) Process(ctx context.Context, id string) (claimedResult bool, er
 		return false, errors.New("inspection worker dependencies are unavailable")
 	}
 	traceCtx, executionTrace := observability.StartExecution(ctx, "inspection",
-		attribute.String("opsseek.inspection.run_id", id))
+		attribute.String("opsseek.inspection.job_id", id))
 	defer func() { executionTrace.End(err) }()
 	ctx = traceCtx
 	permitCtx := ctx
@@ -71,9 +71,6 @@ func (w *Worker) Process(ctx context.Context, id string) (claimedResult bool, er
 }
 
 func (w *Worker) run(ctx context.Context, job Job) (ExecutionResult, error) {
-	if job.Attempt > job.MaxAttempts {
-		return ExecutionResult{}, errors.New("inspection retry budget exhausted after lease expiration")
-	}
 	run, task, targets, err := w.store.GetRun(ctx, job.RunID)
 	if err != nil {
 		return ExecutionResult{}, err
@@ -82,7 +79,7 @@ func (w *Worker) run(ctx context.Context, job Job) (ExecutionResult, error) {
 		return ExecutionResult{}, err
 	}
 	run.Attempt = job.Attempt
-	ctx, cancel := context.WithTimeout(ctx, task.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, task.Timeout())
 	defer cancel()
 	stop := make(chan struct{})
 	var once sync.Once

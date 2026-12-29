@@ -3,11 +3,13 @@
 package migrations
 
 import (
+	"context"
 	"reflect"
 	"slices"
 	"testing"
 	"time"
 
+	"opsseek/backend/application"
 	"opsseek/backend/authorization"
 	"opsseek/backend/inspection"
 	"opsseek/backend/organization"
@@ -49,17 +51,25 @@ func TestInspectionScopeBindings(t *testing.T) {
 	('empty','off','virtual_machine','off','{"process_command_line":"disabled"}')`)
 	store := inspection.NewStore(pool)
 	svc := inspection.NewService(store, nil)
-	task := inspection.Task{ScopeID: team.Scope.ID, Name: "巡检", Status: inspection.TaskActive, ProviderID: "channel", ModelName: "model", Cron: "* * * * *", Timeout: time.Minute, MaxToolCalls: 12, MaxTokens: 1000, Labels: map[string]string{}}
-	if ids, err := store.ResolveTargets(ctx, task); err != nil || len(ids) != 0 {
+	task := inspection.Task{ScopeID: team.Scope.ID, Name: "巡检", Status: inspection.TaskActive, ProviderID: "channel", ModelName: "model", Cron: "* * * * *", TimeoutSeconds: 60, MaxToolCalls: 12, MaxTokens: 1000, Labels: map[string]string{}}
+	resolve := func(ctx context.Context, task inspection.Task) ([]string, error) {
+		id, err := store.CreateManualRun(ctx, task, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		_, _, ids, err := store.GetRun(ctx, id)
+		return ids, err
+	}
+	if ids, err := resolve(ctx, task); !inspection.IsInvalid(err) || len(ids) != 0 {
 		t.Fatalf("owner expanded: %v %v", ids, err)
 	}
 	task.TargetResourceIDs = []string{"host"}
-	if ids, err := store.ResolveTargets(ctx, task); err != nil || !slices.Equal(ids, []string{"host"}) {
+	if ids, err := resolve(ctx, task); err != nil || !slices.Equal(ids, []string{"host"}) {
 		t.Fatalf("resource alone: %v %v", ids, err)
 	}
 	task.TargetResourceIDs = nil
 	task.TargetApplicationIDs = []string{"orders"}
-	if ids, err := store.ResolveTargets(ctx, task); err != nil || !slices.Equal(ids, []string{"host", "team-db"}) {
+	if ids, err := resolve(ctx, task); err != nil || !slices.Equal(ids, []string{"host", "team-db"}) {
 		t.Fatalf("application runtime and dependencies: %v %v", ids, err)
 	}
 	task.TargetResourceIDs = []string{"host", "team-db"}
@@ -102,11 +112,11 @@ func TestInspectionScopeBindings(t *testing.T) {
 	task.TargetApplicationIDs = nil
 	task.ScopeID = project.Scope.ID
 	task.TargetScopeIDs = []string{project.Scope.ID}
-	if ids, err := store.ResolveTargets(ctx, task); err != nil || !slices.Equal(ids, resources) {
+	if ids, err := resolve(ctx, task); err != nil || !slices.Equal(ids, resources) {
 		t.Fatalf("shared upstream: %v %v", ids, err)
 	}
 	limited := authorization.WithResourceUseFilter(ctx, authorization.ResourceFilter{ScopeIDs: []string{project.Scope.ID}})
-	if ids, err := store.ResolveTargets(limited, task); err != nil || !slices.Equal(ids, []string{"host", "unbound"}) {
+	if ids, err := resolve(limited, task); err != nil || !slices.Equal(ids, []string{"host", "unbound"}) {
 		t.Fatalf("limited targets: %v %v", ids, err)
 	}
 	task.TargetScopeIDs = nil
@@ -119,6 +129,14 @@ func TestInspectionScopeBindings(t *testing.T) {
 	check(scheduled)
 	check(manual)
 	check(debug)
+	exec(`UPDATE inspection_runs SET status='succeeded',completed_at=now(),
+		result_level=CASE WHEN id=$1 THEN 'warning' ELSE 'normal' END WHERE id IN ($1,$2)`, manual, scheduled)
+	exec(`UPDATE inspection_run_targets SET status='succeeded' WHERE run_id IN ($1,$2) AND resource_id IN ('host','team-db')`, manual, scheduled)
+	workspace, err := application.NewStore(pool).Workspace(ctx, project.ID)
+	if err != nil || workspace.Summary.Events != 1 || len(workspace.Events) != 1 || workspace.Events[0].ID != manual ||
+		!slices.Equal(workspace.Events[0].TargetResourceIDs, []string{"host", "team-db"}) {
+		t.Fatalf("expected one attention event with both resources: %+v %v", workspace.Events, err)
+	}
 	updated, err := store.CreateManualRun(ctx, task, now.Add(time.Second))
 	if err != nil {
 		t.Fatal(err)

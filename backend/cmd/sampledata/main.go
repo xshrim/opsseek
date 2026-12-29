@@ -327,7 +327,6 @@ func seed(ctx context.Context, pool *pgxpool.Pool, samplePassword string, settin
 				"max_concurrency":       5,
 				"rate_limit_per_minute": 0,
 				"default_model":         "GLM-4-Flash",
-				"icon":                  "lucide:Bot",
 				"models": []map[string]any{{
 					"name":                  "GLM-4-Flash",
 					"context_window_tokens": 128000,

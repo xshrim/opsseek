@@ -28,7 +28,7 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, second := inspection.NewStore(pool), inspection.NewStore(pool)
-	_, err := first.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "并发调度", Description: "状态报告", Status: inspection.TaskActive, ProviderID: "channel", ModelName: "model", Cron: "* * * * *", TargetResourceIDs: []string{resource}, Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2}, "")
+	_, err := first.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "并发调度", Description: "状态报告", Status: inspection.TaskActive, ProviderID: "channel", ModelName: "model", Cron: "* * * * *", TargetResourceIDs: []string{resource}, Retries: 1, TimeoutSeconds: 60, MaxTokens: 1000, MaxToolCalls: 2}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,8 +100,26 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 	if err := first.CompleteRun(ctx, job, inspection.ExecutionResult{}, nil); err == nil {
 		t.Fatal("old lease owner completed a reclaimed job")
 	}
+	if _, err = pool.Exec(ctx, "UPDATE inspection_jobs SET lease_expires_at=now() WHERE id=$1", job.ID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, ok, err := first.ClaimJob(ctx, job.ID, "exhausted", time.Minute); err != nil || ok {
+			t.Fatal("claimed past retry limit", ok, err)
+		}
+	}
+	if err = second.CompleteRun(ctx, recovered, inspection.ExecutionResult{}, nil); err == nil {
+		t.Fatal("expired owner completed run")
+	}
+	var attempts int
+	if err = pool.QueryRow(ctx, "SELECT attempt FROM inspection_jobs WHERE id=$1 AND status='failed'", job.ID).Scan(&attempts); err != nil || attempts != 2 {
+		t.Fatal(attempts, err)
+	}
+	if events, _, err := first.ListEventsPage(ctx, scope, inspection.EventFilter{}, 10, nil); err != nil || len(events) != 0 {
+		t.Fatal(events, err)
+	}
 	runs, _, err := first.ListRunsPage(ctx, scope, inspection.RunFilter{IDs: []string{job.RunID}}, 10, nil)
-	if err != nil || len(runs) != 1 {
+	if err != nil || len(runs) != 1 || runs[0].Status != "failed" || len(runs[0].Attempts) != 2 || runs[0].Attempts[0].ErrorCode != "lease_expired" || runs[0].Attempts[1].ErrorCode != "lease_expired" || runs[0].TargetStates[0].Status != "not_checked" {
 		t.Fatalf("run count: %d %v", len(runs), err)
 	}
 	if err := pool.QueryRow(ctx, `INSERT INTO notification_channels(scope_id,name,kind) VALUES($1::text,'role-test','webhook') RETURNING id::text`, scope).Scan(&channel); err != nil {

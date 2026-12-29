@@ -20,9 +20,10 @@ func (s *store) ListRunsPage(ctx context.Context, scopeID string, filter RunFilt
 	}
 	cte, allowed := visibleInspectionScopes(ctx, 7)
 	query := cte + `SELECT r.id,coalesce(task_id,''),coalesce(task_snapshot->>'name','巡检任务'),r.scope_id,trigger,coalesce(triggered_by,''),
-		coalesce(r.task_snapshot->>'actor',''),r.status,window_start,window_end,report_markdown,result_level,
+		coalesce(r.task_snapshot->>'actor',''),r.status,window_start,report_markdown,coalesce(report_attempt,0),result_level,
 		notification_requested,notification_reason,unchecked,tool_call_count,total_tokens,
-		partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids
+		partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids,
+ (SELECT jsonb_agg((to_jsonb(a)-'run_id') ORDER BY a.attempt) FROM inspection_attempts a WHERE a.run_id=r.id)
 	FROM (
 		SELECT *
 		FROM inspection_runs WHERE trigger<>'debug' AND scope_id IN (SELECT id FROM visible_scopes)
@@ -39,7 +40,7 @@ func (s *store) ListRunsPage(ctx context.Context, scopeID string, filter RunFilt
 	items := []Run{}
 	for rows.Next() {
 		var item Run
-		if err := rows.Scan(&item.ID, &item.TaskID, &item.TaskName, &item.ScopeID, &item.Trigger, &item.TriggeredBy, &item.ExecutorName, &item.Status, &item.WindowStart, &item.WindowEnd, &item.ReportMarkdown, &item.ResultLevel, &item.NotificationRequested, &item.NotificationReason, &item.Unchecked, &item.ToolCallCount, &item.TotalTokens, &item.Partial, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.ExecutionIDs, &item.EvidenceIDs); err != nil {
+		if err := rows.Scan(&item.ID, &item.TaskID, &item.TaskName, &item.ScopeID, &item.Trigger, &item.TriggeredBy, &item.ExecutorName, &item.Status, &item.WindowStart, &item.ReportMarkdown, &item.ReportAttempt, &item.ResultLevel, &item.NotificationRequested, &item.NotificationReason, &item.Unchecked, &item.ToolCallCount, &item.TotalTokens, &item.Partial, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.ExecutionIDs, &item.EvidenceIDs, &item.Attempts); err != nil {
 			return nil, false, err
 		}
 		items = append(items, item)
@@ -107,6 +108,22 @@ func (s *store) ListEventsPage(ctx context.Context, scopeID string, filter Event
 			query += " AND " + fmt.Sprintf(condition, len(args))
 		}
 	}
+	bind := func(condition string, value any) {
+		args = append(args, value)
+		query += " AND " + fmt.Sprintf(condition, len(args))
+	}
+	if filter.TaskID != "" {
+		bind("event.tid=$%d", filter.TaskID)
+	}
+	if filter.EventID != "" {
+		bind("event.id=$%d", filter.EventID)
+	}
+	if filter.From != nil {
+		bind("event.ctime >= $%d", filter.From)
+	}
+	if filter.To != nil {
+		bind("event.ctime < $%d", filter.To)
+	}
 	const contentMatch = "event.content ILIKE $%[1]d"
 	const taskMatch = "event.task ILIKE $%[1]d"
 	add(filter.Content, contentMatch)
@@ -138,10 +155,12 @@ func (s *store) ListEventsPage(ctx context.Context, scopeID string, filter Event
 	return items, hasMore, nil
 }
 
-func (s *store) Summary(ctx context.Context, scopeID string) (Summary, error) {
+func (s *store) Summary(ctx context.Context, scopeID string, taskIDs []string) (Summary, error) {
 	var item Summary
 	now := time.Now().In(time.Local)
-	localDayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local).UTC()
+	localDayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	item.TodayStart = localDayStart.UTC()
+	item.TomorrowStart = localDayStart.AddDate(0, 0, 1).UTC()
 	cte, allowed := visibleInspectionScopes(ctx, 3)
 	err := s.pool.QueryRow(ctx, cte+`SELECT
 		(SELECT count(*) FROM inspection_tasks WHERE deleted_at IS NULL AND scope_id IN (SELECT id FROM visible_scopes)),
@@ -150,7 +169,9 @@ func (s *store) Summary(ctx context.Context, scopeID string) (Summary, error) {
 		(SELECT count(*) FROM inspection_runs WHERE trigger<>'debug' AND window_start>=$2 AND scope_id IN (SELECT id FROM visible_scopes)),
 		(SELECT count(*) FROM inspection_runs WHERE trigger<>'debug' AND status='succeeded' AND window_start>=$2 AND scope_id IN (SELECT id FROM visible_scopes)),
 		(SELECT count(*) FROM inspection_runs WHERE trigger<>'debug' AND status='failed' AND window_start>=$2 AND scope_id IN (SELECT id FROM visible_scopes)),
-		(SELECT count(*) FROM inspection_events WHERE ctime>=$2 AND sid IN (SELECT id FROM visible_scopes))`, scopeID, localDayStart, allowed).Scan(&item.TaskCount, &item.ActiveTaskCount, &item.TodayQueuedRuns, &item.TodayRunCount, &item.TodaySucceededRuns, &item.TodayFailedRuns, &item.TodayEventCount)
+		(SELECT count(*) FROM inspection_events WHERE ctime>=$2 AND sid IN (SELECT id FROM visible_scopes)),
+ coalesce((SELECT id FROM inspection_events WHERE sid IN (SELECT id FROM visible_scopes) ORDER BY ctime DESC,id DESC LIMIT 1),''),
+ (SELECT jsonb_object_agg(task.id,`+latestTaskRun+`) FROM inspection_tasks task WHERE task.id=ANY($4::text[]) AND task.deleted_at IS NULL AND task.scope_id IN (SELECT id FROM visible_scopes))`, scopeID, localDayStart, allowed, taskIDs).Scan(&item.TaskCount, &item.ActiveTaskCount, &item.TodayQueuedRuns, &item.TodayRunCount, &item.TodaySucceededRuns, &item.TodayFailedRuns, &item.TodayEventCount, &item.LatestEventID, &item.LastRuns)
 	if err != nil {
 		return Summary{}, mapError(err)
 	}

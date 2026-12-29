@@ -110,7 +110,7 @@ func scheduleTask(ctx context.Context, tx pgx.Tx, task Task, now time.Time) (boo
 		return false, err
 	}
 	start := now.UTC().Truncate(time.Minute)
-	id, err := insertRun(ctx, tx, task, start, start.Add(time.Minute), targets, "schedule")
+	id, err := insertRun(ctx, tx, task, start, targets, "schedule")
 	return id != "" && !targets.empty(), err
 }
 
@@ -182,31 +182,28 @@ func (s *store) CreateManualRun(ctx context.Context, task Task, now time.Time) (
 		}
 		return "", invalid("no executable inspection targets")
 	}
-	id, err := insertRun(ctx, tx, task, now.UTC(), now.UTC().Add(time.Nanosecond), selection, trigger)
+	id, err := insertRun(ctx, tx, task, now.UTC(), selection, trigger)
 	if err != nil {
 		return "", err
 	}
 	return id, tx.Commit(ctx)
 }
 
-func insertRun(ctx context.Context, tx pgx.Tx, task Task, start, end time.Time, targets targetSelection, trigger string) (string, error) {
-	if task.Timeout > 0 {
-		task.TimeoutSeconds = int(task.Timeout / time.Second)
-	}
+func insertRun(ctx context.Context, tx pgx.Tx, task Task, start time.Time, targets targetSelection, trigger string) (string, error) {
 	taskRaw, err := json.Marshal(runSnapshot{Task: task, DebugTaskID: task.debugTaskID, Applications: targets.applications})
 	if err != nil {
 		return "", err
 	}
 	var id string
-	query := `INSERT INTO inspection_runs(task_id,scope_id,window_start,window_end,trigger,task_snapshot,triggered_by)
- SELECT NULLIF($1,''),s.id,$3,$4,$5,
- $6::jsonb || jsonb_build_object('scope',s.scope_type,'sname',COALESCE(p.name,t.name,j.name,s.id),
- 'actor',COALESCE(u.name,'')),NULLIF($7,'')
+	query := `INSERT INTO inspection_runs(task_id,scope_id,window_start,trigger,task_snapshot,triggered_by)
+ SELECT NULLIF($1,''),s.id,$3,$4,
+ $5::jsonb || jsonb_build_object('scope',s.scope_type,'sname',COALESCE(p.name,t.name,j.name,s.id),
+ 'actor',COALESCE(u.name,'')),NULLIF($6,'')
  FROM scopes s
  LEFT JOIN platforms p ON p.scope_id=s.id
  LEFT JOIN teams t ON t.scope_id=s.id
  LEFT JOIN projects j ON j.scope_id=s.id
- LEFT JOIN users u ON u.id=$8
+ LEFT JOIN users u ON u.id=$7
  WHERE s.id=$2`
 	if trigger == "schedule" {
 		query += ` ON CONFLICT(task_id,window_start) DO NOTHING`
@@ -223,7 +220,7 @@ func insertRun(ctx context.Context, tx pgx.Tx, task Task, start, end time.Time, 
 	if trigger == "schedule" {
 		actor = task.UpdatedBy
 	}
-	err = tx.QueryRow(ctx, query, task.ID, task.ScopeID, start, end, trigger, taskRaw, triggeredBy, actor).Scan(&id)
+	err = tx.QueryRow(ctx, query, task.ID, task.ScopeID, start, trigger, taskRaw, triggeredBy, actor).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -238,8 +235,7 @@ func insertRun(ctx context.Context, tx pgx.Tx, task Task, start, end time.Time, 
 		SELECT $1,resource_id FROM unnest($2::text[]) AS target(resource_id) ON CONFLICT DO NOTHING`, id, targets.resources); err != nil {
 		return "", mapError(err)
 	}
-	key := task.ID + ":" + trigger + ":" + start.UTC().Format(time.RFC3339Nano)
-	if _, err = tx.Exec(ctx, `INSERT INTO inspection_jobs(run_id,idempotency_key,max_attempts) VALUES($1::text,$2,$3)`, id, key, task.Retries+1); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO inspection_jobs(run_id,max_attempts) VALUES($1::text,$2)`, id, task.Retries+1); err != nil {
 		return "", mapError(err)
 	}
 	return id, nil

@@ -35,7 +35,6 @@ type ProviderConfig struct {
 	MaxConcurrency     int             `json:"max_concurrency,omitempty"`
 	RateLimitPerMinute int             `json:"rate_limit_per_minute,omitempty"`
 	DefaultModel       string          `json:"default_model,omitempty"`
-	Icon               string          `json:"icon,omitempty"`
 	Models             []ProviderModel `json:"models"`
 }
 
@@ -76,7 +75,6 @@ type ProviderConfigPatch struct {
 	MaxConcurrency     *int             `json:"max_concurrency,omitempty"`
 	RateLimitPerMinute *int             `json:"rate_limit_per_minute,omitempty"`
 	DefaultModel       *string          `json:"default_model,omitempty"`
-	Icon               *string          `json:"icon,omitempty"`
 	Models             *[]ProviderModel `json:"models"`
 }
 
@@ -101,9 +99,6 @@ func (p ProviderConfigPatch) apply(c ProviderConfig) ProviderConfig {
 	}
 	if p.DefaultModel != nil {
 		c.DefaultModel = *p.DefaultModel
-	}
-	if p.Icon != nil {
-		c.Icon = *p.Icon
 	}
 	if p.Models != nil {
 		c.Models = *p.Models

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -52,18 +53,14 @@ type NotifySender struct {
 	Now    func() time.Time
 }
 
-func notifyMessage(payload []byte) (string, string) {
-	var text struct {
-		Title string `json:"title"`
-		Body  string `json:"body"`
-	}
-	if json.Unmarshal(payload, &text) == nil && (text.Title != "" || text.Body != "") {
-		return text.Title, text.Body
-	}
-	return "OpsSeek notification", string(payload)
+type WebhookError struct {
+	Status     int
+	RetryAfter time.Duration
 }
 
-func (s NotifySender) Send(ctx context.Context, kind string, config map[string]string, subject, message string) (int, string, time.Duration, error) {
+func (e *WebhookError) Error() string { return fmt.Sprintf("webhook returned HTTP %d", e.Status) }
+
+func (s NotifySender) Send(ctx context.Context, kind string, config map[string]string, subject, message string) error {
 	if kind == "webhook" {
 		return s.sendWebhook(ctx, config, subject, message)
 	}
@@ -72,13 +69,9 @@ func (s NotifySender) Send(ctx context.Context, kind string, config map[string]s
 	}
 	service, err := s.service(kind, config)
 	if err != nil {
-		return 0, "", 0, err
+		return err
 	}
-	err = notify.NewWithServices(service).Send(ctx, subject, message)
-	if err != nil {
-		return 0, "", 0, err
-	}
-	return http.StatusOK, "", 0, nil
+	return notify.NewWithServices(service).Send(ctx, subject, message)
 }
 
 func (s NotifySender) service(kind string, c map[string]string) (notify.Notifier, error) {
@@ -215,44 +208,43 @@ func (s NotifySender) service(kind string, c map[string]string) (notify.Notifier
 	}
 }
 
-func (s NotifySender) sendFCM(ctx context.Context, c map[string]string, subject, message string) (int, string, time.Duration, error) {
+func (s NotifySender) sendFCM(ctx context.Context, c map[string]string, subject, message string) error {
 	temp, err := os.CreateTemp("", "opsseek-fcm-*.json")
 	if err != nil {
-		return 0, "", 0, err
+		return err
 	}
 	path := temp.Name()
 	defer os.Remove(path)
 	if err := temp.Chmod(0600); err != nil {
 		_ = temp.Close()
-		return 0, "", 0, err
+		return err
 	}
 	if _, err := temp.WriteString(c["credentials_json"]); err != nil {
 		_ = temp.Close()
-		return 0, "", 0, err
+		return err
 	}
 	if err := temp.Close(); err != nil {
-		return 0, "", 0, err
+		return err
 	}
 	n, err := notifyfcm.New(ctx, notifyfcm.WithCredentialsFile(path), notifyfcm.WithProjectID(c["project_id"]))
 	if err != nil {
-		return 0, "", 0, err
+		return err
 	}
 	n.AddReceivers(c["device_token"])
-	if err := notify.NewWithServices(n).Send(ctx, subject, message); err != nil {
-		return 0, "", 0, err
-	}
-	return http.StatusOK, "", 0, nil
+	return notify.NewWithServices(n).Send(ctx, subject, message)
 }
 
-func (s NotifySender) sendWebhook(ctx context.Context, c map[string]string, subject, message string) (int, string, time.Duration, error) {
+func (s NotifySender) sendWebhook(ctx context.Context, c map[string]string, subject, message string) error {
 	target := c["url"]
 	parsed, err := url.ParseRequestURI(target)
 	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Hostname() == "" || parsed.User != nil {
-		return 0, "", 0, fmt.Errorf("webhook URL must be a valid HTTPS URL without embedded credentials")
+		return fmt.Errorf("webhook URL must be a valid HTTPS URL without embedded credentials")
 	}
-	var status int
-	var body string
-	var retry time.Duration
+	var failure *WebhookError
+	now := time.Now
+	if s.Now != nil {
+		now = s.Now
+	}
 	service := notifyhttp.New()
 	service.AddReceivers(&notifyhttp.Webhook{URL: target, ContentType: "application/json", Header: http.Header{}, BuildPayload: func(title, msg string) any {
 		if json.Valid([]byte(msg)) {
@@ -267,26 +259,19 @@ func (s NotifySender) sendWebhook(ctx context.Context, c map[string]string, subj
 		}
 		_ = req.Body.Close()
 		req.Body = io.NopCloser(bytes.NewReader(raw))
-		now := time.Now()
-		if s.Now != nil {
-			now = s.Now()
-		}
 		if key := c["__delivery_id"]; key != "" {
 			req.Header.Set("Idempotency-Key", key)
 		}
-		req.Header.Set("X-OpsSeek-Timestamp", strconv.FormatInt(now.UTC().Unix(), 10))
+		req.Header.Set("X-OpsSeek-Timestamp", strconv.FormatInt(now().UTC().Unix(), 10))
 		if secret := c["signing_secret"]; secret != "" {
 			req.Header.Set("X-OpsSeek-Signature", signWebhook(req.Header.Get("X-OpsSeek-Timestamp"), raw, []byte(secret)))
 		}
 		return nil
 	})
 	service.PostSend(func(_ *http.Request, resp *http.Response) error {
-		status = resp.StatusCode
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		body = string(raw)
-		retry = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
-		if status < 200 || status >= 300 {
-			return fmt.Errorf("webhook returned HTTP %d", status)
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			failure = &WebhookError{Status: resp.StatusCode, RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), now())}
+			return failure
 		}
 		return nil
 	})
@@ -294,7 +279,10 @@ func (s NotifySender) sendWebhook(ctx context.Context, c map[string]string, subj
 		service.WithClient(s.Client)
 	}
 	err = notify.NewWithServices(service).Send(ctx, subject, message)
-	return status, body, retry, err
+	if failure != nil {
+		return failure
+	}
+	return err
 }
 
 func splitReceivers(value string) []string {
@@ -323,11 +311,12 @@ func signWebhook(timestamp string, body, secret []byte) string {
 
 func parseRetryAfter(value string, now time.Time) time.Duration {
 	value = strings.TrimSpace(value)
-	if seconds, err := strconv.Atoi(value); err == nil && seconds > 0 {
-		return time.Duration(seconds) * time.Second
+	const maximum = 24 * time.Hour
+	if seconds, err := strconv.ParseUint(value, 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
+		return time.Duration(min(seconds, uint64(maximum/time.Second))) * time.Second
 	}
 	if at, err := http.ParseTime(value); err == nil && at.After(now) {
-		return at.Sub(now)
+		return min(maximum, at.Sub(now))
 	}
 	return 0
 }

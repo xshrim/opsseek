@@ -47,7 +47,7 @@ func (s *stubInspectionHTTPService) ListEventsPage(_ context.Context, _ string, 
 	s.eventFilter, s.eventLimit, s.eventCursor = filter, limit, cursor
 	return []inspection.Event{}, false, nil
 }
-func (*stubInspectionHTTPService) Summary(context.Context, string) (inspection.Summary, error) {
+func (*stubInspectionHTTPService) Summary(context.Context, string, []string) (inspection.Summary, error) {
 	return inspection.Summary{}, nil
 }
 func (s *stubInspectionHTTPService) ListChannelsPage(_ context.Context, _, _ string, page, size int) (inspection.Page[inspection.NotificationChannel], error) {
@@ -114,8 +114,8 @@ func TestInspectionTimeoutDefaultAndOverride(t *testing.T) {
 	} {
 		request := httptest.NewRequest(http.MethodPost, "/inspection-tasks/debug", strings.NewReader(body))
 		task, ok := (inspectionHandler{}).decodeTaskInput(httptest.NewRecorder(), request)
-		if !ok || task.Timeout != want {
-			t.Fatalf("%s: got %v, want %v", body, task.Timeout, want)
+		if !ok || task.Timeout() != want {
+			t.Fatalf("%s: got %v, want %v", body, task.Timeout(), want)
 		}
 	}
 }
@@ -141,7 +141,7 @@ func TestInspectionEventsUseBoundedFilteredPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := httptest.NewRequest(http.MethodGet, "/api/v1/inspection-events?scope_id=scope-1&level=warning&level=notice&q=slow&content=latency&task=orders&limit=25&cursor="+cursorToken, nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/inspection-events?scope_id=scope-1&level=warning&level=notice&q=slow&content=latency&task=orders&task_id=t1&event_id=e1&from=2026-12-16&to=2026-12-16&limit=25&cursor="+cursorToken, nil)
 	response := httptest.NewRecorder()
 
 	handler.listEvents(response, request)
@@ -149,8 +149,22 @@ func TestInspectionEventsUseBoundedFilteredPage(t *testing.T) {
 	if response.Code != http.StatusOK || strings.Join(service.eventFilter.Levels, ",") != "warning,notice" || service.eventFilter.Query != "slow" || service.eventFilter.Content != "latency" || service.eventFilter.Task != "orders" || service.eventLimit != 25 || service.eventCursor == nil || service.eventCursor.ID != "event-1" {
 		t.Fatalf("status=%d filter=%+v limit=%d cursor=%+v body=%s", response.Code, service.eventFilter, service.eventLimit, service.eventCursor, response.Body.String())
 	}
+	f := service.eventFilter
+	if f.TaskID != "t1" || f.EventID != "e1" || f.From == nil || f.To == nil || f.To.Sub(*f.From) != 24*time.Hour {
+		t.Fatalf("event IDs or date bounds: %+v", f)
+	}
 	if !strings.Contains(response.Body.String(), `"has_more":false`) || !strings.Contains(response.Body.String(), `"total":null`) || !strings.Contains(response.Body.String(), `"next":null`) {
 		t.Fatalf("event page payload = %s", response.Body.String())
+	}
+}
+
+func TestInspectionEventTimeRange(t *testing.T) {
+	for _, q := range []string{"from=bad", "from=2026-12-17&to=2026-12-16", "recent_seconds=0", "recent_seconds=60&from=2026-12-15"} {
+		w := httptest.NewRecorder()
+		inspectionHandler{service: &stubInspectionHTTPService{}}.listEvents(w, httptest.NewRequest(http.MethodGet, "/?"+q, nil))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("%s: %d", q, w.Code)
+		}
 	}
 }
 

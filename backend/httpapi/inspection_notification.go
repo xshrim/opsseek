@@ -38,15 +38,10 @@ type notificationRuleRequest struct {
 	Name             string                           `json:"name"`
 	Status           string                           `json:"status"`
 	Conditions       []inspection.RuleCondition       `json:"conditions"`
-	ConditionMatch   string                           `json:"condition_match"`
 	ActiveDays       []string                         `json:"active_days"`
 	ActiveDates      []string                         `json:"active_dates"`
 	ActiveStart      string                           `json:"active_start"`
 	ActiveEnd        string                           `json:"active_end"`
-	Priority         int                              `json:"priority"`
-	SubjectTemplate  string                           `json:"subject_template"`
-	BodyTemplate     string                           `json:"body_template"`
-	ChannelIDs       []string                         `json:"channel_ids"`
 	ChannelTemplates []inspection.RuleChannelTemplate `json:"channel_templates"`
 }
 
@@ -158,7 +153,7 @@ func (h inspectionHandler) createNotificationRule(w http.ResponseWriter, r *http
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.service.CreateNotificationRule(r.Context(), inspection.NotificationRule{ScopeID: body.ScopeID, Name: body.Name, Status: body.Status, Conditions: body.Conditions, ConditionMatch: body.ConditionMatch, ActiveDays: body.ActiveDays, ActiveDates: body.ActiveDates, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd, Priority: body.Priority, SubjectTemplate: body.SubjectTemplate, BodyTemplate: body.BodyTemplate, ChannelIDs: body.ChannelIDs, ChannelTemplates: body.ChannelTemplates})
+	item, err := h.service.CreateNotificationRule(r.Context(), inspection.NotificationRule{ScopeID: body.ScopeID, Name: body.Name, Status: body.Status, Conditions: body.Conditions, ActiveDays: body.ActiveDays, ActiveDates: body.ActiveDates, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd, ChannelTemplates: body.ChannelTemplates})
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return

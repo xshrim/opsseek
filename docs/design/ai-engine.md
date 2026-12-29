@@ -114,7 +114,7 @@ Skill 不是执行运行时。Skill 只提供可选的专家指令、工具声�
 - `backend/engine` 持有唯一的通用 `AgentRunner` 和 `Runtime`；它不依赖 Skill、Diagnosis 或具体 Connector。
 - `backend/skill` 只实现独立 Skill/版本解析，并输出 `engine.ExecutionPlan`；不得依赖模型、Connector、执行 Store，也不得定义 Runner 或执行入口。
 - `backend/diagnosis` 只负责会话、诊断轮次、Evidence 和报告，并直接依赖 `engine.Engine`。
-- `backend/inspection` 和 `backend/engine/workflow_service.go` 同样通过 `engine.Engine` 执行 Agent，不直接访问模型客户端。巡检策略可以选择一个 Expert；未选择时使用内置巡检解释契约，不再把 Skill 作为必选执行依赖。
+- `backend/inspection` 和 `backend/engine/workflow_service.go` 同样通过 `engine.Engine` 执行 Agent，不直接访问模型客户端。巡检任务可以选择一个 Expert；未选择时使用内置巡检解释契约，不再把 Skill 作为必选执行依赖。
 
 当前实现由 `engine.Runtime` 统一管理生命周期、上下文、取消和计划解析：无 Skill 的请求直接进入 Agent Runner；带 `skill_id` 或 `skill_version_id` 的请求先经 `PlanResolver` 注入执行计划，然后仍进入同一个 Runner。Diagnosis、Inspection 和 Workflow 都直接使用该路径；巡检未配置 Expert 时使用内置契约。不存在 Skill Runner 回退路径或第二套 Agent Loop。
 

@@ -60,8 +60,7 @@ func (w *NotificationWorker) deliver(ctx context.Context, job NotificationJob) e
 	}
 	config["__body_format"] = job.BodyFormat
 	config["__delivery_id"] = job.ID
-	_, _, _, err = w.sender.Send(ctx, channel.Channel.Kind, config, job.Subject, job.Message)
-	return err
+	return w.sender.Send(ctx, channel.Channel.Kind, config, job.Subject, job.Message)
 }
 
 func decryptNotificationConfig(cipher secret.Cipher, item encryptedChannel) (map[string]string, error) {

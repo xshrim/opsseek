@@ -84,6 +84,30 @@ func (a inspectionTestApps) GetMetadataMany(context.Context, []string) ([]applic
 	return a, nil
 }
 
+type missingInspectionApps struct{}
+
+func (missingInspectionApps) GetMetadataMany(context.Context, []string) ([]application.Application, error) {
+	return nil, application.ErrNotFound
+}
+
+func TestInspectionReportRequiresCurrentEvidenceAccess(t *testing.T) {
+	runner := inspectionRunner{engine: interruptedInspection{}, access: authorization.NewService(inspectionTestAuthorizationStore{}), resources: inspectionTestResources{"resource-1": {ID: "resource-1", ScopeID: "scope-1"}}}
+	task := inspection.Task{ScopeID: "scope-1", UpdatedBy: "editor"}
+	run := inspection.Run{ID: "run", Attempt: 2, ReportAttempt: 1, EvidenceIDs: []string{"ev"}, ReportEvidence: []engine.EvidenceReference{{ID: "ev", ResourceID: "resource-1"}}}
+	for _, id := range []string{"resource-1", "unavailable"} {
+		run.ReportEvidence[0].ResourceID = id
+		result, err := runner.Run(t.Context(), run, task, []string{"resource-1"})
+		if err == nil || result.AllowPreviousReport != (id == "resource-1") {
+			t.Fatal(id, result, err)
+		}
+	}
+	runner.applications = missingInspectionApps{}
+	run.Applications = []inspection.RunApplication{{ID: "deleted"}}
+	if result, err := runner.Run(t.Context(), run, task, []string{"resource-1"}); !errors.Is(err, authorization.ErrForbidden) || result.AllowPreviousReport {
+		t.Fatal(result, err)
+	}
+}
+
 func TestInspectionFrozenAppCoverage(t *testing.T) {
 	stub := &inspectionEngineStub{}
 	apps := inspectionTestApps{{ID: "a", ProjectScopeID: "scope-1"}, {ID: "b", ProjectScopeID: "scope-1"}}
@@ -98,7 +122,7 @@ func TestInspectionFrozenAppCoverage(t *testing.T) {
 	}}
 	ids := []string{"resource-1"}
 	out, err := runner.Run(t.Context(), run, task, ids)
-	if err != nil || out.ResultLevel != inspection.ResultNormal || len(out.Unchecked) != 0 {
+	if err != nil || out.ResultLevel != inspection.ResultNormal || len(out.Unchecked) != 0 || !strings.Contains(stub.request.Instruction, "Empty") {
 		t.Fatalf("mixed report: %+v %v", out, err)
 	}
 	options := stub.request.Context.BindingOptions["resource-1"]
@@ -106,13 +130,16 @@ func TestInspectionFrozenAppCoverage(t *testing.T) {
 		t.Fatalf("missing app context: %+v", options)
 	}
 	apps[0].Status = "disabled"
+	if stub.request.EvidenceAccess(t.Context(), []engine.EvidenceReference{{ID: "e1", ResourceID: "resource-1"}})["e1"] {
+		t.Fatal("disabled application still authorized at report time")
+	}
 	if _, err := runner.Run(t.Context(), run, task, ids); !errors.Is(err, authorization.ErrForbidden) || stub.calls != 1 {
 		t.Fatalf("disabled app: %v", err)
 	}
 	run.Applications = run.Applications[1:]
 	runner.applications = apps[1:]
 	out, err = runner.Run(t.Context(), run, task, nil)
-	if err != nil || out.Partial || len(out.Unchecked) != 0 || stub.calls != 2 {
+	if err == nil || !out.Partial || len(out.Unchecked) < 1 || stub.calls != 1 || !strings.Contains(out.Unchecked[0], "Empty") || out.ReportMarkdown != "" {
 		t.Fatalf("unbound: %+v %v", out, err)
 	}
 }
@@ -199,5 +226,33 @@ func TestInspectionReportGradesIndependentOfUnchecked(t *testing.T) {
 		if _, err := decodeInspectionReport(raw); err == nil {
 			t.Fatal(raw)
 		}
+	}
+}
+
+type interruptedInspection struct{}
+
+func (interruptedInspection) Execute(context.Context, engine.Request) (engine.Result, error) {
+	return engine.Result{Status: engine.StatusFailed, Output: `{"report_markdown":"已有内容`, Evidence: []engine.EvidenceReference{{ID: "obs", ResourceID: "db", Status: engine.StatusSucceeded}}}, context.DeadlineExceeded
+}
+func TestInterruptedInspectionKeepsVerifiedDraft(t *testing.T) {
+	out, err := (inspectionRunner{engine: interruptedInspection{}}).executeInspection(t.Context(), engine.Request{Context: engine.ContextRequest{ResourceIDs: []string{"db"}}})
+	if !errors.Is(err, context.DeadlineExceeded) || out.ReportMarkdown != "已有内容" || !out.Partial || out.NotificationRequested {
+		t.Fatal(out, err)
+	}
+}
+func TestInspectionUnavailableCandidateDoesNotStopOthers(t *testing.T) {
+	stub := &inspectionEngineStub{}
+	runner := inspectionRunner{engine: stub, access: authorization.NewService(inspectionTestAuthorizationStore{}), resources: inspectionTestResources{"resource-1": {ID: "resource-1", ScopeID: "scope-1"}}}
+	out, err := runner.Run(t.Context(), inspection.Run{ID: "run", Attempt: 1}, inspection.Task{ScopeID: "scope-1", UpdatedBy: "u"}, []string{"resource-1", "missing"})
+	if err != nil || len(stub.request.Context.ResourceIDs) != 1 || len(out.Unchecked) != 0 || len(out.TargetStates) != 2 || out.TargetStates[1].Status != "forbidden" {
+		t.Fatal(out, err)
+	}
+}
+
+func TestInspectionRejectsEvidenceOutsideCandidates(t *testing.T) {
+	runner := inspectionRunner{engine: &inspectionEngineStub{}}
+	out, err := runner.executeInspection(t.Context(), engine.Request{Context: engine.ContextRequest{ResourceIDs: []string{"other"}}})
+	if err == nil || !out.Partial || out.ReportMarkdown != "" || len(out.Unchecked) != 1 || out.NotificationRequested {
+		t.Fatal(out, err)
 	}
 }

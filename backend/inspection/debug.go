@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,6 +14,52 @@ import (
 	"opsseek/backend/engine"
 	"opsseek/backend/pagination"
 )
+
+// A cursor miss (including a different replica) falls back to the current turn.
+type draftCache struct {
+	mu      sync.Mutex
+	entries map[string]draftCheckpoint
+}
+type draftCheckpoint struct {
+	sequence int64
+	text     string
+	expires  time.Time
+}
+
+func (c *draftCache) load(id string, seq int64) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.entries[id]
+	if !ok || time.Now().After(v.expires) || v.sequence != seq {
+		return "", false
+	}
+	return v.text, true
+}
+func (c *draftCache) save(id string, seq int64, raw string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if raw == "" {
+		delete(c.entries, id)
+		return
+	}
+	if c.entries == nil {
+		c.entries = make(map[string]draftCheckpoint)
+	}
+	if len(c.entries) >= 32 {
+		for k, v := range c.entries {
+			if time.Now().After(v.expires) {
+				delete(c.entries, k)
+			}
+		}
+	}
+	if len(c.entries) >= 32 {
+		for k := range c.entries {
+			delete(c.entries, k)
+			break
+		}
+	}
+	c.entries[id] = draftCheckpoint{seq, raw, time.Now().Add(time.Minute)}
+}
 
 type DebugProgress struct {
 	ExecutorName string      `json:"executor_name"`
@@ -84,9 +131,15 @@ func (s *store) DebugProgress(ctx context.Context, scope, id, actor, cursor stri
 		}
 		after = seq
 	}
-	// Replay only the current model turn for a changed draft. Raw deltas stay server-side.
+	running := progress.Status == RunRunning
+	prior, hit := s.previews.load(id, after)
+	if !running {
+		prior = ""
+		s.previews.save(id, 0, "")
+	}
+	initial := after
 	rows, err := s.pool.Query(ctx, `WITH draft AS (
- SELECT CASE WHEN $4 AND EXISTS (
+ SELECT CASE WHEN $4 AND $6 AND EXISTS (
  SELECT 1 FROM engine_execution_events WHERE execution_id=$1 AND sequence>$5 AND type='assistant.delta'
  AND scope_id=$2 AND actor_id=$3)
  THEN (SELECT max(sequence) FROM engine_execution_events WHERE execution_id=$1 AND type='model.started') END AS start
@@ -97,12 +150,14 @@ func (s *store) DebugProgress(ctx context.Context, scope, id, actor, cursor stri
  AND (type IN ('model.started','model.completed','model.failed','tool.requested','tool.completed','tool.failed','knowledge.requested','knowledge.completed','knowledge.failed')
  OR (type='assistant.progress' AND payload->>'kind'='tool_decision')
  OR (type='assistant.delta' AND $4))
- ORDER BY sequence`, executionID, scope, actor, progress.Status == RunRunning, after)
+ ORDER BY sequence`, executionID, scope, actor, running, after, !hit && after > 0)
 	if err != nil {
 		return DebugProgress{}, err
 	}
 	defer rows.Close()
 	var draft strings.Builder
+	draft.WriteString(prior)
+	changed := false
 	for rows.Next() {
 		var step DebugStep
 		var fresh bool
@@ -128,6 +183,7 @@ func (s *store) DebugProgress(ctx context.Context, scope, id, actor, cursor stri
 		switch step.Type {
 		case "model.started":
 			draft.Reset()
+			changed = true
 			text = p.Model
 			step.Provider = engine.SafeDisplayText(p.Provider)
 		case "model.completed", "model.failed":
@@ -135,7 +191,8 @@ func (s *store) DebugProgress(ctx context.Context, scope, id, actor, cursor stri
 			text = p.Error
 		case "assistant.delta":
 			if draft.Len() < 256<<10 {
-				draft.WriteString(text)
+				draft.WriteString(text[:min(len(text), (256<<10)-draft.Len())])
+				changed = true
 			}
 			continue
 		case "assistant.progress":
@@ -164,16 +221,21 @@ func (s *store) DebugProgress(ctx context.Context, scope, id, actor, cursor stri
 	if err := rows.Err(); err != nil {
 		return DebugProgress{}, err
 	}
-	if report := reportPreview(draft.String()); report != "" {
-		progress.Steps = append(progress.Steps, DebugStep{Type: "report", Text: engine.SafeDisplayText(report)})
+	if running && initial != after && (hit || changed || initial == 0) {
+		s.previews.save(id, after, draft.String())
+	}
+	if changed {
+		if report := ReportPreview(draft.String()); report != "" {
+			progress.Steps = append(progress.Steps, DebugStep{Type: "report", Text: engine.SafeDisplayText(report)})
+		}
 	}
 	progress.Cursor, err = pagination.EncodeCursor(after)
 	return progress, err
 }
 
-// Decode only the top-level report string. Never send the raw structured
+// ReportPreview decodes only the top-level report string. Never send the raw structured
 // response, nested fields, tool arguments or observations to the browser.
-func reportPreview(raw string) string {
+func ReportPreview(raw string) string {
 	dec := json.NewDecoder(strings.NewReader(raw))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 		return ""

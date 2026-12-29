@@ -37,6 +37,7 @@ import {
   siModelcontextprotocol,
   siNginx
 } from 'simple-icons';
+import openaiFill from '@iconify-icons/mingcute/openai-fill';
 import chatglm from '@iconify-icons/thesvg/chatglm';
 import doubao from '@iconify-icons/thesvg/doubao';
 import grokXai from '@iconify-icons/thesvg/grok-xai';
@@ -71,7 +72,7 @@ export type IconifyIconDefinition =
       id: string;
       label: string;
       aliases: string[];
-      source: 'theSVG';
+      source: 'theSVG' | 'mingcute';
       icon: IconifyIconData;
     };
 
@@ -191,6 +192,13 @@ export const iconifyIconEntries: IconifyIconDefinition[] = [
   theSVG('iconify:thesvg:grok-xai', 'Grok', grokXai, ['xAI']),
   theSVG('iconify:thesvg:longcat', 'LongCat', longcat),
   theSVG('iconify:thesvg:openai-chatgpt', 'OpenAI', openaiChatgpt, ['ChatGPT']),
+  {
+    id: 'iconify:mingcute:openai-fill',
+    label: 'OpenAI 兼容',
+    aliases: ['OpenAI Compatible'],
+    source: 'mingcute',
+    icon: openaiFill
+  },
   theSVG(
     'iconify:thesvg:siliconcloud-siliconflow',
     'SiliconFlow',
@@ -255,7 +263,7 @@ const namesToIDs: Record<string, string> = {
 };
 
 export const providerBrandIconValues: Record<string, string> = {
-  openai_compatible: 'iconify:thesvg:openai-chatgpt',
+  openai_compatible: 'iconify:mingcute:openai-fill',
   anthropic: namesToIDs.Anthropic,
   deepseek: namesToIDs.DeepSeek,
   gemini: namesToIDs.Gemini,
@@ -282,5 +290,7 @@ export function iconifyValueForName(name: string | undefined) {
 }
 
 export function providerBrandIconValue(providerType: string | undefined) {
-  return providerType ? (providerBrandIconValues[providerType] ?? '') : '';
+  return providerType && Object.hasOwn(providerBrandIconValues, providerType)
+    ? providerBrandIconValues[providerType]
+    : 'lucide:Bot';
 }

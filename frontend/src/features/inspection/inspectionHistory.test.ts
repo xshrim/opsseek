@@ -94,7 +94,6 @@ function run(id: string, status = 'running'): InspectionRun {
     scope_id: 'scope',
     task_id: 'task',
     window_start: '2026-01-01',
-    window_end: '2026-01-02',
     trigger: 'manual',
     notification_requested: false,
     result_level: 'normal'
@@ -214,20 +213,22 @@ it('defers evidence and Markdown until a report is opened and reuses its directo
     await vi.waitFor(() =>
       expect(target.querySelector('[aria-label="展开 Demo"]')).toBeTruthy()
     );
-    const headers = Array.from(target.querySelectorAll('thead th')).slice(-7);
+    const headers = Array.from(
+      target.querySelectorAll('.inspection-task-panel thead th')
+    ).slice(-7);
     expect(headers.map((item) => item.textContent?.trim())).toEqual([
-      '任务',
-      '级别',
-      '计划',
-      '目标',
+      '任务名称',
+      '定时计划',
+      '巡检目标',
       '标签',
+      '最近执行',
       '状态',
       '操作'
     ]);
     const cells = Array.from(
-      target.querySelectorAll('tbody tr:first-child td')
+      target.querySelectorAll('.inspection-task-panel tbody tr:first-child td')
     );
-    expect(cells.at(-3)?.querySelector('.tag-list')?.textContent?.trim()).toBe(
+    expect(cells.at(-4)?.querySelector('.tag-list')?.textContent?.trim()).toBe(
       'env=prod'
     );
     for (const cell of [...headers.slice(-2), ...cells.slice(-2)]) {

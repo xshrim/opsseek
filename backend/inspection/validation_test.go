@@ -3,7 +3,6 @@ package inspection
 import (
 	"errors"
 	"testing"
-	"time"
 )
 
 func validTask() Task {
@@ -13,7 +12,7 @@ func validTask() Task {
 		Description:       "汇总连接数与慢查询。",
 		Cron:              "0 * * * *",
 		TargetResourceIDs: []string{"resource-1", "resource-1"},
-		Timeout:           time.Minute,
+		TimeoutSeconds:    60,
 		MaxToolCalls:      12,
 		MaxTokens:         20000,
 	}

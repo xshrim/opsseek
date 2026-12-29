@@ -18,7 +18,14 @@ it('loads all visible channels once and selects only manageable rules in the tab
     name: `规则${index}`,
     inherited,
     conditions: [],
-    channel_ids: ['0'],
+    channel_templates: [
+      {
+        channel_id: '0',
+        subject_template: '{{task}}',
+        body_template: '{{content}}',
+        body_format: 'plain'
+      }
+    ],
     status: 'active'
   }));
   const queries: string[] = [];

@@ -334,20 +334,20 @@
               on:click={onAddTeam}><Plus size={15} />新增团队</button
             >{/if}
         </div>
-        {#if canViewPlatform && !selectedTeamId && !selectedProjectId}<button
-            class:active={selected.kind === 'platform'}
-            class="access-scope-root"
-            type="button"
-            on:click={selectPlatform}
-            ><span class="scope-tree-icon"><Network size={16} /></span><span
-              class="scope-tree-label"
-              ><strong>平台</strong><small class="scope-tree-count"
-                >{visibleAccessTeams.length} 个团队 · {visibleProjects.length} 个项目
-                · {visibleAccessUsers.length} 位用户</small
-              ></span
-            ></button
-          >{/if}
-        <div class="access-scope-team-list">
+        <div class="access-scope-team-list compact-scrollbar">
+          {#if canViewPlatform && !selectedTeamId && !selectedProjectId}<button
+              class:active={selected.kind === 'platform'}
+              class="access-scope-root"
+              type="button"
+              on:click={selectPlatform}
+              ><span class="scope-tree-icon"><Network size={16} /></span><span
+                class="scope-tree-label"
+                ><strong>平台</strong><small class="scope-tree-count"
+                  >{visibleAccessTeams.length} 个团队 · {visibleProjects.length} 个项目
+                  · {visibleAccessUsers.length} 位用户</small
+                ></span
+              ></button
+            >{/if}
           {#each visibleAccessTeams as team}
             {@const teamProjects = projects.filter(
               (project) => project.team_id === team.id
@@ -459,21 +459,27 @@
               disabled={accessLoading || busy}
               data-tooltip="刷新成员列表"
               aria-label="刷新成员列表"
-              on:click={onReload}><RefreshCw size={15} />刷新</button
+              on:click={onReload}
+              ><RefreshCw size={15} /><span>刷新</span></button
             ><button
               class="danger-button"
+              aria-label="禁用用户"
+              data-tooltip="禁用用户"
               type="button"
               on:click={() => onDisable(selectedAccessUserIds)}
               disabled={selectedAccessUserIds.length === 0 || busy}
-              ><UserX size={14} />禁用用户</button
+              ><UserX size={14} /><span>禁用用户</span></button
             >{#if accessCanCreateUser}<button
                 class="primary"
                 type="button"
-                on:click={onAddUser}><Plus size={15} />新增用户</button
+                aria-label="新增用户"
+                data-tooltip="新增用户"
+                on:click={onAddUser}
+                ><Plus size={15} /><span>新增用户</span></button
               >{/if}
           </div>
         </div>
-        <div class="access-project-strip">
+        <div class="access-project-strip compact-scrollbar">
           {#each selectedProjects as project}<ScopeChip
               label={project.name}
               count={`${memberCount(project)} 人`}
@@ -485,6 +491,7 @@
         </div>
         <div class="access-member-section">
           <ExpandableTable
+            fillPanel
             columns={memberColumns}
             rows={visibleScopedUsers}
             rowKey={(user) => user.id}

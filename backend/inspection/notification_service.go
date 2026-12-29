@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"opsseek/backend/authorization"
 	"opsseek/backend/notification"
@@ -16,7 +15,7 @@ import (
 )
 
 type NotificationTester interface {
-	Send(context.Context, string, map[string]string, string, string) (int, string, time.Duration, error)
+	Send(context.Context, string, map[string]string, string, string) error
 }
 
 type encryptedChannel struct {
@@ -159,8 +158,8 @@ func (s *notificationService) prepareNotificationRule(ctx context.Context, input
 	if err != nil {
 		return NotificationRule{}, err
 	}
-	for _, channelID := range rule.ChannelIDs {
-		channel, readErr := channels.GetAccessibleConfiguredChannel(ctx, channelID, rule.ScopeID)
+	for _, route := range rule.ChannelTemplates {
+		channel, readErr := channels.GetAccessibleConfiguredChannel(ctx, route.ChannelID, rule.ScopeID)
 		if readErr != nil {
 			return NotificationRule{}, readErr
 		}
@@ -301,7 +300,7 @@ func (s *notificationService) TestConfiguredChannel(ctx context.Context, scopeID
 	if s.tester == nil {
 		return invalid("notification test sender is unavailable")
 	}
-	_, _, _, err = s.tester.Send(ctx, item.Channel.Kind, config, "OpsSeek notification test", "This is a test notification from OpsSeek.")
+	err = s.tester.Send(ctx, item.Channel.Kind, config, "OpsSeek notification test", "This is a test notification from OpsSeek.")
 	if err != nil {
 		return fmt.Errorf("notification channel test failed")
 	}

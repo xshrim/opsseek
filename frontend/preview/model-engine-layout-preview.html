@@ -1,0 +1,2359 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>模型布局对比 · OpsSeek 设计预览</title>
+    <style>
+      :root {
+        --ink: #3e342e;
+        --weak: #826f63;
+        --accent: #ea580c;
+        --tint: #fff0e7;
+        --line: #ebdfd7;
+        --paper: #fffcfa;
+        --soft: #f6f1ed;
+        --green: #087c60;
+        --red: #c43c32;
+        --page: #f7f9fb;
+        font:
+          13px/1.5 Inter,
+          system-ui,
+          'Microsoft YaHei',
+          sans-serif;
+        color: var(--ink);
+        background: var(--page);
+        font-variant-numeric: tabular-nums;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body,
+      h1,
+      h2,
+      p,
+      form {
+        margin: 0;
+      }
+      body {
+        display: grid;
+        grid-template-columns: 120px minmax(0, 1fr);
+        height: 100dvh;
+      }
+      svg {
+        width: 16px;
+        height: 16px;
+        flex: none;
+        stroke: currentColor;
+        stroke-linejoin: round;
+        stroke-linecap: round;
+        fill: none;
+        stroke-width: 1.8;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+        min-width: 0;
+      }
+      button,
+      select {
+        cursor: pointer;
+      }
+      button,
+      .row,
+      .tools,
+      .tabs,
+      .nav,
+      .scope,
+      .actions,
+      .foot,
+      .head,
+      .brand,
+      .user,
+      .search {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      button,
+      select,
+      input,
+      .search {
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        height: 34px;
+        padding: 0 11px;
+        font-size: 12px;
+      }
+      button {
+        justify-content: center;
+        white-space: nowrap;
+      }
+      button:hover:not(:disabled) {
+        background: var(--tint);
+        color: var(--accent);
+        border-color: #f5b594;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.45;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible,
+      .search:focus-within {
+        outline: 2px solid #ed935d;
+        outline-offset: 1px;
+      }
+      button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: white;
+      }
+      button.primary:hover:not(:disabled) {
+        background: #c4480b;
+        color: white;
+      }
+      .ghost,
+      .link,
+      .icon,
+      .tabs button {
+        border: 0;
+        background: transparent;
+        padding: 0;
+      }
+      .link {
+        color: #c44a0c;
+        height: auto;
+      }
+      .icon {
+        width: 29px;
+        height: 29px;
+        color: var(--weak);
+      }
+      .icon svg {
+        width: 15px;
+        height: 15px;
+      }
+      .red {
+        color: var(--red);
+      }
+      .muted,
+      small {
+        color: var(--weak);
+      }
+      aside {
+        background: var(--paper);
+        border-right: 1px solid var(--line);
+        display: flex;
+        flex-direction: column;
+        padding: 20px 10px;
+        gap: 12px;
+        min-height: 0;
+      }
+      .brand {
+        flex-direction: column;
+        gap: 1px;
+        font-size: 16px;
+        line-height: 1.25;
+      }
+      .brand svg {
+        color: var(--accent);
+        width: 39px;
+        height: 36px;
+      }
+      .brand small {
+        font-size: 9px;
+      }
+      nav {
+        overflow: auto;
+        scrollbar-width: none;
+      }
+      .nav {
+        padding: 0 16px;
+        gap: 11px;
+        height: 42px;
+        color: #7a675c;
+        font-size: 15px;
+        margin: 2px 0;
+      }
+      .nav svg {
+        width: 19px;
+        height: 19px;
+      }
+      .nav.active {
+        background: var(--tint);
+        color: var(--accent);
+        border-radius: 6px;
+        font-weight: 600;
+      }
+      .user {
+        margin-top: auto;
+        border-top: 1px solid var(--line);
+        padding: 14px 4px 0;
+        gap: 6px;
+        font-size: 12px;
+      }
+      .avatar {
+        display: grid;
+        place-items: center;
+        background: var(--tint);
+        color: var(--accent);
+        border-radius: 50%;
+        width: 29px;
+        height: 29px;
+      }
+      main {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+        padding: 0 42px 24px;
+      }
+      .head {
+        height: 88px;
+        flex: none;
+        border-bottom: 1px solid var(--line);
+        justify-content: space-between;
+      }
+      .head small {
+        font-size: 11px;
+      }
+      h1 {
+        font-size: 20px;
+        margin-top: 3px;
+        font-weight: 600;
+      }
+      .scope {
+        padding: 0 9px;
+        border-radius: 6px;
+        background: white;
+        border: 1px solid var(--line);
+        height: 35px;
+      }
+      .scope svg {
+        color: var(--accent);
+      }
+      .scope select {
+        border: none;
+        padding: 0 6px 0 0;
+        height: 30px;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+      * {
+        scrollbar-width: thin;
+        scrollbar-color: #d6c7bd transparent;
+        min-width: 0;
+      }
+      aside {
+        min-width: 0;
+      }
+      button {
+        gap: 6px;
+      }
+      .head {
+        gap: 16px;
+      }
+      #plans {
+        display: flex;
+        gap: 2px;
+        background: #efece9;
+        border-radius: 7px;
+        padding: 3px;
+      }
+      #plans button {
+        border: 0;
+        height: 30px;
+        background: transparent;
+        color: #74645b;
+        padding: 0 10px;
+        gap: 6px;
+      }
+      #plans button[aria-pressed='true'] {
+        background: white;
+        color: #c94c0d;
+        box-shadow: 0 1px 3px #4a2e1520;
+        font-weight: 600;
+      }
+      #plans button:hover {
+        color: var(--accent);
+      }
+      .head > div:first-child {
+        margin-right: auto;
+      }
+      .head select {
+        font-size: 12px;
+      }
+      #stage,
+      .column,
+      .panel,
+      .engine-block {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+      #stage {
+        margin-top: 25px;
+        flex: 1;
+        gap: 14px;
+      }
+      .panel,
+      .engine-frame,
+      article {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+      }
+      .panel {
+        flex: 1;
+        overflow: hidden;
+      }
+      .workspace {
+        display: grid;
+        grid-template-columns: minmax(270px, 1fr) minmax(0, 3fr);
+        gap: 12px;
+        min-height: 0;
+        flex: 1;
+      }
+      .column {
+        gap: 12px;
+      }
+      .scroll {
+        overflow: auto;
+        overscroll-behavior: contain;
+        min-height: 0;
+      }
+      .toolbar {
+        flex: none;
+        min-height: 59px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        border-bottom: 1px solid var(--line);
+        padding: 9px 16px;
+      }
+      .title {
+        font-size: 15px;
+        font-weight: 650;
+      }
+      .cut {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .end {
+        margin-left: auto;
+      }
+      .tools {
+        flex: none;
+      }
+      #stage .icon {
+        flex: none;
+      }
+      h2,
+      h3 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      h2 small {
+        font-size: 11px;
+        font-weight: 500;
+        margin-left: 4px;
+      }
+      .engine-frame {
+        display: flex;
+        align-items: center;
+        min-height: 64px;
+        gap: 16px;
+        padding: 9px 16px;
+        flex: none;
+      }
+      .engine-frame h2 {
+        border-right: 1px solid var(--line);
+        padding-right: 20px;
+        flex: none;
+      }
+      .ident {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .ident b {
+        font-size: 14px;
+        font-weight: 620;
+      }
+      .emblem {
+        background: var(--tint);
+        color: #d95a19;
+        border-radius: 6px;
+        width: 34px;
+        height: 34px;
+        display: grid;
+        place-items: center;
+        flex: none;
+      }
+      .emblem svg {
+        width: 20px;
+        height: 20px;
+      }
+      .emblem.blue,
+      .t1 {
+        background: #eaf1fe;
+        color: #3263b0;
+      }
+      .emblem.purple,
+      .t2 {
+        background: #f3edff;
+        color: #7043aa;
+      }
+      .emblem.teal,
+      .t3 {
+        background: #e4f5f2;
+        color: #147662;
+      }
+      .t0 {
+        background: var(--tint);
+        color: #b44512;
+      }
+      .state {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        white-space: nowrap;
+        color: var(--green);
+        font-size: 11px;
+        flex: none;
+      }
+      .state::before {
+        content: '';
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+      }
+      .off {
+        color: var(--weak);
+      }
+      .tags {
+        display: flex;
+        gap: 5px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .tag,
+      .cap {
+        font-size: 11px;
+        padding: 2px 7px;
+        white-space: nowrap;
+        border-radius: 4px;
+        line-height: 18px;
+      }
+      .cap {
+        background: var(--soft);
+        color: #756055;
+      }
+      .engine-frame .tags {
+        margin-left: 6px;
+      }
+      .slim {
+        font-size: 12px;
+        height: 28px;
+        color: var(--weak);
+        padding: 0 6px;
+      }
+      .deck {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr));
+        gap: 10px;
+        align-content: start;
+      }
+      .deck.full {
+        max-height: 100%;
+        overflow: auto;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+      }
+      .engine-block {
+        flex: none;
+        max-height: 42%;
+        gap: 10px;
+      }
+      .engine-block.wide {
+        flex: 1;
+        max-height: none;
+      }
+      article {
+        display: grid;
+        gap: 10px;
+        padding: 13px 15px;
+        align-content: start;
+      }
+      article p {
+        font-size: 12px;
+        line-height: 1.6;
+        color: var(--weak);
+        overflow-wrap: anywhere;
+      }
+      article .bottom {
+        padding-top: 10px;
+        border-top: 1px solid var(--line);
+      }
+      article.compact {
+        padding: 10px 13px;
+        gap: 6px;
+      }
+      article.compact .emblem {
+        width: 28px;
+        height: 28px;
+      }
+      article.compact .tag {
+        padding: 1px 5px;
+      }
+      article.compact .slim {
+        font-size: 11px;
+        padding: 0;
+      }
+      .fold {
+        border: 1px solid var(--line);
+        background: var(--paper);
+        justify-content: flex-start;
+        min-height: 46px;
+        flex: none;
+        padding: 0 16px;
+      }
+      .fold[aria-expanded='true'] > svg:last-child {
+        transform: rotate(180deg);
+      }
+      .tabs {
+        gap: 24px;
+        border-bottom: 1px solid var(--line);
+        flex: none;
+      }
+      .tabs button {
+        border-radius: 0;
+        height: 42px;
+        font-weight: 600;
+        font-size: 14px;
+        border-bottom: 2px solid transparent;
+      }
+      .tabs button[aria-pressed='true'] {
+        color: var(--accent);
+        border-color: currentColor;
+      }
+      .directory {
+        max-height: 36%;
+        flex: none;
+        padding: 0 12px;
+      }
+      .directory .row {
+        padding: 7px 0;
+      }
+      .directory .ident {
+        width: 100%;
+        justify-content: flex-start;
+        height: 42px;
+        border-top: 1px solid var(--line);
+        border-radius: 0;
+      }
+      .directory .emblem {
+        height: 27px;
+        width: 27px;
+      }
+      .directory b {
+        font-size: 12px;
+      }
+      .directory .tag {
+        font-size: 10px;
+        padding: 0 4px;
+      }
+      .directory .tags {
+        flex-wrap: nowrap;
+        overflow: hidden;
+      }
+      .list .toolbar {
+        padding: 9px 11px;
+        gap: 5px;
+      }
+      .list .toolbar strong {
+        white-space: nowrap;
+        font-size: 13px;
+      }
+      .search {
+        flex: 1;
+        padding: 0 6px;
+        gap: 5px;
+        height: 31px;
+      }
+      .search input {
+        width: 100%;
+        height: 27px;
+        border: 0;
+        padding: 0;
+        font-size: 11px;
+        outline: 0;
+      }
+      .search svg {
+        color: var(--weak);
+        width: 14px;
+      }
+      #channels {
+        padding: 6px 9px 10px;
+      }
+      .channel {
+        display: flex;
+        text-align: left;
+        gap: 10px;
+        justify-content: flex-start;
+        padding: 12px 10px;
+        width: 100%;
+        height: auto;
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        margin: 3px 0;
+      }
+      .channel[aria-pressed='true'] {
+        background: #fff3e9;
+        border-color: #ffc6a6;
+      }
+      .channel .name {
+        display: grid;
+        gap: 5px;
+        flex: 1;
+      }
+      .channel b {
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .channel small {
+        font-size: 11px;
+      }
+      .channel .tag {
+        padding: 1px 5px;
+        font-size: 10px;
+      }
+      .provider {
+        width: 32px;
+        height: 32px;
+        display: grid;
+        place-items: center;
+        border-radius: 6px;
+        border: 1px solid #e9e6e3;
+        background: white;
+        flex: none;
+      }
+      .provider svg {
+        width: 22px;
+        height: 22px;
+        stroke: none;
+      }
+      .provider.custom svg {
+        stroke: currentColor;
+      }
+      .detail {
+        container-type: inline-size;
+      }
+      .detail section {
+        padding: 15px 18px 18px;
+        border-bottom: 1px solid var(--line);
+      }
+      .detail h3 {
+        margin-bottom: 11px;
+      }
+      .fields {
+        display: grid;
+        gap: 12px;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .fields + .fields {
+        margin-top: 12px;
+      }
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        color: var(--weak);
+        font-size: 11px;
+        align-items: stretch;
+      }
+      .field > input,
+      .field > select {
+        width: 100%;
+        color: var(--ink);
+        padding-inline: 8px;
+      }
+      .field .row,
+      .field .tags {
+        min-height: 34px;
+      }
+      .field .tags {
+        gap: 4px;
+      }
+      .field .tag {
+        border: 0;
+        height: 25px;
+        padding: 1px 6px;
+      }
+      .tag[aria-pressed='false'] {
+        background: var(--soft);
+        color: var(--weak);
+      }
+      .identity {
+        grid-template-columns: 1.3fr 1fr 1.55fr 0.85fr 0.38fr;
+      }
+      .key {
+        grid-template-columns: 1fr 1.8fr 1fr 1.15fr;
+      }
+      input[type='checkbox'] {
+        appearance: none;
+        height: 18px;
+        width: 32px;
+        border: 0;
+        border-radius: 18px;
+        background: #cdc5bf;
+        cursor: pointer;
+        padding: 3px;
+        margin: 0;
+        flex: none;
+      }
+      input[type='checkbox']::before {
+        display: block;
+        content: '';
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: white;
+      }
+      input[type='checkbox']:checked {
+        background: var(--accent);
+      }
+      input[type='checkbox']:checked::before {
+        transform: translateX(14px);
+      }
+      input[type='radio'] {
+        height: 16px;
+        width: 16px;
+        margin: 0;
+        accent-color: var(--accent);
+      }
+      input[type='checkbox'][disabled] {
+        cursor: default;
+      }
+      .modelhead {
+        margin-bottom: 12px;
+      }
+      .modelhead h3 {
+        margin: 0;
+      }
+      table {
+        width: 100%;
+        border-spacing: 0;
+        font-size: 12px;
+        text-align: left;
+      }
+      th {
+        background: var(--soft);
+        font-weight: 500;
+        color: var(--weak);
+        font-size: 11px;
+        white-space: nowrap;
+      }
+      th,
+      td {
+        padding: 9px 7px;
+        border-bottom: 1px solid var(--line);
+      }
+      td .cap {
+        padding: 1px 5px;
+      }
+      td:first-child {
+        font-weight: 550;
+        overflow-wrap: anywhere;
+        max-width: 200px;
+      }
+      td button {
+        margin-left: auto;
+      }
+      dialog {
+        width: min(640px, 94vw);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 0;
+        background: var(--paper);
+        color: inherit;
+        max-height: 90dvh;
+      }
+      dialog::backdrop {
+        background: #25201d50;
+      }
+      dialog .deck {
+        max-height: none;
+      }
+      .inside {
+        display: grid;
+        gap: 15px;
+        padding: 18px;
+      }
+      .inside p {
+        color: var(--weak);
+      }
+      footer {
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+        padding: 12px 18px;
+        border-top: 1px solid var(--line);
+      }
+      textarea {
+        background: white;
+        font: inherit;
+        padding: 8px;
+        color: var(--ink);
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        resize: vertical;
+      }
+      #toast {
+        background: var(--ink);
+        color: white;
+        position: fixed;
+        bottom: 32px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 9px 15px;
+        border-radius: 5px;
+        z-index: 5;
+      }
+      .mobile {
+        display: none;
+      }
+      @container (max-width:735px) {
+        .identity,
+        .key {
+          grid-template-columns: repeat(2, 1fr);
+        }
+        .field .tags {
+          flex-wrap: wrap;
+        }
+        .identity .field:nth-child(3) {
+          grid-column: 1/-1;
+          grid-row: 2;
+        }
+        .identity {
+          grid-template-columns: 1.5fr 1fr 1fr 0.5fr;
+        }
+        .identity .field:nth-child(3) {
+          grid-column: 1/-1;
+        }
+        .medium {
+          display: none;
+        }
+      }
+      @container (max-width:630px) {
+        .identity,
+        .fields,
+        .key {
+          grid-template-columns: repeat(2, 1fr);
+        }
+        .detail section {
+          padding: 12px;
+        }
+        .identity .field:nth-child(3) {
+          grid-column: 1/-1;
+        }
+        .numbers .field:last-child {
+          grid-column: 1/-1;
+        }
+        .detail .toolbar {
+          gap: 5px;
+          padding: 9px;
+        }
+        .detail .toolbar button {
+          padding: 6px;
+        }
+        .detail .toolbar button span,
+        .detail .toolbar small,
+        .narrow {
+          display: none;
+        }
+        .key .field:nth-child(2) {
+          grid-column: 1/-1;
+          grid-row: 2;
+        }
+        .key .field:last-child {
+          grid-column: 1/-1;
+        }
+      }
+      @media (max-width: 1160px) {
+        main {
+          padding-inline: 22px;
+        }
+        .head {
+          gap: 10px;
+        }
+        #plans button {
+          padding: 0 7px;
+        }
+        .scope {
+          display: none;
+        }
+        .engine-frame {
+          gap: 10px;
+        }
+      }
+      @media (max-width: 950px) {
+        #plans button:not([aria-pressed='true']) span,
+        .engine-frame h2,
+        .engine-frame .tags {
+          display: none;
+        }
+        body {
+          grid-template-columns: 86px minmax(0, 1fr);
+        }
+        .nav {
+          padding: 0 6px;
+          font-size: 13px;
+          gap: 7px;
+        }
+        .workspace {
+          grid-template-columns: 240px minmax(0, 1fr);
+        }
+        .channel {
+          gap: 6px;
+        }
+        .channel .tag {
+          display: none;
+        }
+        .channel .state {
+          font-size: 0;
+        }
+        .directory .tag {
+          display: none;
+        }
+        .head {
+          height: 75px;
+        }
+        main {
+          padding-inline: 15px;
+        }
+      }
+      @media (max-width: 720px) {
+        body {
+          display: flex;
+          flex-direction: column;
+        }
+        main {
+          flex: 1;
+          padding-inline: 12px;
+        }
+        aside {
+          height: 44px;
+          flex: none;
+          flex-direction: row;
+          justify-content: space-between;
+          padding: 0 13px;
+          align-items: center;
+          border-bottom: 1px solid var(--line);
+        }
+        .nav:not(.active),
+        .brand small,
+        .user,
+        .crumb,
+        .engine-frame .slim:not([data-act='catalog']),
+        .detail .toolbar .provider,
+        .detail .toolbar .delete,
+        .desktop {
+          display: none;
+        }
+        .nav.active {
+          height: 30px;
+          padding-inline: 12px;
+        }
+        .brand {
+          flex-direction: row;
+          gap: 6px;
+        }
+        .brand svg {
+          width: 29px;
+        }
+        .head {
+          height: auto;
+          min-height: 55px;
+          flex-wrap: wrap;
+          padding: 9px 0;
+          gap: 8px;
+        }
+        #plans {
+          order: 4;
+          width: 100%;
+        }
+        #plans button {
+          flex: 1;
+        }
+        #plans button[aria-pressed='true'] {
+          flex: 2.4;
+        }
+        h1 {
+          font-size: 16px;
+        }
+        #stage {
+          margin-top: 12px;
+          gap: 10px;
+        }
+        .workspace {
+          display: flex;
+        }
+        .workspace > * {
+          width: 100%;
+        }
+        .mobile {
+          display: flex;
+        }
+        .engine-frame {
+          padding: 7px 10px;
+          gap: 6px;
+          min-height: 50px;
+        }
+        .emblem {
+          width: 26px;
+          height: 26px;
+        }
+        .engine-frame .state {
+          font-size: 0;
+        }
+        .ident b {
+          font-size: 12px;
+        }
+        .field .tags {
+          flex-wrap: wrap;
+        }
+        .directory .tag {
+          display: inline;
+        }
+        .inside .fields {
+          grid-template-columns: 1fr;
+        }
+        #toast {
+          min-width: 200px;
+          text-align: center;
+        }
+        .fold {
+          padding-inline: 10px;
+        }
+        .detail .toolbar .title {
+          font-size: 13px;
+        }
+        .deck.full {
+          grid-template-columns: 1fr;
+        }
+        .engine-block {
+          max-height: 36%;
+        }
+      }
+      @media (max-height: 560px) {
+        #stage {
+          margin-top: 8px;
+          gap: 7px;
+        }
+        .head {
+          height: auto;
+          min-height: 52px;
+          padding: 5px 0;
+        }
+        .engine-block {
+          max-height: 32%;
+        }
+        .engine-frame {
+          min-height: 42px;
+          padding-block: 4px;
+        }
+        main {
+          padding-bottom: 9px;
+        }
+        .toolbar {
+          min-height: 40px;
+          padding-block: 5px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg aria-hidden="true" style="position: absolute; width: 0; height: 0">
+      <symbol viewBox="0 0 24 24" id="i-layout-grid">
+        <rect width="7" height="7" x="3" y="3" rx="1" />
+        <rect width="7" height="7" x="14" y="3" rx="1" />
+        <rect width="7" height="7" x="14" y="14" rx="1" />
+        <rect width="7" height="7" x="3" y="14" rx="1" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-panels-top-left">
+        <rect width="18" height="18" x="3" y="3" rx="2" />
+        <path d="M3 9h18" />
+        <path d="M9 21V9" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-blocks">
+        <path
+          d="M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2"
+        />
+        <rect x="14" y="2" width="8" height="8" rx="1" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-box">
+        <path
+          d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"
+        />
+        <path d="m3.3 7 8.7 5 8.7-5" />
+        <path d="M12 22V12" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-notebook-tabs">
+        <path d="M2 6h4" />
+        <path d="M2 10h4" />
+        <path d="M2 14h4" />
+        <path d="M2 18h4" />
+        <rect width="16" height="20" x="4" y="2" rx="2" />
+        <path d="M15 2v20" />
+        <path d="M15 7h5" />
+        <path d="M15 12h5" />
+        <path d="M15 17h5" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-users">
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+        <path d="M16 3.128a4 4 0 0 1 0 7.744" />
+        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+        <circle cx="9" cy="7" r="4" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-stethoscope">
+        <path d="M11 2v2" />
+        <path d="M5 2v2" />
+        <path d="M5 3H4a2 2 0 0 0-2 2v4a6 6 0 0 0 12 0V5a2 2 0 0 0-2-2h-1" />
+        <path d="M8 15a6 6 0 0 0 12 0v-3" />
+        <circle cx="20" cy="10" r="2" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-clipboard-check">
+        <rect width="8" height="4" x="8" y="2" rx="1" ry="1" />
+        <path
+          d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"
+        />
+        <path d="m9 14 2 2 4-4" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-bell">
+        <path d="M10.268 21a2 2 0 0 0 3.464 0" />
+        <path
+          d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"
+        />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-activity">
+        <path
+          d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"
+        />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-shield-check">
+        <path
+          d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"
+        />
+        <path d="m9 12 2 2 4-4" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-layers">
+        <path
+          d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"
+        />
+        <path
+          d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"
+        />
+        <path
+          d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"
+        />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-settings-2">
+        <path d="M14 17H5" />
+        <path d="M19 7h-9" />
+        <circle cx="17" cy="17" r="3" />
+        <circle cx="7" cy="7" r="3" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-search">
+        <path d="m21 21-4.34-4.34" />
+        <circle cx="11" cy="11" r="8" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-refresh-cw">
+        <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+        <path d="M21 3v5h-5" />
+        <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+        <path d="M8 16H3v5" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-trash-2">
+        <path d="M10 11v6" />
+        <path d="M14 11v6" />
+        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+        <path d="M3 6h18" />
+        <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-plus">
+        <path d="M5 12h14" />
+        <path d="M12 5v14" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-play">
+        <path
+          d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"
+        />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-pencil">
+        <path
+          d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"
+        />
+        <path d="m15 5 4 4" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-power">
+        <path d="M12 2v10" />
+        <path d="M18.4 6.6a9 9 0 1 1-12.77.04" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-list-filter">
+        <path d="M2 5h20" />
+        <path d="M6 12h12" />
+        <path d="M9 19h6" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-calendar-days">
+        <path d="M8 2v4" />
+        <path d="M16 2v4" />
+        <rect width="18" height="18" x="3" y="4" rx="2" />
+        <path d="M3 10h18" />
+        <path d="M8 14h.01" />
+        <path d="M12 14h.01" />
+        <path d="M16 14h.01" />
+        <path d="M8 18h.01" />
+        <path d="M12 18h.01" />
+        <path d="M16 18h.01" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-chevron-right">
+        <path d="m9 18 6-6-6-6" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-chevron-left">
+        <path d="m15 18-6-6 6-6" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-x">
+        <path d="M18 6 6 18" />
+        <path d="m6 6 12 12" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-circle-check">
+        <circle cx="12" cy="12" r="10" />
+        <path d="m9 12 2 2 4-4" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-clock-3">
+        <circle cx="12" cy="12" r="10" />
+        <path d="M12 6v6h4" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-history">
+        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+        <path d="M3 3v5h5" />
+        <path d="M12 7v5l4 2" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-arrow-up-right">
+        <path d="M7 7h10v10" />
+        <path d="M7 17 17 7" />
+      </symbol>
+      <!--/**
+ * @license lucide-svelte v1.0.0 - ISC
+ *
+ * ISC License
+ *
+ * Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2026 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2026.
+ *
+ * Permission to use, copy, modify, and/or distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ *
+ * ---
+ *
+ * The MIT License (MIT) (for portions derived from Feather)
+ *
+ * Copyright (c) 2013-2026 Cole Bemis
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ *
+ */
+-->
+      <symbol id="i-cpu" viewBox="0 0 24 24">
+        <path d="M12 20v2" />
+        <path d="M12 2v2" />
+        <path d="M17 20v2" />
+        <path d="M17 2v2" />
+        <path d="M2 12h2" />
+        <path d="M2 17h2" />
+        <path d="M2 7h2" />
+        <path d="M20 12h2" />
+        <path d="M20 17h2" />
+        <path d="M20 7h2" />
+        <path d="M7 20v2" />
+        <path d="M7 2v2" />
+        <rect x="4" y="4" width="16" height="16" rx="2" />
+        <rect x="8" y="8" width="8" height="8" rx="1" />
+      </symbol>
+      <symbol id="i-network" viewBox="0 0 24 24">
+        <rect x="16" y="16" width="6" height="6" rx="1" />
+        <rect x="2" y="16" width="6" height="6" rx="1" />
+        <rect x="9" y="2" width="6" height="6" rx="1" />
+        <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" />
+        <path d="M12 12V8" />
+      </symbol>
+      <symbol id="i-workflow" viewBox="0 0 24 24">
+        <rect width="8" height="8" x="3" y="3" rx="2" />
+        <path d="M7 11v4a2 2 0 0 0 2 2h4" />
+        <rect width="8" height="8" x="13" y="13" rx="2" />
+      </symbol>
+      <symbol id="i-bot" viewBox="0 0 24 24">
+        <path d="M12 8V4H8" />
+        <rect width="16" height="12" x="4" y="8" rx="2" />
+        <path d="M2 14h2" />
+        <path d="M20 14h2" />
+        <path d="M15 13v2" />
+        <path d="M9 13v2" />
+      </symbol>
+      <symbol id="i-boxes" viewBox="0 0 24 24">
+        <path
+          d="M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z"
+        />
+        <path d="m7 16.5-4.74-2.85" />
+        <path d="m7 16.5 5-3" />
+        <path d="M7 16.5v5.17" />
+        <path
+          d="M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z"
+        />
+        <path d="m17 16.5-5-3" />
+        <path d="m17 16.5 4.74-2.85" />
+        <path d="M17 16.5v5.17" />
+        <path
+          d="M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z"
+        />
+        <path d="M12 8 7.26 5.15" />
+        <path d="m12 8 4.74-2.85" />
+        <path d="M12 13.5V8" />
+      </symbol>
+      <symbol id="i-zap" viewBox="0 0 24 24">
+        <path
+          d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"
+        />
+      </symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24">
+        <path d="m6 9 6 6 6-6" />
+      </symbol>
+      <symbol id="i-save" viewBox="0 0 24 24">
+        <path
+          d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"
+        />
+        <path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7" />
+        <path d="M7 3v4a1 1 0 0 0 1 1h7" />
+      </symbol>
+      <symbol id="i-plug-zap" viewBox="0 0 24 24">
+        <path
+          d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"
+        />
+        <path d="m2 22 3-3" />
+        <path d="M7.5 13.5 10 11" />
+        <path d="M10.5 16.5 13 14" />
+        <path d="m18 3-4 4h6l-4 4" />
+      </symbol>
+      <symbol id="i-server" viewBox="0 0 24 24">
+        <rect width="20" height="8" x="2" y="2" rx="2" ry="2" />
+        <rect width="20" height="8" x="2" y="14" rx="2" ry="2" />
+        <line x1="6" x2="6.01" y1="6" y2="6" />
+        <line x1="6" x2="6.01" y1="18" y2="18" />
+      </symbol>
+      <symbol
+        id="i-deepseek"
+        viewBox="0 0 24 24"
+        fill="currentColor"
+        stroke="none"
+      >
+        <path
+          d="M23.748 4.651c-.254-.124-.364.113-.512.233-.051.04-.094.09-.137.137-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.155-.708-.311-.955-.65-.172-.24-.219-.509-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.094.172.187.129.323-.082.28-.18.553-.266.833-.055.179-.137.218-.328.14a5.5 5.5 0 0 1-1.737-1.179c-.857-.828-1.631-1.743-2.597-2.46a12 12 0 0 0-.689-.47c-.985-.957.13-1.743.387-1.836.27-.098.094-.433-.778-.428-.872.003-1.67.295-2.687.685a3 3 0 0 1-.465.136 9.6 9.6 0 0 0-2.883-.101c-1.885.21-3.39 1.1-4.497 2.622C.082 8.776-.231 10.854.152 13.02c.403 2.284 1.568 4.175 3.36 5.653 1.857 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.132-.284 4.994-1.86.47.234.962.328 1.78.398.629.058 1.235-.031 1.705-.129.735-.155.684-.836.418-.961-2.155-1.004-1.682-.595-2.112-.926 1.095-1.295 2.768-3.598 3.284-6.733.05-.346.115-.834.108-1.114-.004-.171.035-.238.23-.257a4.2 4.2 0 0 0 1.545-.475c1.397-.763 1.96-2.016 2.093-3.517.02-.23-.004-.467-.247-.588M11.58 18.168c-2.088-1.642-3.101-2.183-3.52-2.16-.39.024-.32.472-.234.763.09.288.207.487.371.74.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.168-1.361-.801-2.5-1.86-3.301-3.306-.775-1.393-1.225-2.888-1.299-4.482-.02-.385.094-.522.477-.592a4.7 4.7 0 0 1 1.53-.038c2.131.311 3.946 1.264 5.467 2.774.868.86 1.525 1.887 2.202 2.89.72 1.066 1.494 2.082 2.48 2.915.348.291.626.513.892.677-.802.09-2.14.109-3.055-.615zm1.001-6.44a.306.306 0 0 1 .415-.287.3.3 0 0 1 .113.074.3.3 0 0 1 .086.214c0 .17-.136.307-.308.307a.303.303 0 0 1-.306-.307m3.11 1.596c-.2.081-.4.151-.591.16a1.25 1.25 0 0 1-.798-.254c-.274-.23-.47-.358-.551-.758a1.7 1.7 0 0 1 .015-.588c.07-.327-.007-.537-.238-.727-.188-.156-.426-.199-.689-.199a.6.6 0 0 1-.254-.078.253.253 0 0 1-.114-.358 1 1 0 0 1 .192-.21c.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.392.451.462.576.685.915.176.264.336.536.446.848.066.194-.02.353-.25.45"
+        />
+      </symbol>
+      <symbol id="i-qwen" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+        <path
+          d="M23.919 14.545 20.817 9.17l1.47-2.544a.56.56 0 0 0 0-.566l-1.633-2.83a.57.57 0 0 0-.49-.283h-6.207L12.487.402a.57.57 0 0 0-.49-.284H8.732a.56.56 0 0 0-.49.284L5.139 5.775h-2.94a.56.56 0 0 0-.49.284L.077 8.887a.56.56 0 0 0 0 .567L3.18 14.83l-1.47 2.545a.56.56 0 0 0 0 .566l1.634 2.83a.57.57 0 0 0 .49.283h6.205l1.47 2.545a.57.57 0 0 0 .49.284h3.266a.57.57 0 0 0 .49-.284l3.104-5.375h2.94a.57.57 0 0 0 .49-.283l1.634-2.828a.55.55 0 0 0-.004-.568M8.733.686l1.634 2.828-1.634 2.828H21.8L20.164 9.17H7.425L5.63 6.06Zm1.306 19.801-6.205-.002 1.634-2.83h3.265L2.201 6.344h3.267q3.182 5.517 6.367 11.032zm10.124-5.66L18.53 12l-6.532 11.315-1.634-2.83c2.129-3.673 4.25-7.351 6.373-11.028h3.592l3.102 5.374z"
+        />
+      </symbol>
+      <symbol
+        id="i-claude"
+        viewBox="0 0 24 24"
+        fill="currentColor"
+        stroke="none"
+      >
+        <path
+          d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"
+        />
+      </symbol>
+      <symbol
+        id="i-googlegemini"
+        viewBox="0 0 24 24"
+        fill="currentColor"
+        stroke="none"
+      >
+        <path
+          d="M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81"
+        />
+      </symbol>
+      <symbol
+        id="i-mistralai"
+        viewBox="0 0 24 24"
+        fill="currentColor"
+        stroke="none"
+      >
+        <path
+          d="M17.143 3.429v3.428h-3.429v3.429h-3.428V6.857H6.857V3.43H3.43v13.714H0v3.428h10.286v-3.428H6.857v-3.429h3.429v3.429h3.429v-3.429h3.428v3.429h-3.428v3.428H24v-3.428h-3.43V3.429z"
+        />
+      </symbol>
+      <symbol
+        id="i-ollama"
+        viewBox="0 0 24 24"
+        fill="currentColor"
+        stroke="none"
+      >
+        <path
+          d="M16.361 10.26a.894.894 0 0 0-.558.47l-.072.148.001.207c0 .193.004.217.059.353.076.193.152.312.291.448.24.238.51.3.872.205a.86.86 0 0 0 .517-.436.752.752 0 0 0 .08-.498c-.064-.453-.33-.782-.724-.897a1.06 1.06 0 0 0-.466 0zm-9.203.005c-.305.096-.533.32-.65.639a1.187 1.187 0 0 0-.06.52c.057.309.31.59.598.667.362.095.632.033.872-.205.14-.136.215-.255.291-.448.055-.136.059-.16.059-.353l.001-.207-.072-.148a.894.894 0 0 0-.565-.472 1.02 1.02 0 0 0-.474.007Zm4.184 2c-.131.071-.223.25-.195.383.031.143.157.288.353.407.105.063.112.072.117.136.004.038-.01.146-.029.243-.02.094-.036.194-.036.222.002.074.07.195.143.253.064.052.076.054.255.059.164.005.198.001.264-.03.169-.082.212-.234.15-.525-.052-.243-.042-.28.087-.355.137-.08.281-.219.324-.314a.365.365 0 0 0-.175-.48.394.394 0 0 0-.181-.033c-.126 0-.207.03-.355.124l-.085.053-.053-.032c-.219-.13-.259-.145-.391-.143a.396.396 0 0 0-.193.032zm.39-2.195c-.373.036-.475.05-.654.086-.291.06-.68.195-.951.328-.94.46-1.589 1.226-1.787 2.114-.04.176-.045.234-.045.53 0 .294.005.357.043.524.264 1.16 1.332 2.017 2.714 2.173.3.033 1.596.033 1.896 0 1.11-.125 2.064-.727 2.493-1.571.114-.226.169-.372.22-.602.039-.167.044-.23.044-.523 0-.297-.005-.355-.045-.531-.288-1.29-1.539-2.304-3.072-2.497a6.873 6.873 0 0 0-.855-.031zm.645.937a3.283 3.283 0 0 1 1.44.514c.223.148.537.458.671.662.166.251.26.508.303.82.02.143.01.251-.043.482-.08.345-.332.705-.672.957a3.115 3.115 0 0 1-.689.348c-.382.122-.632.144-1.525.138-.582-.006-.686-.01-.853-.042-.57-.107-1.022-.334-1.35-.68-.264-.28-.385-.535-.45-.946-.03-.192.025-.509.137-.776.136-.326.488-.73.836-.963.403-.269.934-.46 1.422-.512.187-.02.586-.02.773-.002zm-5.503-11a1.653 1.653 0 0 0-.683.298C5.617.74 5.173 1.666 4.985 2.819c-.07.436-.119 1.04-.119 1.503 0 .544.064 1.24.155 1.721.02.107.031.202.023.208a8.12 8.12 0 0 1-.187.152 5.324 5.324 0 0 0-.949 1.02 5.49 5.49 0 0 0-.94 2.339 6.625 6.625 0 0 0-.023 1.357c.091.78.325 1.438.727 2.04l.13.195-.037.064c-.269.452-.498 1.105-.605 1.732-.084.496-.095.629-.095 1.294 0 .67.009.803.088 1.266.095.555.288 1.143.503 1.534.071.128.243.393.264.407.007.003-.014.067-.046.141a7.405 7.405 0 0 0-.548 1.873c-.062.417-.071.552-.071.991 0 .56.031.832.148 1.279L3.42 24h1.478l-.05-.091c-.297-.552-.325-1.575-.068-2.597.117-.472.25-.819.498-1.296l.148-.29v-.177c0-.165-.003-.184-.057-.293a.915.915 0 0 0-.194-.25 1.74 1.74 0 0 1-.385-.543c-.424-.92-.506-2.286-.208-3.451.124-.486.329-.918.544-1.154a.787.787 0 0 0 .223-.531c0-.195-.07-.355-.224-.522a3.136 3.136 0 0 1-.817-1.729c-.14-.96.114-2.005.69-2.834.563-.814 1.353-1.336 2.237-1.475.199-.033.57-.028.776.01.226.04.367.028.512-.041.179-.085.268-.19.374-.431.093-.215.165-.333.36-.576.234-.29.46-.489.822-.729.413-.27.884-.467 1.352-.561.17-.035.25-.04.569-.04.319 0 .398.005.569.04a4.07 4.07 0 0 1 1.914.997c.117.109.398.457.488.602.034.057.095.177.132.267.105.241.195.346.374.43.14.068.286.082.503.045.343-.058.607-.053.943.016 1.144.23 2.14 1.173 2.581 2.437.385 1.108.276 2.267-.296 3.153-.097.15-.193.27-.333.419-.301.322-.301.722-.001 1.053.493.539.801 1.866.708 3.036-.062.772-.26 1.463-.533 1.854a2.096 2.096 0 0 1-.224.258.916.916 0 0 0-.194.25c-.054.109-.057.128-.057.293v.178l.148.29c.248.476.38.823.498 1.295.253 1.008.231 2.01-.059 2.581a.845.845 0 0 0-.044.098c0 .006.329.009.732.009h.73l.02-.074.036-.134c.019-.076.057-.3.088-.516.029-.217.029-1.016 0-1.258-.11-.875-.295-1.57-.597-2.226-.032-.074-.053-.138-.046-.141.008-.005.057-.074.108-.152.376-.569.607-1.284.724-2.228.031-.26.031-1.378 0-1.628-.083-.645-.182-1.082-.348-1.525a6.083 6.083 0 0 0-.329-.7l-.038-.064.131-.194c.402-.604.636-1.262.727-2.04a6.625 6.625 0 0 0-.024-1.358 5.512 5.512 0 0 0-.939-2.339 5.325 5.325 0 0 0-.95-1.02 8.097 8.097 0 0 1-.186-.152.692.692 0 0 1 .023-.208c.208-1.087.201-2.443-.017-3.503-.19-.924-.535-1.658-.98-2.082-.354-.338-.716-.482-1.15-.455-.996.059-1.8 1.205-2.116 3.01a6.805 6.805 0 0 0-.097.726c0 .036-.007.066-.015.066a.96.96 0 0 1-.149-.078A4.857 4.857 0 0 0 12 3.03c-.832 0-1.687.243-2.456.698a.958.958 0 0 1-.148.078c-.008 0-.015-.03-.015-.066a6.71 6.71 0 0 0-.097-.725C8.997 1.392 8.337.319 7.46.048a2.096 2.096 0 0 0-.585-.041Zm.293 1.402c.248.197.523.759.682 1.388.03.113.06.244.069.292.007.047.026.152.041.233.067.365.098.76.102 1.24l.002.475-.12.175-.118.178h-.278c-.324 0-.646.041-.954.124l-.238.06c-.033.007-.038-.003-.057-.144a8.438 8.438 0 0 1 .016-2.323c.124-.788.413-1.501.696-1.711.067-.05.079-.049.157.013zm9.825-.012c.17.126.358.46.498.888.28.854.36 2.028.212 3.145-.019.14-.024.151-.057.144l-.238-.06a3.693 3.693 0 0 0-.954-.124h-.278l-.119-.178-.119-.175.002-.474c.004-.669.066-1.19.214-1.772.157-.623.434-1.185.68-1.382.078-.062.09-.063.159-.012z"
+        />
+      </symbol>
+    </svg>
+    <aside>
+      <div class="brand">
+        <svg viewBox="0 0 48 48">
+          <path
+            d="M6 24c6-10 13-14 18-14s12 4 18 14c-6 10-13 14-18 14S12 34 6 24Z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="4.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M12 24h7l3-7 4 14 3-7h7"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="4.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <b>OpsSeek</b><small>智能诊断平台</small>
+      </div>
+      <nav></nav>
+      <div class="user">
+        <span class="avatar">林</span
+        ><span>林晓宁<br /><small id="role">管理员</small></span>
+      </div>
+    </aside>
+    <main>
+      <header class="head">
+        <div>
+          <small class="crumb">平台工程　/　设计预览</small>
+          <h1>模型</h1>
+        </div>
+        <div id="plans" role="group" aria-label="布局方案"></div>
+        <select id="count" aria-label="引擎数量">
+          <option value="1">1 个引擎</option>
+          <option value="2">2 个引擎</option>
+          <option value="4">4 个引擎</option>
+          <option value="6">6 个引擎</option>
+        </select>
+        <div class="scope">
+          <svg><use href="#i-layers" /></svg>平台工程 / 全部项目
+        </div>
+      </header>
+      <div id="stage"></div>
+    </main>
+    <dialog id="dlg" aria-labelledby="dialogTitle"></dialog>
+    <div role="status" id="toast" hidden></div>
+    <script>
+      (() => {
+        const $ = (q) => document.querySelector(q),
+          icon = (n) =>
+            '<svg aria-hidden="true"><use href="#i-' + n + '"/></svg>';
+        const nav = [
+          '总览',
+          '项目',
+          '资源',
+          '模型',
+          '技能',
+          '专家',
+          '诊断',
+          '巡检',
+          '通知',
+          '观测',
+          '权限'
+        ];
+        $('nav').innerHTML = nav
+          .map(
+            (s, i) =>
+              '<div class="nav ' +
+              (i === 3 ? 'active' : '') +
+              '">' +
+              icon(
+                'layout-grid panels-top-left blocks box notebook-tabs users stethoscope clipboard-check bell activity shield-check'.split(
+                  ' '
+                )[i]
+              ) +
+              s +
+              '</div>'
+          )
+          .join('');
+
+        const esc = (v) =>
+          String(v)
+            .replaceAll('&', '&amp;')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;')
+            .replaceAll('"', '&quot;');
+        const join = (a, f) => a.map(f).join('');
+        const btn = (act, label, img = '', cls = 'icon') =>
+          '<button type="button" class="' +
+          cls +
+          '" data-act="' +
+          act +
+          '" title="' +
+          esc(label) +
+          '" aria-label="' +
+          esc(label) +
+          '">' +
+          (img ? icon(img) : '') +
+          (cls.startsWith('icon') ? '' : '<span>' + esc(label) + '</span>') +
+          '</button>';
+        const names = ['紧凑栏', '双页签', '可折叠', '左侧栏', '完整卡片'],
+          scenes = ['通用', '诊断', '巡检', '工作流'];
+        const caps = [
+          '智能体循环',
+          '工具调用',
+          '上下文管理',
+          '流式输出',
+          '执行追踪',
+          '并行调度',
+          '结构化输出',
+          '会话记忆'
+        ];
+        const engines = [
+          [
+            'ADK Engine',
+            '统一编排模型调用、工具执行和多轮会话，保留诊断过程与执行证据。',
+            'cpu',
+            8
+          ],
+          [
+            'LangGraph',
+            '以状态图串联检查步骤，支持条件分支和中断恢复。',
+            'workflow',
+            6
+          ],
+          [
+            'Ops Inspector',
+            '定时采集资源状态，生成风险分级与巡检报告。',
+            'network',
+            5
+          ],
+          [
+            'Flow Runner',
+            '执行工作流节点及依赖关系，记录各步骤耗时。',
+            'boxes',
+            7
+          ],
+          [
+            'Agent Runtime',
+            '处理多轮任务，支持上下文裁剪和工具调用。',
+            'bot',
+            4
+          ],
+          ['Lite Engine', '用于轻量级推理任务和离线验证。', 'zap', 3]
+        ].map(([name, desc, glyph, n], i) => ({
+          name,
+          desc,
+          glyph,
+          abilities: caps.slice(0, n),
+          active: i !== 5
+        }));
+        const channels = [
+          [
+            'DeepSeek',
+            'deepseek',
+            '#416af4',
+            'deepseek-chat deepseek-reasoner deepseek-v3.2 deepseek-r1 deepseek-v3.1 deepseek-v3',
+            186,
+            [0, 1]
+          ],
+          [
+            '通义千问',
+            'qwen',
+            '#7151eb',
+            'qwen-plus qwen-max qwen-turbo qwen3-coder-plus qwen-long',
+            235,
+            [2]
+          ],
+          [
+            'Anthropic',
+            'claude',
+            '#cd6941',
+            'claude-sonnet-4 claude-opus-4 claude-3-5-haiku',
+            312,
+            [3]
+          ],
+          [
+            'Gemini',
+            'googlegemini',
+            '#4285ee',
+            'gemini-2.5-pro gemini-2.5-flash gemini-2.0-flash',
+            284,
+            []
+          ],
+          [
+            'Ollama 内网',
+            'ollama',
+            '#3f3631',
+            'qwen3:32b llama3.3:70b deepseek-r1:14b',
+            62,
+            []
+          ],
+          [
+            'Mistral',
+            'mistralai',
+            '#ef680c',
+            'mistral-large-latest codestral-latest',
+            0,
+            []
+          ]
+        ].map(([name, logo, color, models, ms, tags], i) => ({
+          name,
+          logo,
+          color,
+          ms,
+          tags,
+          active: !!ms,
+          scope: i === 4 ? '团队' : '平台',
+          type: [
+            'DeepSeek',
+            'Qwen',
+            'Anthropic',
+            'Gemini',
+            'Ollama',
+            'Mistral'
+          ][i],
+          url: 'https://' + logo + '.example.com/v1',
+          protocol: i === 2 ? 'Anthropic Messages' : 'OpenAI 兼容',
+          timeout: 120,
+          limit: 600,
+          parallel: 16,
+          models: models.split(' ').map((name, j) => ({
+            name,
+            ctx: j % 2 ? '128K' : '64K',
+            out: j % 2 ? 8192 : 4096,
+            temp: j % 2 ? 0.2 : 0.7,
+            active: true,
+            default: j === 0,
+            abilities:
+              j % 2 ? ['文本', '流式', '推理'] : ['文本', '流式', '工具']
+          }))
+        }));
+        let page =
+            'ABCDE'.includes(location.hash.slice(1)) &&
+            location.hash.length === 2
+              ? location.hash[1]
+              : 'A',
+          count = 1,
+          idx = 0,
+          tab = 'providers',
+          expanded = false,
+          query = '',
+          mobileList = page === 'D' && matchMedia('(max-width:720px)').matches,
+          draft = structuredClone(channels[0]),
+          bindings = [0, 0, 0, 0],
+          timer;
+        const narrow = matchMedia('(max-width:720px)'),
+          stage = $('#stage'),
+          dlg = $('#dlg');
+        const tag = (i) =>
+          '<span class="tag t' + i + '">' + scenes[i] + '</span>';
+        const tags = (ids) => '<div class="tags">' + join(ids, tag) + '</div>';
+        const chips = (items) =>
+          '<div class="tags">' +
+          join(items, (c) => '<span class="cap">' + esc(c) + '</span>') +
+          '</div>';
+        const state = (active) =>
+          '<span class="state ' +
+          (active ? '' : 'off') +
+          '">' +
+          (active ? '运行中' : '已停用') +
+          '</span>';
+        const scenesFor = (i) => [0, 1, 2, 3].filter((n) => bindings[n] === i);
+        const ident = (i) =>
+          '<span class="emblem ' +
+          ['', 'blue', 'purple', 'teal'][i % 4] +
+          '">' +
+          icon(engines[i].glyph) +
+          '</span><b class="cut">' +
+          esc(engines[i].name) +
+          '</b>';
+        const identity = (i) =>
+          '<button class="ident ghost" title="' +
+          esc(engines[i].desc) +
+          '" data-act="engine:' +
+          i +
+          '">' +
+          ident(i) +
+          '</button>';
+        const actions = (i) =>
+          '<div class="row end">' +
+          btn(
+            'info:' + i,
+            engines[i].abilities.length + ' 项能力',
+            '',
+            'ghost slim'
+          ) +
+          btn('engine:' + i, '编辑引擎', 'pencil') +
+          '</div>';
+        function card(e, i, compact = false) {
+          return (
+            '<article class="' +
+            (compact ? 'compact' : '') +
+            '"><div class="row">' +
+            identity(i) +
+            '<span class="end">' +
+            state(e.active) +
+            '</span></div>' +
+            (compact ? '' : '<p>' + esc(e.desc) + '</p>' + chips(e.abilities)) +
+            '<div class="row ' +
+            (compact ? '' : 'bottom') +
+            '">' +
+            tags(scenesFor(i)) +
+            actions(i) +
+            '</div></article>'
+          );
+        }
+        const deck = () =>
+          '<div class="deck full">' +
+          join(engines.slice(0, count), (e, i) => card(e, i)) +
+          '</div>';
+        const all = () =>
+          btn('catalog', '全部引擎 (' + count + ')', 'boxes', 'ghost slim end');
+        function top() {
+          const i = bindings[0] ?? 0;
+          if (page === 'A') {
+            if (count > 1 && count <= 4 && stage.clientWidth >= count * 268)
+              return (
+                '<div class="deck">' +
+                join(engines.slice(0, count), (e, i) => card(e, i, true)) +
+                '</div>'
+              );
+            return (
+              '<div class="engine-frame"><h2>引擎 <small>ENGINE</small></h2>' +
+              identity(i) +
+              state(engines[i].active) +
+              tags(scenesFor(i)) +
+              (count > 1 ? all() : actions(i)) +
+              '</div>'
+            );
+          }
+          if (page === 'B')
+            return (
+              '<div class="tabs">' +
+              ['providers', 'engines']
+                .map(
+                  (v, i) =>
+                    '<button data-act="tab:' +
+                    v +
+                    '" aria-pressed="' +
+                    (tab === v) +
+                    '">' +
+                    (i ? '引擎 ' + count : '渠道 ' + channels.length) +
+                    '</button>'
+                )
+                .join('') +
+              '</div>' +
+              (tab === 'engines'
+                ? '<div class="engine-block wide">' + deck() + '</div>'
+                : '')
+            );
+          if (page === 'C')
+            return (
+              '<button class="fold" data-act="fold" aria-expanded="' +
+              expanded +
+              '">' +
+              icon('cpu') +
+              '<b>引擎 · ' +
+              count +
+              '</b><span class="muted cut">' +
+              esc(engines[i].name) +
+              '</span><span class="end">' +
+              (expanded ? '收起' : '展开') +
+              '</span>' +
+              icon('chevron-down') +
+              '</button>' +
+              (expanded ? '<div class="engine-block">' + deck() + '</div>' : '')
+            );
+          if (page === 'E')
+            return (
+              '<div class="engine-block"><div class="row"><h2>引擎 <small>ENGINE</small></h2><small class="desktop">场景绑定继承上级范围</small>' +
+              all() +
+              '</div>' +
+              deck() +
+              '</div>'
+            );
+          return '';
+        }
+        function directory() {
+          return (
+            '<div class="panel directory"><div class="row"><h2>引擎</h2>' +
+            all() +
+            '</div><div class="scroll">' +
+            join(
+              engines.slice(0, count),
+              (e, i) =>
+                '<button class="ident ghost" data-act="engine:' +
+                i +
+                '" title="编辑引擎">' +
+                ident(i) +
+                '<span class="end"></span>' +
+                state(e.active) +
+                icon('chevron-right') +
+                '</button>'
+            ) +
+            '</div></div>'
+          );
+        }
+        const logo = (p) =>
+          '<span class="provider ' +
+          (p.logo === 'server' ? 'custom' : '') +
+          '" style="color:' +
+          p.color +
+          '">' +
+          icon(p.logo) +
+          '</span>';
+        function list() {
+          const rows = channels
+            .map((p, i) => ({ p, i }))
+            .filter(({ p }) =>
+              [
+                p.name,
+                p.type,
+                ...p.models.flatMap((m) => [m.name, ...m.abilities])
+              ]
+                .join(' ')
+                .toLowerCase()
+                .includes(query.toLowerCase().trim())
+            );
+          $('#num').textContent = rows.length;
+          $('#channels').innerHTML =
+            join(
+              rows,
+              ({ p, i }) =>
+                '<button class="channel" aria-pressed="' +
+                (idx === i) +
+                '" data-act="select:' +
+                i +
+                '">' +
+                logo(p) +
+                '<span class="name"><span class="row"><b class="cut">' +
+                esc(p.name) +
+                '</b><span class="state end ' +
+                (p.active ? '' : 'off') +
+                '">' +
+                (p.active ? p.ms + ' ms' : '已停用') +
+                '</span></span><span class="row"><small>' +
+                p.scope +
+                ' · ' +
+                p.models.length +
+                ' 个模型</small>' +
+                join(p.tags, tag) +
+                '</span></span></button>'
+            ) || '<p class="muted">没有匹配的渠道</p>';
+        }
+        const field = (name, html) =>
+          '<label class="field">' + name + html + '</label>';
+        const input = (label, key, value, type = 'text') =>
+          field(
+            label,
+            '<input name="' +
+              key +
+              '" value="' +
+              esc(value) +
+              '" type="' +
+              type +
+              '" ' +
+              (type === 'number' ? 'min="1"' : '') +
+              ' required>'
+          );
+        const toggle = (name, active, label) =>
+          '<input aria-label="' +
+          esc(label) +
+          '" type="checkbox" name="' +
+          name +
+          '" ' +
+          (active ? 'checked' : '') +
+          '>';
+        const options = (name, key, values, selected) =>
+          field(
+            name,
+            '<select name="' +
+              key +
+              '">' +
+              join(
+                values,
+                (v) =>
+                  '<option ' +
+                  (v === selected ? 'selected' : '') +
+                  '>' +
+                  esc(v) +
+                  '</option>'
+              ) +
+              '</select>'
+          );
+        const scenarioControls = (ids, act) =>
+          '<div class="tags">' +
+          join(
+            scenes,
+            (v, i) =>
+              '<button type="button" class="tag t' +
+              i +
+              '" aria-pressed="' +
+              ids.includes(i) +
+              '" data-act="' +
+              act +
+              ':' +
+              i +
+              '">' +
+              v +
+              '</button>'
+          ) +
+          '</div>';
+        function models() {
+          return (
+            '<table><thead><tr><th>模型</th><th class="narrow">能力</th><th class="narrow">上下文</th><th class="medium">最大输出</th><th class="medium">温度</th><th>默认</th><th>状态</th><th></th></tr></thead><tbody>' +
+            join(
+              draft.models,
+              (m, i) =>
+                '<tr><td>' +
+                esc(m.name) +
+                '</td><td class="narrow">' +
+                chips(m.abilities) +
+                '</td><td class="narrow">' +
+                esc(m.ctx) +
+                '</td><td class="medium">' +
+                m.out +
+                '</td><td class="medium">' +
+                m.temp +
+                '</td><td><input aria-label="默认模型 ' +
+                esc(m.name) +
+                '" name="primary" type="radio" value="' +
+                i +
+                '" ' +
+                (m.default ? 'checked' : '') +
+                '></td><td>' +
+                toggle('model' + i, m.active, '启用 ' + m.name) +
+                '</td><td>' +
+                btn('model:' + i, '编辑模型', 'pencil') +
+                '</td></tr>'
+            ) +
+            '</tbody></table>'
+          );
+        }
+        function detail() {
+          const p = draft;
+          return (
+            '<form id="edit" class="panel detail"><div class="toolbar"><button type="button" class="icon mobile" data-act="list" aria-label="返回列表">' +
+            icon('chevron-left') +
+            '</button>' +
+            logo(p) +
+            '<strong class="title cut">' +
+            (idx === -1 ? '新增渠道' : esc(channels[idx].name)) +
+            '</strong><small>渠道配置</small><div class="row end">' +
+            (idx !== -1
+              ? btn('delete', '删除渠道', 'trash-2', 'icon delete red')
+              : '') +
+            btn('cancel', '取消', 'x', 'secondary') +
+            '<button class="primary" title="保存渠道" aria-label="保存渠道">' +
+            icon('save') +
+            '<span>保存渠道</span></button></div></div><div class="scroll" id="fields"><section><h3>基本信息</h3><div class="fields identity">' +
+            input('名称', 'name', p.name) +
+            options('级别', 'scope', ['平台', '团队', '项目'], p.scope) +
+            '<div class="field">场景' +
+            scenarioControls(p.tags, 'scene') +
+            '</div>' +
+            field(
+              '连接',
+              '<span class="row">' +
+                btn('test', p.ms ? p.ms + ' ms' : '测试', 'plug-zap', 'slim') +
+                '</span>'
+            ) +
+            field(
+              '状态',
+              '<span class="row">' +
+                toggle('active', p.active, '渠道状态') +
+                '</span>'
+            ) +
+            '</div><div class="fields numbers">' +
+            input('超时（秒）', 'timeout', p.timeout, 'number') +
+            input('最大并发', 'parallel', p.parallel, 'number') +
+            input('限流（请求 / 分钟）', 'limit', p.limit, 'number') +
+            '</div></section><section><h3>连接凭据</h3><div class="fields key">' +
+            options(
+              '类型',
+              'type',
+              [
+                'DeepSeek',
+                'Qwen',
+                'Anthropic',
+                'Gemini',
+                'Ollama',
+                'Mistral',
+                '自定义'
+              ],
+              p.type
+            ) +
+            input('Base URL', 'url', p.url, 'url') +
+            options(
+              '协议',
+              'protocol',
+              ['OpenAI 兼容', 'Anthropic Messages', '原生协议'],
+              p.protocol
+            ) +
+            field(
+              'API Key',
+              '<input readonly value="••••••••••••" aria-label="模拟凭据">'
+            ) +
+            '</div></section><section><div class="row modelhead"><h3>模型能力</h3><small>' +
+            p.models.length +
+            ' 个模型</small>' +
+            btn('model:-1', '新增模型', 'plus', 'end slim') +
+            '</div>' +
+            models() +
+            '</section></div></form>'
+          );
+        }
+        function draw() {
+          const topPos = $('#fields')?.scrollTop || 0,
+            listPos = $('#channels')?.scrollTop || 0;
+          $('#plans').innerHTML = join(names, (name, i) => {
+            const k = 'ABCDE'[i];
+            return (
+              '<button title="' +
+              name +
+              '" data-act="plan:' +
+              k +
+              '" aria-pressed="' +
+              (k === page) +
+              '">' +
+              k +
+              '<span>' +
+              name +
+              '</span></button>'
+            );
+          });
+          const sidebar =
+            '<div class="column">' +
+            (page === 'D' ? directory() : '') +
+            '<div class="panel list"><div class="toolbar"><strong>渠道 <span id="num"></span></strong><label class="search">' +
+            icon('search') +
+            '<input id="query" type="search" placeholder="搜索渠道或模型" aria-label="搜索渠道" value="' +
+            esc(query) +
+            '"></label>' +
+            btn('refresh', '刷新渠道', 'refresh-cw') +
+            btn('add', '新增渠道', 'plus') +
+            '</div><div class="scroll" id="channels"></div></div></div>';
+          stage.innerHTML =
+            top() +
+            (page === 'B' && tab === 'engines'
+              ? ''
+              : '<div class="workspace">' +
+                (!narrow.matches || mobileList ? sidebar : '') +
+                (!narrow.matches || !mobileList ? detail() : '') +
+                '</div>');
+          if ($('#channels')) {
+            list();
+            $('#channels').scrollTop = listPos;
+          }
+          if ($('#fields')) $('#fields').scrollTop = topPos;
+        }
+
+        function notice(s) {
+          clearTimeout(timer);
+          $('#toast').textContent = s;
+          $('#toast').hidden = false;
+          timer = setTimeout(() => ($('#toast').hidden = true), 2000);
+        }
+        function modal(title, html, save) {
+          dlg.innerHTML =
+            '<form id="modal"><header class="toolbar"><h2 id="dialogTitle">' +
+            esc(title) +
+            '</h2><span class="end"></span>' +
+            btn('close', '关闭', 'x') +
+            '</header><div class="inside">' +
+            html +
+            '</div>' +
+            (save
+              ? '<footer>' +
+                btn('close', '取消', '', 'secondary') +
+                '<button class="primary">确认</button></footer>'
+              : '') +
+            '</form>';
+          $('#modal').onsubmit = (e) => {
+            e.preventDefault();
+            if (save) save(Object.fromEntries(new FormData(e.currentTarget)));
+            dlg.close();
+            draw();
+          };
+          if (!dlg.open) dlg.showModal();
+        }
+        function openEngine(i) {
+          const e = engines[i];
+          modal(
+            '编辑引擎',
+            input('引擎名称', 'name', e.name) +
+              field(
+                '引擎描述',
+                '<textarea rows="3" name="desc">' + esc(e.desc) + '</textarea>'
+              ) +
+              '<div class="field">场景绑定' +
+              scenarioControls(scenesFor(i), 'bind') +
+              '</div><div class="field">引擎能力<div class="tags">' +
+              join(
+                caps,
+                (v, n) =>
+                  '<button type="button" data-act="ability:' +
+                  n +
+                  '" class="tag t1" aria-pressed="' +
+                  e.abilities.includes(v) +
+                  '">' +
+                  v +
+                  '</button>'
+              ) +
+              '</div></div><label class="row">' +
+              toggle('active', e.active, '启用引擎') +
+              '启用引擎</label>',
+            (data) => {
+              e.name = data.name;
+              e.desc = data.desc;
+              e.active = !!data.active;
+              const selected = (key, n) =>
+                dlg.querySelector('[data-act="' + key + ':' + n + '"]')
+                  .ariaPressed === 'true';
+              e.abilities = caps.filter((_, n) => selected('ability', n));
+              bindings = bindings.map((id, n) =>
+                selected('bind', n) ? i : id === i ? null : id
+              );
+              notice('已更新预览中的引擎');
+            }
+          );
+        }
+        function openModel(i) {
+          const m = draft.models[i] || {
+            name: '',
+            out: 4096,
+            ctx: '128K',
+            temp: 0.2,
+            active: true,
+            default: !draft.models.length,
+            abilities: ['文本', '流式']
+          };
+          const choices = ['文本', '流式', '工具', '推理', '视觉', '向量'];
+          modal(
+            i < 0 ? '新增模型' : '编辑模型',
+            input('模型名称', 'name', m.name) +
+              '<div class="fields">' +
+              input('上下文', 'ctx', m.ctx) +
+              input('最大输出', 'out', m.out, 'number') +
+              field(
+                '温度',
+                '<input type="number" step=".1" min="0" max="2" name="temp" required value="' +
+                  m.temp +
+                  '">'
+              ) +
+              '</div><div class="tags">' +
+              join(
+                choices,
+                (v, n) =>
+                  '<button type="button" class="tag t1" data-act="ability:' +
+                  n +
+                  '" aria-pressed="' +
+                  m.abilities.includes(v) +
+                  '">' +
+                  v +
+                  '</button>'
+              ) +
+              '</div>',
+            (d) => {
+              Object.assign(m, d, {
+                abilities: choices.filter(
+                  (_, j) =>
+                    dlg.querySelector('[data-act="ability:' + j + '"]')
+                      .ariaPressed === 'true'
+                )
+              });
+              if (i < 0) draft.models.push(m);
+            }
+          );
+        }
+        function select(i) {
+          idx = i;
+          draft = structuredClone(channels[i]);
+          mobileList = false;
+          draw();
+          $('#fields').scrollTop = 0;
+        }
+        document.addEventListener('input', (ev) => {
+          const t = ev.target;
+          if (t.id === 'query') {
+            query = t.value;
+            list();
+            return;
+          }
+          if (!t.closest('#edit')) return;
+          if (t.name === 'primary')
+            draft.models.forEach((m, i) => (m.default = i === +t.value));
+          else if (t.name.startsWith('model'))
+            draft.models[Number(t.name.slice(5))].active = t.checked;
+          else if (t.name)
+            draft[t.name] = t.type === 'checkbox' ? t.checked : t.value;
+        });
+        document.addEventListener('submit', (ev) => {
+          if (ev.target.id !== 'edit') return;
+          ev.preventDefault();
+          if (idx === -1) idx = channels.length;
+          channels[idx] = structuredClone(draft);
+          query = '';
+          draw();
+          notice('已保存到本次预览');
+        });
+        document.addEventListener('click', (ev) => {
+          const b = ev.target.closest('[data-act]');
+          if (!b) return;
+          const [act, v] = b.dataset.act.split(':'),
+            i = Number(v);
+          switch (act) {
+            case 'plan':
+              page = v;
+              mobileList = narrow.matches && page === 'D';
+              tab = 'providers';
+              location.hash = v;
+              break;
+            case 'tab':
+              tab = v;
+              break;
+            case 'fold':
+              expanded = !expanded;
+              break;
+            case 'list':
+              mobileList = true;
+              break;
+            case 'catalog':
+              return modal('全部引擎 · ' + count, deck());
+            case 'info':
+              return modal(
+                engines[i].name,
+                '<p>' +
+                  esc(engines[i].desc) +
+                  '</p><h3>引擎能力</h3>' +
+                  chips(engines[i].abilities) +
+                  '<h3>场景绑定</h3>' +
+                  tags(scenesFor(i)) +
+                  btn('engine:' + i, '编辑引擎', 'pencil', 'end')
+              );
+            case 'engine':
+              return openEngine(i);
+            case 'bind':
+            case 'ability':
+              b.ariaPressed = b.ariaPressed === 'true' ? 'false' : 'true';
+              return;
+            case 'model':
+              return openModel(i);
+            case 'select':
+              return select(i);
+            case 'close':
+              return dlg.close();
+            case 'add':
+              idx = -1;
+              draft = {
+                ...channels[0],
+                name: '',
+                logo: 'server',
+                color: '#936140',
+                type: '自定义',
+                ms: 0,
+                models: [],
+                tags: [],
+                url: ''
+              };
+              mobileList = false;
+              break;
+            case 'delete':
+              return modal(
+                '删除渠道',
+                '<p>从预览中移除「' + esc(channels[idx].name) + '」？</p>',
+                () => {
+                  channels.splice(idx, 1);
+                  if (channels.length) select(0);
+                  else {
+                    idx = -1;
+                    draft = {
+                      ...draft,
+                      name: '',
+                      url: '',
+                      tags: [],
+                      models: []
+                    };
+                  }
+                }
+              );
+            case 'refresh':
+              query = '';
+              notice('已刷新示例渠道');
+              break;
+            case 'cancel':
+              if (channels.length) return select(Math.max(idx, 0));
+              break;
+            case 'test':
+              draft.ms = 128;
+              notice('模拟连接成功 · 128 ms');
+              break;
+            case 'scene':
+              draft.tags = draft.tags.includes(i)
+                ? draft.tags.filter((n) => n !== i)
+                : [...draft.tags, i];
+              break;
+          }
+          draw();
+        });
+        $('#count').onchange = (e) => {
+          count = +e.target.value;
+          bindings = [0, 1, 2, 3].map((n) =>
+            Math.floor((n * Math.min(count, 4)) / 4)
+          );
+          draw();
+        };
+        window.addEventListener('resize', draw);
+        draw();
+      })();
+    </script>
+  </body>
+</html>

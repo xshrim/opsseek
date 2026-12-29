@@ -168,6 +168,7 @@ async function pageData(
             },
             name: '支付服务',
             code: 'payments',
+            importance_level: 'P1',
             icon: 'lucide:FolderKanban',
             labels: {},
             source: 'manual',
@@ -527,6 +528,429 @@ async function pageData(
     return json({}, 200);
   });
 }
+
+test('overview retains the bottom gap with empty resources and risks', async ({
+  page
+}) => {
+  await pageData(page);
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  await page.goto('/');
+  await expect(page.locator('.resource-star-card .empty-state')).toBeVisible();
+  await expect(page.locator('.empty-exceptions')).toBeVisible();
+  expect(
+    await page
+      .locator('.overview-bottom')
+      .evaluate((el) => innerHeight - el.getBoundingClientRect().bottom)
+  ).toBeCloseTo(24, 0);
+});
+
+test('overview grows the middle row and fits risk projects to its height', async ({
+  page
+}) => {
+  await pageData(page);
+  await page.route('**/api/v1/projects?**', (route) =>
+    route.fulfill({
+      json: collection(
+        Array.from({ length: 20 }, (_, i) => ({
+          id: 'project-' + i,
+          team_id: 'team-1',
+          scope: {
+            id: 'project-scope-' + i,
+            type: 'project',
+            parent_id: ids.team,
+            status: 'active'
+          },
+          name: '支付项目 ' + i,
+          code: 'project-' + i,
+          status: 'active',
+          labels: {},
+          summary: {
+            applications: 10,
+            applications_healthy: 8,
+            instances: 20,
+            instances_healthy: 18,
+            resources: 2,
+            dependencies: 1,
+            events: i + 1
+          }
+        }))
+      )
+    })
+  );
+  await page.route('**/api/v1/resources?**', (route) =>
+    route.fulfill({
+      json: collection(
+        [
+          'Redis',
+          'Host',
+          'MySQL',
+          'PostgreSQL',
+          'Docker',
+          'Kafka',
+          'Oracle'
+        ].map((kind) => ({
+          id: kind,
+          name: kind,
+          kind,
+          scope_id: ids.team,
+          form: 'Direct',
+          config: {},
+          status: 'active',
+          labels: {}
+        }))
+      )
+    })
+  );
+  await page.goto('/');
+  const dashboard = page.locator('.overview-dashboard');
+  await expect(dashboard.locator('.resource-orbit')).toBeVisible();
+  await expect(dashboard.locator('.exception-row').first()).toContainText(
+    '支付项目 19'
+  );
+  const rows = dashboard.locator('.exception-row');
+  const sizes = async () =>
+    dashboard.evaluate((el) => {
+      const box = (name: string) =>
+        el.querySelector(name)!.getBoundingClientRect();
+      const orbit = box('.resource-orbit');
+      const bottom = box('.overview-bottom');
+      return {
+        top: box('.overview-metrics').height,
+        bottom: bottom.height,
+        gap: innerHeight - bottom.bottom,
+        middle: box('.overview-middle').height,
+        orbit: orbit.width,
+        distortion: Math.abs(orbit.height - orbit.width),
+        overflow: document.documentElement.scrollWidth - innerWidth
+      };
+    });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const normal = await sizes();
+  await page.setViewportSize({ width: 1440, height: 1440 });
+  await expect.poll(() => rows.count()).toBeGreaterThan(4);
+  const tall = await sizes();
+  expect(tall.top).toBe(normal.top);
+  expect(tall.bottom).toBe(normal.bottom);
+  expect(tall.middle - normal.middle).toBeCloseTo(540, 0);
+  expect(tall.orbit).toBeGreaterThan(normal.orbit);
+  expect(tall.gap).toBeCloseTo(24, 0);
+  await expect(dashboard.locator('.card-footer-link')).toBeInViewport({
+    ratio: 1
+  });
+  for (const [width, height] of [
+    [1920, 1080],
+    [1440, 768],
+    [1110, 620],
+    [960, 1080],
+    [390, 844],
+    [1440, 820]
+  ]) {
+    await page.setViewportSize({ width, height });
+    const current = await sizes();
+    expect(current.distortion).toBeLessThan(1);
+    expect(current.overflow).toBeLessThanOrEqual(0);
+    if (width > 1080 && height >= 768) expect(current.gap).toBeCloseTo(24, 0);
+    else
+      await expect(dashboard.locator('.overview-bottom')).not.toBeInViewport({
+        ratio: 1
+      });
+    if (width > 1080)
+      await expect
+        .poll(() =>
+          dashboard
+            .locator('.exception-list')
+            .evaluate((el) => el.scrollHeight - el.clientHeight)
+        )
+        .toBe(0);
+  }
+  await expect.poll(() => rows.count()).toBeLessThan(5);
+});
+
+test('summary cards match notification height and typography', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  await page.route('**/api/v1/inspection-summary?**', (route) =>
+    route.fulfill({
+      json: {
+        task_count: 4,
+        active_task_count: 3,
+        today_queued_runs: 1,
+        today_run_count: 10,
+        today_succeeded_runs: 9,
+        today_failed_runs: 1,
+        today_event_count: 2
+      }
+    })
+  );
+  await page.goto('/');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const readCards = async (name: string, count: number) => {
+      await page.getByRole('button', { name, exact: true }).click();
+      if (name === '项目') {
+        const iconStyle = (selector: string) =>
+          page.locator(selector).evaluate((el) => {
+            const { borderWidth, backgroundColor, color, width, height } =
+              getComputedStyle(el);
+            return { borderWidth, backgroundColor, color, width, height };
+          });
+        const overview = await iconStyle('.project-page-heading-icon');
+        expect(overview.borderWidth).toBe('0px');
+        await page.getByRole('button', { name: '打开项目 支付服务' }).click();
+        expect(await iconStyle('.project-heading-back')).toEqual(overview);
+        const count = page.locator('.project-application-count');
+        const search = page.locator('.project-area-search-wrap');
+        await expect(count).toBeVisible();
+        const label = (await count.boundingBox())!;
+        const field = (await search.boundingBox())!;
+        expect(label.x + label.width).toBeLessThan(field.x);
+        expect(
+          Math.abs(label.y + label.height / 2 - field.y - field.height / 2)
+        ).toBeLessThan(1);
+      }
+      const cards = page.locator('.summary-grid > article');
+      await expect(cards).toHaveCount(count);
+      if (name === '巡检')
+        await expect(cards.last().locator('strong')).toHaveText('90%');
+      await page.evaluate(() => document.fonts.ready);
+      return cards.evaluateAll((items) =>
+        items.map((card) => {
+          const style = getComputedStyle(card);
+          return {
+            height: card.getBoundingClientRect().height,
+            padding: style.padding,
+            gap: style.gap,
+            background: style.backgroundColor,
+            border: style.border,
+            radius: style.borderRadius,
+            lines: Array.from(card.children, (el) => {
+              const text = getComputedStyle(el);
+              return [
+                text.fontSize,
+                text.fontWeight,
+                text.lineHeight,
+                text.color,
+                el.scrollWidth > el.clientWidth
+              ];
+            })
+          };
+        })
+      );
+    };
+    const [reference] = await readCards('通知', 4);
+    const gap = () =>
+      page
+        .locator('.summary-grid')
+        .evaluate(
+          (el) =>
+            el.nextElementSibling!.getBoundingClientRect().top -
+            el.getBoundingClientRect().bottom
+        );
+    const notificationGap = await gap();
+    for (const card of [
+      ...(await readCards('技能', 3)),
+      ...(await readCards('巡检', 5)),
+      ...(await readCards('观测', 4)),
+      ...(await readCards('项目', 5))
+    ]) {
+      expect(card).toEqual(reference);
+    }
+    expect(await gap()).toBe(notificationGap);
+    await page.getByRole('button', { name: '返回项目全景图' }).click();
+  }
+});
+
+test('skill workshop stays within the viewport and scrolls its table', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  await page.route('**/api/v1/roles/', (route) =>
+    route.fulfill({
+      json: collection([
+        {
+          id: 'role-skills',
+          name: 'Skills',
+          scope_type: 'platform',
+          permissions: ['skill:manage']
+        }
+      ])
+    })
+  );
+  const skills = Array.from({ length: 20 }, (_, index) => ({
+    id: index ? 'skill-extra-' + index : ids.skill,
+    scope_id: ids.platform,
+    name: 'Skill ' + index,
+    identifier: 'skill-' + index,
+    tags: [],
+    status: 'active'
+  }));
+  await page.route('**/api/v1/skills?**', (route) =>
+    route.fulfill({ json: collection(skills) })
+  );
+  await page.goto('/');
+  await page.getByRole('button', { name: '技能', exact: true }).click();
+  const panel = page.locator('.skill-list-panel');
+  await expect(panel.getByRole('button', { name: '新增技能' })).toBeVisible();
+  const list = panel.locator('.expandable-table-scroll.compact-scrollbar');
+  await expect(list.locator('tbody tr')).toHaveCount(20);
+  await expect(list).toHaveCSS('scrollbar-width', 'thin');
+  await panel.locator('.skill-name-cell').first().click();
+  await expect(panel.locator('.skill-version-timeline')).toBeVisible();
+  for (const [width, height] of [
+    [1440, 900],
+    [1280, 540],
+    [960, 720],
+    [390, 844],
+    [390, 667],
+    [375, 600]
+  ]) {
+    await page.setViewportSize({ width, height });
+    const gap = await panel.evaluate(
+      (el) => innerHeight - el.getBoundingClientRect().bottom
+    );
+    const footer = panel.locator('.pagination');
+    const before = await footer.boundingBox();
+    expect(await list.evaluate((el) => el.clientHeight)).toBeGreaterThan(0);
+    expect(Math.abs(gap - 24)).toBeLessThan(1);
+    await expect(footer).toBeInViewport({ ratio: 1 });
+    expect(
+      await list.evaluate((el) => {
+        el.scrollTop = 80;
+        return el.scrollTop;
+      })
+    ).toBe(80);
+    expect(await footer.boundingBox()).toEqual(before);
+    await list.evaluate((el) => (el.scrollTop = 0));
+  }
+});
+
+test('inspection and notification panels share the summary gap', async ({
+  page
+}) => {
+  await pageData(page);
+  await page.goto('/');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const [name, selector] of [
+      ['通知', '.notification-channel-panel'],
+      ['巡检', '.inspection-content']
+    ]) {
+      await page.getByRole('button', { name, exact: true }).click();
+      const gap = await page
+        .locator(selector)
+        .evaluate(
+          (el) =>
+            el.getBoundingClientRect().top -
+            document.querySelector('.summary-grid')!.getBoundingClientRect()
+              .bottom
+        );
+      expect(gap).toBe(14);
+      if (name === '巡检') {
+        const panel = page.locator(selector);
+        const before = await panel.boundingBox();
+        await page.getByRole('tab', { name: '巡检事件' }).click();
+        expect(await panel.boundingBox()).toEqual(before);
+        await expect(
+          page.getByRole('button', { name: '选择事件完成时间范围' })
+        ).toBeVisible();
+        expect(Math.abs(900 - before!.y - before!.height - 24)).toBeLessThan(1);
+        await page.getByRole('tab', { name: '巡检任务' }).click();
+      }
+    }
+  }
+});
+
+test('workspace panels share the bottom gap and scroll independently', async ({
+  page
+}) => {
+  await pageData(page);
+  for (const endpoint of [
+    'resources',
+    'notification-channels',
+    'inspection-notification-rules',
+    'notification-providers'
+  ]) {
+    const items = Array.from(
+      { length: endpoint === 'notification-providers' ? 0 : 30 },
+      (_, i) => ({
+        id: endpoint + i,
+        name: endpoint + i,
+        scope_id: ids.team,
+        status: 'active',
+        kind: endpoint === 'resources' ? 'Redis' : 'webhook',
+        form: 'Direct',
+        config: { host: 'cache.local' },
+        labels: {},
+        rate_limit_per_minute: 30,
+        conditions: [],
+        channel_templates: []
+      })
+    );
+    await page.route('**/api/v1/' + endpoint + '?**', (route) =>
+      route.fulfill({ json: collection(items) })
+    );
+  }
+  await page.goto('/');
+  for (const [name, selector] of [
+    ['诊断', '.diagnosis-workbench-f'],
+    ['观测', '.observability-workspace']
+  ]) {
+    await page.getByRole('button', { name, exact: true }).click();
+    expect(
+      await page
+        .locator(selector)
+        .evaluate((el) => innerHeight - el.getBoundingClientRect().bottom)
+    ).toBe(24);
+  }
+  for (const [name, selector] of [
+    ['资源', '.resource-list-panel,.resource-catalog-panel'],
+    ['通知', '.notification-channel-panel,.notification-rule-panel']
+  ]) {
+    await page.getByRole('button', { name, exact: true }).click();
+    const panels = page.locator(selector);
+    await expect(panels).toHaveCount(2);
+    const lists = panels.locator('.compact-scrollbar');
+    await expect(lists).toHaveCount(2);
+    await expect(panels.last().locator('tbody tr')).toHaveCount(30);
+    for (const [width, height] of [
+      [1440, 640],
+      [1600, 1440],
+      [1280, 540],
+      [1024, 768],
+      [960, 1150],
+      [820, 640],
+      [390, 1450],
+      [390, 844]
+    ]) {
+      await page.setViewportSize({ width, height });
+      const box = await panels.evaluateAll((els) => ({
+        heights: els.map((el) => el.getBoundingClientRect().height),
+        gap: innerHeight - els[1].getBoundingClientRect().bottom,
+        overflow: document.documentElement.scrollWidth - innerWidth
+      }));
+      expect(Math.abs(box.heights[0] - box.heights[1])).toBeLessThan(1);
+      expect(Math.abs(box.gap - 24)).toBeLessThan(1);
+      expect(box.overflow).toBeLessThanOrEqual(0);
+      if (width === 1440) {
+        const footer = panels.last().locator('.pagination');
+        await expect(footer).toBeInViewport();
+        await expect(lists.first()).toHaveCSS('scrollbar-width', 'thin');
+        await expect(lists.last()).toHaveCSS('scrollbar-width', 'thin');
+        const before = await footer.boundingBox();
+        for (const index of [0, 1]) {
+          const offsets = await lists.evaluateAll((els, i) => {
+            els[i].scrollTop = 40;
+            return els.map((el) => el.scrollTop);
+          }, index);
+          expect(offsets).toEqual(index === 0 ? [40, 0] : [40, 40]);
+        }
+        expect(await footer.boundingBox()).toEqual(before);
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
+});
 
 test.describe('T07 console', () => {
   test('toggles the sidebar with floating boundary chevrons', async ({
@@ -1054,6 +1478,93 @@ test.describe('T07 console', () => {
     expect(checks).toHaveLength(1);
   });
 
+  test('only rotates the scope arrow when a team has no projects', async ({
+    page
+  }) => {
+    await pageData(page, false, true);
+    await page.route('**/api/v1/projects?**', (route) =>
+      route.fulfill({ json: collection([]) })
+    );
+    await page.goto('/');
+    const trigger = page.locator('.global-scope-trigger');
+    await trigger.click();
+    const menu = page.locator('.global-scope-menu');
+    const teamNode = menu
+      .locator('.global-scope-team-node')
+      .filter({ hasText: '平台工程' });
+    const toggle = teamNode.locator('.global-scope-team-toggle');
+    const arrow = toggle.locator('.global-scope-disclosure');
+    await expect(toggle).toHaveText('0 个项目');
+    const initialHeight = await menu.evaluate((el) => el.offsetHeight);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(arrow).toHaveCSS('transform', 'matrix(0, 1, -1, 0, 0, 0)');
+    await expect(teamNode.locator('.global-scope-children')).toHaveCount(0);
+    await expect(menu).not.toContainText('暂无项目');
+    expect(await menu.evaluate((el) => el.offsetHeight)).toBe(initialHeight);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(arrow).toHaveCSS('transform', 'none');
+    await expect(
+      page.getByRole('button', { name: '切换范围：全部团队，全部项目' })
+    ).toBeVisible();
+    await teamNode.locator('.global-scope-team-select').click();
+    await expect(menu).toBeHidden();
+    await expect(trigger).toHaveAccessibleName('切换范围：平台工程，全部项目');
+  });
+
+  test('keeps scope selection separate from expanding team projects', async ({
+    page
+  }) => {
+    await pageData(page, false, true);
+    await page.goto('/');
+    const trigger = page.locator('.global-scope-trigger');
+    const menu = page.locator('.global-scope-menu');
+    const team = menu.getByRole('button', {
+      name: '切换到平台工程下的全部项目'
+    });
+    const toggle = menu.locator('.global-scope-team-toggle');
+    const project = menu.locator('.global-scope-project-option');
+    await expect(trigger).toHaveAccessibleName('切换范围：全部团队，全部项目');
+    await trigger.click();
+    await expect(menu).toBeVisible();
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect
+        .poll(async () => {
+          const box = (await trigger.boundingBox())!;
+          const dropdown = (await menu.boundingBox())!;
+          return Math.max(
+            Math.abs(box.x - dropdown.x),
+            Math.abs(box.width - dropdown.width)
+          );
+        })
+        .toBeLessThan(1);
+    }
+    await expect(toggle).toHaveCSS('width', '80px');
+    await expect(toggle).toHaveCSS('height', '36px');
+    await toggle.click({ position: { x: 5, y: 10 } });
+    await expect(menu.locator('.global-scope-children button')).toHaveCount(1);
+    await expect(project).toContainText('支付服务');
+    await expect(trigger).toHaveAccessibleName('切换范围：全部团队，全部项目');
+    await toggle.click();
+    await expect(project).toHaveCount(0);
+    await menu.getByLabel('搜索团队或项目').fill('支付');
+    await expect(project).toBeVisible();
+    await project.click();
+    await expect(trigger).toHaveAccessibleName('切换范围：平台工程，支付服务');
+    await trigger.click();
+    await expect(project.locator('.global-scope-check')).toBeVisible();
+    await expect(team.locator('.global-scope-check')).toHaveCount(0);
+    await team.click();
+    await expect(menu).toBeHidden();
+    await expect(trigger).toHaveAccessibleName('切换范围：平台工程，全部项目');
+    await trigger.click();
+    await expect(team.locator('.global-scope-check')).toBeVisible();
+    await expect(project).toBeVisible();
+    await expect(project.locator('.global-scope-check')).toHaveCount(0);
+  });
+
   test('switches scope and renders resources on desktop and mobile', async ({
     page
   }) => {
@@ -1087,6 +1598,85 @@ test.describe('T07 console', () => {
         () => document.documentElement.scrollWidth <= window.innerWidth
       )
     ).toBeTruthy();
+  });
+
+  test('keeps access scrolling inside teams, members, audit and roles', async ({
+    page
+  }) => {
+    await pageData(page, false, true);
+    const numbers = Array.from({ length: 40 }, (_, i) => i + 1);
+    const collections = {
+      'teams/?*': numbers.map((i) => ({
+        id: 'team-' + i,
+        name: '团队' + i,
+        status: 'active',
+        scope: { id: 'scope-' + i, type: 'team', parent_id: ids.platform }
+      })),
+      'users/?*': numbers.map((i) => ({
+        ...user,
+        id: 'user-' + i,
+        name: '成员' + i
+      })),
+      'roles/**': numbers.map((i) => ({
+        id: 'role-' + i,
+        name: '角色' + i,
+        scope_type: 'team',
+        permissions: ['member:grant']
+      })),
+      'audit-logs?*': numbers.map((i) => ({
+        id: 'event-' + i,
+        created_at: user.created_at,
+        action: 'update',
+        result: 'success',
+        details: { index: i }
+      }))
+    };
+    for (const [path, items] of Object.entries(collections)) {
+      await page.route('**/api/v1/' + path, (route) =>
+        route.fulfill({ json: collection<unknown>(items) })
+      );
+    }
+    await page.goto('./');
+    await page.getByRole('button', { name: '权限', exact: true }).click();
+    for (const [width, height] of [
+      [1440, 900],
+      [1024, 600],
+      [390, 844],
+      [375, 667]
+    ]) {
+      await page.setViewportSize({ width, height });
+      for (const [heading, selectors] of Object.entries({
+        ORGANIZATION: [
+          '.access-scope-team-list',
+          '.access-member-table .expandable-table-scroll'
+        ],
+        AUDIT: ['.access-audit-list'],
+        ROLE: ['.access-role-cards']
+      })) {
+        const button = page
+          .locator('.access-accordion-heading')
+          .filter({ hasText: heading });
+        if ((await button.getAttribute('aria-expanded')) !== 'true')
+          await button.click();
+        for (const selector of selectors) {
+          const region = page.locator(selector);
+          await expect(region).toHaveCSS('scrollbar-width', 'thin');
+          await expect(region).toBeInViewport({ ratio: 0.99 });
+          const space = await region.evaluate((el) => {
+            el.scrollTop = el.scrollHeight;
+            return { height: el.clientHeight, offset: el.scrollTop };
+          });
+          expect(space.height, selector).toBeGreaterThan(40);
+          expect(space.offset, selector).toBeGreaterThan(0);
+        }
+        const overflow = await page
+          .locator('html, .main-content, .access-page, .access-accordion-panel')
+          .evaluateAll((els) =>
+            els.map((el) => el.scrollHeight - el.clientHeight)
+          );
+        expect(Math.max(...overflow)).toBeLessThanOrEqual(1);
+      }
+    }
   });
 
   test('shows team members, projects, user roles and permissions', async ({
@@ -1202,6 +1792,28 @@ test.describe('T07 console', () => {
     await page.getByRole('button', { name: '加载更多专家' }).click();
     await expect(page.getByText('已显示 20', { exact: true })).toBeVisible();
     expect(requests).toEqual([1, 2, 3, 3, 1, 2]);
+  });
+
+  test('keeps profile contact fields in a single row', async ({ page }) => {
+    await pageData(page);
+    await page.goto('/');
+    await page.getByLabel('打开用户菜单').click();
+    await page.getByRole('menuitem', { name: '个人中心' }).click();
+    const fields = page.locator('.profile-fields');
+    await expect(fields.locator('input')).toHaveCount(4);
+    for (const width of [1280, 720, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const layout = await fields.evaluate((el) => {
+        const inputs = Array.from(el.querySelectorAll('input'));
+        return {
+          rows: new Set(
+            inputs.map((input) => input.getBoundingClientRect().top)
+          ).size,
+          overflow: el.scrollWidth > el.clientWidth
+        };
+      });
+      expect(layout, String(width)).toEqual({ rows: 1, overflow: false });
+    }
   });
 
   test('opens the user center and saves user display preferences', async ({
@@ -1387,6 +1999,315 @@ test.describe('T07 console', () => {
 });
 
 test.describe('T10 and T11 workbenches', () => {
+  test('shows provider type icons in diagnosis and inspection model selectors', async ({
+    page
+  }) => {
+    await pageData(page, false, true);
+    const models = [
+      { name: 'shared-model', context_window_tokens: 8192, capabilities: [] }
+    ];
+    await page.route('**/api/v1/providers/available**', (route) =>
+      route.fulfill({
+        json: collection([
+          {
+            provider_id: ids.provider,
+            name: 'OpenAI 渠道',
+            provider_type: 'openai',
+            models,
+            default: true
+          },
+          {
+            provider_id: 'provider-2',
+            name: 'OpenAI 兼容',
+            provider_type: 'openai_compatible',
+            models,
+            default: false
+          }
+        ])
+      })
+    );
+    async function checkProviderSwitch(name: string) {
+      const trigger = page.getByRole('button', { name, exact: true });
+      const icon = '.dropdown-select-icon .iconify-icon svg';
+      const selectedIcon = trigger.locator(icon);
+      await expect(selectedIcon).toBeVisible();
+      await trigger.click();
+      const menu = page.getByRole('listbox', { name, exact: true });
+      const openai = menu.getByRole('button', { name: 'OpenAI 渠道' });
+      const compatible = menu.getByRole('button', { name: 'OpenAI 兼容' });
+      await expect(openai.locator(icon)).toBeVisible();
+      await expect(compatible.locator(icon)).toBeVisible();
+      const openaiLogo = await openai.locator(icon).innerHTML();
+      const compatibleLogo = await compatible.locator(icon).innerHTML();
+      expect(openaiLogo).not.toBe(compatibleLogo);
+      expect(await selectedIcon.innerHTML()).toBe(openaiLogo);
+      await compatible.click();
+      const model = menu.getByRole('button', { name: 'shared-model' });
+      await expect(model).not.toHaveClass(/\bselected\b/);
+      await model.click();
+      await expect(trigger).toHaveText('OpenAI 兼容 · shared-model');
+      expect(await selectedIcon.innerHTML()).toBe(compatibleLogo);
+    }
+    await page.goto('./');
+    await page.getByRole('button', { name: '诊断', exact: true }).click();
+    await page.getByRole('button', { name: '新建诊断会话' }).first().click();
+    await checkProviderSwitch('选择渠道和模型');
+    await page.getByRole('button', { name: '巡检', exact: true }).click();
+    await page.getByRole('button', { name: '新增巡检' }).click();
+    await checkProviderSwitch('巡检模型');
+  });
+
+  test('fits the engine bar and channel list beside the existing provider editor', async ({
+    page
+  }) => {
+    await pageData(page, false, true);
+    const tags = ['general', 'diagnosis', 'inspection', 'workflow'];
+    const engines = Array.from({ length: 5 }, (_, i) => ({
+      id: 'engine-' + i,
+      name: i ? 'Engine ' + i : 'ADK Engine',
+      status: 'active',
+      tags: i ? [] : tags,
+      description: '执行引擎',
+      config: { capabilities: ['工具调用', '流式事件'] }
+    }));
+    let count = 1;
+    await page.route('**/api/v1/engines?**', (route) =>
+      route.fulfill({ json: collection(engines.slice(0, count)) })
+    );
+    await page.route('**/api/v1/providers?**', (route) =>
+      route.fulfill({
+        json: collection(
+          Array.from({ length: 18 }, (_, i) => ({
+            id: 'provider-' + i,
+            name: i ? 'OpenAI ' + i : 'DeepSeek',
+            scope_id: ids.platform,
+            status: i === 1 ? 'disabled' : 'active',
+            tags: i === 2 ? tags : tags.slice(0, 2),
+            config: {
+              provider_type: i ? 'openai' : 'deepseek',
+              default_model: i === 1 ? '' : 'test-model',
+              base_url: 'https://llm.test',
+              models: Array.from({ length: i === 1 ? 24 : 1 }, (_, index) => ({
+                name: index ? 'test-model-' + index : 'test-model',
+                tags: ['text'],
+                status: 'active',
+                context_window_tokens: 8192
+              }))
+            },
+            last_connection_test: { status: 'succeeded', latency_ms: 186 }
+          }))
+        )
+      })
+    );
+    const models = page.getByRole('button', { name: '模型', exact: true });
+    await page.setViewportSize({ width: 1440, height: 850 });
+    await page.goto('./');
+    await models.click();
+    const bar = page.locator('.engine-frame');
+    const rows = page.locator('.provider-row');
+    await expect(bar).toContainText('ADK Engine');
+    await expect(rows.first()).toContainText('186 ms');
+    await expect(rows.nth(1)).toContainText('已停用');
+    await expect(
+      rows.first().locator('strong + .scope-level-badge')
+    ).toHaveText('平台');
+    await expect(rows.first().locator('.provider-default-model')).toHaveText(
+      'test-model'
+    );
+    await expect(rows.nth(1).locator('.provider-default-model')).toHaveText(
+      '无默认模型'
+    );
+    await expect(
+      rows.first().locator('.provider-model-summary small')
+    ).toHaveText('1 个模型');
+    await expect(rows.nth(2).locator('.provider-meta .tag-chip')).toHaveCount(
+      4
+    );
+    async function checkProviderLogo() {
+      const [logo, name, meta] = await rows
+        .nth(2)
+        .locator('.provider-logo, .provider-line')
+        .evaluateAll((items) =>
+          items.map((item) => item.getBoundingClientRect().toJSON())
+        );
+      expect(logo.x + logo.width).toBeLessThan(name.x);
+      expect(meta.x).toBe(name.x);
+      expect(
+        Math.abs(logo.y + logo.height / 2 - (name.y + meta.y + meta.height) / 2)
+      ).toBeLessThan(1);
+    }
+    for (const width of [1280, 1440, 1680]) {
+      await page.setViewportSize({ width, height: 850 });
+      await checkProviderLogo();
+      const centers = await rows
+        .nth(2)
+        .locator('.provider-meta small, .provider-meta .tag-chip')
+        .evaluateAll((items) =>
+          items.map((item) => {
+            const rect = item.getBoundingClientRect();
+            return rect.top + rect.height / 2;
+          })
+        );
+      expect(centers).toHaveLength(6);
+      expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1);
+    }
+    await page.setViewportSize({ width: 1440, height: 850 });
+    for (const colorScheme of ['dark', 'light'] as const) {
+      await page.emulateMedia({ colorScheme });
+      await expect(page.locator('html')).toHaveAttribute(
+        'data-theme',
+        colorScheme
+      );
+      await rows.nth(1).hover();
+      for (const logo of [
+        rows.first().locator('.provider-logo'),
+        rows.nth(1).locator('.provider-logo'),
+        page.locator('.drawer-title .provider-logo')
+      ]) {
+        await expect(logo).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      }
+    }
+    await expect(
+      page.locator('.drawer-heading-actions .danger-button + .primary')
+    ).toHaveText('编辑');
+    const list = page.locator('.provider-list-scroll');
+    await expect(list).toBeVisible();
+    await expect(list).toHaveCSS('scrollbar-width', 'thin');
+    const modelList = page.locator('.model-editor-list');
+    expect(
+      await modelList.evaluate((el) => el.scrollHeight - el.clientHeight)
+    ).toBeLessThanOrEqual(1);
+    expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(
+      true
+    );
+    const main = page.locator('.main-content');
+    expect(
+      await main.evaluate((el) => el.scrollHeight - el.clientHeight)
+    ).toBeLessThanOrEqual(1);
+    await bar.getByText('2 项能力').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('流式事件');
+    await dialog.getByRole('button', { name: '编辑引擎' }).click();
+    await expect(dialog.locator('#engine-editor')).toBeVisible();
+    await dialog.getByRole('button', { name: '取消' }).click();
+    await rows.nth(1).click();
+    const drawer = page.locator('.provider-drawer');
+    await expect(page.locator('.provider-heading h2')).toHaveText(
+      '渠道 PROVIDER'
+    );
+    await expect(page.locator('.provider-heading > span')).toHaveText(
+      '18 个渠道'
+    );
+    async function checkProviderLayout() {
+      const fields = await drawer
+        .locator('.provider-basic-grid > *')
+        .evaluateAll((els) =>
+          els.map((el) => el.getBoundingClientRect().toJSON())
+        );
+      expect(fields).toHaveLength(8);
+      for (let i = 0; i < 4; i++) {
+        expect(fields[i].top).toBe(fields[0].top);
+        expect(fields[i + 4].top).toBe(fields[4].top);
+        expect(fields[i].left).toBe(fields[i + 4].left);
+        expect(fields[i].width).toBe(fields[i + 4].width);
+        if (i < 3)
+          expect(Math.abs(fields[i].width - fields[0].width)).toBeLessThan(1);
+      }
+      await expect(
+        drawer.locator('.provider-basic-grid > :nth-child(4)')
+      ).toContainText('状态');
+      await expect(
+        drawer.locator('.provider-basic-grid > :last-child')
+      ).toContainText('连接');
+      const credentials = await drawer
+        .locator('.provider-connection-row > *')
+        .evaluateAll((els) =>
+          els.map((el) => el.getBoundingClientRect().toJSON())
+        );
+      expect(credentials).toHaveLength(4);
+      expect(
+        credentials.every((field) => field.top === credentials[0].top)
+      ).toBe(true);
+      expect(credentials[1].width).toBeGreaterThan(credentials[0].width);
+      expect(credentials[3].width).toBeGreaterThan(credentials[2].width);
+      await expect(drawer.locator('.drawer-section').last()).toHaveCSS(
+        'border-bottom-width',
+        '0px'
+      );
+    }
+    await expect(drawer.locator('h2')).toHaveText('OpenAI 1');
+    async function checkModelScroll() {
+      await expect(modelList).toHaveCSS('scrollbar-width', 'thin');
+      await expect(modelList.locator('.model-card')).toHaveCount(24);
+      await modelList.scrollIntoViewIfNeeded();
+      const offset = await modelList.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+        return el.scrollTop;
+      });
+      expect(offset).toBeGreaterThan(0);
+      await expect(modelList.locator('.model-card').last()).toBeInViewport();
+      const overflow = await page
+        .locator('html, .main-content')
+        .evaluateAll((els) =>
+          els.map((el) => el.scrollHeight - el.clientHeight)
+        );
+      expect(Math.max(...overflow)).toBeLessThanOrEqual(1);
+      if (page.viewportSize()!.width >= 1280) {
+        await expect(
+          modelList.locator('.model-columns-header')
+        ).toBeInViewport();
+        expect(
+          await drawer
+            .locator('.provider-drawer-scroll')
+            .evaluate((el) => el.scrollHeight - el.clientHeight)
+        ).toBeLessThanOrEqual(1);
+      }
+    }
+    await checkModelScroll();
+    await checkProviderLayout();
+    await drawer.getByRole('button', { name: '编辑', exact: true }).click();
+    await expect(drawer.locator('#provider-editor')).toBeVisible();
+    await checkModelScroll();
+    await checkProviderLayout();
+    await modelList.evaluate((el) => (el.scrollTop = 0));
+    await drawer.getByRole('button', { name: '新增模型' }).click();
+    const added = modelList.locator('.model-name-field input').last();
+    await expect(added).toBeFocused();
+    await expect(added).toBeInViewport();
+    await drawer.getByRole('button', { name: '取消', exact: true }).click();
+    for (count of [3, 5]) {
+      await page.getByRole('button', { name: '巡检', exact: true }).click();
+      await models.click();
+      if (count === 3) {
+        await expect(page.locator('.engine-card')).toHaveCount(3);
+        await page.setViewportSize({ width: 1000, height: 600 });
+        await expect(drawer).toBeHidden();
+        await rows.first().click();
+        await expect(drawer).toBeVisible();
+        await page.getByRole('button', { name: '渠道列表' }).click();
+      }
+      await bar.getByText('全部引擎 (' + count + ')').click();
+      await expect(dialog.locator('.engine-card')).toHaveCount(count);
+      await dialog.getByRole('button', { name: '关闭' }).click();
+      expect(
+        await main.evaluate((el) => el.scrollHeight - el.clientHeight)
+      ).toBeLessThanOrEqual(1);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(
+      rows.first().locator('.provider-meta .tag-chip').first()
+    ).toBeVisible();
+    await checkProviderLogo();
+    await rows.nth(1).click();
+    await expect(drawer).toBeVisible();
+    await checkModelScroll();
+    await drawer.getByRole('button', { name: '编辑', exact: true }).click();
+    await checkModelScroll();
+    await drawer.getByRole('button', { name: '取消', exact: true }).click();
+    await page.getByRole('button', { name: '渠道列表' }).click();
+    await expect(rows.first()).toBeVisible();
+  });
+
   test('keeps search text width when the clear button appears', async ({
     page
   }) => {
@@ -1404,7 +2325,7 @@ test.describe('T10 and T11 workbenches', () => {
       await expect(clear).toHaveCount(0);
       const width = () => input.evaluate((el) => el.clientWidth);
       const initial = await width();
-      const channelCount = page.locator('.provider-list .list-toolbar strong');
+      const channelCount = page.locator('.provider-heading > span');
       if (view === '模型') await expect(channelCount).toHaveText('1 个渠道');
       await input.fill('查询较长的搜索内容'.repeat(6));
       if (view === '模型') await expect(channelCount).toHaveText('0 个渠道');
@@ -1786,12 +2707,29 @@ test.describe('T10 and T11 workbenches', () => {
     if (await expand.isVisible()) await expand.click();
     const coverage = page.getByRole('region', { name: '对象覆盖状态' });
     await expect(coverage).toBeHidden();
+    const panel = page.locator('.diagnosis-context-panel-f');
+    const headerSize = () =>
+      panel
+        .locator('.diagnosis-panel-top, .diagnosis-context-tabs')
+        .evaluateAll((els) =>
+          els.map((el) => el.getBoundingClientRect().height)
+        );
+    const header = await headerSize();
+    expect(header).toHaveLength(2);
     await page.getByRole('tab', { name: '证据链', exact: true }).click();
     await expect(
       coverage
         .getByRole('listitem')
         .filter({ hasText: /resource-1\s*读取完成/ })
     ).toBeVisible();
+    await panel.locator('.diagnosis-evidence-pane').evaluate((el) => {
+      const content = document.createElement('div');
+      content.style.minHeight = '1600px';
+      el.append(content);
+    });
+    expect(await headerSize()).toEqual(header);
+    await page.getByRole('tab', { name: '上下文', exact: true }).click();
+    expect(await headerSize()).toEqual(header);
   });
 });
 
@@ -1838,8 +2776,19 @@ test('observability fills remaining height and scrolls panels independently', as
   });
   await page.goto('./');
   await page.getByRole('button', { name: '观测', exact: true }).click();
-  await expect(page.locator('.trace-detail-heading')).toBeVisible();
+  const detail = page.locator('.trace-detail');
+  const flow = page.locator('.trace-flow');
+  const firstNode = flow.locator('.flow-select').first();
+  await expect(firstNode).toBeVisible();
+  await expect(detail).toHaveCount(0);
+  await expect(
+    page.locator('.observability-toolbar .date-range-trigger')
+  ).toHaveCSS('height', '35px');
   const workspace = page.locator('.observability-workspace');
+  await expect(workspace.locator('.trace-flow-heading')).toHaveCSS(
+    'border-bottom-width',
+    '0px'
+  );
   for (const [width, height] of [
     [1600, 900],
     [1600, 1440],
@@ -1849,18 +2798,55 @@ test('observability fills remaining height and scrolls panels independently', as
     [1280, 540]
   ]) {
     await page.setViewportSize({ width, height });
+    await firstNode.click({ trial: true });
+    const before = await flow.boundingBox();
+    await firstNode.click();
+    await expect(detail).toBeVisible();
+    expect(await flow.boundingBox()).toEqual(before);
+    const record = await workspace
+      .locator('.trace-record')
+      .first()
+      .boundingBox();
+    const summary = await workspace
+      .locator('.trace-flow-summary')
+      .boundingBox();
+    expect(summary?.height).toBe(record?.height);
+    expect(
+      (await detail.locator('.trace-detail-heading').boundingBox())?.height
+    ).toBe(record?.height);
     const box = await workspace.evaluate((el) => ({
-      heights: Array.from(el.children, (c) => c.getBoundingClientRect().height),
+      ...el.getBoundingClientRect().toJSON(),
       bottom: el.getBoundingClientRect().bottom,
       overflow: document.documentElement.scrollWidth - innerWidth
     }));
-    expect(Math.max(...box.heights) - Math.min(...box.heights)).toBeLessThan(1);
+    const overlay = (await detail.boundingBox())!;
+    expect(Math.abs(overlay.x + overlay.width - box.right)).toBeLessThan(1);
+    expect(Math.abs(overlay.y + overlay.height - box.bottom)).toBeLessThan(1);
+    expect(
+      Math.abs(
+        overlay.width - (width > 1100 ? (box.width - 30) / 4 : box.width)
+      )
+    ).toBeLessThan(1);
+    const tracks = width > 1100 ? 1 : width > 760 ? 2 : 3;
+    expect(
+      Math.abs(overlay.height - ((box.height + 10) / tracks - 10))
+    ).toBeLessThan(1);
+    expect(Math.abs(before!.x + before!.width - box.right)).toBeLessThan(1);
     expect(box.overflow).toBeLessThanOrEqual(0);
     if (height > 540)
       expect(Math.abs(height - box.bottom - 24)).toBeLessThan(2);
-    else expect(box.heights[0]).toBeGreaterThanOrEqual(320);
+    else expect(box.height).toBeGreaterThanOrEqual(320);
+    await detail.getByRole('button', { name: '关闭节点详情' }).click();
+    await expect(detail).toHaveCount(0);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('button', { name: '瀑布图' }).click();
+  await flow.locator('.trace-node').first().click();
+  await expect(detail).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(detail).toHaveCount(0);
+  await page.getByRole('button', { name: '流程图', exact: true }).click();
+  await firstNode.click();
   const scrolls = workspace.locator(
     '.trace-list-scroll,.trace-flow-scroll,.trace-detail-scroll'
   );
@@ -1873,60 +2859,353 @@ test('observability fills remaining height and scrolls panels independently', as
     expect(positions[i]).toBe(40);
     expect(positions.slice(i + 1).every((top) => top === 0)).toBeTruthy();
   }
+  await workspace.locator('.trace-record').nth(1).click();
+  await expect(detail).toHaveCount(0);
 });
 
-test('inspection event heading shrinks the search box without wrapping', async ({
+test('inspection links tasks and reports and preserves event paging and scroll', async ({
   page
 }) => {
   await pageData(page, false, true);
+  const task = {
+    id: 'task-a',
+    name: '核心服务检查',
+    scope_id: ids.team,
+    cron: '0 * * * *',
+    status: 'active',
+    target_scope_ids: [ids.team],
+    target_resource_ids: [],
+    target_application_ids: [],
+    labels: { env: 'prod' },
+    last_run: {
+      id: 'run-a',
+      window_start: user.created_at,
+      status: 'succeeded'
+    }
+  };
+  const event = {
+    id: 'run-a',
+    tid: task.id,
+    task: '改名前任务',
+    scope: 'team',
+    sid: ids.team,
+    sname: '生产',
+    actor: '巡检员',
+    trigger: 'manual',
+    level: 'warning',
+    duration: 1300,
+    unchecked: ['网关'],
+    ctime: user.created_at,
+    content: '**检查完成**',
+    notify: true,
+    reason: '异常'
+  };
+  let params = new URLSearchParams();
+  await page.route('**/inspection-tasks?**', (r) =>
+    r.fulfill({ json: collection([task]) })
+  );
+  await page.route('**/inspection-runs?**', (r) =>
+    r.fulfill({
+      json: collection([
+        {
+          id: event.id,
+          task_id: task.id,
+          scope_id: ids.team,
+          trigger: 'manual',
+          status: 'succeeded',
+          window_start: event.ctime,
+          result_level: 'warning'
+        }
+      ])
+    })
+  );
+  await page.route('**/inspection-events?**', (r) => {
+    params = new URL(r.request().url()).searchParams;
+    const next =
+      params.has('cursor') || params.has('event_id') ? null : 'second';
+    const items = next
+      ? Array.from({ length: 20 }, (_, i) => ({ ...event, id: 'row-' + i }))
+      : [event];
+    return r.fulfill({ json: { items, total: null, next, has_more: !!next } });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./');
   await page.getByRole('button', { name: '巡检', exact: true }).click();
-  const panel = page.locator('.inspection-events');
-  const heading = panel.locator('.inspection-event-heading');
-  const desktopWidth = await panel.evaluate((el) => {
-    el.style.width = '600px';
-    return el.querySelector('.search-input-shell')!.getBoundingClientRect()
-      .width;
-  });
-  for (const width of [490, 450, 400, 390, 360, 320]) {
-    await panel.evaluate((el, w) => (el.style.width = w + 'px'), width);
-    const [title, search, filter] = await heading
-      .locator(':scope > *')
-      .evaluateAll((items) =>
-        items.map((item) => item.getBoundingClientRect())
-      );
-    expect(title.right).toBeLessThan(search.left);
-    expect(search.right).toBeLessThan(filter.left);
-    expect(search.top).toBeLessThan(filter.bottom);
-    expect(search.bottom).toBeGreaterThan(filter.top);
-    expect(search.width).toBeLessThan(desktopWidth);
-    expect(filter.right - title.left).toBeLessThan(width);
-    await expect(heading.getByRole('textbox')).toBeVisible();
+  const tasks = page.getByRole('tab', { name: '巡检任务' }),
+    events = page.getByRole('tab', { name: '巡检事件' });
+  await page.getByRole('button', { name: '查看事件', exact: true }).click();
+  await expect(
+    page.getByRole('button', { name: '取消关联筛选' })
+  ).toBeVisible();
+  expect(params.get('task_id')).toBe(task.id);
+  const view = page.locator('.inspection-events');
+  const heading = view.locator('.inspection-event-heading');
+  const clear = heading.locator('.clear-filter');
+  await expect(
+    heading.locator('.clear-filter + .search-input-shell')
+  ).toBeVisible();
+  await expect(heading.locator('.date-range-trigger')).toHaveCSS(
+    'height',
+    '35px'
+  );
+  const refresh = heading
+    .locator('.search-input-shell + .searchable-heading-actions')
+    .getByRole('button', { name: '刷新巡检事件' });
+  await expect(refresh).toBeVisible();
+  const refreshed = page.waitForRequest('**/inspection-events?**');
+  await refresh.click();
+  expect(new URL((await refreshed).url()).searchParams.get('task_id')).toBe(
+    task.id
+  );
+  await expect(clear).toBeVisible();
+  const scroll = view.locator('.expandable-table-scroll');
+  await view.getByRole('button', { name: '选择事件完成时间范围' }).click();
+  await page.getByRole('button', { name: '近 1 小时', exact: true }).click();
+  await expect.poll(() => params.get('from')).toBeTruthy();
+  const from = params.get('from');
+  await expect(view.locator('tbody > tr')).toHaveCount(20);
+  const severity = view.locator('.inspection-severity').first();
+  await expect(severity).toHaveText('警告');
+  expect(
+    await severity.evaluate((el) => getComputedStyle(el).backgroundColor)
+  ).not.toEqual(await severity.evaluate((el) => getComputedStyle(el).color));
+  expect(
+    (await view.locator('.locate-task').first().boundingBox())!.height
+  ).toBeLessThan(24);
+  await scroll.evaluate((el) => (el.scrollTop = 90));
+  await tasks.click();
+  await tasks.press('ArrowRight');
+  await expect(events).toHaveAttribute('aria-selected', 'true');
+  expect(await scroll.evaluate((el) => el.scrollTop)).toBe(90);
+  await view.getByRole('button', { name: '下一页' }).click();
+  await expect(view.locator('.pagination')).toContainText('第 2 页');
+  expect(params.get('cursor')).toBe('second');
+  expect(params.get('from')).toBe(from);
+  await view.getByRole('button', { name: '展开 改名前任务 的事件' }).click();
+  await expect(view.locator('.event-report')).toContainText('检查完成');
+  await tasks.click();
+  await events.click();
+  await expect(view.locator('.event-report')).toContainText('手动不投递');
+  const taskRequest = page.waitForRequest(
+    (r) =>
+      r.url().includes('inspection-tasks?') &&
+      r.url().includes('task_id=task-a')
+  );
+  await view.getByRole('button', { name: '查看任务' }).click();
+  await taskRequest;
+  await expect(
+    page.getByRole('button', { name: '折叠 核心服务检查' })
+  ).toBeVisible();
+  await expect(page.getByLabel('搜索巡检任务')).toHaveValue(event.task);
+  await expect(page.getByText('清空筛选')).toHaveCount(0);
+  await page.getByRole('button', { name: '查看报告', exact: true }).click();
+  await expect(view.locator('.event-report')).toContainText('网关');
+  expect(params.get('event_id')).toBe(event.id);
+  await page.getByRole('button', { name: '查看今日巡检事件' }).click();
+  await expect.poll(() => params.has('event_id')).toBe(false);
+  expect(params.get('to')).toBeTruthy();
+  for (const width of [1440, 1024, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const box = await page.locator('.inspection-content').boundingBox();
+    expect(
+      Math.abs(900 - box!.y - box!.height - 24),
+      String(width)
+    ).toBeLessThan(1);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth)
+    ).toBe(width);
+    await expect(view.locator('.pagination')).toBeInViewport({ ratio: 1 });
+    await expect(view.getByRole('textbox')).toBeInViewport({ ratio: 1 });
+    const toolbarLayout = () =>
+      heading.evaluate((el) => {
+        const search = el
+          .querySelector('.search-input-shell')!
+          .getBoundingClientRect();
+        const clear = el
+          .querySelector('.clear-filter')!
+          .getBoundingClientRect();
+        return {
+          height: el.clientHeight,
+          sameLine:
+            clear.right <= search.left &&
+            clear.top < search.bottom &&
+            search.top < clear.bottom
+        };
+      });
+    const before = await toolbarLayout();
+    expect(before.sameLine).toBe(true);
+    if (width >= 1024) expect(before.height).toBe(60);
+    await clear.click();
+    await expect
+      .poll(
+        () => params.has('from') || params.has('to') || params.has('task_id')
+      )
+      .toBe(false);
+    await expect(clear).toBeHidden();
+    expect(await toolbarLayout()).toEqual(before);
+    await heading.getByRole('button', { name: '警告' }).click();
+    await expect.poll(() => params.get('level')).toBe('warning');
+    expect(await toolbarLayout()).toEqual(before);
   }
 });
 
-test('inspection scope toggle applies to tasks, runs, summary and events', async ({
+test('inspection discovers new runs, separates attempt evidence and releases collapsed history', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  const task = {
+    id: 'live-task',
+    name: '自动巡检示例',
+    scope_id: ids.team,
+    cron: '* * * * *',
+    status: 'active',
+    labels: {},
+    target_scope_ids: [],
+    target_resource_ids: [],
+    target_application_ids: []
+  };
+  const last = {
+    id: 'live-run',
+    window_start: user.created_at,
+    status: 'running'
+  };
+  const overviewLoaded = page.waitForResponse('**/inspection-runs?**');
+  await page.goto('./');
+  await overviewLoaded;
+  let historyReads = 0;
+  let polls = 0;
+  const directories: string[] = [];
+  await page.route('**/inspection-tasks?**', (route) =>
+    route.fulfill({ json: collection([task]) })
+  );
+  await page.route('**/inspection-summary?**', (route) => {
+    const visible = new URL(route.request().url()).searchParams.getAll(
+      'task_id'
+    );
+    if (visible.includes(task.id)) polls++;
+    return route.fulfill({
+      json: {
+        latest_event_id: last.status === 'succeeded' ? last.id : '',
+        last_runs: visible.includes(task.id) ? { [task.id]: last } : {}
+      }
+    });
+  });
+  await page.route('**/inspection-runs?**', (route) => {
+    historyReads++;
+    const done = last.status === 'succeeded';
+    const attempts = [1, 2].slice(0, done ? 2 : 1).map((n) => ({
+      attempt: n,
+      error_code: n === 1 ? 'timeout' : '',
+      completed_at: user.created_at,
+      tool_call_count: 1,
+      total_tokens: 10,
+      execution_ids: ['exec-' + n]
+    }));
+    return route.fulfill({
+      json: collection([
+        {
+          ...last,
+          task_id: task.id,
+          scope_id: ids.team,
+          trigger: 'schedule',
+          attempts,
+          report_attempt: attempts.length,
+          execution_ids: attempts.at(-1)?.execution_ids,
+          report_markdown: done ? '新正文' : '首次正文',
+          result_level: 'normal'
+        }
+      ])
+    });
+  });
+  await page.route('**/ai-executions/*/evidence?**', (route) => {
+    directories.push(
+      new URL(route.request().url()).pathname.split('/').at(-2) ?? ''
+    );
+    return route.fulfill({ json: collection([]) });
+  });
+  await page.getByRole('button', { name: '巡检', exact: true }).click();
+  const row = page.getByRole('row').filter({ hasText: task.name }).first();
+  await expect(row).toContainText('执行中', { timeout: 9000 });
+  expect(historyReads).toBe(0);
+  await row.getByRole('button', { name: /展开/ }).click();
+  const article = page.locator('.history-run');
+  await expect(article).toContainText('报告来自第 1 次尝试');
+  await article.getByText('巡检报告', { exact: true }).click();
+  await expect(article).toContainText('首次正文');
+  await expect.poll(() => directories).toEqual(['exec-1']);
+  last.status = 'succeeded';
+  await expect(article).toContainText('报告来自第 2 次尝试', { timeout: 9000 });
+  await article.getByText('巡检报告', { exact: true }).click();
+  await expect(article).toContainText('新正文');
+  await expect.poll(() => directories).toEqual(['exec-1', 'exec-2']);
+  await expect(page.locator('#inspection-events-tab i')).toBeVisible();
+  await row.getByRole('button', { name: /折叠/ }).click();
+  await expect(article).toHaveCount(0);
+  const count = historyReads;
+  const before = polls;
+  last.id = 'later-run';
+  await expect.poll(() => polls, { timeout: 9000 }).toBeGreaterThan(before);
+  expect(historyReads).toBe(count);
+});
+
+test('inspection uses the same scope for tasks, runs, summary and events without a toggle', async ({
   page
 }) => {
   await pageData(page, false, true);
   await page.goto('./');
-  await page.getByRole('button', { name: '巡检', exact: true }).click();
-  const requests = ['tasks', 'runs', 'summary', 'events'].map((name) =>
-    page.waitForRequest((request) => {
-      const url = new URL(request.url());
-      return (
-        url.pathname.endsWith('/inspection-' + name) &&
-        url.searchParams.get('current_only') === 'true'
-      );
+  await page.route('**/inspection-tasks?**', (route) =>
+    route.fulfill({
+      json: collection([
+        {
+          id: 'scope-task',
+          scope_id: new URL(route.request().url()).searchParams.get('scope_id'),
+          name: '范围巡检',
+          target_scope_ids: [],
+          target_resource_ids: [],
+          target_application_ids: [],
+          labels: {},
+          status: 'active'
+        }
+      ])
     })
   );
-  await page.getByRole('checkbox', { name: '仅当前范围' }).check();
-  await Promise.all(requests);
+  const requests = ['tasks', 'runs', 'summary', 'events'].map((name) =>
+    page.waitForRequest((request) =>
+      new URL(request.url()).pathname.endsWith('/inspection-' + name)
+    )
+  );
+  await page.getByRole('button', { name: '巡检', exact: true }).click();
+  await page.getByRole('button', { name: '展开 范围巡检' }).click();
+  const urls = (await Promise.all(requests)).map(
+    (request) => new URL(request.url())
+  );
+  expect(urls[0].searchParams.get('scope_id')).toBeTruthy();
+  for (const url of urls) {
+    expect(url.searchParams.get('scope_id')).toBe(
+      urls[0].searchParams.get('scope_id')
+    );
+    expect(url.searchParams.has('current_only')).toBe(false);
+  }
+  await expect(page.getByRole('checkbox', { name: '仅当前范围' })).toHaveCount(
+    0
+  );
 });
+
+async function expectInspectionDialogFitsForm(page: Page) {
+  const content = page.locator('.inspection-task-dialog .modal-dialog-content');
+  const gap = await content.evaluate((el) => {
+    const bottom = el.querySelector('form')?.getBoundingClientRect().bottom;
+    if (!bottom) throw new Error('Missing inspection form');
+    return el.getBoundingClientRect().bottom - bottom;
+  });
+  expect(gap).toBeGreaterThanOrEqual(0);
+  expect(gap).toBeLessThanOrEqual(16);
+}
 
 test('inspection editor fills its row and displays localized application types', async ({
   page
 }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await pageData(page, false, true);
   await page.route('**/inspection-applications?**', (route) =>
     route.fulfill({
@@ -1988,11 +3267,14 @@ test('inspection editor fills its row and displays localized application types',
     ).toBeLessThan(1);
   };
   await checkDebugAlignment();
+  await expectInspectionDialogFitsForm(page);
   await advanced.click();
   await expect(form.getByLabel('超时（秒）')).toBeVisible();
   await checkDebugAlignment();
+  await expectInspectionDialogFitsForm(page);
   await advanced.click();
   await expect(form.getByLabel('超时（秒）')).toBeHidden();
+  await expectInspectionDialogFitsForm(page);
   await link.click();
   await form.getByLabel('巡检目标', { exact: true }).first().click();
   for (const label of ['虚拟机', '容器化', '云原生'])
@@ -2002,6 +3284,13 @@ test('inspection editor fills its row and displays localized application types',
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(fields.first()).toBeVisible();
+  const content = page.locator('.inspection-task-dialog .modal-dialog-content');
+  await expect(page.locator('.inspection-task-dialog')).toBeInViewport({
+    ratio: 1
+  });
+  await advanced.scrollIntoViewIfNeeded();
+  await expect(advanced).toBeInViewport();
+  expect(await content.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   await checkDebugAlignment();
   expect(
     await fields.evaluateAll((els) =>
@@ -2249,7 +3538,8 @@ test('inspection debug tracks one run across close and reopen and shows early fa
 });
 
 test.describe('I009 inspection console', () => {
-  test('saves and edits a disabled inspection task', async ({ page }) => {
+  test('saves and edits an inspection draft', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await pageData(page, false, true);
     await page.route('**/providers/available?**purpose=inspection', (route) =>
       route.fulfill({
@@ -2281,7 +3571,12 @@ test.describe('I009 inspection console', () => {
             next: null
           }
         });
-      task = { ...request.postDataJSON(), id: 'task-draft' };
+      task = {
+        ...task,
+        ...request.postDataJSON(),
+        id: 'task-draft',
+        revision: Number(task?.revision ?? 0) + 1
+      };
       return route.fulfill({ json: task, status: 201 });
     });
     await page.goto('/');
@@ -2291,18 +3586,17 @@ test.describe('I009 inspection console', () => {
     await form.getByLabel('任务名称').fill('待配置巡检');
     await expect(
       page.getByRole('button', { name: '暂存', exact: true })
-    ).toBeDisabled();
+    ).toBeEnabled();
     const level = form.getByRole('button', { name: '任务级别', exact: true });
     await expect(level).toContainText('平台 · 验收平台');
     await level.click();
     await form.getByText('团队 · 平台工程', { exact: true }).click();
     await expect(level).toContainText('团队 · 平台工程');
     const picker = form.getByRole('button', { name: '巡检模型', exact: true });
-    await picker.click();
-    await form.getByRole('button', { name: '测试模型', exact: true }).click();
+    await expect(picker).toContainText('测试模型');
     await page.getByRole('button', { name: '暂存', exact: true }).click();
     await expect(page.getByText('待配置巡检', { exact: true })).toBeVisible();
-    expect(task?.status).toBe('disabled');
+    expect(task?.status).toBe('draft');
     expect(task?.scope_id).toBe(ids.team);
     expect(task).toMatchObject({
       provider_id: 'channel',
@@ -2310,6 +3604,7 @@ test.describe('I009 inspection console', () => {
     });
     await page.getByRole('button', { name: '编辑', exact: true }).click();
     await expect(picker).toHaveText('巡检渠道 · 测试模型');
+    await expectInspectionDialogFitsForm(page);
     await expect(level).toBeDisabled();
     await expect(level).toContainText('团队 · 平台工程');
     await form.getByRole('button', { name: '插入描述模板' }).click();
@@ -2317,7 +3612,7 @@ test.describe('I009 inspection console', () => {
     await expect.poll(() => task?.description).toContain('业务目标');
     expect(task?.scope_id).toBe(ids.team);
   });
-  test('shows persisted target coverage in inspection history', async ({
+  test('shows persisted candidate states and evidence in inspection history', async ({
     page
   }) => {
     await pageData(page);
@@ -2386,7 +3681,6 @@ test.describe('I009 inspection console', () => {
               result_level: 'warning',
               execution_ids: ['execution-1'],
               window_start: user.created_at,
-              window_end: user.updated_at,
               target_states: [
                 {
                   resource_id: 'resource-1',
@@ -2411,9 +3705,13 @@ test.describe('I009 inspection console', () => {
     await page.getByRole('button', { name: '巡检', exact: true }).click();
     const row = page.getByRole('row').filter({ hasText: 'Hourly health' });
     await row.getByRole('button', { name: /展开/ }).click();
-    await expect(page.getByText('1 / 2 个目标完成')).toBeVisible();
+    await page.getByText('候选目标与采集记录', { exact: true }).click();
+    const targets = page.getByRole('article').getByRole('listitem');
+    await expect(targets).toHaveText([
+      'resource-1 · 已完成',
+      'resource-2 · 未采集'
+    ]);
     await page.getByText('执行证据', { exact: true }).click();
-    await page.getByRole('button', { name: '加载证据目录' }).click();
     await page.getByRole('button', { name: /database_status/ }).click();
     await expect(
       page.getByText('"database is reachable"', { exact: true })

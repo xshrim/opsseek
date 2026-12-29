@@ -44,11 +44,6 @@ type targetSelection struct {
 
 func (t targetSelection) empty() bool { return len(t.resources) == 0 && len(t.applications) == 0 }
 
-func (s *store) ResolveTargets(ctx context.Context, task Task) ([]string, error) {
-	selection, err := resolveTargets(ctx, s.pool, task)
-	return selection.resources, err
-}
-
 // One statement fixes membership and locators at the same database snapshot.
 // Keep an application even when none of its active links resolve.
 func resolveTargets(ctx context.Context, q taskTargetQueryer, task Task) (targetSelection, error) {

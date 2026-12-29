@@ -87,7 +87,7 @@ my-skill/
 
 ### 4.1 推荐章节
 
-诊断和巡检类技能使用以下标准章节组织；它们定义内容边界，不要求用户自建技能逐字复用模板：
+以下章节供诊断技能参考。内置巡检技能从对应资源说明中提取适用范围、巡检要点和报告口径，用户自建技能可自行组织正文。
 
 ```text
 1. 目标与适用范围
@@ -196,7 +196,7 @@ my-skill/
 
 资源类型技能至少覆盖：Host、Docker、Kubernetes、MCP、Artifact、Repository、KnowledgeBase、PostgreSQL、MySQL、Oracle、OceanBase、MongoDB、Redis、TongRDS、Elasticsearch、MinIO、Nacos、Nginx、TongHttpServer、Kafka、RocketMQ、RabbitMQ、NATS、Prometheus、Loki、Tempo、Jaeger、SkyWalking 和 Alertmanager。
 
-每份资源诊断技能必须说明可调查能力、工具选择、参数来源与证据边界；每份巡检技能必须说明检查范围、分级、阈值来源、未覆盖项和报告口径。二者均采用第 4.1 节的标准章节，作为用户创建技能时的参考模板。
+资源诊断技能说明调查能力、工具选择、参数来源与证据边界。巡检技能聚焦资源特有的检查方法和报告口径。取证要求、默认分级、未核实项和通知意向由[巡检执行契约](intelligent-inspection-v2.md#报告与巡检事件)统一规定。
 
 章节是面向推理的自然语言约束，不是必须按固定步骤执行的工作流或 DSL。工具稳定业务名、关键对象如何从前一步结果取得、分页/截断和 Direct/Agent 差异应写入正文；完整输入 Schema、实时工具别名和返回字段仍以本轮 Tool Catalog 为准，避免在技能内复制会过期的 Schema。
 

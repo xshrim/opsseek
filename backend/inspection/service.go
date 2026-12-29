@@ -92,7 +92,7 @@ type taskStore interface {
 	ListRunsPage(context.Context, string, RunFilter, int, *RunCursor) ([]Run, bool, error)
 
 	ListEventsPage(context.Context, string, EventFilter, int, *pagination.Position) ([]Event, bool, error)
-	Summary(context.Context, string) (Summary, error)
+	Summary(context.Context, string, []string) (Summary, error)
 	SetTaskStatus(context.Context, Task, string) error
 	ContainsScopes(context.Context, string, []string) (bool, error)
 	CreateTask(context.Context, Task, string) (Task, error)
@@ -355,11 +355,14 @@ func (s *Service) ListEventsPage(ctx context.Context, scopeID string, filter Eve
 	return s.store.ListEventsPage(ctx, scopeID, filter, limit, cursor)
 }
 
-func (s *Service) Summary(ctx context.Context, scopeID string) (Summary, error) {
+func (s *Service) Summary(ctx context.Context, scopeID string, taskIDs []string) (Summary, error) {
 	if !allowsScope(ctx, scopeID) {
 		return Summary{}, authorization.ErrForbidden
 	}
-	return s.store.Summary(ctx, scopeID)
+	if len(taskIDs) > 100 {
+		return Summary{}, invalid("too many inspection task IDs")
+	}
+	return s.store.Summary(ctx, scopeID, taskIDs)
 }
 func (s *Service) SetTaskStatus(ctx context.Context, scopeID, taskID, status string) error {
 	if !allowsScope(ctx, scopeID) {

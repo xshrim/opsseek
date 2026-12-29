@@ -21,7 +21,8 @@ func (r *Runtime) executeAgentAndFinalize(ctx context.Context, request Request, 
 	if request.Context.coverage != nil {
 		result.TargetStates = request.Context.coverage.snapshot(ctx.Err() != nil || result.Status == StatusCancelled)
 	}
-	if (runErr != nil || result.Status == StatusCancelled || result.Status == StatusFailed || ctx.Err() != nil) && request.Purpose == PurposeDiagnosis && request.Stream {
+	interrupted := runErr != nil || result.Status == StatusCancelled || result.Status == StatusFailed || ctx.Err() != nil
+	if interrupted && request.Purpose == PurposeDiagnosis && request.Stream {
 		// The provider may have timed out. Recheck authorization before publishing partial text.
 		accessCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
@@ -32,6 +33,19 @@ func (r *Runtime) executeAgentAndFinalize(ctx context.Context, request Request, 
 			return result, accessErr
 		}
 	}
+	if interrupted && request.RequireEvidenceStorage {
+		draft := result.Output
+		result.Output = ""
+		if request.Purpose == PurposeInspection && draft != "" && len(result.Evidence) > 0 && request.EvidenceAccess != nil && persistErr == nil && lifecycle.firstSinkError() == nil {
+			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			defer cancel()
+			if err := checkEvidenceAccess(check, request, &result); err != nil {
+				runErr, result.ErrorCode, result.ErrorMessage = err, "evidence_access", "当前已无权读取采集结果"
+			} else {
+				result.Output = draft
+			}
+		}
+	}
 	if runErr != nil {
 		return finishAgentFailure(ctx, request, lifecycle, sink, result, runErr)
 	}
@@ -39,10 +53,8 @@ func (r *Runtime) executeAgentAndFinalize(ctx context.Context, request Request, 
 }
 
 func finishAgentFailure(ctx context.Context, request Request, lifecycle *executionLifecycle, sink EventSink, result Result, runErr error) (Result, error) {
-	if request.RequireEvidenceStorage {
-		result.Output = ""
-	}
 	if eventErr := lifecycle.firstSinkError(); eventErr != nil {
+		result.Output = ""
 		result.ExecutionID, result.Status, result.ErrorCode = request.ExecutionID, StatusFailed, "event_sink"
 		result.ErrorMessage = publicError(eventErr)
 		_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
@@ -75,9 +87,6 @@ func finishAgentFailure(ctx context.Context, request Request, lifecycle *executi
 }
 
 func finishAgentResult(ctx context.Context, request Request, lifecycle *executionLifecycle, sink EventSink, result Result, persistErr error) (Result, error) {
-	if request.RequireEvidenceStorage && (result.Status == StatusFailed || result.Status == StatusCancelled) {
-		result.Output = ""
-	}
 	if persistErr != nil {
 		result.ExecutionID, result.Status, result.ErrorCode = request.ExecutionID, StatusFailed, "evidence_storage"
 		result.Output, result.ErrorMessage = "", "evidence could not be persisted"

@@ -1776,6 +1776,7 @@
           >
             <DropdownSelect
               groups={modelGroups}
+              showIcons
               group={selectedProviderId}
               value={llmModelName}
               ariaLabel="选择渠道和模型"

@@ -182,7 +182,7 @@ export interface ProjectWorkspace {
   }>;
   events: Array<{
     id: string;
-    target_resource_id: string;
+    target_resource_ids: string[];
     level: string;
     title: string;
     status: string;
@@ -363,6 +363,7 @@ export interface AIConnectionResult {
 }
 
 export interface ProviderAvailability {
+  provider_type: string;
   provider_id: string;
   name: string;
   models: Array<{
@@ -392,7 +393,6 @@ export interface ProviderConfig {
   max_concurrency?: number;
   rate_limit_per_minute?: number;
   default_model?: string;
-  icon?: string;
   models: ProviderModel[];
 }
 
@@ -615,6 +615,7 @@ export interface ExpertGroupVersion {
 }
 
 export interface InspectionTask {
+  last_run?: Pick<InspectionRun, 'id' | 'window_start' | 'status'>;
   revision: number;
   id: string;
   provider_id?: string;
@@ -678,7 +679,19 @@ export interface InspectionRun {
   trigger: string;
   status: string;
   window_start: string;
-  window_end: string;
+  report_attempt?: number;
+  attempts?: {
+    attempt: number;
+    error_code: string;
+    completed_at: string;
+    target_states?: CheckTarget[];
+    execution_ids?: string[];
+    evidence_ids?: string[];
+    tool_call_count: number;
+    total_tokens: number;
+    unchecked?: string[];
+    result_level?: string;
+  }[];
   report_markdown?: string;
   unchecked?: string[];
   execution_ids?: string[];
@@ -790,15 +803,10 @@ export interface InspectionNotificationRule {
   name: string;
   status: 'active' | 'disabled';
   conditions: InspectionRuleCondition[];
-  condition_match: 'all' | 'any';
   active_days: ('workday' | 'non_workday' | 'holiday' | 'specific_date')[];
   active_dates: string[];
   active_start?: string;
   active_end?: string;
-  priority: number;
-  subject_template: string;
-  body_template: string;
-  channel_ids: string[];
   channel_templates: {
     channel_id: string;
     subject_template: string;
@@ -822,6 +830,10 @@ export interface NotificationRecord {
   completed_at?: string;
 }
 export interface InspectionSummary {
+  latest_event_id?: string;
+  last_runs?: Record<string, InspectionTask['last_run'] | null>;
+  today_start?: string;
+  tomorrow_start?: string;
   task_count: number;
   active_task_count: number;
   today_queued_runs: number;
@@ -2524,7 +2536,7 @@ export const api = {
       params.set('page_size', String(pageSize));
     }
     if (query.trim()) params.set('q', query.trim());
-    for (const key of ['name', 'status', 'schedule', 'target']) {
+    for (const key of ['name', 'status', 'schedule', 'target', 'task_id']) {
       if (fields[key]?.trim()) params.set(key, fields[key].trim());
     }
     return request<ListResult<InspectionTask>>(
@@ -2584,16 +2596,28 @@ export const api = {
     requestItems<ExecutionEvidence>(
       `api/v1/ai-executions/${encodeURIComponent(executionId)}/evidence?id=${encodeURIComponent(evidenceId)}`
     ),
-  inspectionSummary: (scopeId: string) =>
-    request<InspectionSummary>(
-      `api/v1/inspection-summary?scope_id=${encodeURIComponent(scopeId)}`
-    ),
+  inspectionSummary: (
+    scopeId: string,
+    taskIds: string[] = [],
+    signal?: AbortSignal
+  ) => {
+    const params = new URLSearchParams({ scope_id: scopeId });
+    for (const id of taskIds) params.append('task_id', id);
+    return request<InspectionSummary>(`api/v1/inspection-summary?${params}`, {
+      signal
+    });
+  },
   inspectionEvents: (
     scopeId: string,
     {
       q,
       content,
       task,
+      taskId,
+      eventId,
+      from,
+      to,
+      recentSeconds,
       levels = [],
       cursor,
       limit = 50
@@ -2601,6 +2625,11 @@ export const api = {
       q?: string;
       content?: string;
       task?: string;
+      taskId?: string;
+      eventId?: string;
+      from?: string;
+      to?: string;
+      recentSeconds?: number;
       levels?: string[];
       cursor?: string;
       limit?: number;
@@ -2610,8 +2639,17 @@ export const api = {
       scope_id: scopeId,
       limit: String(limit)
     });
-    for (const [key, value] of Object.entries({ q, content, task }))
+    for (const [key, value] of Object.entries({
+      q,
+      content,
+      task,
+      task_id: taskId,
+      event_id: eventId,
+      from,
+      to
+    }))
       if (value?.trim()) params.set(key, value.trim());
+    if (recentSeconds) params.set('recent_seconds', String(recentSeconds));
     for (const level of levels) params.append('level', level);
     if (cursor) params.set('cursor', cursor);
     return request<ListResult<InspectionEvent>>(

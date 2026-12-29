@@ -1,6 +1,8 @@
 /* Shared layout styles migrated from app.css. */
 :root {
   --page-content-top-gap: 25px;
+  --summary-content-gap: 14px;
+  --workspace-bottom-gap: 24px;
 }
 
 .app-shell {
@@ -502,14 +504,18 @@
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
-.main-content.observability-main-content {
+.main-content.workspace-main-content {
   display: flex;
   flex-direction: column;
   height: 100dvh;
-  padding-bottom: 24px;
+  padding-bottom: var(--workspace-bottom-gap);
 }
-.observability-main-content > .topbar {
+.workspace-main-content > .topbar {
   flex: none;
+}
+.main-content.fixed-workspace {
+  min-height: 0;
+  overflow: clip;
 }
 .topbar {
   min-height: 88px;
@@ -630,14 +636,22 @@
     overflow: visible;
     scrollbar-gutter: auto;
   }
-  .app-shell:has(> .observability-main-content) {
+  .app-shell:has(> .workspace-main-content) {
     display: flex;
     flex-direction: column;
     min-height: 100dvh;
   }
-  .main-content.observability-main-content {
+  .main-content.workspace-main-content {
     height: auto;
     flex: 1 0 auto;
+  }
+  .app-shell:has(> .fixed-workspace) {
+    height: 100dvh;
+    overflow: clip;
+  }
+  .main-content.fixed-workspace {
+    flex: 1 1 0;
+    overflow: clip;
   }
 }
 
@@ -754,13 +768,14 @@ nav {
 
 .global-scope-picker {
   position: relative;
-  min-width: 0;
+  min-width: 250px;
+  max-width: 360px;
 }
 .global-scope-trigger {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: min(390px, 100%);
+  width: 100%;
   min-height: 35px;
   height: 35px;
   padding: 4px 9px;
@@ -817,6 +832,7 @@ nav {
   color: var(--theme-fg-subtle);
 }
 .global-scope-chevron {
+  margin-left: auto;
   transition: transform 120ms ease;
 }
 .global-scope-chevron.open {
@@ -830,7 +846,7 @@ nav {
   z-index: 30;
   display: flex;
   flex-direction: column;
-  width: min(250px, calc(100vw - 32px));
+  box-sizing: border-box;
   max-height: min(560px, calc(100vh - 112px));
   overflow: hidden;
   margin: 0;
@@ -868,8 +884,7 @@ nav {
   font-size: 9px;
   font-weight: 500;
 }
-.global-scope-option,
-.global-scope-team-row {
+.global-scope-option {
   display: flex;
   align-items: center;
   width: 100%;
@@ -881,8 +896,7 @@ nav {
   text-align: left;
   cursor: pointer;
 }
-.global-scope-option:hover,
-.global-scope-team-row:hover {
+.global-scope-option:hover {
   color: var(--theme-fg-strong);
   background: var(--theme-bg-hover);
 }
@@ -944,16 +958,26 @@ nav {
   margin-top: 1px;
 }
 .global-scope-team-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 80px;
   min-height: 36px;
+}
+.global-scope-team-select {
   gap: 7px;
   padding: 0 8px;
+}
+.global-scope-team-toggle {
+  justify-content: flex-end;
+  gap: 5px;
+  padding: 0 8px 0 0;
+  white-space: nowrap;
 }
 .global-scope-disclosure {
   flex: 0 0 auto;
   color: var(--theme-fg-subtle);
   transition: transform 120ms ease;
 }
-.global-scope-team-row.expanded .global-scope-disclosure {
+.global-scope-team-toggle[aria-expanded='true'] .global-scope-disclosure {
   transform: rotate(90deg);
 }
 .global-scope-team-icon {
@@ -985,7 +1009,6 @@ nav {
   gap: 8px;
   padding: 4px 7px;
 }
-.global-scope-no-projects,
 .global-scope-empty {
   margin: 0;
   padding: 14px 10px;
@@ -1006,11 +1029,7 @@ nav {
   .global-scope-picker {
     width: 100%;
   }
-  .global-scope-trigger {
-    width: 100%;
-  }
   .global-scope-menu {
-    width: 100%;
     max-height: min(560px, calc(100vh - 164px));
   }
 }

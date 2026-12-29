@@ -56,10 +56,9 @@ func normalizeTask(input Task) (Task, error) {
 	if input.Status != TaskDraft && input.Description == "" && input.SkillID == "" && input.ExpertID == "" && input.ExpertGroupID == "" {
 		return Task{}, invalid("task requires a description, skill, expert or expert group")
 	}
-	if input.Timeout <= 0 || input.Timeout > time.Hour {
+	if input.TimeoutSeconds < 1 || input.TimeoutSeconds > 3600 {
 		return Task{}, invalid("task timeout must be between 1 second and 1 hour")
 	}
-	input.TimeoutSeconds = int(input.Timeout / time.Second)
 	if input.Retries < 0 || input.Retries > 10 || input.MaxToolCalls < 1 || input.MaxToolCalls > 100 || input.MaxTokens < 1000 || input.MaxTokens > 1000000 {
 		return Task{}, invalid("task retries or budget is out of range; token budget must be between 1000 and 1000000")
 	}
@@ -89,9 +88,9 @@ func normalizeLabels(values map[string]string) (map[string]string, error) {
 
 func normalizeNotificationRule(input NotificationRule) (NotificationRule, error) {
 	input.ID, input.ScopeID, input.Name = strings.TrimSpace(input.ID), strings.TrimSpace(input.ScopeID), strings.TrimSpace(input.Name)
-	input.Status, input.ConditionMatch = strings.TrimSpace(input.Status), strings.TrimSpace(input.ConditionMatch)
+	input.Status = strings.TrimSpace(input.Status)
 	input.ActiveStart, input.ActiveEnd = strings.TrimSpace(input.ActiveStart), strings.TrimSpace(input.ActiveEnd)
-	input.SubjectTemplate, input.BodyTemplate = strings.TrimSpace(input.SubjectTemplate), strings.TrimSpace(input.BodyTemplate)
+
 	if input.ScopeID == "" || input.Name == "" || len([]rune(input.Name)) > 120 {
 		return NotificationRule{}, invalid("rule scope_id and name are required; name must not exceed 120 characters")
 	}
@@ -101,11 +100,8 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 	if input.Status != "active" && input.Status != "disabled" {
 		return NotificationRule{}, invalid("rule status is invalid")
 	}
-	if input.ConditionMatch == "" {
-		input.ConditionMatch = "all"
-	}
-	if input.ConditionMatch != "all" && input.ConditionMatch != "any" {
-		return NotificationRule{}, invalid("rule condition_match is invalid")
+	if input.Conditions == nil {
+		input.Conditions = []RuleCondition{}
 	}
 	input.ActiveDays = distinctIDs(input.ActiveDays)
 	input.ActiveDates = distinctIDs(input.ActiveDates)
@@ -137,43 +133,24 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 		return NotificationRule{}, invalid("rule must not exceed 16 conditions")
 	}
 	for i := range input.Conditions {
-		if input.Conditions[i].JoinWithPrevious == "" {
-			input.Conditions[i].JoinWithPrevious = input.ConditionMatch
-		}
+
 		condition, err := normalizeRuleCondition(input.Conditions[i])
 		if err != nil {
 			return NotificationRule{}, err
 		}
 		input.Conditions[i] = condition
 	}
-	if input.SubjectTemplate == "" {
-		input.SubjectTemplate = "OpsSeek 巡检 · {{task}} · {{level}}"
-	}
-	if input.BodyTemplate == "" {
-		input.BodyTemplate = "# {{task}} · {{level}}\n\n{{content}}\n\n未核实项\n{{unchecked}}"
-	}
-	input.ChannelIDs = distinctIDs(input.ChannelIDs)
-	if len(input.ChannelTemplates) == 0 {
-		for _, channelID := range input.ChannelIDs {
-			input.ChannelTemplates = append(input.ChannelTemplates, RuleChannelTemplate{
-				ChannelID: channelID, SubjectTemplate: input.SubjectTemplate,
-				BodyTemplate: input.BodyTemplate, BodyFormat: "markdown",
-			})
-		}
-	}
-	channelIDs := make([]string, 0, len(input.ChannelTemplates))
+	seen := map[string]bool{}
 	for i := range input.ChannelTemplates {
 		channel := &input.ChannelTemplates[i]
 		channel.ChannelID = strings.TrimSpace(channel.ChannelID)
 		channel.SubjectTemplate = strings.TrimSpace(channel.SubjectTemplate)
 		channel.BodyTemplate = strings.TrimSpace(channel.BodyTemplate)
 		channel.BodyFormat = strings.TrimSpace(channel.BodyFormat)
-		if channel.SubjectTemplate == "" {
-			channel.SubjectTemplate = input.SubjectTemplate
+		if seen[channel.ChannelID] || channel.SubjectTemplate == "" || channel.BodyTemplate == "" {
+			return NotificationRule{}, invalid("渠道不可重复，标题和正文不能为空")
 		}
-		if channel.BodyTemplate == "" {
-			channel.BodyTemplate = input.BodyTemplate
-		}
+		seen[channel.ChannelID] = true
 		if channel.BodyFormat == "" {
 			channel.BodyFormat = "markdown"
 		}
@@ -189,24 +166,9 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 		if err := validateNotificationTemplate("body", channel.BodyTemplate); err != nil {
 			return NotificationRule{}, invalid("rule body template is invalid")
 		}
-		channelIDs = append(channelIDs, channel.ChannelID)
 	}
-	input.ChannelIDs = distinctIDs(channelIDs)
-	if len(input.ChannelIDs) == 0 {
-		return NotificationRule{}, invalid("rule requires at least one notification channel")
-	}
-	if input.Priority < -1000 || input.Priority > 1000 {
-		return NotificationRule{}, invalid("rule priority must be between -1000 and 1000")
-	}
-
-	if len([]rune(input.SubjectTemplate)) > 500 || len([]rune(input.BodyTemplate)) > 20000 {
-		return NotificationRule{}, invalid("rule template exceeds length limit")
-	}
-	if err := validateNotificationTemplate("subject", input.SubjectTemplate); err != nil {
-		return NotificationRule{}, invalid("rule subject_template is invalid")
-	}
-	if err := validateNotificationTemplate("body", input.BodyTemplate); err != nil {
-		return NotificationRule{}, invalid("rule body_template is invalid")
+	if len(seen) == 0 {
+		return NotificationRule{}, invalid("请至少选择一个通知渠道")
 	}
 	return input, nil
 }
@@ -219,7 +181,7 @@ func normalizeRuleCondition(input RuleCondition) (RuleCondition, error) {
 	if input.JoinWithPrevious != "all" && input.JoinWithPrevious != "any" {
 		return RuleCondition{}, invalid("rule condition relation is invalid")
 	}
-	if _, ok := (Event{}).fields()[input.Field]; !ok {
+	if _, ok := (Event{}).fields()[input.Field]; !ok || input.Field == "notify" || input.Field == "trigger" || input.Field == "status" {
 		return RuleCondition{}, invalid("rule condition field is invalid")
 	}
 	if input.Field == "labels" && len([]rune(input.LabelKey)) > 120 {

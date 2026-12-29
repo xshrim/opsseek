@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ClearFilters from '../../components/ClearFilters.svelte';
   import CountFilter from '../../components/CountFilter.svelte';
   import { executionStatusColor } from '../../lib/executionStatus';
   import { onDestroy } from 'svelte';
@@ -54,8 +55,7 @@
   $: ({ steps, savedEvidence } = groupSavedEvidence(rawSteps));
   let stepID = '';
   let diagram = true;
-  $: selectedStep =
-    steps.find((step) => step.id === stepID) ?? steps[0] ?? null;
+  $: selectedStep = stepID ? steps.find((step) => step.id === stepID) : null;
   let query = '';
   let searchFields: Record<string, string> = {};
   let selectedKinds: string[] = [];
@@ -108,6 +108,7 @@
   };
   $: if ((selected?.id ?? '') !== collapsedRecordID) {
     collapsedRecordID = selected?.id ?? '';
+    stepID = '';
     collapsedStepIDs = new Set<string>();
   }
   const kindOptions = Object.keys(kindLabels);
@@ -198,6 +199,9 @@
   function selectFlowStep(step: { id: string } | null) {
     if (step) stepID = step.id;
   }
+  function closeStepDetail() {
+    stepID = '';
+  }
   function activateFlowStep(
     event: KeyboardEvent,
     step: (typeof steps)[number]
@@ -249,6 +253,12 @@
     controller.destroy();
   });
 </script>
+
+<svelte:window
+  on:keydown={(event) => {
+    if (event.key === 'Escape' && selectedStep) closeStepDetail();
+  }}
+/>
 
 {#snippet sequence(blocks: FlowBlock[])}
   <div class="flow-sequence">
@@ -317,14 +327,7 @@
       <p>查看当前范围内诊断、巡检和工作流的模型调用、工具调用与知识检索。</p>
     </div>
     <div class="observability-toolbar">
-      <button
-        class="clear-filter"
-        class:inactive={!hasFilters}
-        type="button"
-        disabled={!hasFilters}
-        aria-hidden={!hasFilters}
-        on:click={clearFilters}><X size={13} />清除</button
-      >
+      <ClearFilters active={hasFilters} onClear={clearFilters} />
       <SearchInput
         className="observability-search"
         bind:value={query}
@@ -471,29 +474,31 @@
         >
       </div>
       {#if selected}
-        <div class="trace-flow-heading">
-          <div>
-            <span class={`trace-kind ${kindClass(selected.kind)}`}
-              >{label(selected.kind, kindLabels)}</span
+        <div class="trace-flow-summary">
+          <div class="trace-flow-heading">
+            <div>
+              <span class={`trace-kind ${kindClass(selected.kind)}`}
+                >{label(selected.kind, kindLabels)}</span
+              >
+              <h4 data-tooltip={selected.title}>
+                {selected.title || '未命名执行'}
+              </h4>
+            </div>
+            <span
+              class="trace-status"
+              style:color={executionStatusColor(selected.status)}
+              >{label(selected.status, statusLabels)}</span
             >
-            <h4 data-tooltip={selected.title}>
-              {selected.title || '未命名执行'}
-            </h4>
           </div>
-          <span
-            class="trace-status"
-            style:color={executionStatusColor(selected.status)}
-            >{label(selected.status, statusLabels)}</span
-          >
-        </div>
-        <div class="trace-flow-meta">
-          <span
-            ><Clock3 size={13} />开始 {formatTime(
-              selected.started_at || selected.created_at
-            )}</span
-          ><span>结束 {formatTime(selected.completed_at)}</span><span
-            >总耗时 {formatRecordDuration(selected)}</span
-          ><span>{steps.length} 个步骤</span>
+          <div class="trace-flow-meta">
+            <span
+              ><Clock3 size={13} />开始 {formatTime(
+                selected.started_at || selected.created_at
+              )}</span
+            ><span>结束 {formatTime(selected.completed_at)}</span><span
+              >总耗时 {formatRecordDuration(selected)}</span
+            ><span>{steps.length} 个步骤</span>
+          </div>
         </div>
         {#key selected.id + diagram}
           <div class="trace-flow-scroll" class:diagram>
@@ -604,155 +609,162 @@
       {:else}<EmptyState>从左侧选择一条执行记录。</EmptyState>{/if}
     </section>
 
-    <aside class="trace-detail panel">
-      <div class="trace-panel-heading">
-        <h3>节点详情</h3>
-        <span>{selectedStep ? stepLabel(selectedStep.kind) : '未选择'}</span
-        ><button
-          class="icon-action"
-          type="button"
-          aria-label="刷新节点详情"
-          data-tooltip="刷新详情"
-          on:click={refreshSelected}
-          disabled={!selected || detailLoading}
-          ><RefreshCw size={14} class={detailLoading ? 'spin' : ''} /></button
-        >
-      </div>
-      <div class="trace-detail-scroll">
-        {#if selectedStep}
-          <div class="trace-detail-heading">
-            <div class={`trace-node-kind-${selectedStep.kind}`}>
-              <span class="trace-node-icon"
-                ><svelte:component
-                  this={stepIcon(selectedStep.kind)}
-                  size={15}
-                  aria-hidden="true"
-                /></span
-              >
-              <strong data-tooltip={stepName(selectedStep)}
-                >{stepName(selectedStep)}</strong
-              >
-            </div>
-            <span class={`trace-status status-${selectedStep.status}`}
-              >{label(selectedStep.status, statusLabels)}</span
-            >
-          </div>
-          <dl class="trace-detail-meta">
-            <div>
-              <dt>类型</dt>
-              <dd>{stepLabel(selectedStep.kind)}</dd>
-            </div>
-            <div>
-              <dt>耗时</dt>
-              <dd>{formatDuration(selectedStep)}</dd>
-            </div>
-            <div>
-              <dt>开始</dt>
-              <dd>{formatTime(selectedStep.started_at)}</dd>
-            </div>
-            {#if selectedStep.kind === 'skill' || selectedStep.kind === 'expert'}
-              {@const meta = selectedStep.metadata ?? {}}
-              <div>
-                <dt>版本</dt>
-                <dd>
-                  {meta.version ??
-                    meta.skill_version_id ??
-                    meta.source_version_id ??
-                    meta.expert_version_id ??
-                    meta.expert_group_version_id ??
-                    '—'}
-                </dd>
+    {#if selectedStep}
+      <aside class="trace-detail panel" aria-label="节点详情">
+        <div class="trace-panel-heading">
+          <h3>节点详情</h3>
+          <span>{stepLabel(selectedStep.kind)}</span><button
+            class="icon-action"
+            type="button"
+            aria-label="刷新节点详情"
+            data-tooltip="刷新详情"
+            on:click={refreshSelected}
+            disabled={!selected || detailLoading}
+            ><RefreshCw size={14} class={detailLoading ? 'spin' : ''} /></button
+          >
+          <button
+            type="button"
+            class="icon-action"
+            aria-label="关闭节点详情"
+            data-tooltip="关闭详情"
+            on:click={closeStepDetail}><X size={15} /></button
+          >
+        </div>
+        {#key selectedStep.id}
+          <div class="trace-detail-scroll">
+            <div class="trace-detail-heading">
+              <div class={`trace-node-kind-${selectedStep.kind}`}>
+                <span class="trace-node-icon"
+                  ><svelte:component
+                    this={stepIcon(selectedStep.kind)}
+                    size={15}
+                    aria-hidden="true"
+                  /></span
+                >
+                <strong data-tooltip={stepName(selectedStep)}
+                  >{stepName(selectedStep)}</strong
+                >
               </div>
-              {#if selectedStep.kind === 'skill'}
+              <span class={`trace-status status-${selectedStep.status}`}
+                >{label(selectedStep.status, statusLabels)}</span
+              >
+            </div>
+            <dl class="trace-detail-meta">
+              <div>
+                <dt>类型</dt>
+                <dd>{stepLabel(selectedStep.kind)}</dd>
+              </div>
+              <div>
+                <dt>耗时</dt>
+                <dd>{formatDuration(selectedStep)}</dd>
+              </div>
+              <div>
+                <dt>开始</dt>
+                <dd>{formatTime(selectedStep.started_at)}</dd>
+              </div>
+              {#if selectedStep.kind === 'skill' || selectedStep.kind === 'expert'}
+                {@const meta = selectedStep.metadata ?? {}}
                 <div>
-                  <dt>来源</dt>
+                  <dt>版本</dt>
                   <dd>
-                    {meta.activation === 'on_demand'
-                      ? '按需加载'
-                      : label(String(meta.source ?? 'user'), {
-                          user: '任务指定',
-                          context: '上下文匹配',
-                          expert: '专家绑定'
-                        })}
+                    {meta.version ??
+                      meta.skill_version_id ??
+                      meta.source_version_id ??
+                      meta.expert_version_id ??
+                      meta.expert_group_version_id ??
+                      '—'}
                   </dd>
                 </div>
-                {#if meta.reason}
+                {#if selectedStep.kind === 'skill'}
                   <div>
-                    <dt>原因</dt>
-                    <dd>{meta.reason}</dd>
+                    <dt>来源</dt>
+                    <dd>
+                      {meta.activation === 'on_demand'
+                        ? '按需加载'
+                        : label(String(meta.source ?? 'user'), {
+                            user: '任务指定',
+                            context: '上下文匹配',
+                            expert: '专家绑定'
+                          })}
+                    </dd>
                   </div>
+                  {#if meta.reason}
+                    <div>
+                      <dt>原因</dt>
+                      <dd>{meta.reason}</dd>
+                    </div>
+                  {/if}
+                {:else}
+                  {#if typeof meta.resolution_us === 'number'}<div>
+                      <dt>配置解析</dt>
+                      <dd>{formatElapsed(meta.resolution_us / 1000)}</dd>
+                    </div>{/if}
+                  {#if meta.member_count != null}
+                    <div>
+                      <dt>专家组成员</dt>
+                      <dd>{meta.member_count} 人</dd>
+                    </div>{/if}
                 {/if}
-              {:else}
-                {#if typeof meta.resolution_us === 'number'}<div>
-                    <dt>配置解析</dt>
-                    <dd>{formatElapsed(meta.resolution_us / 1000)}</dd>
-                  </div>{/if}
-                {#if meta.member_count != null}
-                  <div>
-                    <dt>专家组成员</dt>
-                    <dd>{meta.member_count} 人</dd>
-                  </div>{/if}
               {/if}
-            {/if}
-            <div>
-              <dt>父步骤</dt>
-              <dd>{selectedStep.parent_id || '顶层步骤'}</dd>
-            </div>
-            <div>
-              <dt>子步骤</dt>
-              <dd>{childCount(selectedStep.id)} 个</dd>
-            </div>
-            <div>
-              <dt>调用编号</dt>
-              <dd>{selectedStep.call_id || '—'}</dd>
-            </div>
-            {#each savedEvidence.get(selectedStep.id) ?? [] as evidence (evidence.id)}
               <div>
-                <dt>证据编号</dt>
-                <dd>{evidence.evidence_id || '—'}</dd>
+                <dt>父步骤</dt>
+                <dd>{selectedStep.parent_id || '顶层步骤'}</dd>
               </div>
               <div>
-                <dt>证据保存耗时</dt>
-                <dd>{formatDuration(evidence)}</dd>
+                <dt>子步骤</dt>
+                <dd>{childCount(selectedStep.id)} 个</dd>
               </div>
-            {:else}
-              {#if selectedStep.evidence_id}
+              <div>
+                <dt>调用编号</dt>
+                <dd>{selectedStep.call_id || '—'}</dd>
+              </div>
+              {#each savedEvidence.get(selectedStep.id) ?? [] as evidence (evidence.id)}
                 <div>
                   <dt>证据编号</dt>
-                  <dd>{selectedStep.evidence_id}</dd>
+                  <dd>{evidence.evidence_id || '—'}</dd>
                 </div>
-              {/if}
-            {/each}
-            <div>
-              <dt>执行 ID</dt>
-              <dd>
-                {selectedStep.execution_id || selected?.execution_id || '—'}
-              </dd>
-            </div>
-            <div>
-              <dt>事件序号</dt>
-              <dd>{selectedStep.sequence || '—'}</dd>
-            </div>
-          </dl>
-          {#if selectedStep.error}<div class="trace-detail-error">
-              <AlertCircle size={14} />{selectedStep.error}
-            </div>{/if}
-          <section class="trace-payload">
-            <h4>输入</h4>
-            <pre>{pretty(selectedStep.input)}</pre>
-          </section>
-          <section class="trace-payload">
-            <h4>输出</h4>
-            <pre>{pretty(selectedStep.output)}</pre>
-          </section>
-          <details class="trace-payload">
-            <summary>元数据</summary>
-            <pre>{pretty(selectedStep.metadata)}</pre>
-          </details>
-        {:else}<EmptyState>选择流程步骤查看输入、输出和元数据。</EmptyState
-          >{/if}
-      </div>
-    </aside>
+                <div>
+                  <dt>证据保存耗时</dt>
+                  <dd>{formatDuration(evidence)}</dd>
+                </div>
+              {:else}
+                {#if selectedStep.evidence_id}
+                  <div>
+                    <dt>证据编号</dt>
+                    <dd>{selectedStep.evidence_id}</dd>
+                  </div>
+                {/if}
+              {/each}
+              <div>
+                <dt>执行 ID</dt>
+                <dd>
+                  {selectedStep.execution_id || selected?.execution_id || '—'}
+                </dd>
+              </div>
+              <div>
+                <dt>事件序号</dt>
+                <dd>{selectedStep.sequence || '—'}</dd>
+              </div>
+            </dl>
+            {#if selectedStep.error}<div class="trace-detail-error">
+                <AlertCircle size={14} />{selectedStep.error}
+              </div>{/if}
+            <section class="trace-payload">
+              <h4>输入</h4>
+              <pre>{pretty(selectedStep.input)}</pre>
+            </section>
+            <section class="trace-payload">
+              <h4>输出</h4>
+              <pre>{pretty(selectedStep.output)}</pre>
+            </section>
+            <details class="trace-payload">
+              <summary>元数据</summary>
+              <pre>{pretty(selectedStep.metadata)}</pre>
+            </details>
+          </div>
+        {/key}
+      </aside>
+    {/if}
   </div>
 </section>
 
@@ -800,6 +812,7 @@
     vertical-align: middle;
   }
   .observability-workspace {
+    position: relative;
     display: grid;
     flex: 1 0 320px;
     min-height: 320px;
@@ -826,23 +839,6 @@
     width: 235px;
     max-width: 235px;
     min-width: 160px;
-  }
-  .clear-filter {
-    display: inline-flex;
-    flex: 0 0 52px;
-    justify-content: center;
-    align-items: center;
-    gap: 4px;
-    min-height: 29px;
-    padding: 0 5px;
-    border: 0;
-    background: transparent;
-    color: var(--theme-fg-muted);
-    font-size: 11px;
-    white-space: nowrap;
-  }
-  .clear-filter.inactive {
-    visibility: hidden;
   }
   .icon-action {
     display: inline-grid;
@@ -879,7 +875,7 @@
     font-size: 12px;
   }
   .trace-flow {
-    grid-column: span 2;
+    grid-column: 2 / -1;
   }
   .trace-list,
   .trace-flow,
@@ -918,7 +914,14 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
+  }
+  .trace-record,
+  .trace-flow-summary,
+  .trace-detail-heading {
+    height: 66px;
+    flex-shrink: 0;
     padding: 12px 14px;
+    border: 0;
     border-bottom: 1px solid var(--theme-border);
   }
   .trace-list-heading span,
@@ -940,14 +943,16 @@
   .trace-list-scroll {
     flex: 1;
   }
+  .trace-record,
+  .trace-flow-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 6px;
+  }
   .trace-record {
     width: 100%;
-    display: block;
     text-align: left;
-    border: 0;
-    border-bottom: 1px solid var(--theme-border);
     background: transparent;
-    padding: 12px 14px;
     color: var(--theme-fg);
   }
   .trace-record:hover,
@@ -965,7 +970,6 @@
   }
   .trace-record-title {
     justify-content: space-between;
-    margin-bottom: 6px;
   }
   .trace-detail-heading .trace-node-icon,
   .trace-kind,
@@ -1044,11 +1048,11 @@
   }
   .trace-flow-meta {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     gap: 14px;
-    padding: 9px 15px;
-    border-bottom: 1px solid var(--theme-border);
+    white-space: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
   .trace-flow-meta span {
     display: inline-flex;
@@ -1430,10 +1434,16 @@
     font-size: 12px;
   }
   .trace-detail {
+    position: absolute;
+    grid-column: 4 / -1;
+    grid-row: 1 / -1;
+    inset: 0;
+    z-index: 2;
+    box-shadow: var(--theme-shadow);
     padding-bottom: 16px;
   }
-  .trace-detail-heading {
-    flex-shrink: 0;
+  .trace-detail .trace-panel-heading {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
   }
   .trace-detail-meta {
     display: grid;
@@ -1508,8 +1518,9 @@
     .observability-workspace {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+    .trace-list,
     .trace-flow {
-      grid-column: auto;
+      grid-row: 1 / -1;
     }
     .observability-workspace {
       grid-template-rows: repeat(2, minmax(0, 1fr));
@@ -1518,7 +1529,7 @@
     }
     .trace-detail {
       grid-column: 1 / -1;
-      min-height: 0;
+      grid-row: -2 / -1;
     }
   }
   @container (max-width: 790px) {
@@ -1537,10 +1548,12 @@
       flex-basis: 720px;
       min-height: 720px;
     }
-    .trace-list,
-    .trace-flow,
-    .trace-detail {
-      min-height: 0;
+    .trace-list {
+      grid-row: 1 / 2;
+    }
+    .trace-flow {
+      grid-column: 1 / -1;
+      grid-row: 2 / -1;
     }
   }
 </style>

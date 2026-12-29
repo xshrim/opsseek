@@ -34,7 +34,7 @@ func (s *store) DeleteTask(ctx context.Context, scopeID, id string) error {
 	_, err = tx.Exec(ctx, `WITH cancelled AS (
  UPDATE inspection_jobs j SET status='failed',error_code='task_deleted',error_message='巡检任务已删除',completed_at=now(),updated_at=now()
  FROM inspection_runs r WHERE j.run_id=r.id AND r.task_id=$1::text AND j.status='queued' RETURNING j.run_id
-) UPDATE inspection_runs SET status='cancelled',error_code='task_deleted',error_message='巡检任务已删除',completed_at=now(),updated_at=now() WHERE id IN (SELECT run_id FROM cancelled)`, id)
+), closed AS (UPDATE inspection_runs SET status='cancelled',error_code='task_deleted',error_message='巡检任务已删除',completed_at=now(),updated_at=now() WHERE id IN (SELECT run_id FROM cancelled) RETURNING id) UPDATE inspection_run_targets SET status='cancelled',error_code='task_deleted',updated_at=now() WHERE run_id IN (SELECT id FROM closed) AND status='pending'`, id)
 	if err != nil {
 		return mapError(err)
 	}

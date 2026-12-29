@@ -24,11 +24,17 @@
   export let onFilterChange: (value: string) => void = () => {};
   export let rowClass: (row: Row) => string = () => '';
   export let className = '';
+  export let fillPanel = false;
   export let togglePlacement: 'column' | 'cell' = 'column';
   export let emptyText = '';
   export let emptyRowBorder = true;
 
-  let expandedIds = new Set<string>();
+  export let initialExpandedId = '';
+  export let rowLabel: (row: Row) => string = (row) =>
+    String((row as { name?: unknown }).name ?? rowKey(row));
+  let expandedIds = new Set<string>(
+    initialExpandedId ? [initialExpandedId] : []
+  );
   let selectAllInput: HTMLInputElement;
 
   $: filteredRows =
@@ -76,7 +82,10 @@
   }
 </script>
 
-<div class={`expandable-table-container ${className}`}>
+<div
+  class={`expandable-table-container ${className}`}
+  class:fill-panel={fillPanel}
+>
   {#if filterable}
     <div class="expandable-table-filter">
       {#if filterLabel}<span>{filterLabel}</span>{/if}
@@ -91,7 +100,7 @@
       />
     </div>
   {/if}
-  <div class="expandable-table-scroll">
+  <div class="expandable-table-scroll" class:compact-scrollbar={fillPanel}>
     <table class="expandable-table">
       <colgroup>
         {#if expandable && togglePlacement === 'column'}<col
@@ -152,7 +161,7 @@
                 <button
                   type="button"
                   class="expandable-table-toggle"
-                  aria-label={`${expanded ? '折叠' : '展开'} ${(row as { name?: unknown }).name ?? id}`}
+                  aria-label={`${expanded ? '折叠' : '展开'} ${rowLabel(row)}`}
                   aria-expanded={expanded}
                   on:click|stopPropagation={() => toggleExpanded(row)}
                 >
@@ -230,6 +239,17 @@
 
   .expandable-table-container {
     min-width: 0;
+  }
+
+  .expandable-table-container.fill-panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  .expandable-table-scroll.compact-scrollbar {
+    overflow-y: auto;
   }
 
   .expandable-table-filter {

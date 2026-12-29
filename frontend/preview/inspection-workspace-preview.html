@@ -1,0 +1,2386 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>智能巡检 · OpsSeek 设计预览</title>
+    <style>
+      :root {
+        --ink: #3e342e;
+        --weak: #826f63;
+        --accent: #ea580c;
+        --tint: #fff0e7;
+        --line: #ebdfd7;
+        --paper: #fffcfa;
+        --soft: #f6f1ed;
+        --green: #087c60;
+        --red: #c43c32;
+        --page: #f7f9fb;
+        font:
+          13px/1.5 Inter,
+          system-ui,
+          'Microsoft YaHei',
+          sans-serif;
+        color: var(--ink);
+        background: var(--page);
+        font-variant-numeric: tabular-nums;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body,
+      h1,
+      h2,
+      p,
+      form {
+        margin: 0;
+      }
+      body {
+        display: grid;
+        grid-template-columns: 120px minmax(0, 1fr);
+        height: 100dvh;
+      }
+      svg {
+        width: 16px;
+        height: 16px;
+        flex: none;
+        stroke: currentColor;
+        stroke-linejoin: round;
+        stroke-linecap: round;
+        fill: none;
+        stroke-width: 1.8;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+        min-width: 0;
+      }
+      button,
+      select {
+        cursor: pointer;
+      }
+      button,
+      .row,
+      .tools,
+      .tabs,
+      .nav,
+      .scope,
+      .actions,
+      .foot,
+      .head,
+      .brand,
+      .user,
+      .search {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      button,
+      select,
+      input,
+      .search {
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        height: 34px;
+        padding: 0 11px;
+        font-size: 12px;
+      }
+      button {
+        justify-content: center;
+        white-space: nowrap;
+      }
+      button:hover:not(:disabled) {
+        background: var(--tint);
+        color: var(--accent);
+        border-color: #f5b594;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.45;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible,
+      .search:focus-within {
+        outline: 2px solid #ed935d;
+        outline-offset: 1px;
+      }
+      button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: white;
+      }
+      button.primary:hover:not(:disabled) {
+        background: #c4480b;
+        color: white;
+      }
+      .ghost,
+      .link,
+      .icon,
+      .tabs button {
+        border: 0;
+        background: transparent;
+        padding: 0;
+      }
+      .link {
+        color: #c44a0c;
+        height: auto;
+      }
+      .icon {
+        width: 29px;
+        height: 29px;
+        color: var(--weak);
+      }
+      .icon svg {
+        width: 15px;
+        height: 15px;
+      }
+      .red {
+        color: var(--red);
+      }
+      .muted,
+      small {
+        color: var(--weak);
+      }
+      aside {
+        background: var(--paper);
+        border-right: 1px solid var(--line);
+        display: flex;
+        flex-direction: column;
+        padding: 20px 10px;
+        gap: 12px;
+        min-height: 0;
+      }
+      .brand {
+        flex-direction: column;
+        gap: 1px;
+        font-size: 16px;
+        line-height: 1.25;
+      }
+      .brand svg {
+        color: var(--accent);
+        width: 39px;
+        height: 36px;
+      }
+      .brand small {
+        font-size: 9px;
+      }
+      nav {
+        overflow: auto;
+        scrollbar-width: none;
+      }
+      .nav {
+        padding: 0 16px;
+        gap: 11px;
+        height: 42px;
+        color: #7a675c;
+        font-size: 15px;
+        margin: 2px 0;
+      }
+      .nav svg {
+        width: 19px;
+        height: 19px;
+      }
+      .nav.active {
+        background: var(--tint);
+        color: var(--accent);
+        border-radius: 6px;
+        font-weight: 600;
+      }
+      .user {
+        margin-top: auto;
+        border-top: 1px solid var(--line);
+        padding: 14px 4px 0;
+        gap: 6px;
+        font-size: 12px;
+      }
+      .avatar {
+        display: grid;
+        place-items: center;
+        background: var(--tint);
+        color: var(--accent);
+        border-radius: 50%;
+        width: 29px;
+        height: 29px;
+      }
+      main {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+        padding: 0 42px 24px;
+      }
+      .head {
+        height: 88px;
+        flex: none;
+        border-bottom: 1px solid var(--line);
+        justify-content: space-between;
+      }
+      .head small {
+        font-size: 11px;
+      }
+      h1 {
+        font-size: 20px;
+        margin-top: 3px;
+        font-weight: 600;
+      }
+      .scope {
+        padding: 0 9px;
+        border-radius: 6px;
+        background: white;
+        border: 1px solid var(--line);
+        height: 35px;
+      }
+      .scope svg {
+        color: var(--accent);
+      }
+      .scope select {
+        border: none;
+        padding: 0 6px 0 0;
+        height: 30px;
+      }
+      .summary {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 10px;
+        margin: 25px 0 14px;
+      }
+      .stat {
+        display: grid;
+        gap: 5px;
+        padding: 11px 13px;
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        height: auto;
+        text-align: left;
+        justify-content: stretch;
+      }
+      .stat span,
+      .stat small {
+        font-size: 10px;
+        color: var(--weak);
+        line-height: 1.5;
+      }
+      .stat strong {
+        font-size: 19px;
+        line-height: 1.1;
+      }
+      .stat span,
+      .stat small {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .workspace {
+        min-height: 0;
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: white;
+        overflow: hidden;
+        container-type: inline-size;
+      }
+      .bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 0 15px;
+        min-height: 60px;
+        flex-shrink: 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .tabs {
+        gap: 20px;
+        align-self: stretch;
+      }
+      .tabs button {
+        position: relative;
+        color: var(--weak);
+        font-weight: 600;
+        font-size: 15px;
+        height: 100%;
+        border-radius: 0;
+        gap: 6px;
+      }
+      .tabs button[aria-selected='true'] {
+        color: #d84b09;
+      }
+      .tabs button[aria-selected='true']:after {
+        content: '';
+        position: absolute;
+        inset: auto 0 -1px;
+        height: 2px;
+        background: var(--accent);
+      }
+      .tabs button:hover:not(:disabled) {
+        background: transparent;
+      }
+      .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--accent);
+      }
+      .tools {
+        flex: 1;
+        justify-content: flex-end;
+        min-width: 0;
+        flex-wrap: wrap;
+        padding: 10px 0;
+      }
+      .search {
+        flex: 1 1 145px;
+        max-width: 310px;
+        min-width: 130px;
+        color: var(--weak);
+        padding: 0 9px;
+      }
+      .search input {
+        border: 0;
+        flex: 1;
+        width: 0;
+        outline: 0;
+        height: 30px;
+        padding: 0;
+        color: var(--ink);
+      }
+      .search input:focus-visible {
+        outline: 0;
+      }
+      .search svg {
+        width: 14px;
+      }
+      .levels {
+        display: flex;
+        gap: 2px;
+        padding: 3px;
+        border-radius: 5px;
+        background: var(--soft);
+        border: 1px solid var(--line);
+      }
+      .levels button {
+        padding: 0 9px;
+        font-size: 11px;
+        height: 26px;
+        border: 0;
+        background: none;
+        color: var(--weak);
+      }
+      .levels button.on,
+      button.chosen {
+        background: var(--tint);
+        color: #cb4709;
+        border-color: #ffc6a7;
+      }
+      .levels button.on {
+        background: white;
+        box-shadow: 0 1px 3px #40230d18;
+      }
+      .chip {
+        background: var(--tint);
+        border: 0;
+        color: #bb430e;
+        height: 28px;
+        max-width: 220px;
+      }
+      .chip span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .scroll {
+        overflow: auto;
+        flex: 1;
+        min-height: 0;
+        scrollbar-width: thin;
+        scrollbar-color: #cfbdb1 transparent;
+      }
+      table {
+        width: 100%;
+        border-collapse: separate;
+        border-spacing: 0;
+        white-space: nowrap;
+        font-size: 12px;
+        text-align: left;
+      }
+      th,
+      td {
+        border-bottom: 1px solid #eee5df;
+        padding: 0 12px;
+        height: 51px;
+      }
+      th {
+        position: sticky;
+        top: 0;
+        background: #f6f1ee;
+        color: var(--weak);
+        font-weight: 500;
+        font-size: 11px;
+        z-index: 1;
+        height: 35px;
+      }
+      td:first-child:not(.detail),
+      th:first-child {
+        padding-right: 0;
+        width: 28px;
+      }
+      th:last-child,
+      td:last-child:not(.detail) {
+        text-align: right;
+        padding-right: 16px;
+      }
+      tbody tr.data {
+        cursor: pointer;
+      }
+      tr.data:hover td,
+      tr.open td {
+        background: #fff8f3;
+      }
+      input[type='checkbox'] {
+        accent-color: var(--accent);
+        height: 14px;
+        width: 14px;
+        vertical-align: middle;
+        margin: 0;
+      }
+      .name {
+        height: auto;
+        font-size: 12px;
+        gap: 7px;
+        font-weight: 600;
+      }
+      .name svg {
+        color: #98877c;
+        width: 14px;
+      }
+      .open .name svg {
+        transform: rotate(90deg);
+      }
+      .sub {
+        font-size: 10px;
+        color: var(--weak);
+        margin: 2px 0 0 21px;
+      }
+      .actions {
+        justify-content: flex-end;
+        gap: 2px;
+      }
+      .badge,
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        border-radius: 4px;
+        font-size: 11px;
+        padding: 2px 7px;
+      }
+      .badge {
+        color: var(--tone);
+        background: var(--wash);
+      }
+      .badge:before {
+        content: '';
+        width: 5px;
+        height: 5px;
+        background: currentColor;
+        border-radius: 50%;
+      }
+      .good {
+        --tone: #0a7656;
+        --wash: #e9f7f0;
+      }
+      .warn {
+        --tone: #b85908;
+        --wash: #fff1de;
+      }
+      .bad {
+        --tone: #c43935;
+        --wash: #feebea;
+      }
+      .info {
+        --tone: #346baf;
+        --wash: #edf4fe;
+      }
+      .idle {
+        --tone: #827367;
+        --wash: #f3efec;
+      }
+      .tag {
+        background: #edf4f5;
+        color: #3b7076;
+        margin-right: 4px;
+      }
+      .tag + .tag {
+        background: #f3f0fb;
+        color: #77629e;
+      }
+      .foot {
+        min-height: 46px;
+        justify-content: center;
+        background: var(--paper);
+        border-top: 1px solid var(--line);
+        color: var(--weak);
+        font-size: 11px;
+        flex: none;
+      }
+      .foot button,
+      .foot select {
+        font-size: 11px;
+        height: 28px;
+        padding: 0 8px;
+      }
+      .foot label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      td.detail {
+        text-align: left;
+        padding: 15px 30px 19px;
+        background: #fffcf9;
+        white-space: normal;
+      }
+      .report {
+        position: sticky;
+        left: 16px;
+        max-width: calc(100cqw - 60px);
+        line-height: 1.8;
+      }
+      .report h3 {
+        font-size: 14px;
+        margin: 0 0 5px;
+      }
+      .report p {
+        margin: 4px 0;
+      }
+      .report .row {
+        flex-wrap: wrap;
+      }
+      .history {
+        display: grid;
+        grid-template-columns: 1.5fr 1fr 1fr 1fr auto;
+        gap: 8px;
+        align-items: center;
+        padding: 7px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .empty {
+        padding: 60px 0;
+        text-align: center;
+        color: var(--weak);
+      }
+      dialog {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        width: min(450px, 92vw);
+        color: inherit;
+        padding: 20px;
+        box-shadow: 0 16px 65px #40281c20;
+      }
+      dialog::backdrop {
+        background: #241f1c42;
+      }
+      dialog h2 {
+        font-size: 16px;
+      }
+      dialog .row {
+        justify-content: space-between;
+        flex-wrap: wrap;
+      }
+      dialog label {
+        display: grid;
+        gap: 5px;
+        margin: 12px 0;
+        font-size: 12px;
+      }
+      dialog input,
+      dialog select {
+        width: 100%;
+      }
+      dialog footer {
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+        margin-top: 18px;
+      }
+      .options {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin: 12px 0;
+      }
+      .options button {
+        flex: 1;
+      }
+      #toast {
+        position: fixed;
+        bottom: 82px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: #443a34;
+        color: white;
+        border-radius: 5px;
+        padding: 9px 18px;
+        z-index: 4;
+      }
+      [hidden] {
+        display: none !important;
+      }
+
+      body[data-layout='stack'] .bar {
+        display: block;
+        padding-top: 0;
+      }
+      body[data-layout='stack'] .tabs {
+        height: 44px;
+        border-bottom: 1px solid var(--line);
+      }
+      body[data-layout='stack'] .search {
+        margin-right: auto;
+        max-width: 380px;
+      }
+      body[data-layout='rail'] .workspace {
+        display: grid;
+        grid-template-columns: 150px minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr) auto;
+      }
+      body[data-layout='rail'] .bar {
+        display: contents;
+      }
+      body[data-layout='rail'] .tabs {
+        grid-row: 1/4;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        border-right: 1px solid var(--line);
+        padding: 15px;
+        background: var(--paper);
+      }
+      body[data-layout='rail'] .tabs button {
+        height: 38px;
+        width: 100%;
+        font-size: 13px;
+        border-radius: 5px;
+      }
+      body[data-layout='rail'] .tabs button[aria-selected='true'] {
+        background: var(--tint);
+      }
+      body[data-layout='rail'] .tabs button:after {
+        display: none;
+      }
+      body[data-layout='rail'] .tools {
+        padding: 12px;
+        border-bottom: 1px solid var(--line);
+      }
+      body[data-layout='rail'] .search {
+        margin-right: auto;
+      }
+      @container (max-width:950px) {
+        .bar {
+          flex-direction: column;
+          gap: 0;
+          align-items: stretch;
+        }
+        .tabs {
+          height: 43px;
+          border-bottom: 1px solid var(--line);
+        }
+        .search {
+          max-width: none;
+          margin-right: auto;
+        }
+        .tools {
+          padding: 7px 0;
+        }
+      }
+      @container (max-width:640px) {
+        .tools {
+          gap: 5px;
+        }
+        .tools button {
+          padding: 0 6px;
+        }
+        .tools .icontext span,
+        .tools .range span {
+          display: none;
+        }
+        .levels button {
+          font-size: 10px;
+          padding: 0 4px;
+        }
+        .history {
+          display: flex;
+          flex-wrap: wrap;
+        }
+        .search {
+          min-width: 105px;
+          flex-basis: 105px;
+        }
+        .bar {
+          padding: 0 9px;
+        }
+        .foot {
+          gap: 4px;
+          font-size: 10px;
+        }
+        .foot button,
+        .foot select {
+          padding: 0 5px;
+        }
+        .foot button svg {
+          display: none;
+        }
+        .tools .levels {
+          order: 2;
+          width: 100%;
+        }
+        .levels button {
+          flex: 1;
+        }
+        .tools .chip span {
+          max-width: 115px;
+        }
+      }
+      @media (max-width: 1050px) {
+        body {
+          grid-template-columns: 85px minmax(0, 1fr);
+        }
+        aside {
+          padding: 15px 5px;
+        }
+        .brand b {
+          font-size: 14px;
+        }
+        .nav {
+          font-size: 13px;
+          padding: 0 9px;
+          gap: 6px;
+        }
+        .user {
+          font-size: 10px;
+          padding-inline: 0;
+        }
+        main {
+          padding-inline: 18px;
+        }
+      }
+      @media (max-width: 760px) {
+        body {
+          display: flex;
+          flex-direction: column;
+        }
+        aside {
+          flex: none;
+          height: 46px;
+          flex-direction: row;
+          align-items: center;
+          padding: 0 12px;
+          border-bottom: 1px solid var(--line);
+        }
+        nav {
+          display: flex;
+          gap: 4px;
+        }
+        .nav {
+          height: 32px;
+          flex: none;
+        }
+        .brand {
+          flex-direction: row;
+          gap: 4px;
+        }
+        .brand small,
+        .user,
+        .nav:not(.active),
+        .crumb,
+        .settings span {
+          display: none;
+        }
+        .brand svg {
+          width: 25px;
+        }
+        .head {
+          height: 57px;
+          gap: 4px;
+        }
+        .head h1 {
+          font-size: 16px;
+        }
+        .scope {
+          padding: 0 4px;
+        }
+        .scope select {
+          font-size: 11px;
+          max-width: 128px;
+        }
+        .head .row {
+          gap: 4px;
+        }
+        .settings {
+          padding: 0 7px;
+        }
+        main {
+          flex: 1;
+          padding-inline: 10px;
+        }
+        .summary {
+          gap: 6px;
+          margin: 12px 0;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+        .stat {
+          padding: 7px;
+          gap: 2px;
+        }
+        .stat strong {
+          font-size: 17px;
+        }
+        body[data-layout='rail'] .workspace {
+          display: flex;
+        }
+        body[data-layout='rail'] .tabs {
+          flex-direction: row;
+          height: 40px;
+          padding: 0 10px;
+        }
+        body[data-layout='rail'] .tools {
+          padding: 7px;
+        }
+        .report {
+          max-width: calc(100cqw - 32px);
+        }
+        td.detail {
+          padding-inline: 16px;
+        }
+      }
+      @media (max-height: 550px) {
+        .summary {
+          display: flex;
+          overflow: auto;
+          flex: none;
+          margin: 5px 0;
+        }
+        .stat {
+          flex: 1 0 90px;
+          padding: 4px 9px;
+        }
+        .stat small {
+          display: none;
+        }
+        .head {
+          height: 45px;
+        }
+        .crumb {
+          display: none;
+        }
+        main {
+          padding-bottom: 10px;
+        }
+      }
+      .open [data-act='open'] svg {
+        transform: rotate(90deg);
+      }
+      .stat strong,
+      .brand b,
+      .name,
+      h1,
+      .tabs button,
+      .report h3 {
+        font-weight: 700;
+      }
+      .scope select {
+        max-width: 190px;
+      }
+      @media (max-width: 760px) {
+        .scope select {
+          max-width: 128px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2026 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2026.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+The MIT License (MIT) (for portions derived from Feather)
+
+Copyright (c) 2013-2026 Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+ -->
+    <svg aria-hidden="true" style="position: absolute; width: 0; height: 0">
+      <symbol viewBox="0 0 24 24" id="i-layout-grid">
+        <rect width="7" height="7" x="3" y="3" rx="1" />
+        <rect width="7" height="7" x="14" y="3" rx="1" />
+        <rect width="7" height="7" x="14" y="14" rx="1" />
+        <rect width="7" height="7" x="3" y="14" rx="1" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-panels-top-left">
+        <rect width="18" height="18" x="3" y="3" rx="2" />
+        <path d="M3 9h18" />
+        <path d="M9 21V9" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-blocks">
+        <path
+          d="M10 22V7a1 1 0 0 0-1-1H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5a1 1 0 0 0-1-1H2"
+        />
+        <rect x="14" y="2" width="8" height="8" rx="1" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-box">
+        <path
+          d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"
+        />
+        <path d="m3.3 7 8.7 5 8.7-5" />
+        <path d="M12 22V12" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-notebook-tabs">
+        <path d="M2 6h4" />
+        <path d="M2 10h4" />
+        <path d="M2 14h4" />
+        <path d="M2 18h4" />
+        <rect width="16" height="20" x="4" y="2" rx="2" />
+        <path d="M15 2v20" />
+        <path d="M15 7h5" />
+        <path d="M15 12h5" />
+        <path d="M15 17h5" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-users">
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+        <path d="M16 3.128a4 4 0 0 1 0 7.744" />
+        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+        <circle cx="9" cy="7" r="4" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-stethoscope">
+        <path d="M11 2v2" />
+        <path d="M5 2v2" />
+        <path d="M5 3H4a2 2 0 0 0-2 2v4a6 6 0 0 0 12 0V5a2 2 0 0 0-2-2h-1" />
+        <path d="M8 15a6 6 0 0 0 12 0v-3" />
+        <circle cx="20" cy="10" r="2" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-clipboard-check">
+        <rect width="8" height="4" x="8" y="2" rx="1" ry="1" />
+        <path
+          d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"
+        />
+        <path d="m9 14 2 2 4-4" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-bell">
+        <path d="M10.268 21a2 2 0 0 0 3.464 0" />
+        <path
+          d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"
+        />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-activity">
+        <path
+          d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"
+        />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-shield-check">
+        <path
+          d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"
+        />
+        <path d="m9 12 2 2 4-4" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-layers">
+        <path
+          d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"
+        />
+        <path
+          d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"
+        />
+        <path
+          d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"
+        />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-settings-2">
+        <path d="M14 17H5" />
+        <path d="M19 7h-9" />
+        <circle cx="17" cy="17" r="3" />
+        <circle cx="7" cy="7" r="3" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-search">
+        <path d="m21 21-4.34-4.34" />
+        <circle cx="11" cy="11" r="8" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-refresh-cw">
+        <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+        <path d="M21 3v5h-5" />
+        <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+        <path d="M8 16H3v5" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-trash-2">
+        <path d="M10 11v6" />
+        <path d="M14 11v6" />
+        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+        <path d="M3 6h18" />
+        <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-plus">
+        <path d="M5 12h14" />
+        <path d="M12 5v14" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-play">
+        <path
+          d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"
+        />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-pencil">
+        <path
+          d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"
+        />
+        <path d="m15 5 4 4" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-power">
+        <path d="M12 2v10" />
+        <path d="M18.4 6.6a9 9 0 1 1-12.77.04" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-list-filter">
+        <path d="M2 5h20" />
+        <path d="M6 12h12" />
+        <path d="M9 19h6" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-calendar-days">
+        <path d="M8 2v4" />
+        <path d="M16 2v4" />
+        <rect width="18" height="18" x="3" y="4" rx="2" />
+        <path d="M3 10h18" />
+        <path d="M8 14h.01" />
+        <path d="M12 14h.01" />
+        <path d="M16 14h.01" />
+        <path d="M8 18h.01" />
+        <path d="M12 18h.01" />
+        <path d="M16 18h.01" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-chevron-right">
+        <path d="m9 18 6-6-6-6" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-chevron-left">
+        <path d="m15 18-6-6 6-6" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-x">
+        <path d="M18 6 6 18" />
+        <path d="m6 6 12 12" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-circle-check">
+        <circle cx="12" cy="12" r="10" />
+        <path d="m9 12 2 2 4-4" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-clock-3">
+        <circle cx="12" cy="12" r="10" />
+        <path d="M12 6v6h4" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-history">
+        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+        <path d="M3 3v5h5" />
+        <path d="M12 7v5l4 2" />
+      </symbol>
+      <symbol viewBox="0 0 24 24" id="i-arrow-up-right">
+        <path d="M7 7h10v10" />
+        <path d="M7 17 17 7" />
+      </symbol>
+    </svg>
+    <aside>
+      <div class="brand">
+        <svg viewBox="0 0 48 48">
+          <path
+            d="M6 24c6-10 13-14 18-14s12 4 18 14c-6 10-13 14-18 14S12 34 6 24Z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="4.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M12 24h7l3-7 4 14 3-7h7"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="4.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <b>OpsSeek</b><small>智能诊断平台</small>
+      </div>
+      <nav></nav>
+      <div class="user">
+        <span class="avatar">林</span
+        ><span>林晓宁<br /><small id="role">管理员</small></span>
+      </div>
+    </aside>
+    <main>
+      <header class="head">
+        <div>
+          <small class="crumb">平台工程　/　巡检</small>
+          <h1>智能巡检</h1>
+        </div>
+        <div class="row">
+          <button
+            class="settings"
+            data-act="settings"
+            title="预览设置"
+            aria-label="预览设置"
+          >
+            <svg><use href="#i-settings-2" /></svg><span>设计预览</span>
+          </button>
+          <label class="scope"
+            ><svg><use href="#i-layers" /></svg
+            ><select id="scope" aria-label="项目范围"></select
+          ></label>
+        </div>
+      </header>
+      <section class="summary" aria-label="巡检统计"></section>
+      <section class="workspace">
+        <div class="bar">
+          <div class="tabs" role="tablist">
+            <button role="tab" data-act="tasks">巡检任务</button
+            ><button role="tab" data-act="events">
+              巡检事件<i class="dot" hidden></i>
+            </button>
+          </div>
+          <div class="tools"></div>
+        </div>
+        <div class="scroll" role="tabpanel">
+          <table></table>
+          <div class="empty" hidden></div>
+        </div>
+        <footer class="foot"></footer>
+      </section>
+    </main>
+    <dialog><form id="dialogform"></form></dialog>
+    <div id="toast" role="status" hidden></div>
+    <script>
+      const $ = (s) => document.querySelector(s),
+        $$ = (s) => [...document.querySelectorAll(s)];
+      const icon = (n) =>
+        '<svg aria-hidden="true"><use href="#i-' + n + '"/></svg>';
+      const esc = (v) =>
+        String(v)
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;');
+      const scopes = ['交易中心', '支付平台', '数据平台', '基础设施'];
+      const levels = ['严重', '警告', '注意', '正常'],
+        colors = ['bad', 'warn', 'info', 'good'];
+      const nav = [
+        '总览',
+        '项目',
+        '资源',
+        '模型',
+        '技能',
+        '专家',
+        '诊断',
+        '巡检',
+        '通知',
+        '观测',
+        '权限'
+      ];
+      $('nav').innerHTML = nav
+        .map(
+          (s, i) =>
+            '<div class="nav ' +
+            (i === 7 ? 'active' : '') +
+            '">' +
+            icon(
+              'layout-grid panels-top-left blocks box notebook-tabs users stethoscope clipboard-check bell activity shield-check'.split(
+                ' '
+              )[i]
+            ) +
+            s +
+            '</div>'
+        )
+        .join('');
+      $('#scope').innerHTML = ['平台工程  /  全部项目', ...scopes]
+        .map((s, i) => '<option value="' + i + '">' + s + '</option>')
+        .join('');
+      const definitions = [
+        [
+          '订单库连接池巡检',
+          0,
+          'PostgreSQL',
+          '连接使用率',
+          '92%',
+          '61%',
+          '85%',
+          '核对长事务并释放空闲连接'
+        ],
+        [
+          '支付网关可用性',
+          1,
+          'API 网关',
+          '请求成功率',
+          '98.7%',
+          '99.99%',
+          '99.9%',
+          '按渠道核查上游超时记录'
+        ],
+        [
+          '生产集群节点水位',
+          3,
+          'Kubernetes',
+          '节点内存峰值',
+          '89%',
+          '67%',
+          '85%',
+          '检查节点负载分布和副本调度'
+        ],
+        [
+          '结算流水消费延迟',
+          1,
+          'Kafka',
+          '积压消息',
+          '12,480 条',
+          '132 条',
+          '5,000 条',
+          '优先检查分区热点和消费者重平衡'
+        ],
+        [
+          '商品缓存命中率',
+          0,
+          'Redis',
+          '缓存命中率',
+          '91.2%',
+          '98.6%',
+          '95%',
+          '检查热点键失效时间和回源量'
+        ],
+        [
+          '数仓同步完整性',
+          2,
+          'ClickHouse',
+          '同步延迟',
+          '14 分钟',
+          '48 秒',
+          '10 分钟',
+          '核对源表与目标表的水位'
+        ],
+        [
+          '核心域名证书到期检查',
+          3,
+          'HTTPS',
+          '最短剩余有效期',
+          '9 天',
+          '87 天',
+          '14 天',
+          '安排证书续期并验证完整证书链'
+        ],
+        [
+          '会员服务错误率',
+          0,
+          '应用',
+          '5xx 比例',
+          '1.6%',
+          '0.03%',
+          '1%',
+          '定位错误集中的应用实例'
+        ],
+        [
+          '数据库备份有效性',
+          2,
+          'MySQL',
+          '最新备份距今',
+          '28 小时',
+          '4 小时',
+          '24 小时',
+          '确认备份任务并验证恢复点'
+        ],
+        [
+          '风控服务响应耗时',
+          1,
+          '应用',
+          'P95 响应时间',
+          '640 ms',
+          '142 ms',
+          '500 ms',
+          '检查风控服务下游接口耗时'
+        ],
+        [
+          '日志索引容量预测',
+          2,
+          'Elasticsearch',
+          '磁盘使用率',
+          '87%',
+          '57%',
+          '80%',
+          '评估索引滚动策略和冷数据归档'
+        ],
+        [
+          '边缘负载均衡健康检查',
+          3,
+          'Nginx',
+          '不可用上游',
+          '2 个',
+          '0 个',
+          '1 个',
+          '核实上游实例健康检查'
+        ],
+        [
+          '库存服务慢查询',
+          0,
+          'MySQL',
+          '慢查询次数',
+          '36 次',
+          '3 次',
+          '20 次',
+          '复核慢查询执行计划'
+        ],
+        [
+          '退款队列堆积检查',
+          1,
+          'RabbitMQ',
+          '未确认消息',
+          '582 条',
+          '11 条',
+          '500 条',
+          '检查消费进程和重试队列'
+        ],
+        [
+          '数据湖对象存储容量',
+          2,
+          'MinIO',
+          '空间使用率',
+          '90%',
+          '61%',
+          '80%',
+          '复核数据保留期限'
+        ],
+        [
+          '主机磁盘与负载',
+          3,
+          'Host',
+          '根分区水位',
+          '91%',
+          '48%',
+          '85%',
+          '核查日志轮转和异常大文件'
+        ],
+        [
+          '购物车缓存延迟',
+          0,
+          'Redis',
+          'P99 耗时',
+          '26 ms',
+          '4 ms',
+          '20 ms',
+          '检查慢命令和阻塞客户端'
+        ],
+        [
+          '渠道对账差异',
+          1,
+          '应用',
+          '差异笔数',
+          '17 笔',
+          '0 笔',
+          '1 笔',
+          '核对渠道回执与本地流水'
+        ],
+        [
+          '报表刷新时效',
+          2,
+          '应用',
+          '刷新间隔',
+          '42 分钟',
+          '8 分钟',
+          '30 分钟',
+          '查看最近一次报表作业'
+        ],
+        [
+          '集群服务发现',
+          3,
+          'Nacos',
+          '离线实例',
+          '3 个',
+          '0 个',
+          '1 个',
+          '核实实例注册和心跳状态'
+        ],
+        [
+          '交易链路可用率',
+          0,
+          '应用',
+          '成功率',
+          '98%',
+          '100%',
+          '99%',
+          '检查网关错误日志'
+        ],
+        [
+          '风控数据一致性',
+          1,
+          'MySQL',
+          '差异行数',
+          '29 行',
+          '0 行',
+          '1 行',
+          '检查增量同步状态'
+        ],
+        [
+          '离线计算资源',
+          2,
+          'Kubernetes',
+          'CPU 峰值',
+          '95%',
+          '45%',
+          '90%',
+          '评估任务的资源配额'
+        ],
+        [
+          '跨区网络时延',
+          3,
+          'Host',
+          '往返时延',
+          '95 ms',
+          '23 ms',
+          '80 ms',
+          '按可用区核实链路质量'
+        ]
+      ];
+      const plans = [
+        '每 15 分钟',
+        '每 30 分钟',
+        '每小时',
+        '每天 09:00',
+        '每天 18:00'
+      ];
+      let tasks = definitions.map(
+        (
+          [name, project, kind, metric, abnormal, normal, limit, advice],
+          i
+        ) => ({
+          id: i + 1,
+          name,
+          project,
+          kind,
+          metric,
+          abnormal,
+          normal,
+          limit,
+          advice,
+          plan: plans[i % 5],
+          count: [3, 5, 12, 4, 2, 7][i % 6],
+          status: [7, 17, 21].includes(i)
+            ? '停用'
+            : [10, 22].includes(i)
+              ? '草稿'
+              : '启用'
+        })
+      );
+      const now = new Date(),
+        pad = (n) => String(n).padStart(2, '0'),
+        date = (d) =>
+          d.getFullYear() +
+          '-' +
+          pad(d.getMonth() + 1) +
+          '-' +
+          pad(d.getDate()),
+        stamp = (d) => date(d) + ' ' + d.toTimeString().slice(0, 8);
+      let seq = 0,
+        runs = [];
+      function record(t, time, level, trigger = '定时', failed = false) {
+        const id = ++seq;
+        return {
+          id,
+          tid: t.id,
+          name: t.name,
+          project: t.project,
+          kind: t.kind,
+          metric: t.metric,
+          reading: level === 3 ? t.normal : t.abnormal,
+          limit: t.limit,
+          advice: t.advice,
+          time,
+          level,
+          trigger,
+          actor:
+            trigger === '手动'
+              ? '林晓宁'
+              : ['陈宇', '林晓宁', '王晴', '周航'][t.project],
+          duration: (6.8 + ((id * 117) % 417) / 10).toFixed(1),
+          unchecked: level < 2 && id % 3 === 1 ? 1 : 0,
+          notify: trigger === '定时' && level < 2,
+          failed
+        };
+      }
+      const active = tasks.filter((t) => t.status === '启用');
+      for (let i = 0; i < 172; i++) {
+        const task = active[i % active.length];
+        runs.push(
+          record(
+            task,
+            new Date(
+              now -
+                (i < 12
+                  ? i * 5
+                  : i < 48
+                    ? 60 + (i - 12) * 12
+                    : 600 + (i - 48) * 125) *
+                  60000
+            ),
+            [1, 3, 2, 0, 3, 3, 1, 3, 2, 3, 3][i % 11],
+            i % 5 === 2 ? '手动' : '定时',
+            i % 27 === 8
+          )
+        );
+      }
+      let mode = location.hash === '#events' ? 'events' : 'tasks',
+        readonly = false,
+        layout = 'inline',
+        selected = new Set(),
+        pending = [],
+        nextID = 25;
+      const state = () => ({
+        page: 1,
+        size: 20,
+        q: '',
+        open: 0,
+        top: 0,
+        left: 0,
+        levels: [],
+        time: null,
+        tid: 0
+      });
+      let views = { tasks: state(), events: state() };
+      const current = () => views[mode],
+        inScope = (t) =>
+          !+$('#scope').value || t.project === +$('#scope').value - 1;
+      const badge = (s, c) => '<span class="badge ' + c + '">' + s + '</span>';
+      const button = (
+        action,
+        label,
+        symbol,
+        id = '',
+        cls = 'icon',
+        disable = false
+      ) =>
+        '<button type="button" class="' +
+        cls +
+        '" data-act="' +
+        action +
+        '" data-id="' +
+        id +
+        '" title="' +
+        esc(label) +
+        '" aria-label="' +
+        esc(label) +
+        '" ' +
+        (disable ? 'disabled' : '') +
+        '>' +
+        icon(symbol) +
+        (cls === 'icon' ? '' : '<span>' + esc(label) + '</span>') +
+        '</button>';
+      let timer;
+      function toast(s) {
+        clearTimeout(timer);
+        $('#toast').textContent = s;
+        $('#toast').hidden = false;
+        timer = setTimeout(() => ($('#toast').hidden = true), 2400);
+      }
+      function summary() {
+        const ts = tasks.filter(inScope),
+          today = runs.filter(
+            (r) => inScope(r) && date(r.time) === date(new Date())
+          ),
+          ok = today.filter((r) => !r.failed).length;
+        $('.summary').innerHTML = [
+          [
+            '巡检任务',
+            ts.length,
+            ts.filter((t) => t.status === '启用').length + ' 个启用',
+            'all'
+          ],
+          ['今日执行', today.length, '0 个待执行'],
+          ['执行失败', today.length - ok, '今日失败运行'],
+          ['巡检事件', ok, '今日新增事件', 'today'],
+          [
+            '今日成功率',
+            today.length ? Math.round((ok / today.length) * 100) + '%' : '—',
+            ok + ' 次成功执行'
+          ]
+        ]
+          .map(([title, v, h, a]) => {
+            const tag = a ? 'button' : 'div';
+            return (
+              '<' +
+              tag +
+              ' class="stat" ' +
+              (a ? 'data-act="' + a + '"' : '') +
+              '><span>' +
+              title +
+              '</span><strong>' +
+              v +
+              '</strong><small>' +
+              h +
+              '</small></' +
+              tag +
+              '>'
+            );
+          })
+          .join('');
+      }
+
+      function tools() {
+        const s = current(),
+          task = mode === 'tasks';
+        for (const tab of $$('.tabs button'))
+          tab.setAttribute('aria-selected', tab.dataset.act === mode);
+        $('.dot').hidden = !pending.length;
+        const filter = s.tid
+          ? button(
+              'unlink',
+              tasks.find((t) => t.id === s.tid)?.name || '已删除任务',
+              'x',
+              '',
+              'chip'
+            )
+          : '';
+        const search =
+          '<label class="search">' +
+          icon('search') +
+          '<input type="search" aria-label="搜索" placeholder="' +
+          (task ? '搜索任务、目标或范围' : '搜索任务或报告内容') +
+          '" value="' +
+          esc(s.q) +
+          '"></label>';
+        const reload = button(
+          'refresh',
+          '刷新',
+          'refresh-cw',
+          '',
+          task ? 'icontext' : 'icon'
+        );
+        $('.tools').innerHTML =
+          filter +
+          search +
+          (task
+            ? reload +
+              button(
+                'delete',
+                '删除任务',
+                'trash-2',
+                '',
+                'red icontext',
+                readonly || !selected.size
+              ) +
+              button(
+                'add',
+                '新增巡检',
+                'plus',
+                '',
+                'primary icontext',
+                readonly
+              )
+            : '<div class="levels">' +
+              levels
+                .map(
+                  (x, i) =>
+                    '<button data-act="level" data-id="' +
+                    i +
+                    '" aria-pressed="' +
+                    s.levels.includes(i) +
+                    '" class="' +
+                    (s.levels.includes(i) ? 'on' : '') +
+                    '">' +
+                    x +
+                    '</button>'
+                )
+                .join('') +
+              '</div>' +
+              button(
+                'range',
+                s.time?.label || '选择时间范围',
+                'calendar-days',
+                '',
+                'range ' + (s.time ? 'chosen' : '')
+              ) +
+              reload);
+        $('.search input').oninput = (e) => {
+          s.q = e.target.value;
+          resetPage();
+          table();
+        };
+      }
+      function conclusion(r) {
+        return r.failed
+          ? '采集超时，未生成巡检报告。'
+          : r.metric +
+              '为 ' +
+              r.reading +
+              '，' +
+              (r.level === 3
+                ? '处于预期范围内。'
+                : '超出预期范围，参考阈值为 ' + r.limit + '。');
+      }
+      function filtered() {
+        const s = current(),
+          q = s.q.trim().toLowerCase();
+        return mode === 'tasks'
+          ? tasks.filter(
+              (t) =>
+                inScope(t) &&
+                [t.name, t.kind, scopes[t.project], t.plan, t.status]
+                  .join(' ')
+                  .toLowerCase()
+                  .includes(q)
+            )
+          : runs.filter(
+              (r) =>
+                !r.failed &&
+                inScope(r) &&
+                (!s.tid || r.tid === s.tid) &&
+                (!s.levels.length || s.levels.includes(r.level)) &&
+                (!s.time || (r.time >= s.time.start && r.time <= s.time.end)) &&
+                [r.name, r.kind, conclusion(r), r.level === 3 ? '' : r.advice]
+                  .join(' ')
+                  .toLowerCase()
+                  .includes(q)
+            );
+      }
+      function resetPage() {
+        Object.assign(current(), { page: 1, top: 0, left: 0, open: 0 });
+      }
+      function taskRow(t) {
+        const latest = runs.find((r) => r.tid === t.id);
+        const active = t.status === '启用',
+          draft = t.status === '草稿';
+        return [
+          '<input type="checkbox" aria-label="选择 ' +
+            esc(t.name) +
+            '" data-check="' +
+            t.id +
+            '" ' +
+            (selected.has(t.id) ? 'checked' : '') +
+            (readonly ? ' disabled' : '') +
+            '>',
+          '<button class="ghost name" data-act="open" data-id="' +
+            t.id +
+            '">' +
+            icon('chevron-right') +
+            esc(t.name) +
+            '</button><div class="sub">' +
+            scopes[t.project] +
+            '</div>',
+          t.plan,
+          t.kind + ' · ' + t.count + ' 个',
+          '<span class="tag">' +
+            ['交易', '支付', '数据', '运维'][t.project] +
+            '</span><span class="tag">' +
+            (t.id % 3 ? '生产' : '核心') +
+            '</span>',
+          latest
+            ? '<span class="' +
+              (latest.failed ? 'red' : '') +
+              '">' +
+              stamp(latest.time).slice(5, 16) +
+              (latest.failed ? ' 失败' : '') +
+              '</span>'
+            : '暂无执行',
+          badge(t.status, active ? 'good' : draft ? 'info' : 'idle'),
+          '<div class="actions">' +
+            button('run', '手动执行', 'play', t.id, 'icon', readonly || draft) +
+            button('related', '查看事件', 'history', t.id) +
+            button('edit', '编辑任务', 'pencil', t.id, 'icon', readonly) +
+            button(
+              'toggle',
+              active ? '停用' : '启用',
+              'power',
+              t.id,
+              'icon',
+              readonly || draft
+            ) +
+            '</div>'
+        ];
+      }
+      function eventRow(r) {
+        return [
+          '<button class="icon" data-act="open" data-id="' +
+            r.id +
+            '" aria-label="展开报告">' +
+            icon('chevron-right') +
+            '</button>',
+          stamp(r.time).slice(5),
+          '<button class="ghost name" data-act="open" data-id="' +
+            r.id +
+            '">' +
+            esc(r.name) +
+            '</button>',
+          scopes[r.project],
+          r.trigger,
+          r.actor,
+          badge(levels[r.level], colors[r.level]),
+          r.duration + ' 秒',
+          r.unchecked ? '<span class="red">1 项</span>' : '无',
+          r.notify ? '已请求' : '<span class="muted">未请求</span>',
+          tasks.some((t) => t.id === r.tid)
+            ? button('locate', '查看任务', 'arrow-up-right', r.tid, 'link')
+            : '<small>任务已删除</small>'
+        ];
+      }
+      function detail(r) {
+        if (mode === 'tasks') {
+          const history = runs.filter((a) => a.tid === r.id).slice(0, 4);
+          return (
+            '<div class="report"><div class="row" style="justify-content:space-between"><h3>最近执行</h3>' +
+            button('related', '查看全部事件', 'history', r.id, 'link') +
+            '</div>' +
+            (history
+              .map(
+                (h) =>
+                  '<div class="history"><span>' +
+                  stamp(h.time) +
+                  '</span><span>' +
+                  h.actor +
+                  ' · ' +
+                  h.trigger +
+                  '</span><span>' +
+                  h.duration +
+                  ' 秒</span><span>' +
+                  (h.failed
+                    ? badge('执行失败', 'bad')
+                    : badge('成功 · ' + levels[h.level], colors[h.level])) +
+                  '</span>' +
+                  (h.failed
+                    ? '<small>资源采集超时</small>'
+                    : button(
+                        'report',
+                        '查看报告',
+                        'arrow-up-right',
+                        h.id,
+                        'link'
+                      )) +
+                  '</div>'
+              )
+              .join('') || '<p>该任务暂无执行记录。</p>') +
+            '</div>'
+          );
+        }
+        return (
+          '<div class="report"><h3>' +
+          esc(r.name) +
+          ' · 巡检报告</h3><p><b>核心结论　</b>' +
+          conclusion(r) +
+          '</p><p><b>采集范围　</b>' +
+          scopes[r.project] +
+          ' · ' +
+          r.kind +
+          '　' +
+          stamp(new Date(r.time - 15 * 60000)).slice(-8) +
+          ' 至 ' +
+          stamp(r.time).slice(-8) +
+          '</p><p><b>处置建议　</b>' +
+          (r.level === 3
+            ? '维持当前巡检频率，继续跟踪趋势。'
+            : r.advice + '。') +
+          '</p>' +
+          (r.unchecked
+            ? '<p><b>未核实项　</b>备用节点采集超时，本次结论仅覆盖可访问的实例。</p>'
+            : '') +
+          '<p class="muted">通知意向　' +
+          (r.notify
+            ? '已请求通知，达到任务设定的告警条件。'
+            : r.trigger === '手动'
+              ? '本次为手动执行，未投递通知。'
+              : '未请求通知，未达到任务设定的通知条件。') +
+          '</p></div>'
+        );
+      }
+      let shown = [];
+      function table() {
+        const s = current(),
+          task = mode === 'tasks',
+          rows = filtered(),
+          max = Math.max(1, Math.ceil(rows.length / s.size));
+        s.page = Math.min(max, Math.max(1, s.page));
+        shown = rows.slice((s.page - 1) * s.size, s.page * s.size);
+        const headers = task
+          ? [
+              '<input type="checkbox" aria-label="选择本页" id="checkall" ' +
+                (!shown.length || readonly ? 'disabled' : '') +
+                '>',
+              '任务名称',
+              '定时计划',
+              '巡检目标',
+              '标签',
+              '最近执行',
+              '状态',
+              '操作'
+            ]
+          : [
+              '',
+              '完成时间 ↓',
+              '任务名称',
+              '所属范围',
+              '触发方式',
+              '执行人',
+              '事件级别',
+              '执行耗时',
+              '未核实项',
+              '通知意向',
+              '操作'
+            ];
+        $('table').innerHTML =
+          '<thead><tr>' +
+          headers.map((x) => '<th>' + x + '</th>').join('') +
+          '</tr></thead><tbody>' +
+          shown
+            .map((r) => {
+              const open = s.open === r.id;
+              return (
+                '<tr class="data ' +
+                (open ? 'open' : '') +
+                '" data-row="' +
+                r.id +
+                '">' +
+                (task ? taskRow(r) : eventRow(r))
+                  .map((c) => '<td>' + c + '</td>')
+                  .join('') +
+                '</tr>' +
+                (open
+                  ? '<tr><td class="detail" colspan="' +
+                    headers.length +
+                    '">' +
+                    detail(r) +
+                    '</td></tr>'
+                  : '')
+              );
+            })
+            .join('') +
+          '</tbody>';
+        $$('.data [data-act="open"]').forEach((b) =>
+          b.setAttribute('aria-expanded', +b.dataset.id === s.open)
+        );
+        $('.empty').hidden = !!rows.length;
+        $('.empty').innerHTML =
+          '没有符合条件的' +
+          (task ? '任务' : '事件') +
+          '<button class="link" style="margin:10px auto" data-act="clear">清空筛选</button>';
+        $('.foot').innerHTML =
+          button('prev', '上一页', 'chevron-left', '', 'pager', s.page === 1) +
+          '<span>第 ' +
+          s.page +
+          (task ? ' / ' + max : '') +
+          ' 页' +
+          (task ? ' · 共 ' + rows.length + ' 项' : '') +
+          '</span><label>每页<select aria-label="每页条数">' +
+          [10, 20, 50]
+            .map(
+              (n) =>
+                '<option value="' +
+                n +
+                '" ' +
+                (s.size === n ? 'selected' : '') +
+                '>' +
+                n +
+                ' 条</option>'
+            )
+            .join('') +
+          '</select></label>' +
+          button(
+            'next',
+            '下一页',
+            'chevron-right',
+            '',
+            'pager',
+            s.page === max
+          );
+        $('.foot select').onchange = (e) => {
+          s.size = +e.target.value;
+          resetPage();
+          table();
+        };
+        if (task) checkState();
+        $('.scroll').scrollTop = s.top;
+        $('.scroll').scrollLeft = s.left;
+      }
+      function checkState() {
+        const count = shown.filter((t) => selected.has(t.id)).length;
+        $('#checkall').indeterminate = count > 0 && count < shown.length;
+        $('#checkall').checked = !!shown.length && count === shown.length;
+        $('[data-act="delete"]').disabled = readonly || !selected.size;
+      }
+      function paint() {
+        document.body.dataset.layout = layout;
+        $('#role').textContent = readonly ? '只读用户' : '管理员';
+        summary();
+        tools();
+        table();
+      }
+      function saveScroll() {
+        current().top = $('.scroll').scrollTop;
+        current().left = $('.scroll').scrollLeft;
+      }
+      function change(tab) {
+        saveScroll();
+        mode = tab;
+        if (tab === 'events') pending = [];
+        paint();
+      }
+      function jump(tab, id) {
+        saveScroll();
+        mode = tab;
+        if (tab === 'events') pending = [];
+        views[tab] = { ...state(), size: current().size, open: id };
+        const s = current();
+        s.page =
+          1 + Math.floor(filtered().findIndex((r) => r.id === id) / s.size);
+        paint();
+        const tr = $('tr.open');
+        if (tr)
+          $('.scroll').scrollTop +=
+            tr.getBoundingClientRect().top -
+            $('.scroll').getBoundingClientRect().top -
+            35;
+      }
+      $('#scope').onchange = () => {
+        selected.clear();
+        views = { tasks: state(), events: state() };
+        paint();
+      };
+      document.addEventListener('change', (e) => {
+        const item = e.target;
+        if (item.id === 'checkall' || item.dataset.check) {
+          const ids =
+            item.id === 'checkall'
+              ? shown.map((t) => t.id)
+              : [+item.dataset.check];
+          ids.forEach((id) =>
+            item.checked ? selected.add(id) : selected.delete(id)
+          );
+          $$('[data-check]').forEach(
+            (box) => (box.checked = selected.has(+box.dataset.check))
+          );
+          checkState();
+        }
+      });
+
+      const dlg = $('dialog'),
+        form = $('#dialogform');
+      function modal(title, body, submit, label = '确定') {
+        form.innerHTML =
+          '<div class="row"><h2>' +
+          title +
+          '</h2>' +
+          button('close', '关闭', 'x') +
+          '</div>' +
+          body +
+          '<footer><button type="button" data-act="close">取消</button><button class="primary">' +
+          label +
+          '</button></footer>';
+        form.onsubmit = (e) => {
+          e.preventDefault();
+          saveScroll();
+          if (submit(new FormData(form)) !== false) {
+            dlg.close();
+            paint();
+          }
+        };
+        dlg.showModal();
+      }
+      const opts = (values, active) =>
+        values
+          .map(
+            (s, i) =>
+              '<option value="' +
+              i +
+              '" ' +
+              (i === active ? 'selected' : '') +
+              '>' +
+              s +
+              '</option>'
+          )
+          .join('');
+      function edit(t) {
+        modal(
+          t ? '编辑巡检任务' : '新增巡检任务',
+          '<label>任务名称<input required maxlength="48" name="title" value="' +
+            esc(t?.name || '') +
+            '"></label><label>所属项目<select name="scope" ' +
+            (t ? 'disabled' : '') +
+            '>' +
+            opts(scopes, t?.project ?? Math.max(0, +$('#scope').value - 1)) +
+            '</select></label><label>目标类型<select name="kind">' +
+            opts(
+              definitions
+                .map((d) => d[2])
+                .filter((v, i, a) => a.indexOf(v) === i),
+              [...new Set(definitions.map((d) => d[2]))].indexOf(t?.kind)
+            ) +
+            '</select></label><label>定时计划<select name="plan">' +
+            opts(plans, plans.indexOf(t?.plan)) +
+            '</select></label><small>仅修改本次预览中的示例任务。</small>',
+          (f) => {
+            const name = f.get('title').trim();
+            if (!name) {
+              form.elements.title.focus();
+              return false;
+            }
+            const kind = form.elements.kind.selectedOptions[0].textContent;
+            const [, , , metric, abnormal, normal, limit, advice] =
+              definitions.find((d) => d[2] === kind);
+            const v = {
+              name,
+              kind,
+              metric,
+              abnormal,
+              normal,
+              limit,
+              advice,
+              plan: plans[+f.get('plan')]
+            };
+            if (t)
+              Object.assign(t, v, {
+                status: t.status === '草稿' ? '启用' : t.status
+              });
+            else {
+              tasks.unshift({
+                ...v,
+                id: nextID++,
+                count: 1,
+                status: '启用',
+                project: +f.get('scope')
+              });
+              views.tasks = state();
+            }
+            toast('示例任务已保存');
+          },
+          '保存'
+        );
+      }
+      function range() {
+        const s = current(),
+          dateInput = (d) => date(d) + 'T' + d.toTimeString().slice(0, 5);
+        modal(
+          '选择时间范围',
+          '<div class="options">' +
+            [
+              '不限时间',
+              '近 15 分钟',
+              '近 1 小时',
+              '近 6 小时',
+              '近 24 小时',
+              '近 7 天',
+              '近 30 天'
+            ]
+              .map(
+                (v, i) =>
+                  '<button type="button" data-act="quick" data-id="' +
+                  i +
+                  '">' +
+                  v +
+                  '</button>'
+              )
+              .join('') +
+            '</div><label>起始时间<input type="datetime-local" name="start" required value="' +
+            dateInput(s.time?.start || new Date(now - 86400000)) +
+            '"></label><label>结束时间<input type="datetime-local" name="end" required value="' +
+            dateInput(s.time?.end || new Date()) +
+            '"></label><small id="hint">按本地时间筛选事件完成时间。</small>',
+          (f) => {
+            const start = new Date(f.get('start')),
+              end = new Date(+new Date(f.get('end')) + 59999);
+            if (start > end) {
+              $('#hint').textContent = '结束时间应晚于起始时间';
+              return false;
+            }
+            s.time = {
+              start,
+              end,
+              label:
+                stamp(start).slice(5, 16) + ' 至 ' + stamp(end).slice(5, 16)
+            };
+            resetPage();
+          },
+          '应用'
+        );
+      }
+      function settings() {
+        modal(
+          '设计预览',
+          '<label>工作区布局<select id="layout" name="layout">' +
+            opts(
+              ['A · 同行页签（推荐）', 'B · 分行筛选', 'C · 左侧导航'],
+              ['inline', 'stack', 'rail'].indexOf(layout)
+            ) +
+            '</select></label><p id="trade" class="muted"></p><label>操作权限<select name="role">' +
+            opts(['管理员', '只读用户'], +readonly) +
+            '</select></label><p class="muted">当前为离线示例。刷新浏览器可恢复初始数据。</p>',
+          (f) => {
+            layout = ['inline', 'stack', 'rail'][+f.get('layout')];
+            readonly = !!+f.get('role');
+            selected.clear();
+          },
+          '应用'
+        );
+        $('#layout').onchange = () =>
+          ($('#trade').textContent =
+            [
+              '页签与操作区共用一行，适合浏览长列表。窄屏下筛选项自动换行。',
+              '页签独占首行，搜索和时间筛选更宽，适合反复查询，表格可见行数较少。',
+              '左侧固定切换入口，适合宽屏并行查阅，表格可用宽度减少。手机端恢复顶部切换。'
+            ][+$('#layout').value] + ' 可用键盘选择页签和展开行。');
+        $('#layout').onchange();
+      }
+      document.addEventListener('click', (e) => {
+        if (e.target.closest('input,select,label')) return;
+        const b = e.target.closest('[data-act]'),
+          row = e.target.closest('[data-row]');
+        if (!b && !row) return;
+        const act = b?.dataset.act || 'open',
+          id = Number(b?.dataset.id || row?.dataset.row || 0);
+        const s = current(),
+          t = tasks.find((x) => x.id === id);
+        saveScroll();
+        switch (act) {
+          case 'settings':
+            return settings();
+          case 'close':
+            return dlg.close();
+          case 'tasks':
+          case 'events':
+            return change(act);
+          case 'open':
+            s.open = s.open === id ? 0 : id;
+            table();
+            $('tr[data-row="' + id + '"] .name')?.focus({
+              preventScroll: true
+            });
+            return;
+          case 'refresh':
+            toast('已刷新示例数据');
+            break;
+          case 'clear':
+            views[mode] = state();
+            break;
+          case 'all':
+            mode = 'tasks';
+            views.tasks = state();
+            break;
+          case 'today':
+            mode = 'events';
+            views.events = {
+              ...state(),
+              time: {
+                label: '今日',
+                start: new Date(date(new Date()) + 'T00:00:00'),
+                end: new Date(date(new Date()) + 'T23:59:59.999')
+              }
+            };
+            break;
+          case 'related':
+            mode = 'events';
+            views.events = { ...state(), tid: id };
+            break;
+          case 'report':
+            return jump('events', id);
+          case 'locate':
+            return jump('tasks', id);
+          case 'unlink':
+            s.tid = 0;
+            resetPage();
+            break;
+          case 'level':
+            s.levels = s.levels.includes(id)
+              ? s.levels.filter((n) => n !== id)
+              : [...s.levels, id];
+            resetPage();
+            break;
+          case 'prev':
+          case 'next':
+            s.page += act === 'prev' ? -1 : 1;
+            s.top = 0;
+            s.open = 0;
+            break;
+          case 'range':
+            return range();
+          case 'quick':
+            dlg.close();
+            s.time = id
+              ? {
+                  label: b.textContent,
+                  start: new Date(
+                    Date.now() -
+                      [0, 15, 60, 360, 1440, 10080, 43200][id] * 60000
+                  ),
+                  end: new Date()
+                }
+              : null;
+            resetPage();
+            break;
+          case 'edit':
+          case 'add':
+            return edit(t);
+          case 'delete':
+            return modal(
+              '删除 ' + selected.size + ' 个示例任务',
+              '<p>已产生的巡检事件将保留。</p>',
+              () => {
+                tasks = tasks.filter((a) => !selected.has(a.id));
+                selected.clear();
+                resetPage();
+              },
+              '确认删除'
+            );
+          case 'toggle':
+            t.status = t.status === '启用' ? '停用' : '启用';
+            break;
+          case 'run': {
+            const r = record(t, new Date(), 3, '手动');
+            runs.unshift(r);
+            pending.push(r);
+            s.open = t.id;
+            toast('模拟执行完成，已生成新事件');
+            break;
+          }
+        }
+        if (mode === 'events') {
+          pending = [];
+        }
+        paint();
+      });
+      $('.tabs').onkeydown = (e) => {
+        if (['ArrowRight', 'ArrowLeft'].includes(e.key)) {
+          e.preventDefault();
+          change(mode === 'tasks' ? 'events' : 'tasks');
+          $('.tabs [aria-selected=true]').focus();
+        }
+      };
+      paint();
+    </script>
+  </body>
+</html>

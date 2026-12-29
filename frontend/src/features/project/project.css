@@ -84,15 +84,8 @@
 
 .project-page-heading-icon,
 .project-heading-back {
-  display: grid;
-  place-items: center;
   width: 44px;
   height: 44px;
-  flex: none;
-  color: var(--theme-fg-muted);
-  background: var(--theme-bg-selected);
-  border: 1px solid var(--theme-border);
-  border-radius: 6px;
 }
 
 .resource-map-header h1,
@@ -1170,6 +1163,7 @@
 
 .team-mark,
 .project-heading-icon,
+.project-page-heading-icon,
 .project-heading-back,
 .project-card-icon {
   display: grid;
@@ -1569,33 +1563,8 @@
 }
 
 .workspace-stats {
-  display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 9px;
-  margin-bottom: 23px;
-}
-
-.workspace-stat {
-  min-width: 0;
-  padding: 13px 15px;
-  background: var(--theme-bg-raised);
-  border: 1px solid var(--theme-border);
-  border-radius: 5px;
-}
-
-.workspace-stat span,
-.workspace-stat small {
-  display: block;
-  color: var(--theme-fg-muted);
-  font-size: 11px;
-}
-
-.workspace-stat strong {
-  display: block;
-  margin: 6px 0 4px;
-  color: var(--theme-fg-strong);
-  font-size: 24px;
-  line-height: 1;
+  margin-bottom: var(--summary-content-gap);
 }
 
 .resource-map-columns {
@@ -1639,6 +1608,11 @@
   flex: 0 0 auto;
   flex-wrap: nowrap;
   justify-content: flex-end;
+  white-space: nowrap;
+}
+
+.project-application-count {
+  margin: 0;
   white-space: nowrap;
 }
 
@@ -1887,11 +1861,12 @@
 
 @media (max-width: 560px) {
   .project-area-toolbar {
+    flex-wrap: wrap;
     gap: 5px;
+    padding-bottom: 8px;
   }
   .project-area-tabs {
-    flex-basis: 142px;
-    width: 142px;
+    flex-basis: 100%;
   }
   .project-area-tabs button {
     gap: 4px;
@@ -1902,9 +1877,6 @@
   }
   .project-area-actions {
     gap: 3px;
-  }
-  .project-area-actions > .muted {
-    display: none;
   }
   .project-area-actions > button {
     width: 30px;
@@ -2629,7 +2601,6 @@
   }
 
   .project-card-grid,
-  .workspace-stats,
   .map-side-column {
     grid-template-columns: 1fr;
   }
@@ -2662,10 +2633,6 @@
 
   .project-card-secondary-metrics > span:last-child {
     padding-bottom: 0;
-  }
-
-  .workspace-stat strong {
-    font-size: 20px;
   }
 
   .application-card-head {

@@ -71,7 +71,7 @@
   let editingRuleId = '';
   let ruleName = '';
   let ruleConditions: InspectionRuleCondition[] = [];
-  let ruleConditionMatch: 'all' | 'any' = 'all';
+
   let ruleActiveStart = '';
   let ruleActiveEnd = '';
   let ruleActiveDays: InspectionNotificationRule['active_days'] = [
@@ -81,15 +81,13 @@
     'specific_date'
   ];
   let ruleActiveDatesText = '';
-  let rulePriority = 0;
+
   const defaultSubject = 'OpsSeek 巡检 · {{task}} · {{level}}';
   const defaultBody =
     '# {{task}} · {{level}}\n\n{{content}}\n\n未核实项\n{{unchecked}}';
-  let ruleSubjectTemplate = defaultSubject;
-  let ruleBodyTemplate = defaultBody;
-  let ruleChannelIds: string[] = [];
   let ruleChannelTemplates: InspectionNotificationRule['channel_templates'] =
     [];
+  $: ruleChannelIds = ruleChannelTemplates.map((route) => route.channel_id);
   import { fieldLabels } from '../inspection/inspectionEvent';
   const fieldOptions = Object.entries(fieldLabels).map(([value, label]) => ({
     value,
@@ -303,15 +301,11 @@
     editingRuleId = '';
     ruleName = '';
     ruleConditions = [];
-    ruleConditionMatch = 'all';
+
     ruleActiveStart = '';
     ruleActiveEnd = '';
     ruleActiveDays = ['workday', 'non_workday', 'holiday', 'specific_date'];
     ruleActiveDatesText = '';
-    rulePriority = 0;
-    ruleSubjectTemplate = defaultSubject;
-    ruleBodyTemplate = defaultBody;
-    ruleChannelIds = [];
     ruleChannelTemplates = [];
   }
   function editRule(rule: InspectionNotificationRule) {
@@ -321,15 +315,11 @@
       ...condition,
       values: [...condition.values]
     }));
-    ruleConditionMatch = rule.condition_match;
+
     ruleActiveStart = rule.active_start ?? '';
     ruleActiveEnd = rule.active_end ?? '';
     ruleActiveDays = [...(rule.active_days ?? [])];
     ruleActiveDatesText = (rule.active_dates ?? []).join(', ');
-    rulePriority = rule.priority;
-    ruleSubjectTemplate = rule.subject_template;
-    ruleBodyTemplate = rule.body_template;
-    ruleChannelIds = [...rule.channel_ids];
     ruleChannelTemplates = rule.channel_templates.map((item) => ({ ...item }));
     ruleDialogOpen = true;
   }
@@ -348,13 +338,12 @@
     return `${field} ${opLabels[condition.operator]} ${condition.values.join('、')}`;
   }
   function updateRuleChannels(nextIDs: string[]) {
-    ruleChannelIds = nextIDs;
     ruleChannelTemplates = nextIDs.map(
       (channelID) =>
         ruleChannelTemplates.find((item) => item.channel_id === channelID) ?? {
           channel_id: channelID,
-          subject_template: ruleSubjectTemplate,
-          body_template: ruleBodyTemplate,
+          subject_template: defaultSubject,
+          body_template: defaultBody,
           body_format: 'markdown'
         }
     );
@@ -505,7 +494,7 @@
         name: ruleName.trim(),
         status,
         conditions: ruleConditions,
-        condition_match: ruleConditionMatch,
+
         active_days: ruleActiveDays,
         active_dates: ruleActiveDatesText
           .split(',')
@@ -513,10 +502,6 @@
           .filter(Boolean),
         active_start: ruleActiveStart,
         active_end: ruleActiveEnd,
-        priority: Number(rulePriority),
-        subject_template: ruleSubjectTemplate,
-        body_template: ruleBodyTemplate,
-        channel_ids: ruleChannelIds,
         channel_templates: ruleChannelTemplates
       };
       const saved = editingRuleId
@@ -677,7 +662,7 @@
           <RefreshCw class="spin" size={22} /><span>正在读取通知通道。</span>
         </div>
       {:else}
-        <div class="channel-list">
+        <div class="channel-list compact-scrollbar">
           {#each visibleChannels as channel (channel.id)}
             <article class="channel-row">
               <span class="channel-icon"><Bell size={17} /></span>
@@ -772,13 +757,6 @@
                 maxlength={120}
               /></FormField
             >
-            <FormField label="优先级"
-              ><TextInput
-                type="number"
-                bind:value={rulePriority}
-                ariaLabel="规则优先级"
-              /></FormField
-            >
           </div>
           <fieldset>
             <legend>
@@ -816,7 +794,10 @@
                         operator: 'equals',
                         value_match: 'any'
                       })}
-                    options={fieldOptions}
+                    options={fieldOptions.filter(
+                      ({ value }) =>
+                        !['notify', 'status', 'trigger'].includes(value)
+                    )}
                     ariaLabel="条件字段"
                   />
                   {#if condition.field === 'labels'}<TextInput
@@ -1062,6 +1043,7 @@
           >
         </div>{:else}<ExpandableTable
           columns={ruleColumns}
+          fillPanel
           rows={rules}
           selectable
           expandable
@@ -1115,7 +1097,7 @@
                 ? `${rule.active_start}–${rule.active_end}（运行环境时区）`
                 : '全天生效'}
             {:else if column.key === 'channels'}
-              {rule.channel_ids.length} 个通道
+              {rule.channel_templates.length} 个通道
             {:else if column.key === 'status'}
               <span
                 class="channel-status"
@@ -1281,28 +1263,20 @@
 
 <style>
   .notification-page {
-    display: grid;
-    gap: 14px;
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
+    gap: var(--summary-content-gap);
     min-width: 0;
     padding-top: var(--page-content-top-gap);
-  }
-  @media (width > 960px) {
-    :global(.main-content):has(> .notification-page) {
-      display: grid;
-      grid-template-rows: auto minmax(0, 1fr);
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .notification-page {
-      grid-template-rows: auto minmax(300px, 1fr);
-    }
-    .notification-workspace {
-      grid-template-rows: minmax(0, 1fr);
-    }
   }
 
   .notification-workspace {
     min-width: 0;
+    flex: 1 0 180px;
+    min-height: 180px;
     display: grid;
+    grid-template-rows: minmax(0, 1fr);
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
   }
@@ -1340,7 +1314,6 @@
     display: grid;
     gap: 0.6rem;
     overflow-y: auto;
-    scrollbar-width: thin;
   }
   .channel-row {
     display: grid;
@@ -1366,13 +1339,6 @@
   .notification-rule-panel :global(.pagination) {
     margin-top: auto;
     flex: none;
-  }
-  .notification-rule-panel :global(.expandable-table-container) {
-    min-height: 0;
-  }
-  .notification-rule-panel :global(.expandable-table-scroll) {
-    max-height: 100%;
-    scrollbar-width: thin;
   }
   .notification-rule-panel :global(.expandable-table thead th) {
     position: sticky;
@@ -1587,14 +1553,27 @@
     .notification-summary {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .channel-list {
-      max-height: 50dvh;
-    }
     .notification-rule-panel {
       grid-column: auto;
     }
     .notification-workspace {
       grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: repeat(2, minmax(0, 1fr));
+      flex-basis: 390px;
+      min-height: 390px;
+    }
+  }
+  @media (720px < width <= 960px) and (height < 760px) {
+    .notification-summary {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+  @container (width < 420px) {
+    .notification-rule-panel .notification-heading-copy {
+      flex-basis: auto;
+    }
+    .notification-heading-copy h2 small {
+      display: none;
     }
   }
   @media (max-width: 720px) {

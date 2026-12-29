@@ -153,10 +153,26 @@ func observabilityListFilter(r *http.Request) (observability.ListFilter, error) 
 		}
 		filter.Kinds = append(filter.Kinds, kind)
 	}
+	period, err := parseTimeRange(r)
+	if err != nil {
+		return observability.ListFilter{}, err
+	}
+	filter.From, filter.To, filter.Recent = period.From, period.To, period.Recent
+	return filter, nil
+}
+
+type requestTimeRange struct {
+	From, To *time.Time
+	Recent   time.Duration
+}
+
+func parseTimeRange(r *http.Request) (requestTimeRange, error) {
+	query := r.URL.Query()
+	var filter requestTimeRange
 	if query.Has("recent_seconds") {
 		seconds, err := strconv.ParseUint(query.Get("recent_seconds"), 10, 32)
 		if err != nil || seconds == 0 || query.Has("from") || query.Has("to") {
-			return observability.ListFilter{}, errors.New("recent_seconds must be a positive 32-bit integer and cannot be combined with from or to")
+			return requestTimeRange{}, errors.New("recent_seconds must be a positive 32-bit integer and cannot be combined with from or to")
 		}
 		filter.Recent = time.Duration(seconds) * time.Second
 		return filter, nil
@@ -175,7 +191,7 @@ func observabilityListFilter(r *http.Request) (observability.ListFilter, error) 
 		}
 		date, err := time.Parse(layout, item.value)
 		if err != nil {
-			return observability.ListFilter{}, errors.New(item.name + " must be an RFC3339 timestamp or YYYY-MM-DD date")
+			return requestTimeRange{}, errors.New(item.name + " must be an RFC3339 timestamp or YYYY-MM-DD date")
 		}
 		date = date.Truncate(time.Second)
 		if item.name == "to" {
@@ -184,7 +200,7 @@ func observabilityListFilter(r *http.Request) (observability.ListFilter, error) 
 		*item.target = &date
 	}
 	if filter.From != nil && filter.To != nil && !filter.From.Before(*filter.To) {
-		return observability.ListFilter{}, errors.New("from must not be after to")
+		return requestTimeRange{}, errors.New("from must not be after to")
 	}
 	return filter, nil
 }

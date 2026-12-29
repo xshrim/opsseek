@@ -23,6 +23,7 @@
     "@codemirror/commands": "^6.11.2",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.5",
+    "@iconify-icons/mingcute": "2.0.2",
     "@iconify-icons/thesvg": "2.0.6",
     "@iconify/svelte": "5.2.2",
     "highlight.js": "^11.12.0",

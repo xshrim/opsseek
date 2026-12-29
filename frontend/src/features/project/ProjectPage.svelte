@@ -400,7 +400,7 @@
   $: visibleWorkspaceEvents = (workspace?.events ?? []).filter(
     (event) =>
       !inspectedResourceIDSet ||
-      inspectedResourceIDSet.has(event.target_resource_id)
+      event.target_resource_ids.some((id) => inspectedResourceIDSet?.has(id))
   );
   $: {
     const latest = new globalThis.Map<string, InspectionRun>();
@@ -454,20 +454,20 @@
   );
   $: applicationEventCounts = Object.fromEntries(
     (workspace?.applications ?? []).map((application) => {
+      const resourceIDs = new Set(applicationResourceIDs(application));
       return [
         application.id,
-        applicationResourceIDs(application).reduce(
-          (total, id) => total + (resourceEventCounts[id] ?? 0),
-          0
-        )
+        (workspace?.events ?? []).filter((event) =>
+          event.target_resource_ids.some((id) => resourceIDs.has(id))
+        ).length
       ];
     })
   );
   $: resourceEventCounts = (workspace?.events ?? []).reduce<
     Record<string, number>
   >((counts, event) => {
-    counts[event.target_resource_id] =
-      (counts[event.target_resource_id] ?? 0) + 1;
+    for (const id of event.target_resource_ids)
+      counts[id] = (counts[id] ?? 0) + 1;
     return counts;
   }, {});
   $: normalizedProjectSearch = freeSearchQuery(
@@ -1491,7 +1491,7 @@
     <header class="resource-map-header project-overview-header">
       <div class="project-page-heading">
         <span class="project-page-heading-icon" aria-hidden="true"
-          ><Map size={19} /></span
+          ><Map size={18} /></span
         >
         <div>
           <h2><strong>项目全景图</strong><small>PROJECT OVERVIEW</small></h2>
@@ -1789,15 +1789,15 @@
         >
       </div>
     </header>
-    <div class="workspace-stats">
-      {#each [['应用', workspace?.summary.applications ?? 0, '应用和服务'], ['实例', workspace?.summary.instances ?? 0, '运行中的实例'], ['资源', workspace?.summary.resources ?? 0, '当前项目可见范围'], ['关联', workspace?.summary.dependencies ?? 0, '暂未配置'], ['事件', workspace?.summary.events ?? 0, '待处理信号']] as stat}<div
-          class="workspace-stat"
-        >
+    <section class="workspace-stats summary-grid" aria-label="项目统计">
+      {#each [['应用', workspace?.summary.applications ?? 0, '应用和服务'], ['实例', workspace?.summary.instances ?? 0, '运行中的实例'], ['资源', workspace?.summary.resources ?? 0, '当前项目可见范围'], ['关联', workspace?.summary.dependencies ?? 0, '暂未配置'], ['事件', workspace?.summary.events ?? 0, '最近 200 条关注事项']] as stat}
+        <article>
           <span>{stat[0]}</span><strong>{stat[1]}</strong><small
             >{stat[2]}</small
           >
-        </div>{/each}
-    </div>
+        </article>
+      {/each}
+    </section>
     <div class="resource-map-columns">
       <section class="panel project-applications-area map-main-column">
         <div class="project-area-toolbar">
@@ -1819,6 +1819,9 @@
               <Network size={16} />拓扑
             </button>
           </div>
+          <span class="muted project-application-count"
+            >{visibleWorkspaceApplications.length} 个应用</span
+          >
           <div class="project-area-search-wrap">
             <SearchInput
               bind:value={workspaceSearch}
@@ -1832,9 +1835,6 @@
             />
           </div>
           <div class="section-heading-actions project-area-actions">
-            <span class="muted"
-              >{visibleWorkspaceApplications.length} 个应用</span
-            >
             {#if projectAreaTab === 'applications'}
               <button
                 class="secondary"

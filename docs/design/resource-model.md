@@ -25,7 +25,7 @@ projects(id, scope_id, platform_id, team_id, name, description, icon, labels, im
 applications(id, project_id, name, description, runtime_kind, critical, technical_owner_ids, operations_owner_ids)
 ```
 
-`Scope` 是统一的权限和资源归属节点，平台、团队、项目是它的三种业务表现。资源、角色绑定、巡检策略、诊断会话和审计记录统一引用 `scope_id`，不再分别保存多态组织外键。
+`Scope` 是统一的权限和资源归属节点，平台、团队、项目是它的三种业务表现。资源、角色绑定、巡检任务、诊断会话和审计记录统一引用 `scope_id`，不再分别保存多态组织外键。
 
 ### 对象身份字段
 

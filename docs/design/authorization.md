@@ -108,7 +108,7 @@ audit:read
 | `expert:read` / `expert:manage` / `expert:use` | 查看、管理和使用独立 Expert |
 | `diagnosis:start` | 启动 诊断 |
 | `diagnosis:read` | 查看诊断记录和结果 |
-| `inspection:manage` | 管理巡检策略 |
+| `inspection:manage` | 管理巡检任务 |
 | `inspection:execute` | 执行巡检 |
 | `audit:read` | 查看审计日志 |
 
@@ -128,7 +128,7 @@ resource_role_permissions(role_id, permission)
 resource_role_bindings(id, subject_type, subject_id, role_id, resource_id)
 ```
 
-`scope_id` 指向统一 Scope 树。角色绑定、资源、诊断会话和巡检策略使用同一种祖先关系判断，不分别实现三套鉴权逻辑。
+`scope_id` 指向统一 Scope 树。角色绑定、资源、诊断会话和巡检任务使用同一种祖先关系判断，不分别实现三套鉴权逻辑。
 
 资源读取与操作的最终过滤结果是“Scope 角色允许的全部资源”与“资源角色显式允许的资源”的并集。平台、团队和项目观察员默认只能读取自己可见的资源：平台资源向团队和项目可见，团队资源向项目可见；观察员不因可见而自动获得 `resource:use`。只有对具体资源追加 `ResourceViewer`、`ResourceOperator` 或 `ResourceAdmin` 后，主体才获得该资源对应的附加权限。观察员可追加自己可见范围内的资源，包括来自上级 Scope 的资源；服务端要求目标主体在与资源存在祖先/后代关系的 Scope 上拥有对应的 `PlatformViewer`、`TeamViewer` 或 `ProjectViewer`。
 

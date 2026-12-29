@@ -65,7 +65,7 @@ func TestInspectionDebugLiveProgress(t *testing.T) {
 	}
 	store := inspection.NewStore(pool)
 	service := inspection.NewService(store, nil)
-	task := inspection.Task{Name: "调试", CreatedBy: "actor", ScopeID: scope, Timeout: 120 * time.Second}
+	task := inspection.Task{Name: "调试", CreatedBy: "actor", ScopeID: scope, TimeoutSeconds: 120}
 	task.ProviderID, task.ModelName = "channel", "debug-model"
 	task.TargetResourceIDs = []string{target}
 	id, err := store.CreateManualRun(ctx, task, time.Now())
@@ -94,8 +94,8 @@ func TestInspectionDebugLiveProgress(t *testing.T) {
 			t.Errorf("model snapshot = %+v", snapshot)
 		}
 		deadline, ok := ctx.Deadline()
-		if !ok || time.Until(deadline) < 110*time.Second || snapshot.Timeout != task.Timeout || len(targets) != 1 {
-			t.Errorf("deadline %v timeout %v targets %v", deadline, snapshot.Timeout, targets)
+		if !ok || time.Until(deadline) < 110*time.Second || snapshot.Timeout() != task.Timeout() || len(targets) != 1 {
+			t.Errorf("deadline %v timeout %v targets %v", deadline, snapshot.Timeout(), targets)
 		}
 		execution := engine.AttemptExecutionID("inspection", run.ID, run.Attempt, "report", 1)
 		events := engine.NewPostgresStore(pool)
@@ -124,6 +124,11 @@ func TestInspectionDebugLiveProgress(t *testing.T) {
 		next, errNext := service.DebugProgress(user, scope, id, "actor", delta.Cursor)
 		if errNext != nil || len(next.Steps) != 1 || next.Steps[0].Type != "report" || next.Steps[0].Text != "数据库\n正常一" {
 			t.Fatalf("changed draft: %+v %v", next, errNext)
+		}
+		restarted := inspection.NewService(inspection.NewStore(pool), nil)
+		replayed, replayErr := restarted.DebugProgress(user, scope, id, "actor", delta.Cursor)
+		if replayErr != nil || len(replayed.Steps) != 1 || replayed.Steps[0].Text != next.Steps[0].Text || replayed.Cursor != next.Cursor {
+			t.Fatalf("draft on a different replica: %+v %v", replayed, replayErr)
 		}
 		body, _ := json.Marshal(p)
 		if err != nil || p.Status != "running" || len(p.Steps) != 5 || p.Steps[4].Text != "数据库\n正常" || strings.Contains(string(body), "private") || p.Steps[1].CallID != "db1" || !strings.Contains(p.Steps[1].Input, "db") || !strings.Contains(p.Steps[2].Output, "ready") || p.Steps[2].Duration == nil || *p.Steps[2].Duration != 23 {

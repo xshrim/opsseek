@@ -13,13 +13,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"opsseek/backend/authorization"
+	"opsseek/backend/engine"
 
 	"opsseek/backend/pagination"
 )
 
 type Store interface {
 	serviceStore
-	ResolveTargets(context.Context, Task) ([]string, error)
 	ScheduleDue(context.Context, time.Time) (int, error)
 	ClaimJob(context.Context, string, string, time.Duration) (Job, bool, error)
 	Heartbeat(context.Context, Job, time.Duration) (bool, error)
@@ -31,7 +31,10 @@ type Store interface {
 	FinishNotification(context.Context, NotificationJob, string, error) error
 }
 
-type store struct{ pool *pgxpool.Pool }
+type store struct {
+	pool     *pgxpool.Pool
+	previews draftCache
+}
 
 func NewStore(pool *pgxpool.Pool) Store { return &store{pool: pool} }
 
@@ -92,7 +95,7 @@ func (s *store) saveTask(ctx context.Context, input Task, actorID string, update
 	args := []any{
 		input.ScopeID, input.Name, input.Description, input.Cron, input.Status, labels,
 		input.ExpertID, input.ExpertVersionID, input.ExpertGroupID, input.ExpertGroupVersionID, input.SkillID, input.SkillVersionID,
-		int(input.Timeout.Seconds()), input.Retries, input.MaxToolCalls, input.MaxTokens, actorID, nextRunAt, input.ProviderID, input.ModelName}
+		input.TimeoutSeconds, input.Retries, input.MaxToolCalls, input.MaxTokens, actorID, nextRunAt, input.ProviderID, input.ModelName}
 	if update {
 		args = append(args, input.ID, input.Revision)
 	}
@@ -140,6 +143,10 @@ func likePattern(value string) string {
 	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(value) + "%"
 }
 
+const latestTaskRun = `(SELECT jsonb_build_object('id',r.id,'window_start',r.window_start,'status',r.status)
+ FROM inspection_runs r WHERE r.scope_id=task.scope_id AND r.task_id=task.id AND r.trigger<>'debug'
+ ORDER BY r.window_start DESC,r.id DESC LIMIT 1)`
+
 func (s *store) ListTasksPage(ctx context.Context, scopeID string, filter TaskFilter, page, pageSize int) (Page[Task], error) {
 	if page < 1 || pageSize < 1 || pageSize > pagination.MaxLimit {
 		return Page[Task]{}, invalid("page must be positive and page_size must be between 1 and 200")
@@ -147,6 +154,10 @@ func (s *store) ListTasksPage(ctx context.Context, scopeID string, filter TaskFi
 	cte, allowed := visibleInspectionScopes(ctx, 2)
 	where := ` FROM inspection_tasks task WHERE task.scope_id IN (SELECT id FROM visible_scopes) AND task.deleted_at IS NULL`
 	args := []any{scopeID, allowed}
+	if filter.TaskID != "" {
+		args = append(args, filter.TaskID)
+		where += fmt.Sprintf(" AND task.id=$%d", len(args))
+	}
 	const targetMatch = `EXISTS (SELECT 1 FROM inspection_task_targets t WHERE t.task_id=task.id AND coalesce(t.resource_id,t.scope_id,t.application_id) ILIKE $%[1]d)`
 	add := func(value, condition string) {
 		if value = strings.TrimSpace(value); value != "" {
@@ -169,12 +180,17 @@ func (s *store) ListTasksPage(ctx context.Context, scopeID string, filter TaskFi
 		if err := tx.QueryRow(ctx, cte+"SELECT count(*)"+where, args...).Scan(&result.Total); err != nil {
 			return err
 		}
-		query := cte + "SELECT " + taskSelectFields + where + " ORDER BY task.created_at DESC,task.id" + fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
+		query := cte + "SELECT " + taskSelectFields + "," + latestTaskRun + where + " ORDER BY task.created_at DESC,task.id" + fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
 		rows, err := tx.Query(ctx, query, append(args, pageSize, (page-1)*pageSize)...)
 		if err != nil {
 			return err
 		}
-		result.Items, err = collectTasks(rows)
+		result.Items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Task, error) {
+			var latest *TaskRunSummary
+			task, err := scanTask(row, &latest)
+			task.LastRun = latest
+			return task, err
+		})
 		return err
 	})
 	if err != nil {
@@ -198,14 +214,12 @@ func (s *store) GetTask(ctx context.Context, scopeID, taskID string) (Task, erro
 	return item, nil
 }
 
-func scanTask(row pgx.Row) (Task, error) {
+func scanTask(row pgx.Row, extra ...any) (Task, error) {
 	var item Task
-	var seconds int
-	if err := row.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Description, &item.Cron, &item.ProviderID, &item.ModelName, &item.Status, &item.Labels, &item.ExpertID, &item.ExpertVersionID, &item.ExpertGroupID, &item.ExpertGroupVersionID, &item.SkillID, &item.SkillVersionID, &seconds, &item.Retries, &item.MaxToolCalls, &item.MaxTokens, &item.CreatedBy, &item.UpdatedBy, &item.Revision, &item.TargetScopeIDs, &item.TargetResourceIDs, &item.TargetApplicationIDs); err != nil {
+	fields := []any{&item.ID, &item.ScopeID, &item.Name, &item.Description, &item.Cron, &item.ProviderID, &item.ModelName, &item.Status, &item.Labels, &item.ExpertID, &item.ExpertVersionID, &item.ExpertGroupID, &item.ExpertGroupVersionID, &item.SkillID, &item.SkillVersionID, &item.TimeoutSeconds, &item.Retries, &item.MaxToolCalls, &item.MaxTokens, &item.CreatedBy, &item.UpdatedBy, &item.Revision, &item.TargetScopeIDs, &item.TargetResourceIDs, &item.TargetApplicationIDs}
+	if err := row.Scan(append(fields, extra...)...); err != nil {
 		return Task{}, err
 	}
-	item.Timeout = time.Duration(seconds) * time.Second
-	item.TimeoutSeconds = seconds
 	return item, nil
 }
 
@@ -258,11 +272,11 @@ func errorText(err error) string {
 	if err == nil {
 		return ""
 	}
-	text := strings.TrimSpace(err.Error())
+	text := engine.SafeDisplayText(strings.TrimSpace(strings.ReplaceAll(err.Error(), "\x00", "")))
 	if len(text) > 2000 {
 		text = text[:2000]
 	}
-	return text
+	return strings.ToValidUTF8(text, "")
 }
 func mapError(err error) error {
 	if err == nil {

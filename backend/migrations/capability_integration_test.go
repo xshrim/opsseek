@@ -237,7 +237,7 @@ func TestInspectionDeletePreservesRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := inspection.NewStore(pool)
-	task, err := store.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "任务", Description: "测试", Cron: "* * * * *", Status: inspection.TaskActive, ProviderID: "channel", ModelName: "model", Timeout: time.Minute, MaxTokens: 1000, MaxToolCalls: 2}, "")
+	task, err := store.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "任务", Description: "测试", Cron: "* * * * *", Status: inspection.TaskActive, ProviderID: "channel", ModelName: "model", TimeoutSeconds: 60, MaxTokens: 1000, MaxToolCalls: 2}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,6 +262,18 @@ func TestInspectionDeletePreservesRuns(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("claim %v %v", ok, err)
 	}
+	task.Retries = 1
+	third, err := store.CreateManualRun(ctx, task, time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lost string
+	if err = pool.QueryRow(ctx, "SELECT id FROM inspection_jobs WHERE run_id=$1", third).Scan(&lost); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := store.ClaimJob(ctx, lost, "lost", time.Minute); err != nil || !ok {
+		t.Fatal(err)
+	}
 	second, err := store.CreateManualRun(ctx, task, time.Now().Add(time.Second))
 	if err != nil {
 		t.Fatal(err)
@@ -275,15 +287,33 @@ func TestInspectionDeletePreservesRuns(t *testing.T) {
 	if tasks, err := store.ListTasksPage(ctx, scope, inspection.TaskFilter{}, 1, 10); err != nil || len(tasks.Items) != 0 || tasks.Total != 0 {
 		t.Fatalf("deleted task visible %v %v", tasks, err)
 	}
-	if run, _, _, err := store.GetRun(ctx, second); err != nil || run.Status != inspection.RunCancelled {
+	if run, _, _, err := store.GetRun(ctx, second); err != nil || run.Status != inspection.RunCancelled || len(run.TargetStates) != 1 || run.TargetStates[0].Status != "cancelled" {
 		t.Fatalf("queued run not cancelled %v %v", run, err)
 	}
+	if _, err = pool.Exec(ctx, "UPDATE inspection_jobs SET lease_expires_at=now()-interval '1 minute' WHERE id=$1", lost); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := store.ClaimJob(ctx, lost, "new", time.Minute); err != nil || ok {
+		t.Fatalf("resumed deleted task %v %v", ok, err)
+	}
+	var lostCount int
+	if err = pool.QueryRow(ctx, "SELECT count(*) FROM inspection_attempts WHERE run_id=$1 AND attempt=1 AND error_code='lease_expired'", third).Scan(&lostCount); err != nil || lostCount != 1 {
+		t.Fatal(lostCount, err)
+	}
+	if run, _, _, err := store.GetRun(ctx, third); err != nil || run.Status != inspection.RunCancelled {
+		t.Fatal(run, err)
+	}
 	if err = store.CompleteRun(ctx, job, inspection.ExecutionResult{ReportMarkdown: "已完成", ResultLevel: inspection.ResultNormal,
+		NotificationRequested: true, NotificationReason: "按需通知",
 		TargetStates: []inspection.TargetState{{ResourceID: target, Status: "succeeded", ExecutionID: "test-execution", EvidenceIDs: []string{"test-evidence"}}}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if run, _, _, err := store.GetRun(ctx, first); err != nil || run.ReportMarkdown != "已完成" || run.Status != inspection.RunSucceeded {
+	if run, _, _, err := store.GetRun(ctx, first); err != nil || run.ReportMarkdown != "已完成" || run.Status != inspection.RunSucceeded || !run.NotificationRequested || run.NotificationReason != "按需通知" {
 		t.Fatalf("lost report %v %v", run, err)
+	}
+	var delivered bool
+	if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM inspection_run_notifications WHERE run_id=$1)", first).Scan(&delivered); err != nil || delivered {
+		t.Fatalf("manual run queued a notification: %v %v", delivered, err)
 	}
 	if _, err = store.CreateManualRun(ctx, task, time.Now()); err == nil {
 		t.Fatal("deleted task ran again")

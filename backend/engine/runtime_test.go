@@ -1014,3 +1014,36 @@ func TestRuntimeStreamReturnsEvents(t *testing.T) {
 		t.Fatalf("unexpected stream: %+v", got)
 	}
 }
+
+func TestInterruptedInspectionDraftAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		allowed    bool
+		storageErr error
+		want       string
+	}{
+		{"allowed", true, nil, "draft"},
+		{"revoked", false, nil, ""},
+		{"not persisted", true, errors.New("write failed"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			runtime := New(fakeRunner{run: func(context.Context, Request) (Result, error) {
+				cancel()
+				return Result{Status: StatusCancelled, Output: "draft"}, context.Canceled
+			}})
+			req := Request{Purpose: PurposeInspection, RequireEvidenceStorage: true, EvidenceAccess: func(check context.Context, _ []EvidenceReference) map[string]bool {
+				if check.Err() != nil {
+					t.Fatal("used cancelled context")
+				}
+				return map[string]bool{"e1": tc.allowed}
+			}}
+			lifecycle := &executionLifecycle{evidence: []EvidenceReference{{ID: "e1", Status: StatusSucceeded}}, evidenceErr: tc.storageErr}
+			result, err := runtime.executeAgentAndFinalize(ctx, req, lifecycle, func(Event) error { return nil })
+			if err == nil || result.Output != tc.want || !tc.allowed && !errors.Is(err, authorization.ErrForbidden) {
+				t.Fatal(result, err)
+			}
+		})
+	}
+}

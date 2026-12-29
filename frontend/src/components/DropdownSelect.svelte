@@ -58,6 +58,7 @@
   export let groups: {
     value: string;
     label: string;
+    icon?: string;
     options: DropdownOption[];
   }[] = [];
   export let group = '';
@@ -475,7 +476,11 @@
         aria-label={ariaLabel}
         on:click|preventDefault|stopPropagation={toggle}
       >
-        {#if showIcons && selected?.icon}<span class="dropdown-select-icon"
+        {#if showIcons && selected && selectedGroup?.icon}
+          <span class="dropdown-select-icon"
+            ><IconValue value={selectedGroup.icon} size={15} /></span
+          >
+        {:else if showIcons && selected?.icon}<span class="dropdown-select-icon"
             ><span
               class="dropdown-select-icon-glyph"
               style:filter={selected.monochromeIcon
@@ -549,7 +554,13 @@
                   type="button"
                   class:active={activeGroup === item.value}
                   on:click={() => (activeGroup = item.value)}
-                  ><span>{item.label}</span><ChevronDown size={12} /></button
+                  >{#if showIcons && item.icon}<span
+                      class="dropdown-select-icon"
+                      ><IconValue value={item.icon} size={15} /></span
+                    >{/if}
+                  <span class="group-name">{item.label}</span><ChevronDown
+                    size={12}
+                  /></button
                 >
               {/each}
             </div>
@@ -562,7 +573,8 @@
                 <button
                   type="button"
                   data-tooltip={option.value}
-                  class:selected={value === option.value}
+                  class:selected={selectedGroup?.value === activeGroup &&
+                    value === option.value}
                   on:click={() => {
                     group = activeGroup;
                     dispatch('groupedchange', { group, value: option.value });
@@ -886,6 +898,10 @@
     flex-direction: row;
     justify-content: space-between;
     align-items: center;
+    gap: 5px;
+  }
+  .dropdown-select-group-list .group-name {
+    flex: 1;
   }
   .dropdown-select-group-list button:hover,
   .dropdown-select-group-list button.active,

@@ -27,7 +27,7 @@ type inspectionService interface {
 	ListRunsPage(context.Context, string, inspection.RunFilter, int, *inspection.RunCursor) ([]inspection.Run, bool, error)
 
 	ListEventsPage(context.Context, string, inspection.EventFilter, int, *pagination.Position) ([]inspection.Event, bool, error)
-	Summary(context.Context, string) (inspection.Summary, error)
+	Summary(context.Context, string, []string) (inspection.Summary, error)
 	ListChannelsPage(context.Context, string, string, int, int) (inspection.Page[inspection.NotificationChannel], error)
 	SetTaskStatus(context.Context, string, string, string) error
 	ListApplications(context.Context, string) ([]application.Application, error)
@@ -196,7 +196,7 @@ func (h inspectionHandler) taskInput(w http.ResponseWriter, r *http.Request, bod
 		(body.ExpertGroupID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.ExpertGroupUse)) {
 		return inspection.Task{}, false
 	}
-	input := inspection.Task{ScopeID: body.ScopeID, Name: body.Name, Description: body.Description, Cron: body.Cron, Status: body.Status, TargetScopeIDs: body.TargetScopeIDs, TargetResourceIDs: body.TargetResourceIDs, TargetApplicationIDs: body.TargetApplicationIDs, Labels: body.Labels, SkillID: body.SkillID, ExpertID: body.ExpertID, ExpertGroupID: body.ExpertGroupID, Timeout: time.Duration(body.TimeoutSeconds) * time.Second, Retries: body.Retries, MaxToolCalls: body.MaxToolCalls, MaxTokens: body.MaxTokens}
+	input := inspection.Task{ScopeID: body.ScopeID, Name: body.Name, Description: body.Description, Cron: body.Cron, Status: body.Status, TargetScopeIDs: body.TargetScopeIDs, TargetResourceIDs: body.TargetResourceIDs, TargetApplicationIDs: body.TargetApplicationIDs, Labels: body.Labels, SkillID: body.SkillID, ExpertID: body.ExpertID, ExpertGroupID: body.ExpertGroupID, TimeoutSeconds: body.TimeoutSeconds, Retries: body.Retries, MaxToolCalls: body.MaxToolCalls, MaxTokens: body.MaxTokens}
 	input.ProviderID, input.ModelName = body.ProviderID, body.ModelName
 	return input, true
 }
@@ -208,27 +208,13 @@ func (h inspectionHandler) listApplications(w http.ResponseWriter, r *http.Reque
 	}
 	writeJSON(w, http.StatusOK, collection(items))
 }
-func inspectionListContext(r *http.Request) context.Context {
-	ctx := r.Context()
-	if r.URL.Query().Get("current_only") != "true" {
-		return ctx
-	}
-	scope := r.URL.Query().Get("scope_id")
-	filter, restricted := authorization.ScopeFilterFromContext(ctx)
-	if restricted && !filter.Allows(scope) {
-		return ctx
-	}
-	filter.ScopeIDs = []string{scope}
-	return authorization.WithScopeFilter(ctx, filter)
-}
-
 func (h inspectionHandler) listTasks(w http.ResponseWriter, r *http.Request) {
 	listRequest, ok := parsePageRequest(w, r)
 	if !ok {
 		return
 	}
 	params := r.URL.Query()
-	items, err := h.service.ListTasksPage(inspectionListContext(r), params.Get("scope_id"), inspection.TaskFilter{Query: params.Get("q"), Name: params.Get("name"), Schedule: params.Get("schedule"), Status: params.Get("status"), Target: params.Get("target")}, listRequest.Page, listRequest.PageSize)
+	items, err := h.service.ListTasksPage(r.Context(), params.Get("scope_id"), inspection.TaskFilter{TaskID: params.Get("task_id"), Query: params.Get("q"), Name: params.Get("name"), Schedule: params.Get("schedule"), Status: params.Get("status"), Target: params.Get("target")}, listRequest.Page, listRequest.PageSize)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
@@ -275,7 +261,7 @@ func (h inspectionHandler) listRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	params := r.URL.Query()
 	filter := inspection.RunFilter{TaskID: params.Get("task_id"), IDs: params["run_id"]}
-	items, more, err := h.service.ListRunsPage(inspectionListContext(r), scopeID, filter, listRequest.Limit, cursorPtr)
+	items, more, err := h.service.ListRunsPage(r.Context(), scopeID, filter, listRequest.Limit, cursorPtr)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
@@ -291,8 +277,21 @@ func (h inspectionHandler) listEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	params := r.URL.Query()
-	filter := inspection.EventFilter{Query: params.Get("q"), Content: params.Get("content"), Task: params.Get("task"), Levels: params["level"]}
-	items, more, err := h.service.ListEventsPage(inspectionListContext(r), params.Get("scope_id"), filter, limit, cursor)
+	period, err := parseTimeRange(r)
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	if period.Recent > 0 {
+		now := time.Now()
+		from := now.Add(-period.Recent)
+		period.From, period.To = &from, &now
+	}
+	filter := inspection.EventFilter{
+		Query: params.Get("q"), Content: params.Get("content"), Task: params.Get("task"), Levels: params["level"],
+		TaskID: params.Get("task_id"), EventID: params.Get("event_id"), From: period.From, To: period.To,
+	}
+	items, more, err := h.service.ListEventsPage(r.Context(), params.Get("scope_id"), filter, limit, cursor)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
@@ -303,7 +302,7 @@ func (h inspectionHandler) listEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h inspectionHandler) summary(w http.ResponseWriter, r *http.Request) {
-	item, err := h.service.Summary(inspectionListContext(r), r.URL.Query().Get("scope_id"))
+	item, err := h.service.Summary(r.Context(), r.URL.Query().Get("scope_id"), r.URL.Query()["task_id"])
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
@@ -314,6 +313,8 @@ func writeInspectionError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, inspection.ErrNotFound):
 		writeError(w, r, http.StatusNotFound, "not_found", "Inspection item not found")
+	case errors.Is(err, inspection.ErrChannelLimit):
+		writeError(w, r, http.StatusTooManyRequests, "rate_limited", err.Error())
 	case errors.Is(err, inspection.ErrConflict):
 		writeError(w, r, http.StatusConflict, "conflict", "Inspection item is not available for this operation")
 	case errors.Is(err, authorization.ErrForbidden):

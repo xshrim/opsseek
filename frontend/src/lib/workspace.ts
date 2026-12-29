@@ -1,4 +1,5 @@
 import type { ProviderAvailability, Resource } from './api';
+import { providerBrandIconValue } from './iconifyIcons';
 import type { Project, RoleBinding, Team } from './api';
 
 export function initialWorkspaceSelection(
@@ -86,6 +87,7 @@ export function providerModelGroups(providers: ProviderAvailability[]) {
   return providers.map((provider) => ({
     value: provider.provider_id,
     label: provider.name,
+    icon: providerBrandIconValue(provider.provider_type),
     options: provider.models.map(({ name }) => ({ value: name, label: name }))
   }));
 }
