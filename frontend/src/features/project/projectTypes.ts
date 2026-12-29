@@ -1,4 +1,9 @@
-import type { Application, ApplicationInstance, Resource } from '../../lib/api';
+import type {
+  Application,
+  ApplicationInstance,
+  DependencyDirection,
+  Resource
+} from '../../lib/api';
 
 // PATCH replaces every submitted collection. Leave untouched bindings and endpoints alone.
 export function applicationLinkPatch(
@@ -10,7 +15,8 @@ export function applicationLinkPatch(
   const changes: Record<string, unknown> = {};
   if (relations !== application.relations)
     changes.relations = relations.map(
-      ({ target_application_id, relation_kind, status }) => ({
+      ({ target_application_id, relation_kind, status, direction }) => ({
+        direction,
         target_application_id,
         relation_kind,
         status
@@ -18,11 +24,17 @@ export function applicationLinkPatch(
     );
   if (dependencies !== application.dependencies)
     changes.dependencies = dependencies.map(
-      ({ target_resource_id, dependency_kind, binding, required, status }) => ({
+      ({
         target_resource_id,
         dependency_kind,
         binding,
-        required,
+        status,
+        direction
+      }) => ({
+        direction,
+        target_resource_id,
+        dependency_kind,
+        binding,
         status
       })
     );
@@ -153,12 +165,13 @@ export type ApplicationDraft = {
   technicalOwnerIds: string[];
   operationsOwnerIds: string[];
   dependencies?: Array<{
+    direction?: DependencyDirection;
     dependency_kind: string;
     target_resource_id: string;
     binding?: Record<string, string>;
-    required?: boolean;
   }>;
   relations?: Array<{
+    direction?: DependencyDirection;
     target_application_id: string;
     relation_kind: 'depends_on';
     status?: string;

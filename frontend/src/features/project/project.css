@@ -4,6 +4,16 @@
   color: var(--theme-fg);
 }
 
+.project-workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+
+.project-workspace > :is(.workspace-header, .workspace-stats) {
+  flex: none;
+}
+
 .resource-map-header,
 .workspace-header {
   display: flex;
@@ -1569,13 +1579,19 @@
 
 .resource-map-columns {
   position: relative;
+  flex: 1 0 240px;
   display: grid;
   grid-template-columns: minmax(0, 60%) minmax(0, calc(40% - 19px));
   gap: 19px;
-  align-items: start;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
 }
 
 .project-applications-area {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
   min-width: 0;
   padding: 0;
   overflow: hidden;
@@ -1836,12 +1852,13 @@
 
 .project-topology-panel {
   position: relative;
+  min-height: 0;
   min-width: 0;
   padding: 0;
   overflow: hidden;
 }
 
-@media (max-width: 780px) {
+@media (max-width: 1240px) {
   .project-area-toolbar {
     gap: 6px;
     padding: 0 8px;
@@ -1859,13 +1876,24 @@
   }
 }
 
+@media (max-width: 1140px) {
+  .project-area-actions > button {
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+    padding: 0;
+    justify-content: center;
+    font-size: 0;
+  }
+}
+
 @media (max-width: 560px) {
   .project-area-toolbar {
     flex-wrap: wrap;
     gap: 5px;
     padding-bottom: 8px;
   }
-  .project-area-tabs {
+  .project-area-toolbar > .project-area-tabs {
     flex-basis: 100%;
   }
   .project-area-tabs button {
@@ -1878,14 +1906,6 @@
   .project-area-actions {
     gap: 3px;
   }
-  .project-area-actions > button {
-    width: 30px;
-    min-width: 30px;
-    height: 30px;
-    padding: 0;
-    justify-content: center;
-    font-size: 0;
-  }
 }
 
 .map-main-column,
@@ -1894,6 +1914,9 @@
 }
 
 .project-applications-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   min-width: 0;
   padding: 0;
   overflow: hidden;
@@ -1910,8 +1933,14 @@
   padding: 10px;
 }
 
-.project-applications-panel > .map-loading {
-  margin: 10px;
+.project-applications-panel > :is(.map-loading, .map-empty) {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.project-applications-panel > .pagination {
+  flex: none;
 }
 
 .project-applications-panel > .map-empty {
@@ -1924,7 +1953,32 @@
 .map-side-column {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: minmax(0, 1fr);
+  min-height: 0;
+  overflow-y: auto;
   gap: 15px;
+}
+
+.map-side-panel {
+  container: pagination-panel / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.map-side-panel > .relationship-heading {
+  padding: 0 15px;
+}
+
+.project-side-list {
+  min-height: 0;
+  padding: 0 15px;
+  overflow-y: auto;
 }
 
 .topology-application-create-region {
@@ -2414,7 +2468,6 @@
   width: 10px;
 }
 
-.map-side-panel,
 .topology-panel {
   min-width: 0;
   padding: 0 15px 13px;
@@ -2542,10 +2595,6 @@
   .project-card-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-
-  .resource-map-columns {
-    grid-template-columns: minmax(0, 60%) minmax(0, calc(40% - 19px));
-  }
 }
 
 @media (max-width: 820px) {
@@ -2584,13 +2633,13 @@
   .workspace-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
 
+@media (max-width: 960px) {
   .resource-map-columns {
-    grid-template-columns: 1fr;
-  }
-
-  .map-side-column {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    flex-basis: 840px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -2600,8 +2649,7 @@
     font-size: 24px;
   }
 
-  .project-card-grid,
-  .map-side-column {
+  .project-card-grid {
     grid-template-columns: 1fr;
   }
 

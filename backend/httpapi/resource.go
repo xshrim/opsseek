@@ -30,6 +30,7 @@ type resourceService interface {
 	CreateRelation(context.Context, string, resource.CreateRelationInput) (resource.Relation, error)
 	ListRelations(context.Context, string) ([]resource.Relation, error)
 	DeleteRelation(context.Context, string, string) error
+	UpdateRelation(context.Context, string, string, string, string) error
 	Topology(context.Context, string, int, int) ([]resource.TopologyNode, error)
 	SetDefault(context.Context, string, string, string) (resource.Default, error)
 	ResolveDefault(context.Context, string, string) (resource.Resource, error)
@@ -139,6 +140,7 @@ func registerResourceRoutes(router chi.Router, services resourceService, auditor
 			router.With(guard(authorization.ResourceDelete)).Delete("/", handler.deleteResource)
 			router.With(guard(authorization.RelationManage)).Get("/relations", handler.listRelations)
 			router.With(guard(authorization.RelationManage)).Post("/relations", handler.createRelation)
+			router.With(guard(authorization.RelationManage)).Patch("/relations/{relationID}", handler.updateRelation)
 			router.With(guard(authorization.RelationManage)).Delete("/relations/{relationID}", handler.deleteRelation)
 			router.With(guard(authorization.ResourceRead)).Get("/topology", handler.topology)
 		})
@@ -406,6 +408,23 @@ func (h resourceHandler) createRelation(writer http.ResponseWriter, request *htt
 	}
 	h.record(request, "resource.relation.create", "resource_relation", item.ID, "")
 	writeJSON(writer, http.StatusCreated, item)
+}
+
+func (h resourceHandler) updateRelation(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		RelationType string `json:"relation_type"`
+		Direction    string `json:"direction"`
+	}
+	if !decodeRequest(w, r, &body) {
+		return
+	}
+	id := chi.URLParam(r, "relationID")
+	if err := h.resources.UpdateRelation(r.Context(), chi.URLParam(r, "resourceID"), id, body.RelationType, body.Direction); err != nil {
+		writeResourceError(w, r, err)
+		return
+	}
+	h.record(r, "resource.relation.update", "resource_relation", id, "")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h resourceHandler) deleteRelation(writer http.ResponseWriter, request *http.Request) {

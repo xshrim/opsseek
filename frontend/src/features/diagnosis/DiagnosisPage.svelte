@@ -1789,7 +1789,6 @@
                   : '暂无可用模型'}
               tooltip={modelCapabilityTooltip()}
               placement="top"
-              menuWidth={modelPickerWidth}
               menuClass="diagnosis-model-menu"
               on:groupedchange={(event) => {
                 void changeModel(event.detail.group, event.detail.value);
@@ -1809,24 +1808,27 @@
             <button
               class="primary diagnosis-send-button"
               type="button"
-              disabled={busy ||
-                modelSaving ||
-                diagnosisSubmissionPending ||
-                !diagnosisModelValid ||
-                (!diagnosisComposerText.trim() &&
-                  !diagnosisComposerAttachments.length &&
-                  !diagnosisComposerLinks.length)}
-              on:click={(event) => void submitDiagnosisMessage(event.ctrlKey)}
-              ><Send size={14} />发送</button
+              aria-label={diagnosisGenerating ? '停止回答' : '发送'}
+              data-tooltip={diagnosisGenerating ? '停止回答' : undefined}
+              disabled={!diagnosisGenerating &&
+                (busy ||
+                  modelSaving ||
+                  diagnosisSubmissionPending ||
+                  !diagnosisModelValid ||
+                  (!diagnosisComposerText.trim() &&
+                    !diagnosisComposerAttachments.length &&
+                    !diagnosisComposerLinks.length))}
+              on:click={(event) =>
+                diagnosisGenerating
+                  ? void stopDiagnosisGeneration()
+                  : void submitDiagnosisMessage(event.ctrlKey)}
             >
-            {#if diagnosisGenerating}<button
-                class="diagnosis-stop-button"
-                type="button"
-                aria-label="停止回答"
-                data-tooltip="停止回答"
-                on:click={() => void stopDiagnosisGeneration()}
-                ><Square size={14} fill="currentColor" />停止</button
-              >{/if}
+              {#if diagnosisGenerating}
+                <Square size={14} fill="currentColor" />停止
+              {:else}
+                <Send size={14} />发送
+              {/if}
+            </button>
           </div>
         </div>
       </div>

@@ -29,6 +29,7 @@ type Store interface {
 	CreateRelation(context.Context, CreateRelationInput, string) (Relation, error)
 	ListRelations(context.Context, string) ([]Relation, error)
 	DeleteRelation(context.Context, string, string) error
+	UpdateRelation(context.Context, string, string, string, string) error
 	Topology(context.Context, string, int, int) ([]TopologyNode, error)
 	SetDefault(context.Context, string, string, string) (Default, error)
 	ResolveDefault(context.Context, string, string) (Resource, error)
@@ -656,7 +657,7 @@ func (s *Service) ListRelations(ctx context.Context, resourceID string) ([]Relat
 	return s.store.ListRelations(ctx, resourceID)
 }
 
-func (s *Service) DeleteRelation(ctx context.Context, resourceID, relationID string) error {
+func (s *Service) authorizeRelationChange(ctx context.Context, resourceID, relationID string) error {
 	if strings.TrimSpace(resourceID) == "" || strings.TrimSpace(relationID) == "" {
 		return invalid("resource_id and relation_id are required")
 	}
@@ -666,6 +667,23 @@ func (s *Service) DeleteRelation(ctx context.Context, resourceID, relationID str
 	}
 	if !allowsResource(ctx, source.ScopeID, source.ID) {
 		return authorization.ErrForbidden
+	}
+	return nil
+}
+
+func (s *Service) UpdateRelation(ctx context.Context, resourceID, relationID, kind, direction string) error {
+	if strings.TrimSpace(kind) == "" || (direction != "forward" && direction != "reverse" && direction != "both") {
+		return invalid("invalid relation type or direction")
+	}
+	if err := s.authorizeRelationChange(ctx, resourceID, relationID); err != nil {
+		return err
+	}
+	return s.store.UpdateRelation(ctx, resourceID, relationID, kind, direction)
+}
+
+func (s *Service) DeleteRelation(ctx context.Context, resourceID, relationID string) error {
+	if err := s.authorizeRelationChange(ctx, resourceID, relationID); err != nil {
+		return err
 	}
 	return s.store.DeleteRelation(ctx, resourceID, relationID)
 }

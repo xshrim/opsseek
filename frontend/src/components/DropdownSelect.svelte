@@ -865,7 +865,7 @@
   }
   .dropdown-select-grouped-options {
     display: grid;
-    grid-template-columns: minmax(100px, 1fr) minmax(130px, 1.5fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
     min-height: 120px;
     max-height: min(280px, var(--dropdown-select-options-height, 280px));
     overflow: hidden;

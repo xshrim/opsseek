@@ -112,4 +112,16 @@
       gap: 3px;
     }
   }
+  @container pagination-panel (max-width: 360px) {
+    .pagination {
+      gap: 5px;
+      padding-inline: 5px;
+      text-align: center;
+    }
+    .pagination button,
+    .page-size-control select {
+      padding-inline: 4px;
+      white-space: nowrap;
+    }
+  }
 </style>

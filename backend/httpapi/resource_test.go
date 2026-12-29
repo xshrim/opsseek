@@ -105,6 +105,9 @@ func (stubResourceService) CreateRelation(context.Context, string, resource.Crea
 func (stubResourceService) ListRelations(context.Context, string) ([]resource.Relation, error) {
 	return []resource.Relation{}, nil
 }
+func (stubResourceService) UpdateRelation(context.Context, string, string, string, string) error {
+	return nil
+}
 func (stubResourceService) DeleteRelation(context.Context, string, string) error { return nil }
 func (stubResourceService) Topology(context.Context, string, int, int) ([]resource.TopologyNode, error) {
 	return []resource.TopologyNode{}, nil

@@ -626,6 +626,21 @@ SELECT relation.id::text, relation.source_resource_id::text, relation.target_res
 	return items, rows.Err()
 }
 
+func (s *store) UpdateRelation(ctx context.Context, resourceID, relationID, kind, direction string) error {
+	query, args := visibleRelationQuery(`UPDATE resource_relations relation
+SET relation_type=$3, attributes=jsonb_set(relation.attributes, '{direction}', to_jsonb($4::text))
+FROM resources source_resource WHERE relation.source_resource_id=source_resource.id
+AND source_resource.deleted_at IS NULL AND relation.source_resource_id=$1::text AND relation.id=$2::text`, "source_resource", ctx, resourceID, relationID, kind, direction)
+	command, err := s.pool.Exec(ctx, query, args...)
+	if err != nil {
+		return mapStoreError(err)
+	}
+	if command.RowsAffected() != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *store) DeleteRelation(ctx context.Context, resourceID, relationID string) error {
 	query, args := visibleRelationQuery(`DELETE FROM resource_relations relation USING resources source_resource WHERE relation.source_resource_id = source_resource.id AND source_resource.deleted_at IS NULL AND relation.source_resource_id = $1::text AND relation.id = $2::text`, "source_resource", ctx, resourceID, relationID)
 	command, err := s.pool.Exec(ctx, query, args...)

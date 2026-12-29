@@ -30,7 +30,12 @@
   import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
   import { formatLabels, parseLabels } from '../../lib/labels';
   import { randomId } from '../../lib/randomId';
-  import type { Application, Resource, User } from '../../lib/api';
+  import type {
+    Application,
+    DependencyDirection,
+    Resource,
+    User
+  } from '../../lib/api';
   import { api } from '../../lib/api';
   import {
     resourcesForRuntime,
@@ -107,22 +112,22 @@
     applicationRelations: ApplicationRelationDraft[];
   };
   type ResourceBindingDraft = {
+    direction?: DependencyDirection;
     key: string;
     resourceId: string;
     dependencyKind: string;
     binding: Record<string, string>;
-    required: boolean;
   };
   function emptyResourceBinding(): ResourceBindingDraft {
     return {
       key: randomId(),
       resourceId: '',
       dependencyKind: 'other',
-      binding: {},
-      required: true
+      binding: {}
     };
   }
   type ApplicationRelationDraft = {
+    direction?: DependencyDirection;
     targetApplicationId: string;
     projectId?: string;
     projectText?: string;
@@ -493,9 +498,9 @@
           return {
             key: randomId(),
             resourceId: dependency.target_resource_id,
+            direction: dependency.direction,
             dependencyKind: dependency.dependency_kind,
-            binding,
-            required: dependency.required
+            binding
           };
         }),
         emptyResourceBinding()
@@ -503,6 +508,7 @@
       applicationRelations: [
         ...(application.relations ?? []).map((relation) => ({
           targetApplicationId: relation.target_application_id,
+          direction: relation.direction,
           relationKind: 'depends_on' as const
         })),
         ...(topology?.nodes ?? [])
@@ -1266,13 +1272,14 @@
           dependency_kind: binding.dependencyKind,
           target_resource_id: binding.resourceId,
           binding: binding.binding,
-          required: binding.required
+          direction: binding.direction
         })),
       relations: draft.applicationRelations
         .filter((relation) => Boolean(relation.targetApplicationId))
         .map((relation) => ({
           target_application_id: relation.targetApplicationId,
           relation_kind: relation.relationKind,
+          direction: relation.direction,
           status: 'active'
         })),
       externalDependencies: draft.applicationRelations

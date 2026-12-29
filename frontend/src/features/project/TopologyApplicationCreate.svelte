@@ -347,11 +347,12 @@
                 String(value)
               ])
             ),
-            required: dependency.required
+            direction: dependency.direction
           })) ?? [],
         relations:
           initialApplication?.relations.map((relation) => ({
             target_application_id: relation.target_application_id,
+            direction: relation.direction,
             relation_kind: 'depends_on',
             status: relation.status
           })) ?? [],

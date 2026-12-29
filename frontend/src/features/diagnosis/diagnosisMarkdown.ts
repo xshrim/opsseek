@@ -1,6 +1,8 @@
 import markedCjkFriendly from 'marked-cjk-friendly';
 import hljs from 'highlight.js/lib/common';
 import { Marked, type RendererObject } from 'marked';
+import { Check, Copy } from 'lucide-svelte';
+import { mount, unmount } from 'svelte';
 
 export type DiagnosisMarkdownOptions = {
   renderMermaid?: boolean;
@@ -35,6 +37,29 @@ export function normalizeDiagnosisMarkdown(value: string) {
   return String(value ?? '');
 }
 
+// Marked renders HTML strings. Serialize the two static Lucide icons once.
+let codeIcons: string | undefined;
+function codeCopyIcons() {
+  if (codeIcons !== undefined) return codeIcons;
+  const target = document.createElement('div');
+  for (const [icon, name] of [
+    [Copy, 'copy'],
+    [Check, 'copied']
+  ] as const) {
+    const instance = mount(icon, {
+      target,
+      props: {
+        size: 16,
+        class: `diagnosis-code-${name}-icon`,
+        'aria-hidden': true
+      }
+    });
+    codeIcons = (codeIcons ?? '') + target.querySelector('svg')!.outerHTML;
+    void unmount(instance);
+  }
+  return codeIcons;
+}
+
 function renderCode(
   source: string,
   language = '',
@@ -60,7 +85,7 @@ function renderCode(
     }
   }
   const encoded = encodeURIComponent(source);
-  return `<div class="diagnosis-code-wrap"><button class="diagnosis-code-copy" type="button" data-code-copy="${encoded}" aria-label="复制代码" data-tooltip="复制代码"><span class="diagnosis-code-copy-icon" aria-hidden="true">⧉</span><span class="diagnosis-code-copied-icon" aria-hidden="true">✓</span></button><pre class="diagnosis-code-block"><code${normalized ? ` class="language-${normalized} hljs"` : ' class="hljs"'}>${rendered}</code></pre></div>`;
+  return `<div class="diagnosis-code-wrap"><button class="diagnosis-code-copy" type="button" data-code-copy="${encoded}" aria-label="复制代码" data-tooltip="复制代码">${codeCopyIcons()}</button><pre class="diagnosis-code-block"><code${normalized ? ` class="language-${normalized} hljs"` : ' class="hljs"'}>${rendered}</code></pre></div>`;
 }
 
 export function renderDiagnosisMarkdown(

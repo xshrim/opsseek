@@ -39,6 +39,7 @@ type applicationTopologyResourceService interface {
 	RemoveTopologyResource(context.Context, string, string) error
 	DeleteTopologyAnnotation(context.Context, string, string) error
 	CreateTopologyEdge(context.Context, string, application.TopologyEdgeInput) (application.TopologyEdge, error)
+	UpdateTopologyEdge(context.Context, string, string, string) error
 	DeleteTopologyEdge(context.Context, string, string) error
 }
 type applicationHandler struct {
@@ -136,6 +137,7 @@ func registerApplicationRoutes(router chi.Router, service applicationService, ap
 		router.With(guard(authorization.ProjectManage)).Delete("/projects/{projectID}/topology/resources/{resourceID}", h.removeTopologyResource)
 		router.With(guard(authorization.ProjectManage)).Delete("/projects/{projectID}/topology/annotations/{annotationID}", h.deleteTopologyAnnotation)
 		router.With(guard(authorization.ProjectManage)).Post("/projects/{projectID}/topology/edges", h.createTopologyEdge)
+		router.With(guard(authorization.ProjectManage)).Patch("/projects/{projectID}/topology/edges/{edgeID}", h.updateTopologyEdge)
 		router.With(guard(authorization.ProjectManage)).Delete("/projects/{projectID}/topology/edges/{edgeID}", h.deleteTopologyEdge)
 	}
 	router.With(guard(authorization.OrganizationRead)).Get("/projects/{projectID}/applications", h.list)
@@ -299,6 +301,25 @@ func (h applicationHandler) createTopologyEdge(w http.ResponseWriter, r *http.Re
 	}
 	writeJSON(w, http.StatusCreated, edge)
 }
+func (h applicationHandler) updateTopologyEdge(w http.ResponseWriter, r *http.Request) {
+	service, ok := h.service.(applicationTopologyResourceService)
+	if !ok {
+		writeApplicationError(w, r, application.ErrInvalid)
+		return
+	}
+	var body struct {
+		Direction string `json:"direction"`
+	}
+	if !decodeRequest(w, r, &body) {
+		return
+	}
+	if err := service.UpdateTopologyEdge(r.Context(), chi.URLParam(r, "projectID"), chi.URLParam(r, "edgeID"), body.Direction); err != nil {
+		writeApplicationError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h applicationHandler) deleteTopologyEdge(w http.ResponseWriter, r *http.Request) {
 	service, ok := h.service.(applicationTopologyResourceService)
 	if !ok {

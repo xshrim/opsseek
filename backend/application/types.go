@@ -49,6 +49,7 @@ type Instance struct {
 }
 
 type Dependency struct {
+	Direction     string `json:"direction,omitempty"`
 	ID            string `json:"id"`
 	ApplicationID string `json:"application_id"`
 	// TargetResourceID identifies the associated business resource. The actual
@@ -58,7 +59,6 @@ type Dependency struct {
 	TargetResourceKind string         `json:"target_resource_kind,omitempty"`
 	DependencyKind     string         `json:"dependency_kind"`
 	Binding            map[string]any `json:"binding"`
-	Required           bool           `json:"required"`
 	Status             string         `json:"status"`
 }
 
@@ -249,7 +249,7 @@ type DiagnosticDependency struct {
 	TargetResourceTags   []string       `json:"target_resource_tags,omitempty"`
 	DependencyKind       string         `json:"dependency_kind"`
 	Binding              map[string]any `json:"binding,omitempty"`
-	Required             bool           `json:"required"`
+	Direction            string         `json:"direction,omitempty"`
 	Status               string         `json:"status"`
 }
 
@@ -410,14 +410,15 @@ type CreateInstanceInput struct {
 }
 
 type CreateDependencyInput struct {
+	Direction        string         `json:"direction,omitempty"`
 	TargetResourceID string         `json:"target_resource_id"`
 	DependencyKind   string         `json:"dependency_kind"`
 	Binding          map[string]any `json:"binding"`
-	Required         *bool          `json:"required"`
 	Status           string         `json:"status"`
 }
 
 type Relation struct {
+	Direction             string `json:"direction,omitempty"`
 	ID                    string `json:"id"`
 	ApplicationID         string `json:"application_id"`
 	TargetApplicationID   string `json:"target_application_id"`
@@ -427,6 +428,7 @@ type Relation struct {
 }
 
 type CreateRelationInput struct {
+	Direction           string `json:"direction,omitempty"`
 	TargetApplicationID string `json:"target_application_id"`
 	RelationKind        string `json:"relation_kind"`
 	Status              string `json:"status"`

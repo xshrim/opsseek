@@ -68,6 +68,14 @@ func stripInternalIDs(value any) any {
 				continue
 			}
 			result[key] = stripInternalIDs(item)
+			// Older session snapshots include the retired flag on each resource dependency.
+			if key == "resource_dependencies" {
+				dependencies, _ := result[key].([]any)
+				for _, dependency := range dependencies {
+					fields, _ := dependency.(map[string]any)
+					delete(fields, "required")
+				}
+			}
 		}
 		return result
 	default:

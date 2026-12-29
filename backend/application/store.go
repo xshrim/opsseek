@@ -896,7 +896,7 @@ func (s *store) DeleteInstance(ctx context.Context, projectID, applicationID, in
 
 func (s *store) listDependencies(ctx context.Context, applicationID string) ([]Dependency, error) {
 	query, args := appendResourceScopeVisibility(`SELECT d.id::text,d.application_id::text,d.target_resource_id::text,r.name,r.kind,
-       d.dependency_kind,d.binding,d.required,d.status
+       d.dependency_kind,d.binding,d.status,d.direction
   FROM application_dependencies d JOIN resources r ON r.id=d.target_resource_id
 	WHERE d.application_id=$1::text AND r.deleted_at IS NULL`, []any{applicationID}, ctx, "r")
 	query += ` ORDER BY d.dependency_kind,r.name,d.id`
@@ -910,7 +910,7 @@ func (s *store) listDependencies(ctx context.Context, applicationID string) ([]D
 		var item Dependency
 		var binding []byte
 		if err := rows.Scan(&item.ID, &item.ApplicationID, &item.TargetResourceID, &item.TargetResourceName,
-			&item.TargetResourceKind, &item.DependencyKind, &binding, &item.Required, &item.Status); err != nil {
+			&item.TargetResourceKind, &item.DependencyKind, &binding, &item.Status, &item.Direction); err != nil {
 			return nil, fmt.Errorf("scan application dependency: %w", err)
 		}
 		if err := json.Unmarshal(binding, &item.Binding); err != nil {
@@ -924,7 +924,7 @@ func (s *store) listDependencies(ctx context.Context, applicationID string) ([]D
 func (s *store) listDependenciesMany(ctx context.Context, applicationIDs []string) (map[string][]Dependency, error) {
 	result := make(map[string][]Dependency, len(applicationIDs))
 	query, args := appendResourceScopeVisibility(`SELECT d.id::text,d.application_id::text,d.target_resource_id::text,r.name,r.kind,
-       d.dependency_kind,d.binding,d.required,d.status
+       d.dependency_kind,d.binding,d.status,d.direction
   FROM application_dependencies d JOIN resources r ON r.id=d.target_resource_id
 	WHERE d.application_id=ANY($1::text[]) AND r.deleted_at IS NULL`, []any{applicationIDs}, ctx, "r")
 	query += ` ORDER BY d.application_id,d.dependency_kind,r.name,d.id`
@@ -937,7 +937,7 @@ func (s *store) listDependenciesMany(ctx context.Context, applicationIDs []strin
 		var item Dependency
 		var binding []byte
 		if err := rows.Scan(&item.ID, &item.ApplicationID, &item.TargetResourceID, &item.TargetResourceName,
-			&item.TargetResourceKind, &item.DependencyKind, &binding, &item.Required, &item.Status); err != nil {
+			&item.TargetResourceKind, &item.DependencyKind, &binding, &item.Status, &item.Direction); err != nil {
 			return nil, fmt.Errorf("scan application dependency: %w", err)
 		}
 		if err := json.Unmarshal(binding, &item.Binding); err != nil {
@@ -1079,7 +1079,7 @@ func diagnosticDependencies(items []Dependency, allowed map[string]diagnosticRes
 		result = append(result, DiagnosticDependency{
 			ID: item.ID, Type: diagnosticResourceType(allowed[item.TargetResourceID].Kind, allowed[item.TargetResourceID].SchemaName), TargetResourceID: item.TargetResourceID, TargetResourceName: item.TargetResourceName,
 			TargetResourceKind: item.TargetResourceKind, TargetResourceDomain: diagnosticResourceDomain(allowed[item.TargetResourceID].Kind), TargetResourceTags: diagnosticResourceTags(allowed[item.TargetResourceID].Kind, allowed[item.TargetResourceID].SchemaName), DependencyKind: item.DependencyKind,
-			Binding: sanitizeBinding(item.DependencyKind, item.Binding), Required: item.Required, Status: item.Status,
+			Binding: sanitizeBinding(item.DependencyKind, item.Binding), Direction: item.Direction, Status: item.Status,
 		})
 	}
 	return result
@@ -1125,13 +1125,13 @@ func (s *store) diagnosticResources(ctx context.Context, ids []string) (map[stri
 
 func (s *store) attachDiagnosticReferences(ctx context.Context, contexts []DiagnosticContext, ids []string) error {
 	query, args := appendApplicationScopeFilter(`WITH links AS (
- SELECT application_id AS owner,target_application_id AS related,status,false AS incoming
+ SELECT application_id AS owner,target_application_id AS related,status,direction <> 'forward' AS incoming,direction <> 'reverse' AS outgoing
  FROM application_relations WHERE application_id=ANY($1::text[])
  UNION ALL
- SELECT target_application_id,application_id,status,true
+ SELECT target_application_id,application_id,status,direction <> 'reverse',direction <> 'forward'
  FROM application_relations WHERE target_application_id=ANY($1::text[])
  )
- SELECT links.owner,links.incoming,a.id,a.project_id,p.name,a.name,a.description,a.runtime_kind,a.status,links.status
+ SELECT links.owner,links.incoming,links.outgoing,a.id,a.project_id,p.name,a.name,a.description,a.runtime_kind,a.status,links.status
  FROM links JOIN applications a ON a.id=links.related
  JOIN projects p ON p.id=a.project_id
  WHERE a.deleted_at IS NULL AND p.deleted_at IS NULL`, []any{ids}, "p", ctx)
@@ -1146,15 +1146,16 @@ func (s *store) attachDiagnosticReferences(ctx context.Context, contexts []Diagn
 	}
 	for rows.Next() {
 		var id string
-		var incoming bool
+		var incoming, outgoing bool
 		item := DiagnosticApplicationReference{Type: "应用", RelationKind: "depends_on"}
-		if err := rows.Scan(&id, &incoming, &item.ID, &item.ProjectID, &item.ProjectName, &item.Name, &item.Description, &item.RuntimeKind, &item.Status, &item.LinkStatus); err != nil {
+		if err := rows.Scan(&id, &incoming, &outgoing, &item.ID, &item.ProjectID, &item.ProjectName, &item.Name, &item.Description, &item.RuntimeKind, &item.Status, &item.LinkStatus); err != nil {
 			return err
 		}
 		owner := owners[id]
 		if incoming {
 			owner.Dependents = append(owner.Dependents, item)
-		} else {
+		}
+		if outgoing {
 			owner.Dependencies = append(owner.Dependencies, item)
 		}
 	}
@@ -1458,21 +1459,21 @@ func (s *store) Topology(ctx context.Context, projectID string) (Topology, error
 		}
 	}
 	instanceRows.Close()
-	dependencyRows, err := s.pool.Query(ctx, `SELECT d.id::text,d.application_id::text,d.target_resource_id::text,d.dependency_kind,d.binding FROM application_dependencies d WHERE d.application_id=ANY($1::text[])`, appIDs)
+	dependencyRows, err := s.pool.Query(ctx, `SELECT d.id::text,d.application_id::text,d.target_resource_id::text,d.dependency_kind,d.binding,d.direction FROM application_dependencies d WHERE d.application_id=ANY($1::text[])`, appIDs)
 	if err != nil {
 		return Topology{}, fmt.Errorf("list application topology bindings: %w", err)
 	}
 	for dependencyRows.Next() {
-		var id, source, target, kind string
+		var id, source, target, kind, direction string
 		var binding []byte
-		if err := dependencyRows.Scan(&id, &source, &target, &kind, &binding); err != nil {
+		if err := dependencyRows.Scan(&id, &source, &target, &kind, &binding, &direction); err != nil {
 			dependencyRows.Close()
 			return Topology{}, err
 		}
 		if _, ok := resourceSet[target]; ok {
 			var metadata map[string]any
 			_ = json.Unmarshal(binding, &metadata)
-			edges = append(edges, TopologyEdge{ID: "binding:" + id, SourceID: source, TargetID: target, Relation: "uses", Metadata: map[string]any{"kind": kind, "binding": sanitizeBinding(kind, metadata)}})
+			edges = append(edges, TopologyEdge{ID: "binding:" + id, SourceID: source, TargetID: target, Relation: "uses", Metadata: map[string]any{"kind": kind, "direction": direction, "binding": sanitizeBinding(kind, metadata)}})
 		}
 	}
 	dependencyRows.Close()
@@ -1509,7 +1510,7 @@ func (s *store) Topology(ctx context.Context, projectID string) (Topology, error
 	}
 	relationQuery, relationArgs := appendApplicationScopeFilter(`SELECT relation.id::text,
 	       source.id::text,source.name,source.runtime_kind,source.status,source.project_id::text,source_project.name,
-	       target.id::text,target.name,target.runtime_kind,target.status,target.project_id::text,target_project.name,relation.status
+	       target.id::text,target.name,target.runtime_kind,target.status,target.project_id::text,target_project.name,relation.status,relation.direction
   FROM application_relations relation
   JOIN applications source ON source.id=relation.application_id
   JOIN projects source_project ON source_project.id=source.project_id
@@ -1542,15 +1543,15 @@ func (s *store) Topology(ctx context.Context, projectID string) (Topology, error
 	}
 	for relationRows.Next() {
 		var id, sourceID, sourceName, sourceRuntime, sourceStatus, sourceProjectID, sourceProjectName string
-		var targetID, targetName, targetRuntime, targetStatus, targetProjectID, targetProjectName, status string
+		var targetID, targetName, targetRuntime, targetStatus, targetProjectID, targetProjectName, status, direction string
 		if err := relationRows.Scan(&id, &sourceID, &sourceName, &sourceRuntime, &sourceStatus, &sourceProjectID, &sourceProjectName,
-			&targetID, &targetName, &targetRuntime, &targetStatus, &targetProjectID, &targetProjectName, &status); err != nil {
+			&targetID, &targetName, &targetRuntime, &targetStatus, &targetProjectID, &targetProjectName, &status, &direction); err != nil {
 			relationRows.Close()
 			return Topology{}, err
 		}
 		ensureApplication(sourceID, sourceName, sourceRuntime, sourceStatus, sourceProjectID, sourceProjectName)
 		ensureApplication(targetID, targetName, targetRuntime, targetStatus, targetProjectID, targetProjectName)
-		edges = append(edges, TopologyEdge{ID: "relation:" + id, SourceID: sourceID, TargetID: targetID, Relation: "depends_on", Metadata: map[string]any{"status": status}})
+		edges = append(edges, TopologyEdge{ID: "relation:" + id, SourceID: sourceID, TargetID: targetID, Relation: "depends_on", Metadata: map[string]any{"status": status, "direction": direction}})
 	}
 	if err := relationRows.Err(); err != nil {
 		return Topology{}, err
@@ -1907,6 +1908,21 @@ VALUES($1::text,$2::text,$3::text,$4,$5::jsonb) RETURNING id::text,source_node_i
 	return edge, nil
 }
 
+func (s *store) UpdateTopologyEdge(ctx context.Context, projectID, edgeID, direction string) error {
+	if err := s.projectExists(ctx, projectID); err != nil {
+		return err
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE project_topology_edges SET metadata=jsonb_set(metadata, '{direction}', to_jsonb($3::text))
+WHERE project_id=$1::text AND id=$2::text`, projectID, edgeID, direction)
+	if err != nil {
+		return fmt.Errorf("update project topology edge: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *store) DeleteTopologyEdge(ctx context.Context, projectID, edgeID string) error {
 	if err := s.projectExists(ctx, projectID); err != nil {
 		return err
@@ -2026,12 +2042,8 @@ func insertDependencies(ctx context.Context, tx pgx.Tx, applicationID string, de
 		if status == "" {
 			status = "unknown"
 		}
-		required := true
-		if input.Required != nil {
-			required = *input.Required
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO application_dependencies(application_id,target_resource_id,dependency_kind,binding,required,status)
-VALUES($1::text,$2::text,$3,$4::jsonb,$5,$6)`, applicationID, input.TargetResourceID, input.DependencyKind, binding, required, status); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO application_dependencies(application_id,target_resource_id,dependency_kind,binding,status,direction)
+VALUES($1::text,$2::text,$3,$4::jsonb,$5,COALESCE(NULLIF($6,''),'forward'))`, applicationID, input.TargetResourceID, input.DependencyKind, binding, status, input.Direction); err != nil {
 			return mapStoreError(err)
 		}
 	}
@@ -2060,8 +2072,8 @@ func insertRelations(ctx context.Context, tx pgx.Tx, applicationID string, relat
 		if status == "" {
 			status = "active"
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO application_relations(application_id,target_application_id,status)
-VALUES($1::text,$2::text,$3)`, applicationID, input.TargetApplicationID, status); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO application_relations(application_id,target_application_id,status,direction)
+VALUES($1::text,$2::text,$3,COALESCE(NULLIF($4,''),'forward'))`, applicationID, input.TargetApplicationID, status, input.Direction); err != nil {
 			return mapStoreError(err)
 		}
 	}
@@ -2070,7 +2082,7 @@ VALUES($1::text,$2::text,$3)`, applicationID, input.TargetApplicationID, status)
 
 func (s *store) listRelations(ctx context.Context, applicationID string) ([]Relation, error) {
 	query := `SELECT relation.id::text,relation.application_id::text,relation.target_application_id::text,
-       target.name,'depends_on',relation.status
+       target.name,'depends_on',relation.status,relation.direction
   FROM application_relations relation
   JOIN applications target ON target.id=relation.target_application_id
 	JOIN projects target_project ON target_project.id=target.project_id
@@ -2085,7 +2097,7 @@ func (s *store) listRelations(ctx context.Context, applicationID string) ([]Rela
 	items := make([]Relation, 0)
 	for rows.Next() {
 		var item Relation
-		if err := rows.Scan(&item.ID, &item.ApplicationID, &item.TargetApplicationID, &item.TargetApplicationName, &item.RelationKind, &item.Status); err != nil {
+		if err := rows.Scan(&item.ID, &item.ApplicationID, &item.TargetApplicationID, &item.TargetApplicationName, &item.RelationKind, &item.Status, &item.Direction); err != nil {
 			return nil, fmt.Errorf("scan application relation: %w", err)
 		}
 		items = append(items, item)
@@ -2095,7 +2107,7 @@ func (s *store) listRelations(ctx context.Context, applicationID string) ([]Rela
 
 func (s *store) listRelationsMany(ctx context.Context, applicationIDs []string) (map[string][]Relation, error) {
 	query := `SELECT relation.id::text,relation.application_id::text,relation.target_application_id::text,
-       target.name,'depends_on',relation.status
+       target.name,'depends_on',relation.status,relation.direction
   FROM application_relations relation
   JOIN applications target ON target.id=relation.target_application_id
 	JOIN projects target_project ON target_project.id=target.project_id
@@ -2110,7 +2122,7 @@ func (s *store) listRelationsMany(ctx context.Context, applicationIDs []string) 
 	result := make(map[string][]Relation, len(applicationIDs))
 	for rows.Next() {
 		var item Relation
-		if err := rows.Scan(&item.ID, &item.ApplicationID, &item.TargetApplicationID, &item.TargetApplicationName, &item.RelationKind, &item.Status); err != nil {
+		if err := rows.Scan(&item.ID, &item.ApplicationID, &item.TargetApplicationID, &item.TargetApplicationName, &item.RelationKind, &item.Status, &item.Direction); err != nil {
 			return nil, fmt.Errorf("scan application relation: %w", err)
 		}
 		result[item.ApplicationID] = append(result[item.ApplicationID], item)

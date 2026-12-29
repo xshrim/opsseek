@@ -133,17 +133,7 @@ function diagnosisProcessText(timeline: DiagnosisLiveTimelineItem[]) {
     }
     if (item.kind === 'investigation') {
       lines.push(`${item.label ?? '子智能体'} · ${item.status ?? '执行中'}`);
-      for (const progress of item.actions ?? []) {
-        if (progress.kind === 'analysis') {
-          if (progress.text) lines.push(progress.text);
-          continue;
-        }
-        lines.push(
-          `${diagnosisActionLabel(progress)} · ${progress.status ?? '执行中'} · ${progress.duration ?? '—'}`
-        );
-        if (progress.input) lines.push(`入参:\n${progress.input}`);
-        if (progress.output) lines.push(`出参:\n${progress.output}`);
-      }
+      if (item.actions?.length) lines.push(diagnosisProcessText(item.actions));
       if (item.input) lines.push(`任务范围:\n${item.input}`);
       if (item.output) lines.push(`调查结果:\n${item.output}`);
       continue;
@@ -151,7 +141,7 @@ function diagnosisProcessText(timeline: DiagnosisLiveTimelineItem[]) {
     const actions = item.actions ?? [item];
     if (actions.length > 1)
       lines.push(
-        `调用工具 · ${actions.length} 个动作 · ${item.status ?? '执行中'}`
+        `${item.label ?? '调用工具'} · ${actions.length} 个动作 · ${item.status ?? '执行中'}`
       );
     for (const action of actions) {
       lines.push(

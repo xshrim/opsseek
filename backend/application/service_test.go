@@ -143,7 +143,8 @@ func (*testStore) DeleteTopologyAnnotation(context.Context, string, string) erro
 func (*testStore) CreateTopologyEdge(context.Context, string, TopologyEdgeInput) (TopologyEdge, error) {
 	return TopologyEdge{}, nil
 }
-func (*testStore) DeleteTopologyEdge(context.Context, string, string) error { return nil }
+func (*testStore) UpdateTopologyEdge(context.Context, string, string, string) error { return nil }
+func (*testStore) DeleteTopologyEdge(context.Context, string, string) error         { return nil }
 
 func TestCreateValidatesProjectAndCode(t *testing.T) {
 	s := NewService(&testStore{})
@@ -452,6 +453,26 @@ func TestSetTopologyPositionValidatesCoordinatesAndNodeID(t *testing.T) {
 	}
 	if err := s.SetTopologyPosition(context.Background(), "project", "00000000-0000-4000-8000-000000000001", TopologyPositionInput{X: -1, Y: 100}); err == nil {
 		t.Fatal("negative coordinate accepted")
+	}
+}
+
+func TestDependencyDirections(t *testing.T) {
+	for _, direction := range []string{"", "forward", "reverse", "both", "invalid"} {
+		deps, depErr := normalizeDependencies([]CreateDependencyInput{{TargetResourceID: "db", DependencyKind: "database", Direction: direction}})
+		rels, relErr := normalizeRelations([]CreateRelationInput{{TargetApplicationID: "orders-api", RelationKind: "depends_on", Direction: direction}})
+		if direction == "invalid" {
+			if depErr == nil || relErr == nil {
+				t.Fatal("accepted invalid direction")
+			}
+			continue
+		}
+		want := direction
+		if want == "" {
+			want = "forward"
+		}
+		if depErr != nil || relErr != nil || deps[0].Direction != want || rels[0].Direction != want {
+			t.Fatalf("%q: dependencies=%v (%v), relations=%v (%v)", direction, deps, depErr, rels, relErr)
+		}
 	}
 }
 

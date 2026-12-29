@@ -5,6 +5,7 @@ package application_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"opsseek/backend/application"
@@ -118,4 +119,79 @@ func TestTopologyResourcePlacement(t *testing.T) {
 	if _, err := store.Update(read, p.ID, app.ID, application.UpdateInput{Dependencies: &empty}); !errors.Is(err, application.ErrResourceUse) {
 		t.Fatalf("replacing protected bindings: %v", err)
 	}
+	t.Run("dependency direction", func(t *testing.T) {
+		otherApp := app
+		otherApp.ID, otherApp.Name, otherApp.Dependencies = "billing-api", "Billing", nil
+		if _, err := store.Create(use, otherApp); err != nil {
+			t.Fatal(err)
+		}
+		for _, direction := range []string{"forward", "reverse", "both"} {
+			deps := []application.CreateDependencyInput{{TargetResourceID: shared, DependencyKind: "database", Direction: direction}}
+			rels := []application.CreateRelationInput{{TargetApplicationID: otherApp.ID, RelationKind: "depends_on", Direction: direction}}
+			saved, err := store.Update(use, p.ID, app.ID, application.UpdateInput{Dependencies: &deps, Relations: &rels})
+			if err != nil || len(saved.Dependencies) != 1 || saved.Dependencies[0].Direction != direction || len(saved.Relations) != 1 || saved.Relations[0].Direction != direction {
+				t.Fatalf("save %s: %+v, %v", direction, saved, err)
+			}
+			graph, err := store.Topology(use, p.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]bool{"binding:" + saved.Dependencies[0].ID: true, "relation:" + saved.Relations[0].ID: true}
+			for _, edge := range graph.Edges {
+				if edge.Metadata["direction"] == direction {
+					delete(want, edge.ID)
+				}
+			}
+			if len(want) > 0 {
+				t.Fatalf("missing %s edges %v in %+v", direction, want, graph.Edges)
+			}
+			contexts, err := store.DiagnosticContexts(use, []string{app.ID, otherApp.ID})
+			if err != nil || len(contexts) != 2 {
+				t.Fatalf("contexts: %+v, %v", contexts, err)
+			}
+			for _, item := range contexts {
+				source := item.Application.ID == app.ID
+				outgoing := direction == "both" || (direction == "forward") == source
+				incoming := direction == "both" || (direction == "reverse") == source
+				if (len(item.Dependencies) == 1) != outgoing || (len(item.Dependents) == 1) != incoming {
+					t.Fatalf("diagnostic references %s: %+v", direction, item)
+				}
+			}
+		}
+	})
+	t.Run("manual edges keep metadata", func(t *testing.T) {
+		service := application.NewService(store)
+		node, err := store.CreateTopologyAnnotation(ctx, p.ID, application.TopologyAnnotationInput{ApplicationName: "Partner"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		edge, err := service.CreateTopologyEdge(ctx, p.ID, application.TopologyEdgeInput{SourceID: app.ID, TargetID: node.ID, Relation: "external_dependency", Metadata: map[string]any{"key": "value"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = service.UpdateTopologyEdge(ctx, p.ID, strings.TrimPrefix(edge.ID, "topology:"), "both"); err != nil {
+			t.Fatal(err)
+		}
+		resources := resource.NewStore(pool)
+		link, err := resources.CreateRelation(ctx, resource.CreateRelationInput{SourceResourceID: local, TargetResourceID: shared, RelationType: "depends_on", Attributes: map[string]any{"key": "value"}, DiscoverySource: "manual", Confidence: 1, Confirmed: true}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = resources.UpdateRelation(ctx, local, link.ID, "depends_on", "reverse"); err != nil {
+			t.Fatal(err)
+		}
+		graph, err := store.Topology(ctx, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]string{edge.ID: "both", "resource_relation:" + link.ID: "reverse"}
+		for _, item := range graph.Edges {
+			if direction, ok := want[item.ID]; ok && item.Metadata["direction"] == direction && item.Metadata["key"] == "value" {
+				delete(want, item.ID)
+			}
+		}
+		if len(want) > 0 {
+			t.Fatalf("missing updated edges %v in %+v", want, graph.Edges)
+		}
+	})
 }

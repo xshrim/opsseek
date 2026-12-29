@@ -465,7 +465,6 @@
               : providers.length
                 ? '请选择巡检模型'
                 : '暂无可用模型'}
-          menuWidth="380px"
           on:groupedchange={({ detail }) => {
             providerId = detail.group;
             modelName = detail.value;

@@ -1274,6 +1274,7 @@
       class:fixed-workspace={view === 'access' || view === 'llm'}
       class:diagnosis-main-content={view === 'diagnosis'}
       class:workspace-main-content={view === 'overview' ||
+        (view === 'project' && Boolean(selectedProjectId)) ||
         view === 'access' ||
         view === 'llm' ||
         view === 'inspection' ||

@@ -125,7 +125,9 @@ export interface ApplicationInstance {
   log_binding: Record<string, unknown>;
   status: string;
 }
+export type DependencyDirection = 'forward' | 'reverse' | 'both';
 export interface ApplicationDependency {
+  direction?: DependencyDirection;
   id: string;
   application_id: string;
   target_resource_id: string;
@@ -133,10 +135,10 @@ export interface ApplicationDependency {
   target_resource_kind?: string;
   dependency_kind: string;
   binding: Record<string, unknown>;
-  required: boolean;
   status: string;
 }
 export interface ApplicationRelation {
+  direction?: DependencyDirection;
   id: string;
   application_id: string;
   target_application_id: string;
@@ -1865,6 +1867,15 @@ export const api = {
       `api/v1/projects/${projectId}/topology/edges`,
       json(body)
     ),
+  updateProjectTopologyEdge: (
+    projectId: string,
+    edgeId: string,
+    direction: DependencyDirection
+  ) =>
+    request<void>(
+      `api/v1/projects/${projectId}/topology/edges/${edgeId}`,
+      patch({ direction })
+    ),
   deleteProjectTopologyEdge: (projectId: string, edgeId: string) =>
     request<void>(`api/v1/projects/${projectId}/topology/edges/${edgeId}`, {
       method: 'DELETE'
@@ -2834,6 +2845,16 @@ export const api = {
     requestItems<Relation>(`api/v1/resources/${id}/relations`, { signal }),
   createRelation: (id: string, body: Record<string, unknown>) =>
     request<Relation>(`api/v1/resources/${id}/relations`, json(body)),
+  updateRelation: (
+    resourceId: string,
+    relationId: string,
+    relation_type: string,
+    direction: DependencyDirection
+  ) =>
+    request<void>(
+      `api/v1/resources/${resourceId}/relations/${relationId}`,
+      patch({ relation_type, direction })
+    ),
   deleteRelation: (resourceId: string, relationId: string) =>
     request<void>(`api/v1/resources/${resourceId}/relations/${relationId}`, {
       method: 'DELETE'

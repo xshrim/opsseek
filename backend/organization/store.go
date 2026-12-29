@@ -350,16 +350,12 @@ func (s *store) CreateProject(ctx context.Context, input CreateProjectInput) (Pr
 			if err != nil {
 				return Project{}, fmt.Errorf("encode application dependency binding: %w", err)
 			}
-			required := true
-			if dependency.Required != nil {
-				required = *dependency.Required
-			}
 			status := dependency.Status
 			if status == "" {
 				status = "unknown"
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO application_dependencies(application_id,target_resource_id,dependency_kind,binding,required,status)
-				VALUES($1::text,$2::text,$3,$4::jsonb,$5,$6)`, appID, dependency.TargetResourceID, dependency.DependencyKind, binding, required, status); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO application_dependencies(application_id,target_resource_id,dependency_kind,binding,status,direction)
+				VALUES($1::text,$2::text,$3,$4::jsonb,$5,COALESCE(NULLIF($6,''),'forward'))`, appID, dependency.TargetResourceID, dependency.DependencyKind, binding, status, dependency.Direction); err != nil {
 				return Project{}, mapStoreError(err)
 			}
 		}

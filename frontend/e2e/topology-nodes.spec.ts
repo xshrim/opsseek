@@ -208,16 +208,26 @@ test('snapped preview matches the saved curve and its detail clears the line', a
     { id: 'a', name: 'A', kind: 'annotation', position: { x: 16, y: 40 } },
     { id: 'b', name: 'B', kind: 'annotation', position: { x: 128, y: 220 } }
   ];
-  let saved: { id: string } | undefined;
+  let saved: { id: string; metadata?: { direction: string } } | undefined;
   await page.route('**/api/v1/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/workspace'))
       return route.fulfill({
-        json: { summary: {}, resources: [], applications: [], events: [] }
+        json: {
+          summary: { project_id: 'project' },
+          resources: [],
+          applications: [],
+          events: []
+        }
       });
     if (path.endsWith('/topology/edges')) {
       saved = { id: 'topology:link', ...route.request().postDataJSON() };
       return route.fulfill({ json: saved });
+    }
+    if (path.endsWith('/topology/edges/link') && saved) {
+      expect(route.request().method()).toBe('PATCH');
+      saved.metadata = route.request().postDataJSON();
+      return route.fulfill({ status: 204 });
     }
     if (path.endsWith('/topology'))
       return route.fulfill({ json: { nodes, edges: saved ? [saved] : [] } });
@@ -229,6 +239,7 @@ test('snapped preview matches the saved curve and its detail clears the line', a
   await page.getByRole('tab', { name: '拓扑' }).click();
   const a = page.locator('[data-topology-node="a"]');
   const b = page.locator('[data-topology-node="b"]');
+  await page.getByRole('button', { name: '收起组件列表' }).click();
   await b.scrollIntoViewIfNeeded();
   const start = (await a.boundingBox())!;
   const end = (await b.boundingBox())!;
@@ -242,6 +253,8 @@ test('snapped preview matches the saved curve and its detail clears the line', a
   await page.mouse.up();
   const edge = page.locator('.topology-edges path[role="button"]');
   await expect(edge).toHaveAttribute('d', curve!);
+  await expect(edge).toHaveAttribute('marker-end', 'url(#topology-arrow)');
+  await expect(edge).not.toHaveAttribute('marker-start');
   await page.mouse.move(0, 0);
   await expect(page.locator('.topology-node-detail')).toHaveCount(0);
   const points = await edge.evaluate((element: SVGPathElement) => {
@@ -275,6 +288,27 @@ test('snapped preview matches the saved curve and its detail clears the line', a
         p.y > box.y + box.height
     )
   ).toBe(true);
+  for (const [choice, direction] of [
+    ['左箭头', 'reverse'],
+    ['双向箭头', 'both'],
+    ['右箭头', 'forward']
+  ]) {
+    await page.mouse.click(points[50].x, points[50].y);
+    await panel.getByRole('button', { name: '编辑' }).click();
+    const editor = page.locator('.topology-link-config');
+    await editor.getByRole('button', { name: choice }).click();
+    await editor.getByRole('button', { name: '保存' }).click();
+    await expect(editor).toBeHidden();
+    expect(saved?.metadata?.direction).toBe(direction);
+    for (const marker of ['marker-start', 'marker-end']) {
+      if (
+        (marker === 'marker-start' && direction === 'forward') ||
+        (marker === 'marker-end' && direction === 'reverse')
+      )
+        await expect(edge).not.toHaveAttribute(marker);
+      else await expect(edge).toHaveAttribute(marker, 'url(#topology-arrow)');
+    }
+  }
 });
 
 test('application status column and entity configuration on a narrow viewport', async ({
@@ -296,12 +330,12 @@ test('application status column and entity configuration on a narrow viewport', 
     if (path.endsWith('/workspace'))
       return route.fulfill({
         json: {
-          summary: {},
+          summary: { project_id: 'project' },
           resources: [],
           events: [
             {
               id: 'event',
-              target_resource_id: 'host',
+              target_resource_ids: ['host'],
               level: 'warning',
               title: '关联事件',
               status: 'active'
@@ -381,6 +415,9 @@ test('application status column and entity configuration on a narrow viewport', 
   ).toBe(true);
   await existing.click();
   await expect(detail.getByRole('button', { name: '移除' })).toBeVisible();
+  await card.locator('.topology-node-secondary').hover();
+  await expect(detail).toContainText('已有实体');
+  await detail.getByRole('button', { name: '移除' }).hover();
   const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
   await page
     .getByRole('button', { name: '实体', exact: true })
@@ -405,6 +442,126 @@ test('application status column and entity configuration on a narrow viewport', 
     endpoint: 'https://partner.example',
     description: '外部支付接入'
   });
+});
+
+test('pins application details and preserves the drag direction when binding from a resource', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 });
+  await page.route(/topology-nodes.html[?]/, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body:
+        '<main id="fixture"></main><script type="module">' +
+        imports +
+        "import '/opsseek/e2e/fixtures/topology-nodes.ts';</script>"
+    })
+  );
+  const db = { id: 'db', name: '数据库', kind: 'PostgreSQL' };
+  const app = {
+    id: 'orders',
+    name: '订单',
+    project_id: 'project',
+    status: 'active',
+    runtime_kind: 'virtual_machine',
+    instances: [],
+    relations: [],
+    technical_owner_ids: [],
+    operations_owner_ids: []
+  };
+  let dependencies: { id: string; direction: string }[] = [];
+  await page.route('**/api/v1/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/workspace'))
+      return route.fulfill({
+        json: {
+          summary: { project_id: 'project' },
+          events: [],
+          resources: [db],
+          applications: [{ ...app, dependencies }]
+        }
+      });
+    if (path.endsWith('/applications/orders/')) {
+      if (route.request().method() === 'PATCH')
+        dependencies = [
+          { id: 'bind', ...route.request().postDataJSON().dependencies[0] }
+        ];
+      return route.fulfill({ json: { ...app, dependencies } });
+    }
+    if (path.endsWith('/topology'))
+      return route.fulfill({
+        json: {
+          nodes: [
+            { ...app, kind: 'application', position: { x: 390, y: 80 } },
+            {
+              ...db,
+              kind: 'resource',
+              resource_kind: db.kind,
+              position: { x: 20, y: 80 }
+            }
+          ],
+          edges: dependencies.map((dep) => ({
+            id: 'binding:bind',
+            source_id: app.id,
+            target_id: db.id,
+            relation: 'uses',
+            metadata: { kind: 'database', direction: dep.direction }
+          }))
+        }
+      });
+    return route.fulfill({
+      json: { items: [], total: 0, has_more: false, next: null }
+    });
+  });
+  await page.goto('topology-nodes.html?configure');
+  await page.getByRole('tab', { name: '拓扑' }).click();
+  const node = page.locator('[data-topology-node="orders"]');
+  const anchor = page.locator('[data-topology-node="db"] .anchor-right');
+  await anchor.hover();
+  await page.mouse.down();
+  await node.hover();
+  await page.mouse.up();
+  const edge = page.locator('.topology-edges path[role="button"]');
+  await expect(edge).toHaveAttribute('marker-start', 'url(#topology-arrow)');
+  await expect(edge).not.toHaveAttribute('marker-end');
+  expect(dependencies[0]).toMatchObject({ direction: 'reverse' });
+  expect(dependencies[0]).not.toHaveProperty('required');
+  await node.locator('.topology-node-title').click();
+  const detail = page.locator('.topology-node-detail');
+  const point = await edge.evaluate((p: SVGPathElement) => {
+    const { x, y } = p
+      .getPointAtLength(p.getTotalLength() / 2)
+      .matrixTransform(p.getScreenCTM()!);
+    return { x, y };
+  });
+  await page.mouse.move(point.x, point.y, { steps: 10 });
+  await detail.getByRole('button', { name: '编辑' }).hover();
+  await detail.getByRole('button', { name: '移除' }).hover();
+  await detail.getByRole('button', { name: '关闭详情' }).click();
+  const editor = page.getByRole('region', { name: '编辑资源关联' });
+  for (const action of ['取消', '保存']) {
+    await page.mouse.click(point.x, point.y);
+    await page
+      .locator('.topology-edge-detail')
+      .getByRole('button', { name: '编辑' })
+      .click();
+    await expect(
+      editor.getByRole('button', { name: '左箭头' })
+    ).toHaveAttribute('aria-pressed', 'true');
+    await editor.getByRole('button', { name: '双向箭头' }).click();
+    await expect(editor.getByLabel('必需关联')).toHaveCount(0);
+    await editor
+      .locator('header')
+      .getByRole('button', { name: action })
+      .click();
+    await expect(editor).toBeHidden();
+    if (action === '取消')
+      expect(dependencies[0]).toMatchObject({ direction: 'reverse' });
+  }
+  await expect(edge).toHaveAttribute('marker-end', 'url(#topology-arrow)');
+  await expect(edge).toHaveAttribute('marker-start', 'url(#topology-arrow)');
+  expect(dependencies[0]).toMatchObject({ direction: 'both' });
+  expect(dependencies[0]).not.toHaveProperty('required');
 });
 
 test('single-page application editor keeps runtime controls visible while creating an application', async ({

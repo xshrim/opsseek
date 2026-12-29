@@ -6,6 +6,7 @@ import type {
   Application,
   Project,
   ProjectTopology as Topology,
+  Resource,
   User
 } from '../../src/lib/api';
 
@@ -101,6 +102,8 @@ const topology: Topology = {
   ]
 };
 if (location.search.includes('configure')) {
+  document.getElementById('fixture')!.style.cssText =
+    'display:flex; flex-direction:column; height:100dvh';
   const project = {
     id: 'project',
     name: '当前项目',
@@ -112,6 +115,14 @@ if (location.search.includes('configure')) {
     props: {
       selectedProjectId: project.id,
       allProjects: [project],
+      availableResources: [
+        {
+          id: 'db',
+          kind: 'PostgreSQL',
+          name: '数据库',
+          permissions: ['resource:use']
+        }
+      ] as Resource[],
       canManageProject: () => true,
       onSelectTeam: () => {},
       onSelectProject: () => {},

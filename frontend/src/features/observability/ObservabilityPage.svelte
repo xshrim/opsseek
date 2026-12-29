@@ -501,7 +501,7 @@
           </div>
         </div>
         {#key selected.id + diagram}
-          <div class="trace-flow-scroll" class:diagram>
+          <div class="trace-flow-scroll compact-scrollbar" class:diagram>
             {#if detailLoading && steps.length === 0}<div class="trace-loading">
                 <Activity size={18} class="spin" />正在读取执行步骤…
               </div>

@@ -3,6 +3,7 @@
   import {
     Bot,
     BookOpen,
+    BookOpenCheck,
     Check,
     Copy,
     GitFork,
@@ -229,10 +230,13 @@
     return diagnosisDurationMilliseconds(milliseconds);
   };
 
-  const toggleExpanded = (key: string) => {
+  const toggleExpanded = (
+    key: string,
+    expanded = diagnosisActionExpanded[key]
+  ) => {
     diagnosisActionExpanded = {
       ...diagnosisActionExpanded,
-      [key]: !diagnosisActionExpanded[key]
+      [key]: !expanded
     };
   };
 
@@ -351,9 +355,11 @@
         >{diagnosisActionExpanded[key] ? '⌄' : '›'}</span
       >
       <span class="diagnosis-live-action-icon" aria-hidden="true"
-        >{#if action.label === '检索知识'}<BookOpen size={13} />{:else}<Wrench
+        >{#if action.activity === 'skill'}<BookOpenCheck
             size={13}
-          />{/if}</span
+          />{:else if action.label === '检索知识'}<BookOpen
+            size={13}
+          />{:else}<Wrench size={13} />{/if}</span
       >
       <span class="diagnosis-live-action-label">{label}</span>
       <span
@@ -388,8 +394,66 @@
   </div>
 {/snippet}
 
+{#snippet actionRows(item: DiagnosisLiveTimelineItem, child: boolean)}
+  {#if item.actions && item.actions.length > 1}
+    {@const actions = item.actions}
+
+    {@const groupKey = `process-group-${item.id}`}
+    {@const expanded =
+      diagnosisActionExpanded[groupKey] ?? actions.some(actionPending)}
+    {@const running = actions.filter((action) => action.status === '执行中')}
+    <div class="diagnosis-live-action-wrap">
+      <button
+        type="button"
+        class="diagnosis-live-action summary"
+        aria-expanded={expanded}
+        on:click={() => toggleExpanded(groupKey, expanded)}
+      >
+        <span class="diagnosis-live-action-chevron" aria-hidden="true"
+          >{expanded ? '⌄' : '›'}</span
+        ><span class="diagnosis-live-action-icon" aria-hidden="true"
+          >{#if item.activity === 'skill'}<BookOpenCheck
+              size={13}
+            />{:else if item.label === '知识检索'}<BookOpen
+              size={13}
+            />{:else}<Wrench size={13} />{/if}</span
+        ><span class="diagnosis-action-summary-label">
+          <span class="diagnosis-live-action-label"
+            >{item.label ?? '调用工具'} · {actions.length}
+            个动作</span
+          >
+          {#if !expanded}
+            {#each running as action (action.id)}
+              {@const label = diagnosisActionLabel(action)}
+              <span
+                class="diagnosis-live-action-label current-action"
+                data-tooltip={label}>{label}</span
+              >
+            {/each}
+          {/if}
+        </span><span
+          class="diagnosis-live-action-status"
+          class:error={item.status === '失败'}>{item.status}</span
+        ><small>{duration(item, now)}</small
+        >{#if !actionPending(item) && item.elapsed && item.elapsed !== '—'}<small
+            class="action-total">总耗时 {item.elapsed}</small
+          >{/if}
+      </button>
+      {#if expanded}
+        <div class="diagnosis-live-action-children">
+          {#each actions as action (action.id)}
+            {@render toolRow(action, true)}
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {:else}
+    {@render toolRow(item.actions?.[0] ?? item, child)}
+  {/if}
+{/snippet}
+
 <div
-  class="diagnosis-message-list-f"
+  class="diagnosis-message-list-f compact-scrollbar"
   bind:this={diagnosisMessageListElement}
   use:followDiagnosisQuestion={{
     session: diagnosisSnapshot?.session.id,
@@ -638,64 +702,14 @@
                                       {progress.text}
                                     </div>
                                   {:else}
-                                    {@render toolRow(progress, true)}
+                                    {@render actionRows(progress, true)}
                                   {/if}
                                 {/each}
                               </div>
                             {/if}
                           </div>
                         {:else}
-                          {@const actions = item.actions ?? [item]}
-                          {#if actions.length > 1 && !actions.some(actionPending)}
-                            <div class="diagnosis-live-action-wrap">
-                              <button
-                                class="diagnosis-live-action summary"
-                                aria-expanded={Boolean(
-                                  diagnosisActionExpanded[
-                                    `process-action-${item.id}`
-                                  ]
-                                )}
-                                on:click={() =>
-                                  toggleExpanded(`process-action-${item.id}`)}
-                              >
-                                <span
-                                  class="diagnosis-live-action-chevron"
-                                  aria-hidden="true"
-                                  >{diagnosisActionExpanded[
-                                    `process-action-${item.id}`
-                                  ]
-                                    ? '⌄'
-                                    : '›'}</span
-                                ><span
-                                  class="diagnosis-live-action-icon"
-                                  aria-hidden="true"
-                                  >{#if item.label === '知识检索'}<BookOpen
-                                      size={13}
-                                    />{:else}<Wrench size={13} />{/if}</span
-                                ><span class="diagnosis-live-action-label"
-                                  >{item.label ?? '调用工具'} · {actions.length} 个动作</span
-                                ><span
-                                  class="diagnosis-live-action-status"
-                                  class:error={item.status === '失败'}
-                                  >{item.status}</span
-                                ><small>{item.duration}</small><small
-                                  class="action-total"
-                                  >总耗时 {item.elapsed}</small
-                                >
-                              </button>
-                              {#if diagnosisActionExpanded[`process-action-${item.id}`]}
-                                <div class="diagnosis-live-action-children">
-                                  {#each actions as action (action.id)}
-                                    {@render toolRow(action, true)}
-                                  {/each}
-                                </div>
-                              {/if}
-                            </div>
-                          {:else}
-                            {#each actions as action (action.id)}
-                              {@render toolRow(action, false)}
-                            {/each}
-                          {/if}
+                          {@render actionRows(item, false)}
                         {/if}
                       {/each}
                     </div>

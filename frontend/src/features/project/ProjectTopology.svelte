@@ -1,12 +1,11 @@
 <script lang="ts">
   import { hasResourcePermission } from '../access/accessUtils';
   import ApplicationEndpoints from './ApplicationEndpoints.svelte';
+  import DependencyDirectionPicker from './DependencyDirectionPicker.svelte';
   import ProjectNodeStatus from './ProjectNodeStatus.svelte';
   import {
     AppWindow,
-    ArrowRight,
     Boxes,
-    Check,
     CircleHelp,
     Cloud,
     Database,
@@ -34,6 +33,7 @@
   import { labelTags } from '../../lib/labels';
   import type {
     Application,
+    DependencyDirection,
     Project,
     ProjectTopology,
     Resource,
@@ -141,9 +141,7 @@
   let connectionAnchor: HTMLElement | null = null;
   let connectionDraft: { sourceID: string; targetID: string } | null = null;
   let editingEdgeID = '';
-  let edgeKind = 'other';
-  let edgeBinding = '';
-  let applicationRelationKind: 'depends_on' = 'depends_on';
+  let direction: DependencyDirection = 'forward';
   let resourceRelationKind = 'depends_on';
   let busy = false;
   let deletingNode: Node | null = null;
@@ -439,6 +437,10 @@
       return Database;
     return HardDrive;
   }
+  function edgeDirection(edge: Edge): DependencyDirection {
+    const value = edge.metadata?.direction;
+    return value === 'reverse' || value === 'both' ? value : 'forward';
+  }
   function edgeLabel(edge: Edge) {
     if (edge.relation === 'runs_on') return '运行于';
     if (edge.relation === 'uses')
@@ -455,7 +457,9 @@
       binding && typeof binding === 'object' && !Array.isArray(binding)
         ? Object.entries(binding as Record<string, unknown>)
         : edge.id.startsWith('resource_relation:')
-          ? Object.entries(metadata).filter(([key]) => key !== 'kind')
+          ? Object.entries(metadata).filter(
+              ([key]) => key !== 'kind' && key !== 'direction'
+            )
           : [];
     if (values.length)
       return values.map(
@@ -524,6 +528,9 @@
       nodeDrag ||
       panDrag ||
       detailDrag ||
+      selectedNodeID ||
+      selectedEdgeID ||
+      connectionDraft ||
       connectionSource ||
       configurationOpen
     )
@@ -544,6 +551,9 @@
       nodeDrag ||
       panDrag ||
       detailDrag ||
+      selectedNodeID ||
+      selectedEdgeID ||
+      connectionDraft ||
       connectionSource ||
       configurationOpen
     )
@@ -690,17 +700,14 @@
     let source = nodes.find((node) => node.id === sourceID);
     let target = nodes.find((node) => node.id === targetID);
     if (!source || !target || sourceID === targetID) return;
-    if (source.kind === 'resource' && target.kind === 'application')
-      [source, target] = [target, source];
+    // Resource bindings are stored on the application, even when the drag starts on the resource.
+    const reversed =
+      source.kind === 'resource' && target.kind === 'application';
+    if (reversed) [source, target] = [target, source];
+    direction = reversed ? 'reverse' : 'forward';
     cancelConnection();
     connectionDraft = { sourceID: source.id, targetID: target.id };
     editingEdgeID = '';
-    edgeKind =
-      source.kind === 'application' && target.kind === 'resource'
-        ? dependencyKindForResourceKind(target.resource_kind)
-        : 'other';
-    edgeBinding = '';
-    applicationRelationKind = 'depends_on';
     resourceRelationKind = 'depends_on';
   }
   function cancelConnection() {
@@ -848,20 +855,6 @@
     detailBox && detailBox.maxHeight > 0
       ? `${'fixed' in detailBox ? 'position:fixed;' : ''}left:${detailBox.left + (detailOffset?.x ?? 0)}px;top:${detailBox.top + (detailOffset?.y ?? 0)}px;width:${detailBox.width}px;max-height:${detailBox.maxHeight}px;`
       : 'display:none';
-  function parseBinding(value: string) {
-    return Object.fromEntries(
-      value
-        .split(',')
-        .map((item) => item.trim())
-        .filter(Boolean)
-        .map((item) => {
-          const split = item.indexOf('=');
-          return split < 0
-            ? [item, '']
-            : [item.slice(0, split).trim(), item.slice(split + 1).trim()];
-        })
-    );
-  }
   function canEditEdge(edge: Edge) {
     return (
       edge.id.startsWith('topology:') ||
@@ -897,33 +890,8 @@
       }
       connectionDraft = { sourceID: edge.source_id, targetID: edge.target_id };
       editingEdgeID = edge.id;
-      edgeKind = String(edge.metadata?.kind ?? 'other');
-      edgeBinding = Object.entries(
-        (edge.metadata?.binding as Record<string, unknown> | undefined) ?? {}
-      )
-        .map(([key, value]) => `${key}=${String(value)}`)
-        .join(', ');
-      applicationRelationKind = 'depends_on';
+      direction = edgeDirection(edge);
       resourceRelationKind = edge.relation || 'depends_on';
-      if (edge.id.startsWith('relation:') || edge.id.startsWith('binding:')) {
-        const app = await api.application(project.id, source.id);
-        if (edge.id.startsWith('relation:')) {
-          applicationRelationKind =
-            app.relations.find(
-              (item) => item.id === edge.id.slice('relation:'.length)
-            )?.relation_kind ?? 'depends_on';
-        } else {
-          const dependency = app.dependencies.find(
-            (item) => item.id === edge.id.slice('binding:'.length)
-          );
-          if (dependency) {
-            edgeKind = dependency.dependency_kind;
-            edgeBinding = Object.entries(dependency.binding ?? {})
-              .map(([key, value]) => `${key}=${String(value)}`)
-              .join(', ');
-          }
-        }
-      }
       closeEdgeDetail();
     } catch (error) {
       connectionDraft = null;
@@ -944,29 +912,18 @@
         ? edges.find((item) => item.id === editingEdgeID)
         : null;
       if (editingEdge?.id.startsWith('topology:')) {
-        await api.deleteProjectTopologyEdge(
+        await api.updateProjectTopologyEdge(
           project.id,
-          editingEdge.id.slice('topology:'.length)
+          editingEdge.id.slice('topology:'.length),
+          direction
         );
-        await api.createProjectTopologyEdge(project.id, {
-          source_id: source.id,
-          target_id: target.id,
-          relation: editingEdge.relation,
-          metadata: editingEdge.metadata
-        });
       } else if (editingEdge?.id.startsWith('resource_relation:')) {
-        await api.deleteRelation(
+        await api.updateRelation(
           source.id,
-          editingEdge.id.slice('resource_relation:'.length)
+          editingEdge.id.slice('resource_relation:'.length),
+          resourceRelationKind,
+          direction
         );
-        await api.createRelation(source.id, {
-          target_resource_id: target.id,
-          relation_type: resourceRelationKind,
-          attributes: editingEdge.metadata ?? {},
-          discovery_source: 'manual',
-          confidence: 1,
-          confirmed: true
-        });
       } else if (editingEdge?.id.startsWith('relation:')) {
         const app = await api.application(project.id, source.id);
         await api.updateApplication(
@@ -976,26 +933,7 @@
             app,
             app.relations.map((item) =>
               item.id === editingEdge.id.slice('relation:'.length)
-                ? { ...item, relation_kind: applicationRelationKind }
-                : item
-            )
-          )
-        );
-      } else if (editingEdge?.id.startsWith('binding:')) {
-        const app = await api.application(project.id, source.id);
-        await api.updateApplication(
-          project.id,
-          app.id,
-          applicationPayload(
-            app,
-            app.relations,
-            app.dependencies.map((item) =>
-              item.id === editingEdge.id.slice('binding:'.length)
-                ? {
-                    ...item,
-                    dependency_kind: edgeKind,
-                    binding: parseBinding(edgeBinding)
-                  }
+                ? { ...item, direction }
                 : item
             )
           )
@@ -1020,7 +958,8 @@
             ...app.relations,
             {
               target_application_id: target.id,
-              relation_kind: applicationRelationKind,
+              relation_kind: 'depends_on',
+              direction,
               status: 'active'
             } as Application['relations'][number]
           ])
@@ -1049,7 +988,7 @@
                 target.resource_kind
               ),
               binding: {},
-              required: false,
+              direction,
               status: 'active'
             } as Application['dependencies'][number]
           ])
@@ -1450,7 +1389,7 @@
                 markerHeight="8"
                 refX="8"
                 refY="4"
-                orient="auto"
+                orient="auto-start-reverse"
                 markerUnits="userSpaceOnUse"
               >
                 <path
@@ -1489,7 +1428,12 @@
                 role="button"
                 tabindex="0"
                 aria-label={`${edgeLabel(edge)}关系`}
-                marker-end="url(#topology-arrow)"
+                marker-start={edgeDirection(edge) === 'forward'
+                  ? undefined
+                  : 'url(#topology-arrow)'}
+                marker-end={edgeDirection(edge) === 'reverse'
+                  ? undefined
+                  : 'url(#topology-arrow)'}
                 class:dimmed={faded}
                 class:selected={activeEdgeID === edge.id}
                 class={`edge-${edge.relation}`}
@@ -1506,6 +1450,7 @@
             {#if connectionSource && connectionPointer}{@const source =
                 positions.get(connectionSource)}{#if source}<path
                   class="connection-preview"
+                  marker-end="url(#topology-arrow)"
                   d={connectionTargetID
                     ? edgePath(source, positions.get(connectionTargetID))
                     : pointerPath(source, connectionSide, connectionPointer)}
@@ -1677,42 +1622,35 @@
             )}
             <div class="topology-link-config" style={connectionDraftStyle()}>
               <div class="link-config-head">
-                <Link2 size={15} /><strong
-                  >{editingEdgeID ? '编辑关联' : '创建关联'}</strong
-                ><button
-                  class="icon-button"
+                <strong>编辑关联</strong>
+                <button
+                  class="secondary"
                   type="button"
-                  aria-label="取消"
+                  disabled={busy}
                   on:click={() => {
                     connectionDraft = null;
                     editingEdgeID = '';
-                  }}><X size={14} /></button
+                  }}>取消</button
+                >
+                <button
+                  class="primary"
+                  type="button"
+                  disabled={busy}
+                  on:click={saveConnection}>{busy ? '保存中…' : '保存'}</button
                 >
               </div>
-              <p>
-                {sourceNode?.name}
-                <ArrowRight size={13} />
-                {targetNode?.name}
-              </p>
+              <DependencyDirectionPicker
+                source={sourceNode?.name ?? ''}
+                target={targetNode?.name ?? ''}
+                bind:value={direction}
+                disabled={busy}
+              />
               {#if sourceNode?.kind === 'annotation' || targetNode?.kind === 'annotation'}<small
                   >记录当前项目与实体之间的外部依赖。</small
                 >
               {:else if sourceNode?.kind === 'application' && targetNode?.kind === 'application'}<span
                   class="topology-connection-fixed-value">关系：依赖</span
                 >
-              {:else if sourceNode?.kind === 'application' && targetNode?.kind === 'resource'}{#if isRuntime(targetNode)}<small
-                    class="topology-inline-warning"
-                    >运行时绑定需要唯一定位实例，请通过应用配置完成预览校验。</small
-                  >{:else}<small
-                    >关联类型：{dependencyKindForResourceKind(
-                      targetNode.resource_kind
-                    )}</small
-                  ><label
-                    >对象信息<input
-                      bind:value={edgeBinding}
-                      placeholder="database=orders, schema=public"
-                    /></label
-                  >{/if}
               {:else if sourceNode?.kind === 'resource' && targetNode?.kind === 'resource'}<label
                   >关系<select bind:value={resourceRelationKind}
                     ><option value="depends_on">依赖</option><option
@@ -1722,18 +1660,6 @@
                     ><option value="exposes">暴露</option></select
                   ></label
                 >{/if}
-              <button
-                class="primary"
-                type="button"
-                disabled={busy ||
-                  (sourceNode?.kind === 'application' &&
-                    targetNode?.kind === 'resource' &&
-                    isRuntime(targetNode))}
-                on:click={saveConnection}
-                ><Check size={14} />{editingEdgeID
-                  ? '保存修改'
-                  : '保存关联'}</button
-              >
             </div>
           {/if}
         </div>
@@ -1893,7 +1819,12 @@
               >
             </header>
             <strong class="topology-detail-name"
-              >{nodes.find((node) => node.id === selectedEdge?.source_id)?.name} →
+              >{nodes.find((node) => node.id === selectedEdge?.source_id)?.name}
+              {edgeDirection(selectedEdge) === 'both'
+                ? '↔'
+                : edgeDirection(selectedEdge) === 'reverse'
+                  ? '←'
+                  : '→'}
               {nodes.find((node) => node.id === selectedEdge?.target_id)
                 ?.name}</strong
             ><small>{edgeLabel(selectedEdge)}</small>
@@ -1952,9 +1883,8 @@
   .topology-workspace {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    min-height: 520px;
-    height: calc(100vh - 300px);
-    max-height: 760px;
+    grid-template-rows: minmax(0, 1fr);
+    height: 100%;
     overflow: hidden;
   }
   .topology-workspace.editing {
@@ -2273,7 +2203,7 @@
     overflow: visible;
     pointer-events: none;
   }
-  .topology-edges path {
+  .topology-edges > path {
     --topology-edge-color: var(--theme-topology-edge);
     fill: none;
     stroke: var(--topology-edge-color);
@@ -2710,8 +2640,7 @@
     width: auto;
     min-width: 88px;
   }
-  .topology-detail-action,
-  .topology-link-config .primary {
+  .topology-detail-action {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -2720,12 +2649,8 @@
     min-height: 30px;
     font-size: 11px;
   }
-  .topology-link-config p {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 0;
-    font-size: 11px;
+  .link-config-head strong {
+    margin-right: auto;
   }
   .topology-link-config label {
     display: grid;
@@ -2733,7 +2658,6 @@
     color: var(--theme-fg-muted);
     font-size: 10px;
   }
-  .topology-link-config input,
   .topology-link-config select {
     width: 100%;
     min-height: 30px;
@@ -2742,9 +2666,6 @@
     background: var(--theme-bg-input);
     border: 1px solid var(--theme-border-strong);
     border-radius: 4px;
-  }
-  .topology-inline-warning {
-    color: var(--theme-warning) !important;
   }
   .topology-palette-leaf {
     display: flex;
@@ -2766,9 +2687,8 @@
   }
   @media (max-width: 780px) {
     .topology-workspace.editing {
-      grid-template-columns: 1fr;
-      height: auto;
-      max-height: none;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
     }
     .topology-workspace.editing.palette-collapsed {
       grid-template-columns: 1fr;
@@ -2793,9 +2713,6 @@
     }
     .topology-palette.collapsed .topology-palette-title {
       justify-content: flex-end;
-    }
-    .topology-canvas-wrap {
-      min-height: 520px;
     }
   }
 </style>

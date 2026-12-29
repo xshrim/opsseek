@@ -1,4 +1,7 @@
-import { activeDiagnosisCausalChain } from './diagnosisPresentation';
+import {
+  activeDiagnosisCausalChain,
+  diagnosisStreamingClipboardText
+} from './diagnosisPresentation';
 import { currentDiagnosisRun } from './diagnosisSession';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DiagnosisSnapshot } from '../../lib/api';
@@ -71,6 +74,162 @@ function snapshot(
 }
 
 describe('diagnosis session event handling', () => {
+  it('groups only adjacent preloads in each agent and preserves the order when copied', () => {
+    const run = { id: 'r', session_id: 'session-1', sequence: 1, attempt: 1 };
+    let current = snapshot({ runs: [{ ...run, status: 'running' }] });
+    let cursor = 0;
+    function emit(type: string, detail: Record<string, unknown>) {
+      current = appendDiagnosisEvent(
+        current,
+        type,
+        { run_id: run.id, attempt: 1, ...detail },
+        ++cursor
+      )!;
+    }
+    const activated = 'execution.skill.activated';
+    emit('execution.started', {});
+    emit(activated, { name: '库', duration_us: 1300 });
+    expect(diagnosisLiveTimeline(current)[0].label).toBe('加载技能 库');
+    emit(activated, { name: '主机', duration_us: 1300 });
+    emit('execution.skill.skipped', {
+      id: 'cpu',
+      reason: 'duplicate context skill'
+    });
+    emit(activated, { name: '按需一', activation: 'on_demand' });
+    emit(activated, { name: '按需二', activation: 'on_demand' });
+    emit('assistant.progress', { text: '检查日志' });
+    emit(activated, { name: '日志', activation: 'on_demand' });
+    emit('investigation.updated', { task_ref: 'child', status: 'running' });
+    for (const name of ['网络', '路由'])
+      emit('investigation.progress', {
+        task_ref: 'child',
+        event_type: activated,
+        detail: { name }
+      });
+    emit('investigation.updated', { task_ref: 'child', status: 'succeeded' });
+    const live = diagnosisLiveTimeline(current);
+    expect(live).toMatchObject([
+      {
+        label: '加载技能',
+        status: '部分跳过',
+        duration: '3ms',
+        actions: [
+          { label: '加载技能 库' },
+          { label: '加载技能 主机' },
+          { label: '加载技能 cpu', status: '已跳过' }
+        ]
+      },
+      { label: '加载技能 按需一' },
+      { label: '加载技能 按需二' },
+      { text: '检查日志' },
+      { label: '加载技能 日志' },
+      {
+        kind: 'investigation',
+        actions: [
+          {
+            label: '加载技能',
+            actions: [{ label: '加载技能 网络' }, { label: '加载技能 路由' }]
+          }
+        ]
+      }
+    ]);
+    current.runs = [
+      { ...run, status: 'succeeded', answer_message_id: 'answer' }
+    ];
+    expect(diagnosisAssistantTimeline(current, 'answer')).toEqual(live);
+    const copied = diagnosisStreamingClipboardText(
+      '完成',
+      current,
+      true,
+      'answer'
+    );
+    expect(copied).toMatch(
+      /加载技能 · 3 个动作.*主机.*按需一.*检查日志.*加载技能 · 2 个动作.*路由.*完成/s
+    );
+    expect(copied).not.toContain('调用工具');
+  });
+
+  it('tracks skill reads once across live events, saved answers and child agents', () => {
+    const run = { id: 'r', session_id: 'session-1', sequence: 1, attempt: 1 };
+    let current = snapshot({ runs: [{ ...run, status: 'running' }] });
+    let cursor = 0;
+    function emit(type: string, detail: Record<string, unknown>) {
+      current = appendDiagnosisEvent(
+        current,
+        type,
+        { run_id: run.id, attempt: 1, ...detail },
+        ++cursor
+      )!;
+    }
+    emit('execution.started', {});
+    emit('execution.skill.activated', {
+      name: '数据库排查',
+      source: 'expert',
+      duration_us: 2300
+    });
+    emit('tool.completed', { tool: 'query' });
+    const call = { tool: 'read_builtin_skill', call_id: 'c', iteration: 1 };
+    emit('tool.requested', {
+      ...call,
+      arguments: { id: 'locks', reason: '检查锁竞争' }
+    });
+    emit('tool.started', call);
+    expect(diagnosisLiveTimeline(current).at(-1)).toMatchObject({
+      label: '加载技能 locks',
+      purpose: '检查锁竞争',
+      status: '执行中'
+    });
+    emit('investigation.updated', { task_ref: 'child', status: 'running' });
+    emit('investigation.progress', {
+      task_ref: 'child',
+      event_type: 'execution.skill.activated',
+      detail: { id: 'locks', name: '子任务排查', activation: 'on_demand' }
+    });
+    emit('execution.skill.activated', {
+      id: 'locks',
+      name: '锁分析',
+      activation: 'on_demand',
+      duration_us: 15400,
+      content_sha256: 'hidden-hash'
+    });
+    emit('tool.completed', {
+      ...call,
+      output: { id: 'locks', instructions: 'hidden-body' }
+    });
+    emit('knowledge.completed', { tool: 'search' });
+    emit('execution.skill.skipped', {
+      id: 'cpu',
+      reason: 'duplicate context skill'
+    });
+    emit('tool.failed', { ...call, call_id: 'failed', error: '不可用' });
+    emit('investigation.updated', { task_ref: 'child', status: 'succeeded' });
+    const live = diagnosisLiveTimeline(current);
+    expect(live).toMatchObject([
+      { label: '加载技能 数据库排查', duration: '2ms' },
+      { label: '调用工具' },
+      {
+        label: '加载技能 锁分析',
+        duration: '15ms',
+        status: '已完成',
+        purpose: '检查锁竞争'
+      },
+      { kind: 'investigation', actions: [{ label: '加载技能 子任务排查' }] },
+      { label: '知识检索' },
+      {
+        label: '加载技能 cpu',
+        status: '已跳过',
+        purpose: '上下文中已包含该技能',
+        duration: '—'
+      },
+      { status: '失败', output: expect.stringContaining('不可用') }
+    ]);
+    expect(JSON.stringify(live)).not.toMatch(/hidden-|read_builtin_skill/);
+    current.runs = [
+      { ...run, status: 'succeeded', answer_message_id: 'answer' }
+    ];
+    expect(diagnosisAssistantTimeline(current, 'answer')).toEqual(live);
+  });
+
   it('deduplicates progress within a tool round but keeps subsequent rounds', () => {
     const text = '还没找到超时请求，我再看下一页日志。';
     const events = [

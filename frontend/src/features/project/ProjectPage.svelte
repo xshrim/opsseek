@@ -28,12 +28,12 @@
   import {
     api,
     type Application,
+    type DependencyDirection,
     type Project,
     type ProjectTopology,
     type ProjectWorkspace,
     type WorkspaceEndpoint,
     type InspectionTask,
-    type InspectionRun,
     type Resource,
     type Team,
     type User
@@ -44,6 +44,8 @@
   import ResourceBrandIcon from '../../components/ResourceBrandIcon.svelte';
   import StatusBadge from '../../components/StatusBadge.svelte';
   import ExpandableTable from '../../components/ExpandableTable.svelte';
+  import Pagination from '../../components/Pagination.svelte';
+  import { pageSizePreference } from '../../lib/paginationPreferences';
   import ReadonlyTable from '../../components/ReadonlyTable.svelte';
   import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
   import SearchInput from '../../components/SearchInput.svelte';
@@ -124,10 +126,15 @@
   let projectTopology: ProjectTopology | null = null;
   let topologyRequest = 0;
   let inspectionTasks: InspectionTask[] = [];
-  let inspectionRuns: InspectionRun[] = [];
+  let applicationPage = 1;
+  let resourcePage = 1;
+  let dependencyPage = 1;
+  let eventPage = 1;
+  let inspectionPage = 1;
+  let inspectionTotal = 0;
+  let inspectionRequest = 0;
   let inspectionLoading = false;
   let inspectionReadFailed = false;
-  let latestInspectionRuns = new globalThis.Map<string, InspectionRun>();
   let loadingTopology = false;
   let topologyMode: 'browse' | 'edit' = 'browse';
   let topologyResourceRequestId = '';
@@ -278,6 +285,7 @@
       (item) => item.id === focusApplicationId
     )!;
     workspaceSearch = application.name;
+    applicationPage = 1;
     selectedApplicationIds = [focusApplicationId];
     inspectedApplicationID = focusApplicationId;
     inspectedResourceIDs = null;
@@ -402,17 +410,48 @@
       !inspectedResourceIDSet ||
       event.target_resource_ids.some((id) => inspectedResourceIDSet?.has(id))
   );
+  $: pageSize = $pageSizePreference;
+  $: if (selectedProjectId && pageSize) {
+    applicationPage = 1;
+    resourcePage = 1;
+    dependencyPage = 1;
+    eventPage = 1;
+    inspectionPage = 1;
+  }
+  $: relationshipFilter = relationshipApplication?.id ?? '';
   $: {
-    const latest = new globalThis.Map<string, InspectionRun>();
-    for (const run of inspectionRuns) {
-      const current = latest.get(run.task_id);
-      if (
-        !current ||
-        Date.parse(run.window_start) > Date.parse(current.window_start)
-      )
-        latest.set(run.task_id, run);
-    }
-    latestInspectionRuns = latest;
+    void relationshipFilter;
+    resourcePage = dependencyPage = 1;
+  }
+  $: {
+    void inspectedResourceIDs;
+    eventPage = 1;
+  }
+
+  function pageRows<T>(rows: T[], page: number, size: number) {
+    const current = Math.min(page, Math.max(1, Math.ceil(rows.length / size)));
+    return rows.slice((current - 1) * size, current * size);
+  }
+  $: applicationRows = pageRows(
+    visibleWorkspaceApplications,
+    applicationPage,
+    pageSize
+  );
+  $: resourceRows = pageRows(relationshipResourceRows, resourcePage, pageSize);
+  $: dependencyRows = pageRows(
+    relationshipApplicationRows,
+    dependencyPage,
+    pageSize
+  );
+  $: eventRows = pageRows(visibleWorkspaceEvents, eventPage, pageSize);
+  $: if (
+    eventPanelTab === 'inspections' &&
+    selectedProject &&
+    !loadingWorkspace
+  ) {
+    void loadInspectionPage(selectedProject.scope.id, inspectionPage, pageSize);
+  } else {
+    inspectionRequest++;
   }
   $: projectResourceIds = new Set(
     workspace?.summary.project_id === selectedProjectId
@@ -524,7 +563,7 @@
     projectTopology = null;
     workspaceProjectId = '';
     inspectionTasks = [];
-    inspectionRuns = [];
+    inspectionTotal = 0;
     inspectionLoading = false;
     inspectionReadFailed = false;
     selectedApplicationIds = [];
@@ -777,6 +816,30 @@
     );
     return names.length ? names.join('、') : '未配置';
   }
+  async function loadInspectionPage(
+    scopeId: string,
+    page: number,
+    size: number
+  ) {
+    const request = ++inspectionRequest;
+    inspectionLoading = true;
+    inspectionReadFailed = false;
+    try {
+      const result = await api.inspectionTasks(scopeId, '', page, size);
+      if (request !== inspectionRequest) return;
+      inspectionTasks = result.items;
+      inspectionTotal = result.total ?? result.items.length;
+      inspectionPage = Math.min(
+        page,
+        Math.max(1, Math.ceil(inspectionTotal / size))
+      );
+    } catch {
+      if (request === inspectionRequest) inspectionReadFailed = true;
+    } finally {
+      if (request === inspectionRequest) inspectionLoading = false;
+    }
+  }
+
   async function loadWorkspace(id: string) {
     loadingWorkspace = true;
     if (workspaceProjectId !== id) {
@@ -784,10 +847,6 @@
       topologyRequest++;
     }
     loadingTopology = true;
-    inspectionTasks = [];
-    inspectionRuns = [];
-    inspectionLoading = true;
-    inspectionReadFailed = false;
     try {
       const nextWorkspace = await api.projectWorkspace(id);
       if (selectedProjectId !== id) return;
@@ -795,29 +854,11 @@
       scheduleListeningAddressRefresh(id);
       if (projectAreaTab !== 'topology') projectTopology = null;
       workspaceProjectId = id;
-      const scopeId = selectedProject?.scope.id ?? selectedScopeId;
-      const inspectionResults = await Promise.allSettled([
-        api.inspectionTaskOptions(scopeId),
-        api.inspectionRuns(scopeId)
-      ]);
-      if (selectedProjectId !== id) return;
-      inspectionTasks =
-        inspectionResults[0].status === 'fulfilled'
-          ? inspectionResults[0].value
-          : [];
-      inspectionRuns =
-        inspectionResults[1].status === 'fulfilled'
-          ? inspectionResults[1].value.items
-          : [];
-      inspectionReadFailed = inspectionResults.some(
-        (result) => result.status === 'rejected'
-      );
     } catch (error) {
       onError(describeError(error, '项目驾驶舱加载失败'));
     } finally {
       loadingWorkspace = false;
       loadingTopology = false;
-      inspectionLoading = false;
     }
   }
   function scheduleListeningAddressRefresh(projectId: string) {
@@ -890,7 +931,7 @@
     dependencyId?: string;
     dependencyKind: string;
     values: Record<string, string>;
-    required: boolean;
+    direction: DependencyDirection;
   }) {
     const application = await api.application(
       selectedProjectId,
@@ -903,7 +944,7 @@
       target_resource_id: binding.resourceId,
       dependency_kind: binding.dependencyKind,
       binding: binding.values,
-      required: binding.required,
+      direction: binding.direction,
       status: existing?.status ?? 'active'
     };
     await api.updateApplication(
@@ -1237,17 +1278,18 @@
           ...app,
           external_uid: app.external_uid ?? '',
           dependencies: (app.dependencies ?? []).map(
-            ({ target_resource_id, dependency_kind, binding, required }) => ({
+            ({ target_resource_id, dependency_kind, binding, direction }) => ({
               target_resource_id,
               dependency_kind,
               binding,
-              required
+              direction
             })
           ),
           relations: (app.relations ?? []).map(
-            ({ target_application_id, relation_kind, status }) => ({
+            ({ target_application_id, relation_kind, direction, status }) => ({
               target_application_id,
               relation_kind,
+              direction,
               status
             })
           ),
@@ -1486,7 +1528,7 @@
   }
 </script>
 
-<section class="resource-map-page">
+<section class="resource-map-page" class:project-workspace={selectedProject}>
   {#if !selectedProject}
     <header class="resource-map-header project-overview-header">
       <div class="project-page-heading">
@@ -1830,6 +1872,7 @@
               width="100%"
               height="34px"
               ariaLabel="搜索应用"
+              on:value={() => (applicationPage = 1)}
               placeholder="搜索应用或输入 name:、id:"
               on:fields={(event) => (workspaceSearchFields = event.detail)}
             />
@@ -1879,172 +1922,176 @@
                 正在加载项目驾驶舱...
               </div>
             {:else if visibleWorkspaceApplications.length}
-              <ExpandableTable
-                columns={applicationColumns}
-                rows={visibleWorkspaceApplications}
-                rowKey={(application) => application.id}
-                expandable
-                selectable
-                selectedIds={selectedApplicationIds}
-                onSelectionChange={(ids) => (selectedApplicationIds = ids)}
-                onRowClick={inspectApplication}
-                rowClass={(row) =>
-                  row.id === inspectedApplicationID
-                    ? 'inspected-application-row selected'
-                    : ''}
-                emptyText="当前项目暂无匹配应用"
-              >
-                <svelte:fragment slot="cell" let:row let:column>
-                  {#if column.key === 'application'}
-                    <span class="application-table-name"
-                      ><ApplicationRuntimeIcon
-                        runtimeKind={row.runtime_kind}
-                        size={17}
-                        className="project-application-node-icon"
-                      /><span
-                        ><strong>{row.name}</strong><small>{row.id}</small
+              {#key applicationPage}
+                <ExpandableTable
+                  fillPanel
+                  columns={applicationColumns}
+                  rows={applicationRows}
+                  rowKey={(application) => application.id}
+                  expandable
+                  selectable
+                  selectedIds={selectedApplicationIds}
+                  onSelectionChange={(ids) => (selectedApplicationIds = ids)}
+                  onRowClick={inspectApplication}
+                  rowClass={(row) =>
+                    row.id === inspectedApplicationID
+                      ? 'inspected-application-row selected'
+                      : ''}
+                  emptyText="当前项目暂无匹配应用"
+                >
+                  <svelte:fragment slot="cell" let:row let:column>
+                    {#if column.key === 'application'}
+                      <span class="application-table-name"
+                        ><ApplicationRuntimeIcon
+                          runtimeKind={row.runtime_kind}
+                          size={17}
+                          className="project-application-node-icon"
+                        /><span
+                          ><strong>{row.name}</strong><small>{row.id}</small
+                          ></span
                         ></span
-                      ></span
-                    >
-                  {:else if column.key === 'runtime'}
-                    <span
-                      class="application-table-value"
-                      data-tooltip={applicationRuntimeResourceNames(row)}
-                      ><strong>{applicationRuntimeResourceNames(row)}</strong
-                      ><small
-                        >{row.instances.length
-                          ? row.runtime_kind === 'virtual_machine'
-                            ? '虚拟机'
-                            : row.runtime_kind === 'containerized'
-                              ? '容器化'
-                              : '云原生'
-                          : '未绑定运行时'}</small
-                      ></span
-                    >
-                  {:else if column.key === 'endpoints'}<ApplicationEndpoints
-                      instances={row.instances}
-                      showInstanceNames={false}
-                    />
-                  {:else if column.key === 'instances'}<span
-                      class="application-table-count"
-                      >{row.instances.length}</span
-                    >
-                  {:else if column.key === 'resources'}<span
-                      class="application-table-count"
-                      >{applicationResourceCount(row)}</span
-                    >
-                  {:else if column.key === 'labels'}<TagList
-                      className="application-table-tags"
-                      tags={labelTags(row.labels)}
-                      fit
-                      wrap={false}
-                      colorScheme="independent"
-                      maxWidth="130px"
-                      emptyText="—"
-                    />
-                  {:else if column.key === 'status'}<ProjectNodeStatus
-                      status={row.status}
-                      eventCount={applicationEventCounts[row.id]}
-                    />
-                  {:else if column.key === 'actions'}
-                    <span class="application-table-actions">
-                      <button
-                        class="icon-button edit-action"
-                        type="button"
-                        data-tooltip="AI 诊断"
-                        aria-label="AI 诊断"
-                        on:click|stopPropagation={() =>
-                          onOpenApplicationDiagnosis(selectedProject, row)}
-                        ><Sparkles size={14} /></button
                       >
-                      {#if canUpdateSelectedProject}<button
+                    {:else if column.key === 'runtime'}
+                      <span
+                        class="application-table-value"
+                        data-tooltip={applicationRuntimeResourceNames(row)}
+                        ><strong>{applicationRuntimeResourceNames(row)}</strong
+                        ><small
+                          >{row.instances.length
+                            ? row.runtime_kind === 'virtual_machine'
+                              ? '虚拟机'
+                              : row.runtime_kind === 'containerized'
+                                ? '容器化'
+                                : '云原生'
+                            : '未绑定运行时'}</small
+                        ></span
+                      >
+                    {:else if column.key === 'endpoints'}<ApplicationEndpoints
+                        instances={row.instances}
+                        showInstanceNames={false}
+                      />
+                    {:else if column.key === 'instances'}<span
+                        class="application-table-count"
+                        >{row.instances.length}</span
+                      >
+                    {:else if column.key === 'resources'}<span
+                        class="application-table-count"
+                        >{applicationResourceCount(row)}</span
+                      >
+                    {:else if column.key === 'labels'}<TagList
+                        className="application-table-tags"
+                        tags={labelTags(row.labels)}
+                        fit
+                        wrap={false}
+                        colorScheme="independent"
+                        maxWidth="130px"
+                        emptyText="—"
+                      />
+                    {:else if column.key === 'status'}<ProjectNodeStatus
+                        status={row.status}
+                        eventCount={applicationEventCounts[row.id]}
+                      />
+                    {:else if column.key === 'actions'}
+                      <span class="application-table-actions">
+                        <button
                           class="icon-button edit-action"
                           type="button"
-                          data-tooltip="编辑应用"
-                          aria-label="编辑应用"
+                          data-tooltip="AI 诊断"
+                          aria-label="AI 诊断"
                           on:click|stopPropagation={() =>
-                            void openApplicationEditor(row)}
-                          ><Pencil size={15} /></button
-                        >{/if}
-                      {#if canDeleteSelectedProject}<button
-                          class="icon-button danger-action delete-action"
-                          type="button"
-                          data-tooltip="删除应用"
-                          aria-label={`删除应用 ${row.name}`}
-                          on:click|stopPropagation={() =>
-                            (deletingApplications = [row])}
-                          ><Trash2 size={14} /></button
-                        >{/if}
-                    </span>
-                  {/if}
-                </svelte:fragment>
-                <svelte:fragment slot="details" let:row>
-                  <div class="application-detail-grid">
-                    <div class="application-detail-fields">
-                      <div>
-                        <small>应用名称</small><strong>{row.name}</strong>
-                      </div>
-                      <div>
-                        <small>应用 ID</small><strong>{row.id}</strong>
-                      </div>
-                      <div>
-                        <small>运行时</small><strong
-                          >{row.instances.length
-                            ? runtimeLabel(
-                                row.runtime_kind as ApplicationRuntimeKind
-                              )
-                            : '未知'}</strong
+                            onOpenApplicationDiagnosis(selectedProject, row)}
+                          ><Sparkles size={14} /></button
                         >
+                        {#if canUpdateSelectedProject}<button
+                            class="icon-button edit-action"
+                            type="button"
+                            data-tooltip="编辑应用"
+                            aria-label="编辑应用"
+                            on:click|stopPropagation={() =>
+                              void openApplicationEditor(row)}
+                            ><Pencil size={15} /></button
+                          >{/if}
+                        {#if canDeleteSelectedProject}<button
+                            class="icon-button danger-action delete-action"
+                            type="button"
+                            data-tooltip="删除应用"
+                            aria-label={`删除应用 ${row.name}`}
+                            on:click|stopPropagation={() =>
+                              (deletingApplications = [row])}
+                            ><Trash2 size={14} /></button
+                          >{/if}
+                      </span>
+                    {/if}
+                  </svelte:fragment>
+                  <svelte:fragment slot="details" let:row>
+                    <div class="application-detail-grid">
+                      <div class="application-detail-fields">
+                        <div>
+                          <small>应用名称</small><strong>{row.name}</strong>
+                        </div>
+                        <div>
+                          <small>应用 ID</small><strong>{row.id}</strong>
+                        </div>
+                        <div>
+                          <small>运行时</small><strong
+                            >{row.instances.length
+                              ? runtimeLabel(
+                                  row.runtime_kind as ApplicationRuntimeKind
+                                )
+                              : '未知'}</strong
+                          >
+                        </div>
+                        <div>
+                          <small>关键</small><strong
+                            >{row.critical ? '是' : '否'}</strong
+                          >
+                        </div>
+                        <div>
+                          <small>技术负责人</small><strong
+                            >{ownerLabel(row.technical_owner_ids)}</strong
+                          >
+                        </div>
+                        <div>
+                          <small>运维负责人</small><strong
+                            >{ownerLabel(row.operations_owner_ids)}</strong
+                          >
+                        </div>
+                        <div>
+                          <small>标签</small><TagList
+                            tags={labelTags(row.labels)}
+                          />
+                        </div>
+                        <div>
+                          <small>描述</small><strong
+                            >{row.description || '—'}</strong
+                          >
+                        </div>
                       </div>
-                      <div>
-                        <small>关键</small><strong
-                          >{row.critical ? '是' : '否'}</strong
-                        >
-                      </div>
-                      <div>
-                        <small>技术负责人</small><strong
-                          >{ownerLabel(row.technical_owner_ids)}</strong
-                        >
-                      </div>
-                      <div>
-                        <small>运维负责人</small><strong
-                          >{ownerLabel(row.operations_owner_ids)}</strong
-                        >
-                      </div>
-                      <div>
-                        <small>标签</small><TagList
-                          tags={labelTags(row.labels)}
-                        />
-                      </div>
-                      <div>
-                        <small>描述</small><strong
-                          >{row.description || '—'}</strong
-                        >
-                      </div>
-                    </div>
-                    <ReadonlyTable
-                      columns={applicationInstanceColumns}
-                      rows={applicationInstanceRows(row)}
-                      emptyText="未绑定运行实例"
-                    >
-                      <svelte:fragment
-                        slot="cell"
-                        let:row={instance}
-                        let:column
+                      <ReadonlyTable
+                        columns={applicationInstanceColumns}
+                        rows={applicationInstanceRows(row)}
+                        emptyText="未绑定运行实例"
                       >
-                        {#if column.key === 'status'}<StatusBadge
-                            className="status-label"
-                            tone={instance.tone}
-                            label={instance.status}
-                          />{:else}{String(
-                            (instance as Record<string, unknown>)[column.key] ??
-                              ''
-                          )}{/if}
-                      </svelte:fragment>
-                    </ReadonlyTable>
-                  </div>
-                </svelte:fragment>
-              </ExpandableTable>
+                        <svelte:fragment
+                          slot="cell"
+                          let:row={instance}
+                          let:column
+                        >
+                          {#if column.key === 'status'}<StatusBadge
+                              className="status-label"
+                              tone={instance.tone}
+                              label={instance.status}
+                            />{:else}{String(
+                              (instance as Record<string, unknown>)[
+                                column.key
+                              ] ?? ''
+                            )}{/if}
+                        </svelte:fragment>
+                      </ReadonlyTable>
+                    </div>
+                  </svelte:fragment>
+                </ExpandableTable>
+              {/key}
             {:else}<div class="map-empty">
                 <Network size={28} />
                 <h3>还没有应用</h3>
@@ -2056,6 +2103,12 @@
                     ><Plus size={15} />新增应用</button
                   >{/if}
               </div>{/if}
+            <Pagination
+              page={applicationPage}
+              total={visibleWorkspaceApplications.length}
+              busy={loadingWorkspace}
+              onPageChange={(page) => (applicationPage = page)}
+            />
           </div>
         {:else}
           <div class="project-topology-panel">
@@ -2192,169 +2245,190 @@
                     )}><Plus size={15} /></button
                 >{/if}
             </div>
-            {#if relationTab === 'resources'}
-              {#each relationshipResourceRows as row, index (`${row.application?.id ?? 'unlinked'}:${row.resource.id}:${index}`)}
-                <div class="relationship-row resource-association-row">
-                  <div class="relationship-row-app">
-                    {#if row.application}<ApplicationRuntimeIcon
-                        runtimeKind={row.application.runtime_kind}
-                        size={15}
-                        className="project-application-node-icon"
-                      /><button
-                        class="text-link"
-                        type="button"
-                        on:click={() =>
-                          onNavigateToProjectApplication(
-                            selectedProject!,
-                            row.application!.id
-                          )}>{row.application.name}</button
-                      >{:else}<span class="muted">—</span>{/if}
-                  </div>
-                  <span class="relationship-resource-name">
-                    <button
-                      class="text-link"
-                      class:runtime-resource-link={resourceDomainFor(
-                        row.resource.kind
-                      ) === '运行时'}
-                      class:regular-resource-link={resourceDomainFor(
-                        row.resource.kind
-                      ) !== '运行时'}
-                      type="button"
-                      on:click={() => {
-                        const resource = availableResources.find(
-                          (item) => item.id === row.resource.id
-                        );
-                        if (resource) onOpenResource(resource);
-                      }}>{row.resource.name}</button
-                    ><ScopeLevelBadge
-                      type={row.resource.scope_type as
-                        'platform' | 'team' | 'project'}
-                      label={scopeLevelLabel(row.resource.scope_type)}
-                    />
-                  </span>
-                  <span class="relationship-resource-type">
-                    <ResourceBrandIcon
-                      resource={{ kind: row.resource.kind }}
-                      size={15}
-                    />
-                    <span>{row.resource.kind}</span>
-                  </span>
-                  <span class="relationship-row-actions">
-                    {#if row.application && canUpdateSelectedProject}<button
-                        class="icon-button edit-action"
-                        type="button"
-                        aria-label="编辑资源关联"
-                        data-tooltip="编辑资源关联"
-                        on:click={() =>
-                          void openApplicationEditor(
-                            row.application!,
-                            'bindings'
-                          )}><Pencil size={13} /></button
-                      >{/if}{#if row.application && canDeleteSelectedProject}<button
-                        class="icon-button danger-action delete-action"
-                        type="button"
-                        aria-label="删除资源关联"
-                        data-tooltip="删除资源关联"
-                        on:click={() =>
-                          void removeResourceAssociation(
-                            row.application!,
-                            row.resource.id
-                          ).catch((error) =>
-                            onError(describeError(error, '删除资源关联失败'))
-                          )}><Trash2 size={13} /></button
-                      >{/if}
-                  </span>
-                </div>
-              {:else}<div class="detail-empty">暂无资源关联</div>{/each}
-            {:else}
-              {#each relationshipApplicationRows as row, index (`${row.application.id}:${row.relation?.id ?? row.annotation?.id ?? index}`)}
-                <div class="relationship-row application-dependency-row">
-                  <div class="relationship-row-app">
-                    <ApplicationRuntimeIcon
-                      runtimeKind={row.application.runtime_kind}
-                      size={15}
-                      className="project-application-node-icon"
-                    /><button
-                      class="text-link"
-                      type="button"
-                      on:click={() =>
-                        onNavigateToProjectApplication(
-                          selectedProject!,
-                          row.application.id
-                        )}>{row.application.name}</button
-                    >
-                  </div>
-                  <span class="relationship-row-target">
-                    {#if row.projectName}<button
-                        class="text-link dependency-target-link"
-                        type="button"
-                        on:click={() => {
-                          const project = allProjects.find(
-                            (item) => item.name === row.projectName
-                          );
-                          if (project) onSelectProject(project);
-                        }}
-                        ><EntityBrandIcon
-                          kind="Project"
-                          fallback="lucide:FolderKanban"
-                          className="relationship-icon project-tone"
+            {#key `${relationTab}:${relationTab === 'resources' ? resourcePage : dependencyPage}`}
+              <div class="project-side-list compact-scrollbar">
+                {#if relationTab === 'resources'}
+                  {#each resourceRows as row, index (`${row.application?.id ?? 'unlinked'}:${row.resource.id}:${index}`)}
+                    <div class="relationship-row resource-association-row">
+                      <div class="relationship-row-app">
+                        {#if row.application}<ApplicationRuntimeIcon
+                            runtimeKind={row.application.runtime_kind}
+                            size={15}
+                            className="project-application-node-icon"
+                          /><button
+                            class="text-link"
+                            type="button"
+                            on:click={() =>
+                              onNavigateToProjectApplication(
+                                selectedProject!,
+                                row.application!.id
+                              )}>{row.application.name}</button
+                          >{:else}<span class="muted">—</span>{/if}
+                      </div>
+                      <span class="relationship-resource-name">
+                        <button
+                          class="text-link"
+                          class:runtime-resource-link={resourceDomainFor(
+                            row.resource.kind
+                          ) === '运行时'}
+                          class:regular-resource-link={resourceDomainFor(
+                            row.resource.kind
+                          ) !== '运行时'}
+                          type="button"
+                          on:click={() => {
+                            const resource = availableResources.find(
+                              (item) => item.id === row.resource.id
+                            );
+                            if (resource) onOpenResource(resource);
+                          }}>{row.resource.name}</button
+                        ><ScopeLevelBadge
+                          type={row.resource.scope_type as
+                            'platform' | 'team' | 'project'}
+                          label={scopeLevelLabel(row.resource.scope_type)}
+                        />
+                      </span>
+                      <span class="relationship-resource-type">
+                        <ResourceBrandIcon
+                          resource={{ kind: row.resource.kind }}
                           size={15}
-                        />{row.projectName}</button
-                      >{:else}<span class="muted">未指定项目</span>{/if}
-                    <button
-                      class="text-link dependency-target-link"
-                      type="button"
-                      on:click={() => {
-                        const targetProject =
-                          allProjects.find(
-                            (item) => item.name === row.projectName
-                          ) ?? selectedProject;
-                        if (targetProject)
-                          onNavigateToProjectApplication(
-                            targetProject,
-                            row.relation?.target_application_id ??
-                              row.applicationName
-                          );
-                      }}
-                      ><ApplicationRuntimeIcon
-                        runtimeKind={workspace?.applications.find(
-                          (application) =>
-                            application.id ===
-                            row.relation?.target_application_id
-                        )?.runtime_kind ?? row.application.runtime_kind}
-                        size={15}
-                        className="project-application-node-icon"
-                      />{row.applicationName}</button
-                    >
-                  </span>
-                  <span class="relationship-row-actions">
-                    {#if canUpdateSelectedProject}<button
-                        class="icon-button edit-action"
-                        type="button"
-                        aria-label="编辑应用依赖"
-                        data-tooltip="编辑应用依赖"
-                        on:click={() =>
-                          void openApplicationEditor(
-                            row.application,
-                            'applications'
-                          )}><Pencil size={13} /></button
-                      >{/if}{#if canDeleteSelectedProject}<button
-                        class="icon-button danger-action delete-action"
-                        type="button"
-                        aria-label="删除应用依赖"
-                        data-tooltip="删除应用依赖"
-                        on:click={() =>
-                          void removeApplicationAssociation(
-                            row.application,
-                            row.relation?.id ?? '',
-                            row.annotation?.id ?? ''
-                          ).catch((error) =>
-                            onError(describeError(error, '删除应用依赖失败'))
-                          )}><Trash2 size={13} /></button
-                      >{/if}
-                  </span>
-                </div>
-              {:else}<div class="detail-empty">暂无应用依赖</div>{/each}
+                        />
+                        <span>{row.resource.kind}</span>
+                      </span>
+                      <span class="relationship-row-actions">
+                        {#if row.application && canUpdateSelectedProject}<button
+                            class="icon-button edit-action"
+                            type="button"
+                            aria-label="编辑资源关联"
+                            data-tooltip="编辑资源关联"
+                            on:click={() =>
+                              void openApplicationEditor(
+                                row.application!,
+                                'bindings'
+                              )}><Pencil size={13} /></button
+                          >{/if}{#if row.application && canDeleteSelectedProject}<button
+                            class="icon-button danger-action delete-action"
+                            type="button"
+                            aria-label="删除资源关联"
+                            data-tooltip="删除资源关联"
+                            on:click={() =>
+                              void removeResourceAssociation(
+                                row.application!,
+                                row.resource.id
+                              ).catch((error) =>
+                                onError(
+                                  describeError(error, '删除资源关联失败')
+                                )
+                              )}><Trash2 size={13} /></button
+                          >{/if}
+                      </span>
+                    </div>
+                  {:else}<div class="detail-empty">暂无资源关联</div>{/each}
+                {:else}
+                  {#each dependencyRows as row, index (`${row.application.id}:${row.relation?.id ?? row.annotation?.id ?? index}`)}
+                    <div class="relationship-row application-dependency-row">
+                      <div class="relationship-row-app">
+                        <ApplicationRuntimeIcon
+                          runtimeKind={row.application.runtime_kind}
+                          size={15}
+                          className="project-application-node-icon"
+                        /><button
+                          class="text-link"
+                          type="button"
+                          on:click={() =>
+                            onNavigateToProjectApplication(
+                              selectedProject!,
+                              row.application.id
+                            )}>{row.application.name}</button
+                        >
+                      </div>
+                      <span class="relationship-row-target">
+                        {#if row.projectName}<button
+                            class="text-link dependency-target-link"
+                            type="button"
+                            on:click={() => {
+                              const project = allProjects.find(
+                                (item) => item.name === row.projectName
+                              );
+                              if (project) onSelectProject(project);
+                            }}
+                            ><EntityBrandIcon
+                              kind="Project"
+                              fallback="lucide:FolderKanban"
+                              className="relationship-icon project-tone"
+                              size={15}
+                            />{row.projectName}</button
+                          >{:else}<span class="muted">未指定项目</span>{/if}
+                        <button
+                          class="text-link dependency-target-link"
+                          type="button"
+                          on:click={() => {
+                            const targetProject =
+                              allProjects.find(
+                                (item) => item.name === row.projectName
+                              ) ?? selectedProject;
+                            if (targetProject)
+                              onNavigateToProjectApplication(
+                                targetProject,
+                                row.relation?.target_application_id ??
+                                  row.applicationName
+                              );
+                          }}
+                          ><ApplicationRuntimeIcon
+                            runtimeKind={workspace?.applications.find(
+                              (application) =>
+                                application.id ===
+                                row.relation?.target_application_id
+                            )?.runtime_kind ?? row.application.runtime_kind}
+                            size={15}
+                            className="project-application-node-icon"
+                          />{row.applicationName}</button
+                        >
+                      </span>
+                      <span class="relationship-row-actions">
+                        {#if canUpdateSelectedProject}<button
+                            class="icon-button edit-action"
+                            type="button"
+                            aria-label="编辑应用依赖"
+                            data-tooltip="编辑应用依赖"
+                            on:click={() =>
+                              void openApplicationEditor(
+                                row.application,
+                                'applications'
+                              )}><Pencil size={13} /></button
+                          >{/if}{#if canDeleteSelectedProject}<button
+                            class="icon-button danger-action delete-action"
+                            type="button"
+                            aria-label="删除应用依赖"
+                            data-tooltip="删除应用依赖"
+                            on:click={() =>
+                              void removeApplicationAssociation(
+                                row.application,
+                                row.relation?.id ?? '',
+                                row.annotation?.id ?? ''
+                              ).catch((error) =>
+                                onError(
+                                  describeError(error, '删除应用依赖失败')
+                                )
+                              )}><Trash2 size={13} /></button
+                          >{/if}
+                      </span>
+                    </div>
+                  {:else}<div class="detail-empty">暂无应用依赖</div>{/each}
+                {/if}
+              </div>
+            {/key}
+            {#if relationTab === 'resources'}
+              <Pagination
+                page={resourcePage}
+                total={relationshipResourceRows.length}
+                onPageChange={(page) => (resourcePage = page)}
+              />
+            {:else}
+              <Pagination
+                page={dependencyPage}
+                total={relationshipApplicationRows.length}
+                onPageChange={(page) => (dependencyPage = page)}
+              />
             {/if}
           </section>
           <section class="panel map-side-panel events-panel">
@@ -2381,49 +2455,80 @@
                 >
               </div>
             </div>
-            {#if eventPanelTab === 'events'}
-              {#each visibleWorkspaceEvents as event}<div class="event-map-row">
-                  <span class="event-level {event.level}"></span><span
-                    ><strong>{event.title}</strong><small
-                      >{statusLabel(event.status)}</small
-                    ></span
-                  >
-                </div>{:else}<div class="detail-empty success-empty">
-                  <CheckCircle2 size={15} />当前没有项目事件
-                </div>{/each}
-            {:else if inspectionLoading}
-              <div class="detail-empty">正在加载巡检任务…</div>
-            {:else if inspectionReadFailed}
-              <div class="detail-empty">巡检任务暂不可用</div>
-            {:else}
-              {#each inspectionTasks as task (task.id)}
-                {@const latestRun = latestInspectionRuns.get(task.id)}
-                <article class="inspection-map-row">
-                  <div>
-                    <strong>{task.name}</strong>
-                    <small class="inspection-map-frequency"
-                      >频率：{task.cron}（运行环境时区）</small
+            {#key `${eventPanelTab}:${eventPanelTab === 'events' ? eventPage : inspectionPage}`}
+              <div class="project-side-list compact-scrollbar">
+                {#if eventPanelTab === 'events'}
+                  {#each eventRows as event}<div class="event-map-row">
+                      <span class="event-level {event.level}"></span><span
+                        ><strong>{event.title}</strong><small
+                          >{statusLabel(event.status)}</small
+                        ></span
+                      >
+                    </div>{:else}<div class="detail-empty success-empty">
+                      <CheckCircle2 size={15} />当前没有项目事件
+                    </div>{/each}
+                {:else if inspectionLoading || loadingWorkspace}
+                  <div class="detail-empty">正在加载巡检任务…</div>
+                {:else if inspectionReadFailed}
+                  <div class="detail-empty">
+                    巡检任务暂不可用
+                    <button
+                      class="text-link"
+                      type="button"
+                      on:click={() =>
+                        selectedProject &&
+                        loadInspectionPage(
+                          selectedProject.scope.id,
+                          inspectionPage,
+                          pageSize
+                        )}>重试</button
                     >
-                    <small class="inspection-map-execution">
-                      {#if latestRun}
-                        最近执行：{inspectionRunLabel(latestRun.status)} · {inspectionRunTime(
-                          latestRun.window_start
-                        )}
-                      {:else}
-                        尚无执行记录
-                      {/if}
-                    </small>
                   </div>
-                  <span
-                    class:disabled={task.status !== 'active'}
-                    class="inspection-task-status"
-                  >
-                    {task.status === 'active' ? '启用' : '已停用'}
-                  </span>
-                </article>
-              {:else}
-                <div class="detail-empty">本项目尚未配置巡检任务</div>
-              {/each}
+                {:else}
+                  {#each inspectionTasks as task (task.id)}
+                    {@const latestRun = task.last_run}
+                    <article class="inspection-map-row">
+                      <div>
+                        <strong>{task.name}</strong>
+                        <small class="inspection-map-frequency"
+                          >频率：{task.cron}（运行环境时区）</small
+                        >
+                        <small class="inspection-map-execution">
+                          {#if latestRun}
+                            最近执行：{inspectionRunLabel(latestRun.status)} · {inspectionRunTime(
+                              latestRun.window_start
+                            )}
+                          {:else}
+                            尚无执行记录
+                          {/if}
+                        </small>
+                      </div>
+                      <span
+                        class:disabled={task.status !== 'active'}
+                        class="inspection-task-status"
+                      >
+                        {task.status === 'active' ? '启用' : '已停用'}
+                      </span>
+                    </article>
+                  {:else}
+                    <div class="detail-empty">本项目尚未配置巡检任务</div>
+                  {/each}
+                {/if}
+              </div>
+            {/key}
+            {#if eventPanelTab === 'events'}
+              <Pagination
+                page={eventPage}
+                total={visibleWorkspaceEvents.length}
+                onPageChange={(page) => (eventPage = page)}
+              />
+            {:else}
+              <Pagination
+                page={inspectionPage}
+                total={inspectionTotal}
+                busy={inspectionLoading || loadingWorkspace}
+                onPageChange={(page) => (inspectionPage = page)}
+              />
             {/if}
           </section>
           {#if projectAreaTab === 'topology' && topologyMode === 'edit' && topologyComponentIntent && topologyComponentIntent.kind !== 'application' && !applicationEditorOpen && !topologyApplicationCreateOpen && !topologyResourceRequestId}

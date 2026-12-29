@@ -1,4 +1,5 @@
 import { currentDiagnosisEvents } from './diagnosisSession';
+import { appendSkillAction, createSkillActions } from './diagnosisSkillActions';
 import type {
   DiagnosisEvent,
   DiagnosisInvestigationTask,
@@ -378,6 +379,8 @@ export function diagnosisEvidenceTimeline(
 export type DiagnosisLiveTimelineItem = {
   id: number;
   kind: 'analysis' | 'action' | 'investigation';
+  activity?: 'skill';
+  preloadDurationUs?: number;
   text?: string;
   purpose?: string;
   startedAt?: string;
@@ -504,6 +507,11 @@ export function diagnosisAnswerView(
   let currentGroup: DiagnosisLiveTimelineItem | null = null;
   let currentKnowledgeActivity: boolean | null = null;
   const investigations = new Map<string, DiagnosisLiveTimelineItem>();
+  const skillAction = createSkillActions();
+  const investigationSkills = new Map<
+    string,
+    ReturnType<typeof createSkillActions>
+  >();
   const investigationActions = new Map<
     string,
     Map<string, DiagnosisLiveTimelineItem>
@@ -685,6 +693,7 @@ export function diagnosisAnswerView(
         };
         investigations.set(ref, item);
         investigationActions.set(ref, new Map());
+        investigationSkills.set(ref, createSkillActions());
         items.push(item);
       }
       const labels: Record<string, string> = {
@@ -724,6 +733,12 @@ export function diagnosisAnswerView(
       const eventType = String(payload.event_type ?? '');
       const detail = objectValue(payload.detail);
       const actions = task.actions ?? (task.actions = []);
+      const skill = investigationSkills.get(ref)?.(event, eventType, detail);
+      if (skill) {
+        if (skill.id === event.id) appendSkillAction(actions, skill);
+        task.updatedAt = event.created_at;
+        continue;
+      }
       if (eventType === 'assistant.progress') {
         const text = String(detail.text ?? '').trim();
         if (text) {
@@ -773,6 +788,15 @@ export function diagnosisAnswerView(
       }
       updateAction(action, lifecycle, detail, event.created_at, true);
       task.updatedAt = event.created_at;
+      continue;
+    }
+    const skill = skillAction(event, event.type, payload);
+    if (skill) {
+      if (skill.id === event.id) {
+        if (draftStart) commitExplanation(event);
+        currentGroup = null;
+        appendSkillAction(items, skill);
+      }
       continue;
     }
     const lifecycle = eventLifecycle(event.type);
@@ -861,7 +885,11 @@ export function diagnosisAnswerView(
             : '未执行';
       action.output = action.status;
     }
-    if (item.kind === 'action' && item.actions?.length)
+    if (
+      item.kind === 'action' &&
+      item.activity !== 'skill' &&
+      item.actions?.length
+    )
       item.status = groupStatus(item.actions);
   }
   return { timeline: items, answer, interruption };

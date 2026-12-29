@@ -46,6 +46,7 @@ type Store interface {
 	RemoveTopologyResource(context.Context, string, string) error
 	DeleteTopologyAnnotation(context.Context, string, string) error
 	CreateTopologyEdge(context.Context, string, TopologyEdgeInput) (TopologyEdge, error)
+	UpdateTopologyEdge(context.Context, string, string, string) error
 	DeleteTopologyEdge(context.Context, string, string) error
 }
 
@@ -428,10 +429,26 @@ func (s *Service) UpdateInProject(ctx context.Context, projectID, id string, in 
 	return item, err
 }
 
+func normalizeDirection(direction string) (string, error) {
+	switch direction {
+	case "":
+		return "forward", nil
+	case "forward", "reverse", "both":
+		return direction, nil
+	default:
+		return "", ErrInvalid
+	}
+}
+
 func normalizeDependencies(items []CreateDependencyInput) ([]CreateDependencyInput, error) {
 	result := make([]CreateDependencyInput, 0, len(items))
 	seen := make(map[string]struct{}, len(items))
 	for _, item := range items {
+		direction, err := normalizeDirection(item.Direction)
+		if err != nil {
+			return nil, err
+		}
+		item.Direction = direction
 		item.TargetResourceID = strings.TrimSpace(item.TargetResourceID)
 		item.DependencyKind = strings.TrimSpace(item.DependencyKind)
 		if item.TargetResourceID == "" || !validDependencyKind(item.DependencyKind) {
@@ -559,9 +576,14 @@ func normalizeRelations(items []CreateRelationInput) ([]CreateRelationInput, err
 	result := make([]CreateRelationInput, 0, len(items))
 	seen := make(map[string]struct{}, len(items))
 	for _, item := range items {
+		direction, err := normalizeDirection(item.Direction)
+		if err != nil {
+			return nil, err
+		}
+		item.Direction = direction
 		item.TargetApplicationID = strings.TrimSpace(item.TargetApplicationID)
 		item.RelationKind = strings.TrimSpace(item.RelationKind)
-		if item.TargetApplicationID == "" || !uuidPattern.MatchString(item.TargetApplicationID) || !validRelationKind(item.RelationKind) {
+		if (!idPattern.MatchString(item.TargetApplicationID) && !uuidPattern.MatchString(item.TargetApplicationID)) || !validRelationKind(item.RelationKind) {
 			return nil, ErrInvalid
 		}
 		key := item.RelationKind + "\x00" + item.TargetApplicationID
@@ -773,11 +795,22 @@ func (s *Service) DeleteTopologyAnnotation(ctx context.Context, pid, annotationI
 	return s.store.DeleteTopologyAnnotation(ctx, strings.TrimSpace(pid), strings.TrimSpace(annotationID))
 }
 func (s *Service) CreateTopologyEdge(ctx context.Context, pid string, input TopologyEdgeInput) (TopologyEdge, error) {
-	if strings.TrimSpace(pid) == "" || !uuidPattern.MatchString(strings.TrimSpace(input.SourceID)) || !uuidPattern.MatchString(strings.TrimSpace(input.TargetID)) || strings.TrimSpace(input.SourceID) == strings.TrimSpace(input.TargetID) || strings.TrimSpace(input.Relation) == "" {
+	input.SourceID, input.TargetID = strings.TrimSpace(input.SourceID), strings.TrimSpace(input.TargetID)
+	sourceUUID, targetUUID := uuidPattern.MatchString(input.SourceID), uuidPattern.MatchString(input.TargetID)
+	if strings.TrimSpace(pid) == "" || (!sourceUUID && !targetUUID) ||
+		(!sourceUUID && !idPattern.MatchString(input.SourceID)) || (!targetUUID && !idPattern.MatchString(input.TargetID)) ||
+		input.SourceID == input.TargetID || strings.TrimSpace(input.Relation) == "" {
 		return TopologyEdge{}, ErrInvalid
 	}
 	return s.store.CreateTopologyEdge(ctx, strings.TrimSpace(pid), input)
 }
+func (s *Service) UpdateTopologyEdge(ctx context.Context, pid, edgeID, direction string) error {
+	if _, err := normalizeDirection(direction); err != nil || direction == "" || strings.TrimSpace(pid) == "" || !uuidPattern.MatchString(edgeID) {
+		return ErrInvalid
+	}
+	return s.store.UpdateTopologyEdge(ctx, pid, edgeID, direction)
+}
+
 func (s *Service) DeleteTopologyEdge(ctx context.Context, pid, edgeID string) error {
 	if strings.TrimSpace(pid) == "" || !uuidPattern.MatchString(strings.TrimSpace(edgeID)) {
 		return ErrInvalid

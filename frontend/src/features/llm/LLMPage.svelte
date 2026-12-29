@@ -121,7 +121,8 @@
   let providerErrors: Record<string, string> = {};
   let sourceProviders: Provider[] = providers;
   let providerSearch = '';
-  let loadedScopeId = '';
+  let requestedScopeId = '';
+  let providerListState: 'loading' | 'ready' | 'error' = 'loading';
   let providerEditorMessage = '';
   let providerEditorMessageTone: 'success' | 'error' = 'success';
   let providerEditorMessageTimer: number | null = null;
@@ -327,39 +328,44 @@
     engines.length <= 4 &&
     engineWidth >= engines.length * 268;
   $: selectedEngine = engines.find((item) => item.id === selectedEngineId);
-  $: if (scopeId && scopeId !== loadedScopeId) {
-    loadedScopeId = scopeId;
-    void loadCatalog();
+  $: if (scopeId && scopeId !== requestedScopeId) {
+    requestedScopeId = scopeId;
+    void loadCatalog(scopeId);
   }
 
-  async function loadCatalog() {
+  async function loadCatalog(catalogScopeId: string) {
+    providerListState = 'loading';
     try {
       const [engineResult, bindingResult, providerResult, termResult] =
         await Promise.all([
-          api.engines(scopeId),
-          api.engineBindings(scopeId),
-          api.providers(scopeId),
+          api.engines(catalogScopeId),
+          api.engineBindings(catalogScopeId),
+          api.providers(catalogScopeId),
           api.engineCapabilityTerms()
         ]);
-      if (scopeId !== loadedScopeId) return;
+      if (scopeId !== catalogScopeId) return;
       engines = engineResult.items;
       bindings = bindingResult;
       capabilityTerms = termResult.items.length
         ? termResult.items
         : [...fallbackCapabilityTerms];
       sourceProviders = providerResult.items;
+      providerListState = 'ready';
       onProvidersChanged(providerResult.items);
       providerSearch = '';
       showMobileList = true;
       selectedProviderId = sourceProviders[0]?.id ?? '';
       drawerOpen = Boolean(sourceProviders[0]);
     } catch (error) {
+      if (scopeId !== catalogScopeId) return;
+      providerListState = 'error';
       onError(describeError(error, '大模型目录加载失败'));
     }
   }
   async function reloadProviders(): Promise<Provider[]> {
     const result = await api.providers(scopeId);
     sourceProviders = result.items;
+    providerListState = 'ready';
     onProvidersChanged(result.items);
     if (!selectedProviderId && result.items[0]) {
       selectedProviderId = result.items[0].id;
@@ -1291,9 +1297,31 @@
                 </span>
               </span>
             </button>
-          {:else}<EmptyState
-              >{#if providerSearch.trim()}没有匹配的渠道。{:else}当前级别暂无渠道，添加一个渠道开始配置。{/if}</EmptyState
-            >
+          {:else}
+            <EmptyState>
+              {#if providerListState === 'loading'}
+                正在加载渠道…
+              {:else if providerListState === 'error'}
+                渠道加载失败，请刷新重试。
+              {:else if providerQuery}
+                没有匹配的渠道。
+              {:else}
+                <span>当前级别暂无渠道。</span>
+                {#if canManageProvider}
+                  <button
+                    class="primary provider-add"
+                    type="button"
+                    on:click={openNewProvider}
+                  >
+                    <Plus
+                      size={15}
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    />新增渠道
+                  </button>
+                {/if}
+              {/if}
+            </EmptyState>
           {/each}
         </div>
       </section>
@@ -2303,6 +2331,12 @@
     overflow-y: auto;
     padding: 6px 9px 10px;
   }
+  .provider-add {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
   .list-toolbar {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto;
@@ -2634,67 +2668,39 @@
     gap: 5px;
   }
   .provider-preview-tags .tag-row,
-  .provider-tag-editor .tag-row {
+  .provider-tag-editor .tag-row,
+  .model-capability-editor .tag-row {
     min-height: 35px;
     align-items: center;
+    align-content: center;
     justify-content: flex-start;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: thin;
-  }
-  .provider-preview-tags .tag-chip,
-  .provider-tag-editor .tag-chip {
-    flex: 0 0 auto;
-  }
-  .provider-preview-tags .tag-row::-webkit-scrollbar,
-  .provider-tag-editor .tag-row::-webkit-scrollbar,
-  .model-capability-editor .tag-row::-webkit-scrollbar {
-    height: 4px;
-  }
-  .provider-preview-tags .tag-row::-webkit-scrollbar-thumb,
-  .provider-tag-editor .tag-row::-webkit-scrollbar-thumb,
-  .model-capability-editor .tag-row::-webkit-scrollbar-thumb {
-    background: var(--theme-scrollbar-thumb);
-    border-radius: 999px;
   }
   .preview-tag-hidden {
-    visibility: hidden;
-    pointer-events: none;
-  }
-  .model-preview .model-capability-editor .tag-row {
-    justify-content: flex-start;
+    display: none;
   }
   .provider-level-field :global(.field-label) {
     text-align: left;
   }
-  .model-primary-row {
+  .model-primary-row,
+  .model-columns-header {
     display: grid;
     grid-template-columns:
-      minmax(130px, 1fr)
-      minmax(0, 325px)
-      repeat(3, 90px)
+      minmax(130px, 1fr) minmax(0, 325px) repeat(3, 90px)
       36px 36px;
     align-items: center;
     column-gap: 8px;
+    min-width: 0;
+  }
+  .model-primary-row {
     row-gap: 6px;
     min-height: 52px;
-    min-width: 0;
   }
   .model-columns-header {
     position: sticky;
     top: 0;
     z-index: 3;
-    display: grid;
-    grid-template-columns:
-      minmax(130px, 1fr)
-      minmax(0, 325px)
-      repeat(3, 90px)
-      36px 36px;
-    align-items: center;
-    column-gap: 8px;
     min-height: 28px;
-    padding: 0 12px;
+    padding: 0 37px 0 13px;
     color: var(--theme-fg-subtle);
     background: var(--theme-bg-subtle);
     border-bottom: 1px solid var(--theme-divider);
@@ -2745,15 +2751,6 @@
   .model-runtime-field :global(.field-label) {
     margin-bottom: 0;
     text-align: left;
-  }
-  .model-capability-editor .tag-row {
-    min-height: 35px;
-    align-items: center;
-    justify-content: flex-start;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: thin;
   }
   .model-capability-editor {
     display: grid;
@@ -3034,24 +3031,31 @@
     font-size: 10px;
   }
   .model-section {
+    container-type: inline-size;
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
-    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    min-height: min-content;
     min-width: 0;
   }
   .model-editor-list {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     align-content: start;
     grid-auto-rows: max-content;
-    overflow-y: auto;
     scroll-padding-top: 37px;
     gap: 9px;
+  }
+  .model-editor-list:has(.model-card + .model-card) {
+    min-height: 140px;
+    overflow: hidden auto;
   }
   .model-editor {
     position: relative;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 9px;
-    padding: 0 12px;
+    padding: 5px 36px 5px 12px;
     background: var(--theme-bg-surface);
     border: 1px solid var(--theme-border);
     border-radius: 5px;
@@ -3074,9 +3078,6 @@
   .model-preview .model-name-field .provider-preview-value,
   .model-preview .model-runtime-field .provider-preview-value {
     align-self: center;
-  }
-  .model-preview .model-capability-editor .tag-row {
-    transform: none;
   }
   .model-editor-head {
     align-items: center;
@@ -3105,8 +3106,10 @@
   .model-remove {
     position: absolute;
     z-index: 2;
-    top: -4px;
-    right: -4px;
+    top: calc(50% - 16px);
+    right: 2px;
+    width: 32px;
+    height: 32px;
     background: transparent;
     border: 0;
     box-shadow: none;
@@ -3226,53 +3229,56 @@
       grid-template-columns: minmax(0, 1fr);
     }
   }
-  @media (max-width: 420px) {
-    .provider-drawer-scroll.previewing,
-    .drawer-form {
-      grid-template-rows: auto auto minmax(65%, 1fr);
+  @container (max-width: 690px) {
+    .model-editor-list:has(.model-card + .model-card) {
+      min-height: 300px;
     }
     .model-editor-list {
       scroll-padding-top: 0;
-    }
-    .form-grid,
-    .model-primary-row {
-      grid-template-columns: 1fr;
     }
     .model-columns-header {
       display: none;
     }
     .model-editor {
-      padding: 11px;
+      padding: 10px 12px;
+    }
+    .model-primary-row {
+      grid-template-columns: repeat(3, minmax(0, 1fr)) 36px 36px;
     }
     .model-primary-row :global(.field-label) {
       display: block;
     }
-    .full {
-      grid-column: auto;
+    .model-name-field {
+      grid-column: span 2;
+      grid-template-columns: minmax(0, 1fr);
     }
-    .model-default-control {
-      justify-self: center;
+    .model-capability-editor {
+      grid-column: span 3;
+      padding-right: 24px;
     }
-    .model-enabled-control {
-      justify-self: center;
+    .model-remove {
+      top: 2px;
     }
-    .model-runtime-field {
-      width: 90px;
-      min-width: 90px;
-      max-width: 90px;
+  }
+  @container (max-width: 460px) {
+    .model-primary-row {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
+    .model-name-field,
+    .model-capability-editor {
+      grid-column: 1 / -1;
+    }
+    .model-name-field {
+      padding-right: 24px;
+    }
+    .model-capability-editor {
+      padding-right: 0;
+    }
+    .model-runtime-field,
     .model-runtime-field :global(.text-input-wrap input),
     .model-runtime-field .provider-preview-value {
-      width: 90px;
-      max-width: 90px;
-    }
-    .model-capability-editor + .model-runtime-field,
-    .model-runtime-field + .model-runtime-field {
-      margin-left: 0;
-    }
-    .model-default-control,
-    .model-enabled-control {
-      margin-left: 0;
+      min-width: 0;
+      width: 100%;
     }
   }
 </style>

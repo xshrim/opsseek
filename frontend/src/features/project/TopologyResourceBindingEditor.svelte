@@ -1,8 +1,12 @@
 <script lang="ts">
-  import { Check, X } from 'lucide-svelte';
+  import DependencyDirectionPicker from './DependencyDirectionPicker.svelte';
   import FormField from '../../components/FormField.svelte';
   import TextInput from '../../components/TextInput.svelte';
-  import type { Application, Resource } from '../../lib/api';
+  import type {
+    Application,
+    DependencyDirection,
+    Resource
+  } from '../../lib/api';
   import { databaseBindingFields } from './databaseBindingFields';
 
   export let application: Application;
@@ -14,7 +18,7 @@
     dependencyId?: string;
     dependencyKind: string;
     values: Record<string, string>;
-    required: boolean;
+    direction: DependencyDirection;
   }) => Promise<void>;
   export let onCancel: () => void;
 
@@ -44,7 +48,7 @@
     (item) => item.id === dependencyId
   );
   let values = { ...(existing?.binding ?? {}) } as Record<string, string>;
-  let required = existing?.required ?? false;
+  let direction: DependencyDirection = existing?.direction ?? 'forward';
   let saving = false;
   let error = '';
 
@@ -148,7 +152,7 @@
         ...(dependencyId ? { dependencyId } : {}),
         dependencyKind,
         values,
-        required
+        direction
       });
     } catch (cause) {
       error = cause instanceof Error ? cause.message : '保存资源关联失败';
@@ -160,19 +164,26 @@
 
 <section class="panel topology-relation-editor" aria-label="编辑资源关联">
   <header>
-    <div>
-      <strong>编辑关联</strong><small
-        >{application.name} → {resource.name}</small
+    <strong>编辑关联</strong>
+    <div class="modal-dialog-actions">
+      <button
+        class="secondary"
+        type="button"
+        disabled={saving}
+        on:click={onCancel}>取消</button
+      >
+      <button class="primary" type="button" disabled={saving} on:click={submit}
+        >{saving ? '保存中…' : '保存'}</button
       >
     </div>
-    <button
-      class="icon-button"
-      type="button"
-      aria-label="取消编辑"
-      on:click={onCancel}><X size={15} /></button
-    >
   </header>
   <div class="topology-relation-fields">
+    <DependencyDirectionPicker
+      source={application.name}
+      target={resource.name}
+      bind:value={direction}
+      disabled={saving}
+    />
     {#each fields() as field (field.key)}
       <FormField label={field.label}>
         <TextInput
@@ -183,16 +194,8 @@
         />
       </FormField>
     {/each}
-    <label class="topology-relation-required"
-      ><input type="checkbox" bind:checked={required} />必需关联</label
-    >
     {#if error}<p class="topology-relation-error">{error}</p>{/if}
   </div>
-  <footer>
-    <button class="primary" type="button" disabled={saving} on:click={submit}
-      ><Check size={14} />{saving ? '保存中' : '保存关联'}</button
-    >
-  </footer>
 </section>
 
 <style>
@@ -204,37 +207,23 @@
   }
   header {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 12px;
   }
-  header div {
-    display: grid;
-    gap: 5px;
-    min-width: 0;
+  .modal-dialog-actions {
+    display: flex;
+    gap: 8px;
   }
   header strong {
     font-size: 15px;
-  }
-  header small {
-    color: var(--text-muted);
-    overflow-wrap: anywhere;
   }
   .topology-relation-fields {
     display: grid;
     gap: 12px;
   }
-  .topology-relation-required {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
   .topology-relation-error {
     margin: 0;
     color: var(--theme-danger);
-  }
-  footer {
-    display: flex;
-    justify-content: flex-end;
   }
 </style>

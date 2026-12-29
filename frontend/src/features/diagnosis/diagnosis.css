@@ -691,8 +691,8 @@
 .diagnosis-session-actions .share-action {
   color: var(--theme-info, var(--diagnosis-muted));
 }
-.diagnosis-session-actions .share-action:hover {
-  color: var(--theme-info, var(--diagnosis-accent));
+.diagnosis-session-actions .share-action:is(:hover, :focus-visible, :active) {
+  --action-icon-bg: var(--theme-bg-selected);
 }
 .diagnosis-empty {
   padding: 15px 8px;
@@ -1096,16 +1096,19 @@
 }
 .diagnosis-code-copy {
   position: absolute;
-  top: 7px;
-  right: 7px;
+  top: 6px;
+  right: 6px;
   z-index: 1;
-  min-height: 23px;
-  padding: 0 7px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  cursor: pointer;
   color: var(--diagnosis-muted);
   background: var(--theme-diagnosis-copy-bg);
   border: 0;
   border-radius: 4px;
-  font-size: 10px;
   opacity: 0;
   transition:
     opacity 120ms ease,
@@ -1502,7 +1505,8 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  .diagnosis-live-action.running .diagnosis-live-action-label {
+  .diagnosis-live-action.running .diagnosis-live-action-label,
+  .diagnosis-action-summary-label .current-action {
     background: linear-gradient(
         105deg,
         var(--diagnosis-ink) 40%,
@@ -1546,7 +1550,6 @@
   align-items: center;
   width: 100%;
   padding: 5px 2px;
-  background: transparent;
   border-color: transparent;
 }
 .diagnosis-live-action.child .diagnosis-live-action-chevron,
@@ -1566,6 +1569,16 @@
   flex: 0 0 auto;
   color: var(--diagnosis-subtle);
   white-space: nowrap;
+}
+.diagnosis-action-summary-label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 3px;
+}
+.diagnosis-action-summary-label .current-action {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .diagnosis-live-action-label {
   min-width: 0;
@@ -2310,22 +2323,6 @@
   padding: 0 14px;
   font-size: 10px;
   white-space: nowrap;
-}
-.diagnosis-stop-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-height: 30px;
-  padding: 0 10px;
-  color: var(--diagnosis-muted);
-  background: transparent;
-  border: 1px solid var(--diagnosis-line);
-  font-size: 10px;
-}
-.diagnosis-stop-button:hover {
-  color: var(--theme-danger);
-  border-color: var(--theme-danger);
 }
 .diagnosis-composer-note {
   display: flex;

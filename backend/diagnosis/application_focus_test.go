@@ -37,6 +37,25 @@ func TestSanitizeModelJSONRemovesInternalResourceJoinKeys(t *testing.T) {
 	}
 }
 
+func TestSanitizeModelJSONRemovesLegacyDependencyFlag(t *testing.T) {
+	raw := json.RawMessage(`{"applications":[{"application":{"resource_dependencies":[
+		{"required":true,"direction":"both","binding":{"required":"keep"}},
+		{"required":false,"direction":"reverse"}
+	]}}]}`)
+	value, err := sanitizeModelJSON(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"applications":[{"application":{"resource_dependencies":[{"binding":{"required":"keep"},"direction":"both"},{"direction":"reverse"}]}}]}`
+	if string(got) != want {
+		t.Fatalf("sanitized context: %s", got)
+	}
+}
+
 func containsJSONKey(raw []byte, key string) bool {
 	var value any
 	if err := json.Unmarshal(raw, &value); err != nil {
