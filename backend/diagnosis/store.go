@@ -595,7 +595,12 @@ WHERE r.session_id=$1 AND r.question_message_id=$2 AND r.status='queued' FOR UPD
 	if err != nil {
 		return mapStoreError(err)
 	}
-	if err = interruptTurn(ctx, tx, sessionID, false); err != nil {
+	active := Run{SessionID: sessionID}
+	err = tx.QueryRow(ctx, `SELECT id,attempt FROM diagnosis_runs WHERE session_id=$1 AND status='running' FOR UPDATE`, sessionID).Scan(&active.ID, &active.Attempt)
+	if err == nil {
+		err = interruptTurn(context.WithValue(ctx, claimedRunKey{}, active), tx, active)
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return mapStoreError(err)
 	}
 	var queue []string

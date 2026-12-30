@@ -437,6 +437,49 @@ describe('diagnosis session controller lifecycle', () => {
     );
   });
 
+  it('recovers the saved partial answer if the stream drops before the failure event', async () => {
+    vi.stubGlobal('EventSource', ControllerEventSource);
+    const run = {
+      id: 'a',
+      session_id: 'session-1',
+      sequence: 1,
+      question_message_id: 'q1',
+      attempt: 1
+    };
+    const partial = {
+      ...message('m1', 'assistant', '已检查服务。\n\n发现连接超时。'),
+      partial: true
+    };
+    const remote = snapshot({
+      session: {
+        ...snapshot().session,
+        status: 'failed',
+        error_code: 'provider',
+        error_message: '模型连接中断'
+      },
+      messages: [message('q1', 'user', '检查服务'), partial],
+      runs: [{ ...run, status: 'failed', answer_message_id: partial.id }]
+    });
+    const h = createHarness(remote);
+    h.controller.resume(snapshot({ runs: [{ ...run, status: 'running' }] }));
+    const stream = ControllerEventSource.current;
+    stream?.emit('assistant.delta', 1, {
+      run_id: run.id,
+      attempt: run.attempt,
+      text: '已检查服务。'
+    });
+    expect(h.getStreamState().text).toBe('已检查服务。');
+    stream?.emitError();
+    await vi.waitFor(() =>
+      expect(h.getSnapshot().session.status).toBe('failed')
+    );
+    expect(h.getSnapshot().messages).toEqual(remote.messages);
+    expect(h.getSnapshot().session.error_message).toBe('模型连接中断');
+    expect(h.getStreamState()).toMatchObject({ text: '', generating: false });
+    expect(ControllerEventSource.current).toBe(stream);
+    expect(stream?.close).toHaveBeenCalled();
+  });
+
   it('reopens after a manual stop to receive the cancellation event', async () => {
     vi.stubGlobal('EventSource', ControllerEventSource);
     const harness = createHarness(snapshot());

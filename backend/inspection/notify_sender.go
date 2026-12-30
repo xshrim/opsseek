@@ -247,6 +247,9 @@ func (s NotifySender) sendWebhook(ctx context.Context, c map[string]string, subj
 	}
 	service := notifyhttp.New()
 	service.AddReceivers(&notifyhttp.Webhook{URL: target, ContentType: "application/json", Header: http.Header{}, BuildPayload: func(title, msg string) any {
+		if recipient := c["__recipient"]; recipient != "" {
+			return map[string]any{"title": title, "message": msg, "format": c["__body_format"], "recipients": []string{recipient}}
+		}
 		if json.Valid([]byte(msg)) {
 			return json.RawMessage(msg)
 		}

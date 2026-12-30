@@ -665,7 +665,9 @@ export interface InspectionDebugProgress {
   cursor?: string;
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
   steps: InspectionDebugStep[];
-  event?: Omit<InspectionEvent, 'trigger'> & { trigger: 'debug' };
+  event?: Omit<InspectionEvent, 'trigger' | 'notification_status'> & {
+    trigger: 'debug';
+  };
   report_markdown?: string;
   error_message?: string;
   error_code?: string;
@@ -699,9 +701,7 @@ export interface InspectionRun {
   execution_ids?: string[];
   evidence_ids?: string[];
   target_states?: CheckTarget[];
-  result_level: 'normal' | 'notice' | 'warning' | 'critical';
-  notification_requested: boolean;
-  notification_reason?: string;
+  result_level: 'info' | 'notice' | 'warning' | 'critical';
   tool_call_count?: number;
   total_tokens?: number;
   partial?: boolean;
@@ -710,6 +710,10 @@ export interface InspectionRun {
 }
 
 export interface InspectionEvent {
+  pid: string;
+  project: string;
+  gid: string;
+  team: string;
   id: string;
   tid: string;
   task: string;
@@ -726,8 +730,14 @@ export interface InspectionEvent {
   level: InspectionRun['result_level'];
   unchecked: string[];
   content: string;
-  notify: boolean;
-  reason: string;
+  notification_status:
+    | 'unmatched'
+    | 'skipped'
+    | 'pending'
+    | 'sending'
+    | 'sent'
+    | 'partial_failed'
+    | 'failed';
 }
 
 export interface ObservabilityRecord {
@@ -782,7 +792,7 @@ export interface ObservabilityExecutionPage extends ListResult<ObservabilityReco
 
 export interface InspectionRuleCondition {
   join_with_previous?: 'all' | 'any';
-  field: keyof InspectionEvent;
+  field: Exclude<keyof InspectionEvent, 'notification_status'>;
   label_key?: string;
   operator:
     | 'equals'
@@ -805,11 +815,13 @@ export interface InspectionNotificationRule {
   name: string;
   status: 'active' | 'disabled';
   conditions: InspectionRuleCondition[];
-  active_days: ('workday' | 'non_workday' | 'holiday' | 'specific_date')[];
+  active_days: ('workday' | 'non_workday' | 'everyday' | 'specific_date')[];
   active_dates: string[];
   active_start?: string;
   active_end?: string;
-  channel_templates: {
+  targets: {
+    enabled: boolean;
+    recipients: string[];
     channel_id: string;
     subject_template: string;
     body_template: string;
@@ -818,6 +830,35 @@ export interface InspectionNotificationRule {
   inherited?: boolean;
   created_by?: string;
   updated_by?: string;
+}
+export interface DeliveryAttempt {
+  number: number;
+  started_at?: string;
+  completed_at?: string;
+  channel_name?: string;
+  channel_kind?: string;
+  targets?: string[];
+  error?: string;
+}
+export interface EventNotificationRecord extends Omit<
+  NotificationRecord,
+  'subject' | 'message'
+> {
+  config_version: number;
+  target_position: number;
+  interruptions: number;
+  rule_id: string;
+  rule_name: string;
+  conditions: InspectionRuleCondition[];
+  channel_kind: string;
+  attempts: DeliveryAttempt[];
+}
+export interface EventNotifications {
+  notification_status: InspectionEvent['notification_status'];
+  skip_reason: string;
+  total: number;
+  failed: number;
+  items: EventNotificationRecord[];
 }
 export interface NotificationRecord {
   id: string;
@@ -2766,6 +2807,17 @@ export const api = {
       `api/v1/inspection-notification-rules/${encodeURIComponent(ruleId)}/notifications?${params}`
     );
   },
+  inspectionEventNotifications: (
+    eventId: string,
+    scopeId: string,
+    page = 1,
+    pageSize = 50,
+    signal?: AbortSignal
+  ) =>
+    request<EventNotifications>(
+      `api/v1/inspection-events/${encodeURIComponent(eventId)}/notifications?scope_id=${encodeURIComponent(scopeId)}&page=${page}&page_size=${pageSize}`,
+      { signal }
+    ),
   createInspectionNotificationRule: (body: Record<string, unknown>) =>
     request<InspectionNotificationRule>(
       'api/v1/inspection-notification-rules',

@@ -10,9 +10,141 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"opsseek/backend/engine"
 	"opsseek/backend/internal/testdb"
 	"opsseek/backend/pagination"
 )
+
+func TestInterruptedDiagnosisAnswer(t *testing.T) {
+	pool := testdb.Pool(t)
+	s := NewStore(pool)
+	var scope string
+	if err := pool.QueryRow(t.Context(), "SELECT scope_id FROM platforms LIMIT 1").Scan(&scope); err != nil {
+		t.Fatal(err)
+	}
+	const recovered = "检查完成。\n\n发现异常，token=[REDACTED]"
+	for _, tc := range []struct {
+		name, code, output, want string
+		deadline, noText         bool
+	}{
+		{name: "stop", code: "cancelled", want: recovered},
+		{name: "disconnect", code: "provider", want: recovered},
+		{name: "timeout", code: "timeout", deadline: true, want: recovered},
+		{name: "engine answer takes precedence", code: "provider", output: "修正后的内容", want: "修正后的内容"},
+		{name: "no public text", code: "provider", noText: true},
+		{name: "access revoked at timeout", code: "evidence_access", deadline: true, output: "未核实"},
+		{name: "event failure", code: "event_sink"},
+		{name: "evidence failure", code: "evidence_storage"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			session, err := s.Start(ctx, StartInput{ScopeID: scope, Question: "检查状态", ScopeShared: true})
+			check(err)
+			id := session.ID
+			claim := func(key string) context.Context {
+				t.Helper()
+				claimed, ok, err := s.ClaimRunLease(ctx, id, key, time.Minute)
+				check(err)
+				if !ok {
+					t.Fatal("run not claimed")
+				}
+				return claimed.executionContext(ctx, key)
+			}
+			owner := claim("old")
+			o := NewOrchestrator(&Service{store: s}, nil, time.Minute)
+			events := newExecutionEventCoordinator(o, id, nil)
+			emit := func(kind string, payload map[string]any) {
+				t.Helper()
+				check(events.Handle(owner, engine.Event{Type: kind, Payload: payload}))
+			}
+			delta := func(iteration int, text string) {
+				emit("assistant.delta", map[string]any{"iteration": iteration, "text": text})
+			}
+			delta(1, "过期内容")
+			_, err = pool.Exec(ctx, "UPDATE diagnosis_sessions SET lease_expires_at=now()-interval '1 second' WHERE id=$1", id)
+			check(err)
+			owner = claim("new")
+			delta(1, "内部说明")
+			emit("assistant.progress", map[string]any{"iteration": 1, "kind": "tool_decision"})
+			emit("tool.completed", map[string]any{"iteration": 1, "text": "工具结果"})
+			delta(2, " \n")
+			if !tc.noText {
+				delta(3, "检查")
+				delta(3, "完成。")
+				emit("assistant.progress", map[string]any{"iteration": 3, "kind": "tool_decision", "in_answer": true})
+				delta(4, "发现异常，tok")
+				delta(4, "en=private")
+			}
+			status := StatusFailed
+			if tc.code == "cancelled" {
+				status = StatusCancelled
+				stop := Completion{Status: status, Code: tc.code}
+				check(s.Finish(ctx, id, stop))
+				if s.Finish(ctx, id, stop) == nil {
+					t.Fatal("second stop succeeded")
+				}
+			} else {
+				emit("execution.failed", map[string]any{"error_code": tc.code})
+				if tc.deadline {
+					var cancel context.CancelFunc
+					owner, cancel = context.WithDeadline(owner, time.Now().Add(-time.Second))
+					defer cancel()
+				}
+				result := engine.Result{Status: engine.StatusFailed, ErrorCode: tc.code, Output: tc.output}
+				o.finishDiagnosisExecutionFailure(owner, id, result, errors.New("连接中断"), events)
+			}
+			snap, err := s.Snapshot(ctx, id, 0)
+			check(err)
+			if snap.Session.Status != status || snap.Session.ErrorCode != tc.code || snap.Report != nil || len(snap.Runs) != 1 {
+				t.Fatalf("unexpected terminal snapshot: %+v", snap)
+			}
+			run := snap.Runs[0]
+			batch, err := s.EventsAfter(ctx, id, 0, 100)
+			check(err)
+			last := batch[len(batch)-1]
+			if last.Type != "diagnosis."+string(status) {
+				t.Fatalf("terminal event: %s", last.Type)
+			}
+			var terminal struct {
+				Unverified bool `json:"answer_unverified"`
+			}
+			check(json.Unmarshal(last.Payload, &terminal))
+			if terminal.Unverified != (tc.code == "evidence_access") {
+				t.Fatalf("incorrect verification flag: %s", last.Payload)
+			}
+			var partials int
+			for i, event := range batch {
+				if event.Type != "assistant.partial" {
+					continue
+				}
+				partials++
+				var payload struct {
+					Text    string
+					Attempt int
+				}
+				check(json.Unmarshal(event.Payload, &payload))
+				if payload.Text != tc.want || payload.Attempt != 2 || (batch[i+1].Type != "execution.failed" && batch[i+1].Type != "diagnosis.cancelled") {
+					t.Fatalf("unexpected partial event: %s", event.Payload)
+				}
+			}
+			if tc.want == "" {
+				if partials != 0 || run.AnswerMessageID != nil || len(snap.Messages) != 1 {
+					t.Fatalf("unexpected partial: %+v", snap.Messages)
+				}
+				return
+			}
+			if partials != 1 || len(snap.Messages) != 2 || !snap.Messages[1].Partial || snap.Messages[1].Content != tc.want || dereference(run.AnswerMessageID) != snap.Messages[1].ID {
+				t.Fatalf("partial events=%d messages=%+v", partials, snap.Messages)
+			}
+		})
+	}
+}
 
 func TestFollowUpWaitsForCompleteExecutionTree(t *testing.T) {
 	pool := testdb.Pool(t)

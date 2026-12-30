@@ -1556,15 +1556,6 @@
 .diagnosis-live-action.child .diagnosis-live-action-icon {
   flex: 0 0 auto;
 }
-.diagnosis-live-action.child .diagnosis-live-action-label {
-  flex: 0 1 auto;
-  max-width: 100%;
-}
-.diagnosis-live-action.child .diagnosis-live-action-status {
-  max-width: 150px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .diagnosis-live-action-count {
   flex: 0 0 auto;
   color: var(--diagnosis-subtle);
@@ -1663,11 +1654,37 @@
   font-size: 10px;
 }
 .diagnosis-live-action-status {
-  color: var(--diagnosis-teal);
+  flex: none;
+  color: var(--diagnosis-muted);
   white-space: nowrap;
 }
-.diagnosis-live-action-status.error {
+.diagnosis-live-action-status.running {
+  color: var(--theme-info);
+}
+.diagnosis-live-action-status.completed {
+  color: var(--theme-success);
+}
+.diagnosis-live-action-status.failed {
   color: var(--theme-danger);
+}
+.diagnosis-live-action-wrap,
+.diagnosis-investigation-wrap {
+  container-type: inline-size;
+}
+@container (max-width: 180px) {
+  .diagnosis-live-action {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+  .diagnosis-live-action
+    > :is(.diagnosis-live-action-label, .diagnosis-action-summary-label) {
+    flex: 1 1 45%;
+  }
+  .diagnosis-live-action-status {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 .diagnosis-live-action small {
   color: var(--diagnosis-subtle);

@@ -1226,8 +1226,8 @@
       <section class="provider-list panel">
         <div class="list-toolbar">
           <div class="provider-heading">
-            <h2>渠道 <small>PROVIDER</small></h2>
-            <span>{filteredProviders.length} 个渠道</span>
+            <h2>渠道 <small>PROVIDERS</small></h2>
+            <span>{filteredProviders.length} 个大模型渠道</span>
           </div>
           <SearchInput
             bind:value={providerSearch}
@@ -2364,7 +2364,7 @@
     border: 0;
     color: var(--theme-fg-muted);
   }
-  .list-toolbar .icon-button:hover,
+  .list-toolbar .icon-button:is(:hover,:active) { background:var(--action-icon-bg,var(--theme-bg-accent-soft)); }
   .provider-row:hover {
     background: var(--theme-bg-hover);
   }

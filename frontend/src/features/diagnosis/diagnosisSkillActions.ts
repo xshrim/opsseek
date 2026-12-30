@@ -105,7 +105,7 @@ export function createSkillActions() {
         type === 'tool.failed'
           ? detail.error_code === 'cancelled'
             ? '已取消'
-            : '失败'
+            : '已失败'
           : alreadyLoaded
             ? '已跳过'
             : '已完成';

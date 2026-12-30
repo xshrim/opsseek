@@ -51,7 +51,7 @@ func (s *store) ClaimJob(ctx context.Context, id, owner string, lease time.Durat
 		if _, err = tx.Exec(ctx, `UPDATE inspection_jobs SET status='failed',lease_owner='',lease_expires_at=NULL,completed_at=now(),updated_at=now(),error_code=$2,error_message=$3 WHERE id=$1`, id, code, message); err != nil {
 			return Job{}, false, err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE inspection_runs SET status=$2,completed_at=now(),updated_at=now(),error_code=$3,error_message=$4,notification_requested=false,
+		if _, err = tx.Exec(ctx, `UPDATE inspection_runs SET status=$2,completed_at=now(),updated_at=now(),error_code=$3,error_message=$4,
  report_attempt=NULL,report_markdown='',unchecked='{}',execution_ids='{}',evidence_ids='{}',partial=false WHERE id=$1`, job.RunID, status, code, message); err != nil {
 			return Job{}, false, err
 		}
@@ -98,7 +98,7 @@ func lockJob(ctx context.Context, tx pgx.Tx, job Job) (int, int, error) {
 func (s *store) GetRun(ctx context.Context, id string) (Run, Task, []string, error) {
 	var run Run
 	var taskRaw []byte
-	err := s.pool.QueryRow(ctx, `SELECT id::text,COALESCE(task_id::text,''),scope_id::text,trigger,COALESCE(triggered_by,''),status,window_start,report_markdown,result_level,notification_requested,notification_reason,unchecked,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids,coalesce(report_attempt,0),task_snapshot FROM inspection_runs WHERE id=$1::text`, id).Scan(&run.ID, &run.TaskID, &run.ScopeID, &run.Trigger, &run.TriggeredBy, &run.Status, &run.WindowStart, &run.ReportMarkdown, &run.ResultLevel, &run.NotificationRequested, &run.NotificationReason, &run.Unchecked, &run.ToolCallCount, &run.TotalTokens, &run.Partial, &run.ErrorCode, &run.ErrorMessage, &run.StartedAt, &run.CompletedAt, &run.ExecutionIDs, &run.EvidenceIDs, &run.ReportAttempt, &taskRaw)
+	err := s.pool.QueryRow(ctx, `SELECT id::text,COALESCE(task_id::text,''),scope_id::text,trigger,COALESCE(triggered_by,''),status,window_start,report_markdown,result_level,unchecked,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids,coalesce(report_attempt,0),task_snapshot FROM inspection_runs WHERE id=$1::text`, id).Scan(&run.ID, &run.TaskID, &run.ScopeID, &run.Trigger, &run.TriggeredBy, &run.Status, &run.WindowStart, &run.ReportMarkdown, &run.ResultLevel, &run.Unchecked, &run.ToolCallCount, &run.TotalTokens, &run.Partial, &run.ErrorCode, &run.ErrorMessage, &run.StartedAt, &run.CompletedAt, &run.ExecutionIDs, &run.EvidenceIDs, &run.ReportAttempt, &taskRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Run{}, Task{}, nil, ErrNotFound
 	}
@@ -156,7 +156,7 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 		result.AllowPreviousReport = false
 		runErr = authorization.ErrForbidden
 	}
-	if !validResultLevel(result.ResultLevel) {
+	if !ValidResultLevel(result.ResultLevel) {
 		result.ResultLevel = ResultWarning
 		if runErr == nil {
 			runErr = errors.New("invalid inspection result level")
@@ -216,17 +216,13 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 	}
 	if runErr != nil {
 		result.ResultLevel = MaxResultLevel(result.ResultLevel, ResultWarning)
-		result.NotificationRequested = false
-		if strings.TrimSpace(result.NotificationReason) == "" {
-			result.NotificationReason = errorText(runErr)
-		}
 	}
 	completedAtSQL := "now()"
 	if retrying {
 		completedAtSQL = "NULL"
 	}
-	updateRunSQL := `UPDATE inspection_runs SET status=$2,report_attempt=NULLIF($15::integer,0),report_markdown=$3,result_level=$4,notification_requested=$5,notification_reason=$6,unchecked=COALESCE($14::text[],'{}'),tool_call_count=$7,total_tokens=$8,partial=$9,error_code=$10,error_message=$11,execution_ids=COALESCE($12::text[], '{}'),evidence_ids=COALESCE($13::text[], '{}'),completed_at=` + completedAtSQL + `,updated_at=now() WHERE id=$1::text`
-	tag, err := tx.Exec(ctx, updateRunSQL, runID, status, result.ReportMarkdown, result.ResultLevel, result.NotificationRequested, result.NotificationReason, result.ToolCallCount, result.TotalTokens, partial, errorCode(runErr), errorText(runErr), result.ExecutionIDs, result.EvidenceIDs, result.Unchecked, result.ReportAttempt)
+	updateRunSQL := `UPDATE inspection_runs SET status=$2,report_attempt=NULLIF($13::integer,0),report_markdown=$3,result_level=$4,unchecked=COALESCE($12::text[],'{}'),tool_call_count=$5,total_tokens=$6,partial=$7,error_code=$8,error_message=$9,execution_ids=COALESCE($10::text[], '{}'),evidence_ids=COALESCE($11::text[], '{}'),completed_at=` + completedAtSQL + `,updated_at=now() WHERE id=$1::text`
+	tag, err := tx.Exec(ctx, updateRunSQL, runID, status, result.ReportMarkdown, result.ResultLevel, result.ToolCallCount, result.TotalTokens, partial, errorCode(runErr), errorText(runErr), result.ExecutionIDs, result.EvidenceIDs, result.Unchecked, result.ReportAttempt)
 	if err != nil {
 		return mapError(err)
 	}
@@ -247,7 +243,7 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 	if _, err := tx.Exec(ctx, `UPDATE inspection_jobs SET status=$2,completed_at=now(),lease_expires_at=NULL,error_code=$3,error_message=$4,updated_at=now() WHERE id=$1`, job.ID, jobStatus, errorCode(runErr), errorText(runErr)); err != nil {
 		return mapError(err)
 	}
-	if trigger != "schedule" || !result.NotificationRequested {
+	if trigger != "schedule" || status != RunSucceeded {
 		return tx.Commit(ctx)
 	}
 	if err := s.createRunNotifications(ctx, tx, runID); err != nil {
@@ -306,6 +302,5 @@ func mergeExecutionAttempt(previous, current ExecutionResult, successful bool) E
 		current.Unchecked, current.ExecutionIDs, current.EvidenceIDs = previous.Unchecked, previous.ExecutionIDs, previous.EvidenceIDs
 	}
 	current.ResultLevel = MaxResultLevel(previous.ResultLevel, current.ResultLevel)
-	current.NotificationRequested = false
 	return current
 }

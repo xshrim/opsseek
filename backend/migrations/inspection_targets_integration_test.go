@@ -130,7 +130,7 @@ func TestInspectionScopeBindings(t *testing.T) {
 	check(manual)
 	check(debug)
 	exec(`UPDATE inspection_runs SET status='succeeded',completed_at=now(),
-		result_level=CASE WHEN id=$1 THEN 'warning' ELSE 'normal' END WHERE id IN ($1,$2)`, manual, scheduled)
+		result_level=CASE WHEN id=$1 THEN 'warning' ELSE 'info' END WHERE id IN ($1,$2)`, manual, scheduled)
 	exec(`UPDATE inspection_run_targets SET status='succeeded' WHERE run_id IN ($1,$2) AND resource_id IN ('host','team-db')`, manual, scheduled)
 	workspace, err := application.NewStore(pool).Workspace(ctx, project.ID)
 	if err != nil || workspace.Summary.Events != 1 || len(workspace.Events) != 1 || workspace.Events[0].ID != manual ||
@@ -158,7 +158,7 @@ func TestInspectionScopeBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	var budget int
-	if err := pool.QueryRow(ctx, `INSERT INTO inspection_tasks(scope_id,name,cron,status) VALUES($1,'默认预算','* * * * *','draft') RETURNING max_tool_calls`, task.ScopeID).Scan(&budget); err != nil || budget != 24 {
-		t.Fatalf("default budget: %d %v", budget, err)
+	if err := pool.QueryRow(ctx, `INSERT INTO inspection_tasks(scope_id,name,cron,status) VALUES($1,'默认预算','* * * * *','draft') RETURNING max_tool_calls`, task.ScopeID).Scan(&budget); err != nil || budget != 64 {
+		t.Fatalf("task defaults: %d %v", budget, err)
 	}
 }

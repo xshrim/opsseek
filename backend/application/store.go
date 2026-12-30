@@ -1996,7 +1996,7 @@ SELECT event.id::text,array_agg(target.resource_id ORDER BY target.resource_id),
   JOIN inspection_run_targets target ON target.run_id=event.id AND target.status='succeeded'
 	JOIN project_resources project_resource ON project_resource.id=target.resource_id
 	JOIN resources bound_resource ON bound_resource.id=target.resource_id
- WHERE bound_resource.deleted_at IS NULL AND event.level<>'normal'`, []any{projectID}, ctx, "bound_resource")
+ WHERE bound_resource.deleted_at IS NULL AND event.level<>'info'`, []any{projectID}, ctx, "bound_resource")
 	rows, err := s.pool.Query(ctx, query+` GROUP BY event.id,event.ctime,event.level,event.task ORDER BY event.ctime DESC,event.id DESC LIMIT 200`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list project workspace events: %w", err)

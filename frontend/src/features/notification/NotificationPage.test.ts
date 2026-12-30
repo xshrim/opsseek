@@ -18,12 +18,12 @@ it('loads all visible channels once and selects only manageable rules in the tab
     name: `规则${index}`,
     inherited,
     conditions: [],
-    channel_templates: [
+    targets: [
       {
         channel_id: '0',
-        subject_template: '{{task}}',
-        body_template: '{{content}}',
-        body_format: 'plain'
+        subject_template: '{{.task}}',
+        body_template: '{{.content}}',
+        body_format: 'plain', enabled: true, recipients: []
       }
     ],
     status: 'active'

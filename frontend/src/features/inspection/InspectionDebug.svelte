@@ -330,7 +330,6 @@
                     .map(([k, v]) => k + '=' + v)
                     .join(' · ') || '无'}
                 {:else if key === 'tid' && !result.tid}尚未保存
-                {:else if key === 'notify'}{result.notify ? '是' : '否'}
                 {:else if key === 'ctime'}{new Date(
                     result.ctime
                   ).toLocaleString()}
@@ -379,7 +378,6 @@
     font-size: 14px;
     padding: 4px 0 12px;
     border-bottom: 1px solid var(--theme-border);
-    color: var(--theme-accent);
   }
   .debug-stream {
     min-height: 0;

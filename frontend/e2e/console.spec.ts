@@ -1041,7 +1041,7 @@ test('workspace panels share the bottom gap and scroll independently', async ({
         labels: {},
         rate_limit_per_minute: 30,
         conditions: [],
-        channel_templates: []
+        targets: []
       })
     );
     await page.route('**/api/v1/' + endpoint + '?**', (route) =>
@@ -2426,10 +2426,10 @@ test.describe('T10 and T11 workbenches', () => {
     await dialog.getByRole('button', { name: '取消' }).click();
     await rows.nth(1).click();
     await expect(page.locator('.provider-heading h2')).toHaveText(
-      '渠道 PROVIDER'
+      '渠道 PROVIDERS'
     );
     await expect(page.locator('.provider-heading > span')).toHaveText(
-      '18 个渠道'
+      '18 个大模型渠道'
     );
     async function checkProviderLayout() {
       const fields = await drawer
@@ -2560,9 +2560,9 @@ test.describe('T10 and T11 workbenches', () => {
       const width = () => input.evaluate((el) => el.clientWidth);
       const initial = await width();
       const channelCount = page.locator('.provider-heading > span');
-      if (view === '模型') await expect(channelCount).toHaveText('1 个渠道');
+      if (view === '模型') await expect(channelCount).toHaveText('1 个大模型渠道');
       await input.fill('查询较长的搜索内容'.repeat(6));
-      if (view === '模型') await expect(channelCount).toHaveText('0 个渠道');
+      if (view === '模型') await expect(channelCount).toHaveText('0 个大模型渠道');
       await expect(clear).toBeVisible();
       await expect(clear).toHaveCSS('position', 'absolute');
       expect(await width()).toBe(initial);
@@ -2575,7 +2575,7 @@ test.describe('T10 and T11 workbenches', () => {
       await clear.click();
       await expect(input).toHaveValue('');
       await expect(input).toBeFocused();
-      if (view === '模型') await expect(channelCount).toHaveText('1 个渠道');
+      if (view === '模型') await expect(channelCount).toHaveText('1 个大模型渠道');
       expect(await width()).toBe(initial);
     }
   });
@@ -2784,6 +2784,17 @@ test.describe('T10 and T11 workbenches', () => {
         { tool: 'mysql_query', call_id: 'b', duration_ms: 560 },
         '采集中'
       ],
+      [
+        'tool.failed',
+        {
+          tool: 'mysql_query',
+          call_id: 'c',
+          purpose: '核查订单库的连接池和等待锁的会话'.repeat(8)
+        },
+        '采集中'
+      ],
+      ['tool.started', { tool: 'mysql_query', call_id: 'd' }, '采集中'],
+      ['tool.completed', { tool: 'mysql_query', call_id: 'd' }, '采集中'],
       ['phase.changed', { phase: 'analyzing' }, '分析中']
     ] as const) {
       await page.evaluate(
@@ -2804,6 +2815,44 @@ test.describe('T10 and T11 workbenches', () => {
         .locator('.diagnosis-live-action.summary')
         .filter({ hasText: '调用工具' });
       const children = page.locator('.diagnosis-live-action.child');
+      if (type === 'tool.started' && payload.call_id === 'd') {
+        const statuses = children.locator('.diagnosis-live-action-status');
+        await expect(statuses).toHaveText([
+          '已完成',
+          '已完成',
+          '已失败',
+          '执行中'
+        ]);
+        const colors = await statuses.evaluateAll((nodes) =>
+          nodes.map((node) => getComputedStyle(node).color)
+        );
+        expect(new Set(colors).size).toBe(3);
+        const desktop = page.viewportSize();
+        for (const width of [1280, 390]) {
+          await page.setViewportSize({ width, height: 850 });
+          const failed = statuses.nth(2);
+          await expect(failed).toBeVisible();
+          expect(
+            await failed.evaluate((node) => {
+              const bounds = node.getBoundingClientRect();
+              const row = node.closest('button')?.getBoundingClientRect();
+              if (!row) return false;
+              return (
+                node.scrollWidth <= node.clientWidth &&
+                bounds.left >= row.left &&
+                bounds.right <= row.right &&
+                bounds.right <= window.innerWidth
+              );
+            })
+          ).toBe(true);
+        }
+        if (desktop) await page.setViewportSize(desktop);
+      }
+      if (type === 'tool.completed' && payload.call_id === 'd') {
+        await expect(group.locator('.diagnosis-live-action-status')).toHaveText(
+          '已失败'
+        );
+      }
       if (
         type === 'execution.skill.activated' &&
         payload.name === '数据库排查'
@@ -3663,8 +3712,8 @@ test('inspection links tasks and reports and preserves event paging and scroll',
     unchecked: ['网关'],
     ctime: user.created_at,
     content: '**检查完成**',
-    notify: true,
-    reason: '异常'
+    labels: {},
+    notification_status: 'skipped'
   };
   let params = new URLSearchParams();
   await page.route('**/inspection-tasks?**', (r) =>
@@ -3690,7 +3739,11 @@ test('inspection links tasks and reports and preserves event paging and scroll',
     const next =
       params.has('cursor') || params.has('event_id') ? null : 'second';
     const items = next
-      ? Array.from({ length: 20 }, (_, i) => ({ ...event, id: 'row-' + i }))
+      ? Array.from({ length: 20 }, (_, i) => ({
+          ...event,
+          level: ['warning', 'critical', 'notice', 'info'][i % 4],
+          id: 'row-' + i
+        }))
       : [event];
     return r.fulfill({ json: { items, total: null, next, has_more: !!next } });
   });
@@ -3699,6 +3752,17 @@ test('inspection links tasks and reports and preserves event paging and scroll',
   await page.getByRole('button', { name: '巡检', exact: true }).click();
   const tasks = page.getByRole('tab', { name: '巡检任务' }),
     events = page.getByRole('tab', { name: '巡检事件' });
+  const actions = page
+    .locator('.inspection-task-panel .task-table-actions')
+    .first();
+  for (const name of ['任务标签', '任务状态']) {
+    await expect(page.getByRole('columnheader', { name })).toBeVisible();
+  }
+  await expect(actions).toHaveCSS('justify-content', 'center');
+  await expect(page.locator('.inspection-task-panel th').last()).toHaveCSS(
+    'text-align',
+    'center'
+  );
   await page.getByRole('button', { name: '查看事件', exact: true }).click();
   await expect(
     page.getByRole('button', { name: '取消关联筛选' })
@@ -3732,9 +3796,53 @@ test('inspection links tasks and reports and preserves event paging and scroll',
   await expect(view.locator('tbody > tr')).toHaveCount(20);
   const severity = view.locator('.inspection-severity').first();
   await expect(severity).toHaveText('警告');
-  expect(
-    await severity.evaluate((el) => getComputedStyle(el).backgroundColor)
-  ).not.toEqual(await severity.evaluate((el) => getComputedStyle(el).color));
+  await expect(view.locator('thead th').last()).toHaveCSS(
+    'text-align',
+    'center'
+  );
+  await expect(view.locator('tbody tr').first().locator('td').last()).toHaveCSS(
+    'text-align',
+    'center'
+  );
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(
+      (value) => (document.documentElement.dataset.theme = value),
+      theme
+    );
+    const samples = await view
+      .locator('.inspection-severity')
+      .evaluateAll((nodes) => {
+        const context = document.createElement('canvas').getContext('2d')!;
+        function luminance(color: string) {
+          context.fillStyle = color;
+          context.fillRect(0, 0, 1, 1);
+          const [r, g, b] = Array.from(
+            context.getImageData(0, 0, 1, 1).data,
+            (v) => {
+              const c = v / 255;
+              return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+            }
+          );
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        }
+        return nodes.slice(0, 4).map((node) => {
+          const color = getComputedStyle(node).color;
+          const fg = luminance(color);
+          const bg = luminance(
+            getComputedStyle(node.closest('td')!).backgroundColor
+          );
+          return {
+            color,
+            ratio: (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)
+          };
+        });
+      });
+    expect(new Set(samples.map((sample) => sample.color)).size).toBe(4);
+    for (const sample of samples)
+      expect(sample.ratio, theme + ' ' + sample.color).toBeGreaterThanOrEqual(
+        4.5
+      );
+  }
   expect(
     (await view.locator('.locate-task').first().boundingBox())!.height
   ).toBeLessThan(24);
@@ -3751,7 +3859,25 @@ test('inspection links tasks and reports and preserves event paging and scroll',
   await expect(view.locator('.event-report')).toContainText('检查完成');
   await tasks.click();
   await events.click();
-  await expect(view.locator('.event-report')).toContainText('手动不投递');
+  await expect(view.locator('.delivery-state')).toHaveText('不投递');
+  await page.route('**/inspection-events/run-a/notifications?**', (route) =>
+    route.fulfill({
+      json: {
+        total: 0,
+        items: [],
+        failed: 0,
+        skip_reason: '手动巡检不执行通知投递。'
+      }
+    })
+  );
+  await view.getByRole('tab', { name: '通知记录' }).click();
+  await expect(view.locator('.event-report')).toContainText(
+    '手动巡检不执行通知投递'
+  );
+  await view.getByRole('tab', { name: '事件字段' }).click();
+  await expect(view.locator('.event-fields tbody tr')).toHaveCount(16);
+  await expect(view.locator('.event-fields')).not.toContainText('notify');
+  await expect(view.locator('.event-fields')).not.toContainText('reason');
   const taskRequest = page.waitForRequest(
     (r) =>
       r.url().includes('inspection-tasks?') &&
@@ -3878,7 +4004,7 @@ test('inspection discovers new runs, separates attempt evidence and releases col
           report_attempt: attempts.length,
           execution_ids: attempts.at(-1)?.execution_ids,
           report_markdown: done ? '新正文' : '首次正文',
-          result_level: 'normal'
+          result_level: 'info'
         }
       ])
     });
@@ -4013,8 +4139,20 @@ test('inspection editor fills its row and displays localized application types',
   }
   const link = form
     .locator('.form-field-heading')
-    .getByRole('button', { name: '插入描述模板' });
+    .getByRole('button', { name: '插入模板' });
   await expect(link).toHaveCSS('font-size', '12px');
+  const policy = form.getByRole('radiogroup', { name: '通知策略' });
+  await expect(policy).toHaveCount(0);
+  const templateRect = (await link.boundingBox())!;
+  const headingRect = (await form
+    .locator('.form-field-heading')
+    .filter({ hasText: '插入模板' })
+    .boundingBox())!;
+  expect(
+    Math.abs(
+      templateRect.x + templateRect.width - headingRect.x - headingRect.width
+    )
+  ).toBeLessThan(2);
   const advanced = form.getByRole('button', { name: '高级设置' });
   await expect(advanced).toHaveCSS('font-size', '13px');
   const checkDebugAlignment = async () => {
@@ -4097,7 +4235,7 @@ test('inspection debug tracks one run across close and reopen and shows early fa
   await page.route('**/inspection-tasks/debug', (route) => {
     expect(route.request().postDataJSON()).toMatchObject({
       timeout_seconds: 300,
-      max_tool_calls: 24
+      max_tool_calls: 64
     });
     expect(route.request().postDataJSON()).toMatchObject({
       provider_id: '乙',
@@ -4153,15 +4291,14 @@ test('inspection debug tracks one run across close and reopen and shows early fa
               ctime: '2026-01-01T10:00:00Z',
               duration: 400,
               status: 'succeeded',
-              level: 'normal',
+              level: 'info',
               content: '## 运行正常',
-              unchecked: [],
-              notify: false,
-              reason: '仅生成报告'
+              unchecked: []
             }
           }
         : {
             status: 'running',
+            executor_name: '管理员',
             steps: [
               {
                 sequence: 1,
@@ -4206,7 +4343,7 @@ test('inspection debug tracks one run across close and reopen and shows early fa
   await form.getByRole('button', { name: '同名模型', exact: true }).click();
   await expect(model).toHaveText('渠道乙 · 同名模型');
   await expect(form.getByLabel('超时（秒）')).toHaveValue('300');
-  await form.getByRole('button', { name: '插入描述模板' }).click();
+  await form.getByRole('button', { name: '插入模板' }).click();
   await form.getByLabel('巡检目标', { exact: true }).first().click();
   await page.getByText('调试应用', { exact: true }).first().click();
   await page.keyboard.press('Escape');
@@ -4235,6 +4372,20 @@ test('inspection debug tracks one run across close and reopen and shows early fa
   await button.click();
   const details = page.getByRole('dialog', { name: '巡检调试详情' });
   await expect(details).toContainText('查询数据库状态');
+  const status = details.locator('.debug-status');
+  await expect(status).toContainText('执行人 管理员');
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(
+      (value) => (document.documentElement.dataset.theme = value),
+      theme
+    );
+    const foreground = await details.evaluate(
+      (el) => getComputedStyle(el).color
+    );
+    await expect(status).toHaveCSS('color', foreground);
+    await expect(status.locator('svg')).toHaveCSS('stroke', foreground);
+    await expect(status.locator('small')).toHaveCSS('color', foreground);
+  }
   await expect(details).toContainText('正在生成的报告内容');
   await expect(page.getByText(/已忽略定时计划/)).toHaveCount(0);
   await details.getByRole('button', { name: '关闭' }).click();
@@ -4247,7 +4398,7 @@ test('inspection debug tracks one run across close and reopen and shows early fa
   await expect(form.getByText('查看详情')).toHaveCSS(
     'color',
     await form
-      .getByText('插入描述模板')
+      .getByText('插入模板')
       .evaluate((el) => getComputedStyle(el).color)
   );
   await form.getByText('查看详情').click();
@@ -4262,7 +4413,7 @@ test('inspection debug tracks one run across close and reopen and shows early fa
   await expect(tool).toContainText('123 ms');
   await expect(tool.locator('pre').last()).toBeVisible();
   await expect(tool.locator('pre').last()).toContainText('ok');
-  await expect(details.locator('aside dt')).toHaveCount(18);
+  await expect(details.locator('aside dt')).toHaveCount(16);
   await expect(details.locator('summary')).toHaveCount(3);
   await expect(details.getByText('检索知识', { exact: true })).toBeVisible();
   await expect(
@@ -4373,7 +4524,7 @@ test.describe('I009 inspection console', () => {
     await expectInspectionDialogFitsForm(page);
     await expect(level).toBeDisabled();
     await expect(level).toContainText('团队 · 平台工程');
-    await form.getByRole('button', { name: '插入描述模板' }).click();
+    await form.getByRole('button', { name: '插入模板' }).click();
     await page.getByRole('button', { name: '暂存', exact: true }).click();
     await expect.poll(() => task?.description).toContain('业务目标');
     expect(task?.scope_id).toBe(ids.team);

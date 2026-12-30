@@ -28,6 +28,7 @@ type Store interface {
 	CompleteRun(context.Context, Job, ExecutionResult, error) error
 
 	ClaimNotification(context.Context, string, string, time.Duration) (NotificationJob, bool, error)
+	StartNotificationAttempt(context.Context, NotificationJob, string, string, string, []string) error
 	FinishNotification(context.Context, NotificationJob, string, error) error
 }
 

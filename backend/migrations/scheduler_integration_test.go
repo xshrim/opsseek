@@ -151,12 +151,12 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 	}
 	expire()
 	old, ok, err := first.ClaimNotification(ctx, notificationID, "shared", time.Minute)
-	if !ok || err != nil || old.Attempt != 2 {
+	if !ok || err != nil || old.Attempt != 1 || old.Generation != 2 {
 		t.Fatalf("retry: %+v %v", old, err)
 	}
 	expire()
 	last, ok, err := second.ClaimNotification(ctx, notificationID, "shared", time.Minute)
-	if !ok || err != nil || last.Attempt != 3 {
+	if !ok || err != nil || last.Attempt != 1 || last.Generation != 3 {
 		t.Fatalf("last: %+v %v", last, err)
 	}
 	if err := first.FinishNotification(ctx, old, "shared", nil); err != inspection.ErrConflict {
@@ -170,10 +170,10 @@ func TestConcurrentSchedulersAndWorkers(t *testing.T) {
 		t.Fatalf("exhausted: %t %v", ok, err)
 	}
 	var failed bool
-	if err := pool.QueryRow(ctx, `SELECT status='failed' AND attempt=max_attempts AND lease_expires_at IS NULL FROM inspection_run_notifications WHERE id=$1`, notificationID).Scan(&failed); err != nil || !failed {
+	if err := pool.QueryRow(ctx, `SELECT status='failed' AND attempt=0 AND interruptions=max_attempts AND lease_expires_at IS NULL FROM inspection_run_notifications WHERE id=$1`, notificationID).Scan(&failed); err != nil || !failed {
 		t.Fatalf("not terminal: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE inspection_run_notifications SET status='queued',attempt=0,completed_at=NULL WHERE id=$1`, notificationID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE inspection_run_notifications SET status='queued',attempt=0,interruptions=0,completed_at=NULL WHERE id=$1`, notificationID); err != nil {
 		t.Fatal(err)
 	}
 	retry, ok, err := first.ClaimNotification(ctx, notificationID, "owner", time.Minute)

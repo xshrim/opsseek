@@ -221,7 +221,7 @@ describe('diagnosis session event handling', () => {
         purpose: '上下文中已包含该技能',
         duration: '—'
       },
-      { status: '失败', output: expect.stringContaining('不可用') }
+      { status: '已失败', output: expect.stringContaining('不可用') }
     ]);
     expect(JSON.stringify(live)).not.toMatch(/hidden-|read_builtin_skill/);
     current.runs = [
@@ -456,7 +456,7 @@ describe('diagnosis session event handling', () => {
     );
     expect(timeline[0]).toMatchObject({
       kind: 'investigation',
-      status: '失败',
+      status: '已失败',
       detail: '调查报告格式不符合要求'
     });
   });

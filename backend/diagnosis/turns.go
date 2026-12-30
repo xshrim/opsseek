@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -297,6 +298,7 @@ type Completion struct {
 	Report          *Report
 	SkipCausalChain bool
 	Events          []CreateEventInput
+	recoverPartial  bool
 }
 
 func (c Completion) terminalEvent() CreateEventInput {
@@ -322,19 +324,59 @@ func insertEvent(ctx context.Context, tx pgx.Tx, id, runID string, input CreateE
 	return item, mapStoreError(err)
 }
 
-// The session row is locked. Keep only public deltas from the interrupted attempt.
-func interruptTurn(ctx context.Context, tx pgx.Tx, id string, includeHead bool) error {
-	_, err := tx.Exec(ctx, `WITH active AS (
- SELECT id,attempt FROM diagnosis_runs WHERE session_id=$1 AND (status='running' OR ($2 AND status='queued')) ORDER BY sequence LIMIT 1
- ), paragraphs AS (
- SELECT min(e.id) first_id,string_agg(e.payload->>'text','' ORDER BY e.id) body
- FROM diagnosis_events e JOIN active a ON e.run_id=a.id
- WHERE e.event_type='assistant.delta' AND (e.payload->>'attempt')::int=a.attempt GROUP BY e.payload->>'iteration'
- ), answer AS (
- INSERT INTO diagnosis_messages(session_id,role,content,metadata)
- SELECT $1,'assistant',string_agg(body,E'\\n\\n' ORDER BY first_id),'{"partial":true}'::jsonb FROM paragraphs HAVING count(*)>0 RETURNING id
+// The session lock fences late deltas. A tool decision can classify a whole
+// iteration as process-only after its first deltas have already been written.
+func recoverAnswer(ctx context.Context, tx pgx.Tx, r Run) (string, error) {
+	var answer string
+	err := tx.QueryRow(ctx, `WITH paragraphs AS (
+ SELECT min(id) first_id, string_agg(payload->>'text','' ORDER BY id)
+   FILTER (WHERE event_type='assistant.delta') body
+ FROM diagnosis_events
+ WHERE session_id=$1 AND run_id=$2 AND payload->>'attempt'=$3::int::text
+   AND event_type IN ('assistant.delta','assistant.progress')
+ GROUP BY payload->>'iteration'
+ HAVING count(*) FILTER (WHERE event_type='assistant.progress' AND payload->>'kind'='tool_decision'
+   AND payload->'in_answer' IS DISTINCT FROM 'true'::jsonb)=0
  )
- UPDATE diagnosis_runs SET status='cancelled',completed_at=now(),target_states=coalesce((SELECT jsonb_agg(state || '{"status":"cancelled"}') FROM jsonb_array_elements(target_states) state),'[]'),answer_message_id=(SELECT id FROM answer) WHERE id=(SELECT id FROM active)`, id, includeHead)
+ SELECT coalesce(string_agg(body,E'\n\n' ORDER BY first_id),'') FROM paragraphs
+ WHERE body ~ '[^[:space:]]'`, r.SessionID, r.ID, r.Attempt).Scan(&answer)
+	if err != nil {
+		return "", err
+	}
+	return safeText(engine.SafeDisplayText(answer), 0), nil
+}
+
+func (c Completion) saveAnswer(ctx context.Context, tx pgx.Tx, r Run) (string, error) {
+	if c.recoverPartial && r.Attempt > 0 && strings.TrimSpace(c.Answer) == "" {
+		answer, err := recoverAnswer(ctx, tx, r)
+		if err != nil {
+			return "", err
+		}
+		c.Answer = answer
+		if answer != "" {
+			_, err = insertEvent(ctx, tx, r.SessionID, r.ID, CreateEventInput{Type: "assistant.partial", Payload: map[string]any{"text": answer}})
+			if err != nil {
+				return "", err
+			}
+		}
+	}
+	if strings.TrimSpace(c.Answer) == "" {
+		return "", nil
+	}
+	var answerID string
+	err := tx.QueryRow(ctx, `INSERT INTO diagnosis_messages(session_id,role,content,metadata) VALUES($1,'assistant',$2,jsonb_build_object('partial',$3::boolean)) RETURNING id`, r.SessionID, c.Answer, c.Status != StatusSucceeded).Scan(&answerID)
+	return answerID, err
+}
+
+func interruptTurn(ctx context.Context, tx pgx.Tx, r Run) error {
+	c := Completion{Status: StatusCancelled, recoverPartial: true}
+	answerID, err := c.saveAnswer(ctx, tx, r)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE diagnosis_runs SET status='cancelled',completed_at=now(),
+ target_states=coalesce((SELECT jsonb_agg(state || '{"status":"cancelled"}') FROM jsonb_array_elements(target_states) state),'[]'),
+ answer_message_id=nullif($2,'') WHERE id=$1`, r.ID, answerID)
 	return err
 }
 
@@ -371,18 +413,16 @@ func (s *store) Finish(ctx context.Context, id string, c Completion) error {
 			return ErrConflict
 		}
 		ctx = context.WithValue(ctx, claimedRunKey{}, r)
-		if err = interruptTurn(ctx, tx, id, true); err != nil {
+		if err = interruptTurn(ctx, tx, r); err != nil {
 			return err
 		}
 	} else {
 		if err = lockExecution(ctx, tx, id, false); err != nil {
 			return err
 		}
-		var answerID string
-		if c.Answer != "" {
-			if err = tx.QueryRow(ctx, `INSERT INTO diagnosis_messages(session_id,role,content,metadata) VALUES($1,'assistant',$2,jsonb_build_object('partial',$3::boolean)) RETURNING id`, id, c.Answer, c.Status != StatusSucceeded).Scan(&answerID); err != nil {
-				return err
-			}
+		answerID, err := c.saveAnswer(ctx, tx, r)
+		if err != nil {
+			return err
 		}
 		if report := c.Report; report != nil {
 			report.RunID = r.ID

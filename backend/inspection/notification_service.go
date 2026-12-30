@@ -158,13 +158,20 @@ func (s *notificationService) prepareNotificationRule(ctx context.Context, input
 	if err != nil {
 		return NotificationRule{}, err
 	}
-	for _, route := range rule.ChannelTemplates {
-		channel, readErr := channels.GetAccessibleConfiguredChannel(ctx, route.ChannelID, rule.ScopeID)
-		if readErr != nil {
-			return NotificationRule{}, readErr
+	kinds := map[string]string{}
+	for _, route := range rule.Targets {
+		if _, ok := kinds[route.ChannelID]; !ok {
+			channel, readErr := channels.GetAccessibleConfiguredChannel(ctx, route.ChannelID, rule.ScopeID)
+			if readErr != nil {
+				return NotificationRule{}, readErr
+			}
+			if channel.Channel.Status != "active" {
+				return NotificationRule{}, ErrConflict
+			}
+			kinds[route.ChannelID] = channel.Channel.Kind
 		}
-		if channel.Channel.Status != "active" {
-			return NotificationRule{}, ErrConflict
+		if err := validateRecipients(kinds[route.ChannelID], route.Recipients); err != nil {
+			return NotificationRule{}, err
 		}
 	}
 	return rule, nil

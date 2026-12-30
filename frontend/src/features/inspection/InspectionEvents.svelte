@@ -2,7 +2,11 @@
   import { onDestroy } from 'svelte';
   import { ArrowUpRight, RefreshCw, X } from 'lucide-svelte';
   import { renderDiagnosisMarkdown } from '../diagnosis/diagnosisMarkdown';
-  import { api, type InspectionEvent } from '../../lib/api';
+  import {
+    api,
+    type InspectionEvent,
+    type EventNotifications
+  } from '../../lib/api';
   import ClearFilters from '../../components/ClearFilters.svelte';
   import CountFilter from '../../components/CountFilter.svelte';
   import SearchInput from '../../components/SearchInput.svelte';
@@ -17,6 +21,7 @@
   } from '../../components/timeRange';
   import { pageSizePreference } from '../../lib/paginationPreferences';
   import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
+  import { fieldLabels, eventKeys } from './inspectionEvent';
   export let scopeId: string;
   export let onError: (message: string) => void;
   export let levelLabel: (level: string) => string;
@@ -33,11 +38,40 @@
     { key: 'level', label: '事件级别', width: '80px' },
     { key: 'duration', label: '执行耗时', width: '90px', align: 'right' },
     { key: 'unchecked', label: '未核实项', width: '80px', align: 'right' },
-    { key: 'notify', label: '通知意向', width: '90px' },
-    { key: 'actions', label: '操作', width: '100px', align: 'right' }
+    { key: 'notification_status', label: '通知状态', width: '90px' },
+    { key: 'actions', label: '操作', width: '100px', align: 'center' }
   ];
   const scopeLabels = { platform: '平台', team: '团队', project: '项目' };
-  const levels = ['critical', 'warning', 'notice', 'normal'];
+  const levels = ['critical', 'warning', 'notice', 'info'];
+  const notificationLabels: Record<
+    InspectionEvent['notification_status'],
+    string
+  > = {
+    unmatched: '未匹配',
+    skipped: '不投递',
+    pending: '待发送',
+    sending: '发送中',
+    sent: '已发送',
+    partial_failed: '部分失败',
+    failed: '已失败'
+  };
+  function deliveryLabel(status: string, attempts: number) {
+    switch (status) {
+      case 'queued':
+        return attempts ? '等待重试' : '待发送';
+      case 'leased':
+        return '发送中';
+      case 'succeeded':
+        return '已发送';
+      case 'failed':
+        return '已失败';
+      default:
+        return '未知';
+    }
+  }
+  function formatTime(value?: string) {
+    return value ? localTimestamp(new Date(value)).replace('T', ' ') : '—';
+  }
   $: levelLabels = Object.fromEntries(
     levels.map((level) => [level, levelLabel(level)])
   );
@@ -61,11 +95,18 @@
   let next: string | undefined;
   let page = 1;
   let tableKey = 0;
+  let detailTabs: Record<string, 'report' | 'notifications' | 'fields'> = {};
+  let records: EventNotifications | undefined;
+  let notificationRequest = 0;
+  let notificationLoading = false;
+  let notificationError = '';
+  let notificationPage = 1;
   $: hasFilters = Boolean(linked || query || selectedLevels.length || range);
   $: if (scopeId && $pageSizePreference) restart();
   onDestroy(() => {
     clearTimeout(timer);
     generation++;
+    notificationRequest++;
   });
   export function revisit() {
     if (!loading && (pending || error)) restart();
@@ -99,6 +140,39 @@
     selectedLevels = [];
     restart();
   }
+  async function selectDetailTab(
+    item: InspectionEvent,
+    tab: 'report' | 'notifications' | 'fields',
+    targetPage = 1
+  ) {
+    detailTabs = { [item.id]: tab };
+    const request = ++notificationRequest;
+    records = undefined;
+    notificationError = '';
+    if (tab !== 'notifications') return;
+    notificationLoading = true;
+    try {
+      const result = await api.inspectionEventNotifications(
+        item.id,
+        scopeId,
+        targetPage,
+        $pageSizePreference
+      );
+      if (request !== notificationRequest) return;
+      notificationPage = targetPage;
+      records = result;
+      events = events.map((current) =>
+        current.id === item.id
+          ? { ...current, notification_status: result.notification_status }
+          : current
+      );
+    } catch (cause) {
+      if (request === notificationRequest)
+        notificationError = describeError(cause, '通知记录加载失败');
+    } finally {
+      if (request === notificationRequest) notificationLoading = false;
+    }
+  }
   async function loadPage(target: number) {
     const request = ++generation;
     loading = true;
@@ -119,6 +193,9 @@
       });
       if (request !== generation) return;
       events = result.items;
+      notificationRequest++;
+      detailTabs = {};
+      records = undefined;
       page = target;
       cursors[page - 1] = cursor;
       next = result.has_more ? (result.next ?? undefined) : undefined;
@@ -215,6 +292,11 @@
       initialExpandedId={linked?.eventId}
       expandable
       singleExpand
+      onRowToggle={() => {
+        detailTabs = {};
+        records = undefined;
+        notificationRequest++;
+      }}
       fillPanel
       emptyRowBorder={false}
       emptyText={loading
@@ -241,9 +323,10 @@
             ? (item.duration / 1000).toFixed(1) + ' s'
             : item.duration + ' ms'}
         {:else if column.key === 'unchecked'}{item.unchecked.length}
-        {:else if column.key === 'notify'}{item.notify
-            ? '建议通知'
-            : '无需通知'}
+        {:else if column.key === 'notification_status'}<span
+            class="delivery-state {item.notification_status}"
+            >{notificationLabels[item.notification_status] ?? '—'}</span
+          >
         {:else if column.key === 'actions'}
           {#if item.tid}<button
               class="quiet-button locate-task"
@@ -253,28 +336,151 @@
         {/if}
       </svelte:fragment>
       <svelte:fragment slot="details" let:row={item}>
+        {@const activeTab = detailTabs[item.id] ?? 'report'}
         <div class="event-report">
-          <strong>巡检报告</strong>
-          <p>
-            {scopeLabels[item.scope]} · {item.sname || item.sid} · 执行人 {item.actor ||
-              item.uid ||
-              '未知'}{item.actor && item.uid ? ' (' + item.uid + ')' : ''} · {item.duration}
-            ms
-          </p>
-          <div class="diagnosis-markdown">
-            {@html renderDiagnosisMarkdown(item.content)}
+          <div class="event-detail-tabs" role="tablist" aria-label="事件详情">
+            <button
+              class:active={activeTab === 'report'}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'report'}
+              on:click={() => selectDetailTab(item, 'report')}>巡检报告</button
+            >
+            <button
+              class:active={activeTab === 'notifications'}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'notifications'}
+              on:click={() => selectDetailTab(item, 'notifications')}
+              >通知记录{#if activeTab === 'notifications' && records?.total}
+                <small>{records.total}</small>{/if}</button
+            >
+            <button
+              class:active={activeTab === 'fields'}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'fields'}
+              on:click={() => selectDetailTab(item, 'fields')}>事件字段</button
+            >
           </div>
-          {#if item.unchecked.length}<strong>未核实项</strong>
-            <ul>
-              {#each item.unchecked as entry}<li>{entry}</li>{/each}
-            </ul>{/if}
-          <p>
-            通知判断 · {item.notify
-              ? item.trigger === 'manual'
-                ? '建议通知（手动不投递）'
-                : '已请求通知'
-              : '未请求通知'}{item.reason ? ' · ' + item.reason : ''}
-          </p>
+          {#if activeTab === 'report'}
+            <strong>巡检报告</strong>
+            <p>
+              {scopeLabels[item.scope]} · {item.sname || item.sid} · 执行人 {item.actor ||
+                item.uid ||
+                '未知'}{item.actor && item.uid ? ' (' + item.uid + ')' : ''} · {item.duration}
+              ms
+            </p>
+            <div class="diagnosis-markdown">
+              {@html renderDiagnosisMarkdown(item.content)}
+            </div>
+            {#if item.unchecked.length}<strong>未核实项</strong>
+              <ul>
+                {#each item.unchecked as entry}<li>{entry}</li>{/each}
+              </ul>{/if}
+          {:else if activeTab === 'notifications'}
+            {#if notificationLoading}<p>正在加载通知记录…</p>
+            {:else if notificationError}<p role="alert">{notificationError}</p>
+            {:else if records?.items.length}
+              <div class="notification-scroll">
+                <table class="event-notifications">
+                  <thead
+                    ><tr
+                      ><th>入队时间</th><th>通知规则</th><th>通道</th><th
+                        >接收人</th
+                      ><th>发送时间</th><th>投递结果</th></tr
+                    ></thead
+                  >
+                  <tbody>
+                    {#each records.items as record (record.id)}
+                      <tr>
+                        <td>{formatTime(record.created_at)}</td>
+                        <td>{record.rule_name || '—'}</td>
+                        <td
+                          >{record.channel_name || '—'}<small
+                            >{record.channel_kind}</small
+                          ></td
+                        >
+                        <td
+                          >{record.attempts.at(-1)?.targets?.join('、') ||
+                            '—'}</td
+                        >
+                        <td>{formatTime(record.attempts.at(-1)?.started_at)}</td
+                        >
+                        <td
+                          >{deliveryLabel(
+                            record.status,
+                            record.attempts.length
+                          )}
+                          {#if record.attempts.length > 1}<small
+                              >尝试 {record.attempts.length} 次</small
+                            >{/if}
+                        </td>
+                      </tr>
+                      {#if record.attempts.length}
+                        <tr
+                          ><td colspan="6">
+                            <details>
+                              <summary>投递详情</summary>
+                              {#each record.attempts as attempt}
+                                <p>
+                                  第 {attempt.number} 次 · {attempt.channel_name ||
+                                    record.channel_name} · {attempt.targets?.join(
+                                    '、'
+                                  ) || '—'} · {attempt.started_at
+                                    ? formatTime(attempt.started_at)
+                                    : '未开始发送'} → {formatTime(
+                                    attempt.completed_at
+                                  )} · {attempt.error ||
+                                    (attempt.completed_at
+                                      ? '已发送'
+                                      : record.status === 'leased' &&
+                                          attempt === record.attempts.at(-1)
+                                        ? '发送中'
+                                        : '未取得回执')}
+                                </p>
+                              {/each}
+                            </details>
+                          </td></tr
+                        >
+                      {/if}
+                    {/each}
+                  </tbody>
+                </table>
+              </div>
+              {#if records.total > $pageSizePreference}
+                <Pagination
+                  page={notificationPage}
+                  total={records.total}
+                  onPageChange={(target) =>
+                    selectDetailTab(item, 'notifications', target)}
+                />
+              {/if}
+            {:else}<p>{records?.skip_reason || '暂无通知记录。'}</p>{/if}
+          {:else}
+            <table class="event-fields">
+              <thead
+                ><tr><th>字段中文名</th><th>字段名</th><th>字段值</th></tr
+                ></thead
+              ><tbody
+                >{#each eventKeys as key}<tr
+                    ><td>{fieldLabels[key]}</td><td><code>{key}</code></td><td
+                      class="event-field-value"
+                      >{#if key === 'labels'}{Object.entries(item.labels)
+                          .map(([k, v]) => `${k}=${v}`)
+                          .join(' · ') ||
+                          '无'}{:else if key === 'unchecked'}{item.unchecked.join(
+                          '、'
+                        ) || '无'}{:else if key === 'ctime'}{localTimestamp(
+                          new Date(item.ctime)
+                        ).replace('T', ' ')}{:else}{String(
+                          item[key] ?? '—'
+                        )}{/if}</td
+                    ></tr
+                  >{/each}</tbody
+              >
+            </table>
+          {/if}
         </div>
       </svelte:fragment>
     </ExpandableTable>
@@ -324,17 +530,49 @@
     color: var(--theme-action);
   }
   .inspection-severity {
-    font-weight: 650;
-    color: var(--theme-warning);
+    font-weight: 700;
+    color: var(--severity-color);
   }
-  .inspection-severity.normal {
-    color: var(--theme-success);
+  .inspection-severity.info {
+    --severity-color: var(--theme-success);
   }
   .inspection-severity.notice {
-    color: var(--theme-accent);
+    --severity-color: var(--theme-info);
+  }
+  .inspection-severity.warning {
+    --severity-color: var(--theme-warning);
   }
   .inspection-severity.critical {
-    color: var(--theme-danger);
+    --severity-color: var(--theme-danger);
+  }
+  .delivery-state {
+    white-space: nowrap;
+    color: var(--state-color, var(--theme-fg-muted));
+    font-weight: 600;
+  }
+  .delivery-state.pending,
+  .delivery-state.sending {
+    --state-color: var(--theme-info);
+  }
+  .delivery-state.sent {
+    --state-color: var(--theme-success);
+  }
+  .delivery-state.partial_failed {
+    --state-color: var(--theme-warning);
+  }
+  .delivery-state.failed {
+    --state-color: var(--theme-danger);
+  }
+  .notification-scroll {
+    overflow-x: auto;
+  }
+  .event-notifications {
+    min-width: 740px;
+  }
+  .event-notifications small {
+    display: block;
+    color: var(--theme-fg-muted);
+    margin-top: 4px;
   }
   .event-report {
     width: min(100%, 100cqi - 12px);
@@ -348,6 +586,53 @@
     color: var(--theme-fg-muted);
     margin: 6px 0;
     font-size: 12px;
+  }
+  .event-detail-tabs {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--theme-divider);
+  }
+  .event-detail-tabs button {
+    border: 0;
+    border-bottom: 2px solid transparent;
+    padding: 6px 10px;
+    background: transparent;
+    color: var(--theme-fg-muted);
+    cursor: pointer;
+    font-size: 12px;
+  }
+  .event-detail-tabs button.active {
+    color: var(--theme-action);
+    border-bottom-color: var(--theme-action);
+    font-weight: 650;
+  }
+  .event-detail-tabs small {
+    opacity: 0.75;
+  }
+  .event-notifications,
+  .event-fields {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+  .event-notifications th,
+  .event-notifications td,
+  .event-fields th,
+  .event-fields td {
+    padding: 7px 8px;
+    text-align: left;
+    border-bottom: 1px solid var(--theme-divider);
+    vertical-align: top;
+  }
+  .event-notifications th,
+  .event-fields th {
+    color: var(--theme-fg-muted);
+    font-weight: 650;
+  }
+  .event-field-value {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
   }
   .event-report .diagnosis-markdown {
     margin: 14px 0;

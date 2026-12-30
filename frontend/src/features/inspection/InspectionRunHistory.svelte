@@ -130,14 +130,7 @@
             0} 次 · {run.total_tokens ?? 0} Tokens
           {#if run.status === 'succeeded'}
             · {levelLabel(run.result_level)}{/if}
-          {#if run.notification_requested}
-            · {run.trigger === 'manual'
-              ? '建议通知（手动不投递）'
-              : '已请求通知'}{/if}
         </p>
-        {#if run.notification_reason && run.status === 'succeeded'}<p>
-            通知判断 · {run.notification_reason}
-          </p>{/if}
         {#if run.attempts?.length}<details>
             <summary>执行尝试 · {run.attempts.length}</summary>
             <ul>

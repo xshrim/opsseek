@@ -3,6 +3,7 @@ package process
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 
 	"opsseek/backend/inspection"
@@ -13,8 +14,6 @@ const inspectionSchema = `{
   "additionalProperties": false,
   "required": [
     "level",
-    "notify",
-    "reason",
     "report_markdown",
     "unchecked"
   ],
@@ -22,18 +21,11 @@ const inspectionSchema = `{
     "level": {
       "type": "string",
       "enum": [
-        "normal",
+        "info",
         "notice",
         "warning",
         "critical"
       ]
-    },
-    "notify": {
-      "type": "boolean"
-    },
-    "reason": {
-      "type": "string",
-      "minLength": 1
     },
     "report_markdown": {
       "type": "string",
@@ -96,27 +88,22 @@ func uniqueFields(d *json.Decoder) bool {
 
 func decodeInspectionReport(raw string) (inspection.ExecutionResult, error) {
 	var data struct {
-		Level string `json:"level"`
-
-		Notify *bool `json:"notify"`
-
-		Reason   string `json:"reason"`
-		Markdown string `json:"report_markdown"`
-
+		Level     string   `json:"level"`
+		Markdown  string   `json:"report_markdown"`
 		Unchecked []string `json:"unchecked"`
 	}
 	var out inspection.ExecutionResult
 	invalid := errors.New("巡检报告格式或等级无效")
-	if !uniqueFields(json.NewDecoder(strings.NewReader(raw))) || json.Unmarshal([]byte(raw), &data) != nil || data.Notify == nil || strings.TrimSpace(data.Reason) == "" || strings.TrimSpace(data.Markdown) == "" || data.Unchecked == nil {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if !uniqueFields(json.NewDecoder(strings.NewReader(raw))) || decoder.Decode(&data) != nil || decoder.Decode(new(any)) != io.EOF || strings.TrimSpace(data.Markdown) == "" || data.Unchecked == nil {
 		return out, invalid
 	}
-	if data.Level == "" || inspection.MaxResultLevel("", data.Level) != data.Level {
+	if !inspection.ValidResultLevel(data.Level) {
 		return out, invalid
 	}
 	out.Unchecked = cleanUnchecked(data.Unchecked)
 	out.ReportMarkdown = strings.TrimSpace(data.Markdown)
-	out.NotificationRequested = *data.Notify
-	out.NotificationReason = data.Reason
 	out.ResultLevel = data.Level
 	return out, nil
 }

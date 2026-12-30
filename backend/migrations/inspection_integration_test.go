@@ -119,7 +119,7 @@ func TestInspectionLastEditorAndRevisions(t *testing.T) {
 				_, err = pool.Exec(ctx, "UPDATE inspection_jobs SET available_at=now() WHERE id=$1", jobID)
 			}
 		} else {
-			err = store.CompleteRun(ctx, job, inspection.ExecutionResult{ReportMarkdown: "正常", ResultLevel: inspection.ResultNormal, TargetStates: []inspection.TargetState{{ResourceID: target, Status: "succeeded", ExecutionID: "result", EvidenceIDs: []string{"e"}}}}, nil)
+			err = store.CompleteRun(ctx, job, inspection.ExecutionResult{ReportMarkdown: "正常", ResultLevel: inspection.ResultInfo, TargetStates: []inspection.TargetState{{ResourceID: target, Status: "succeeded", ExecutionID: "result", EvidenceIDs: []string{"e"}}}}, nil)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -132,7 +132,7 @@ func TestInspectionLastEditorAndRevisions(t *testing.T) {
 	if err != nil || len(events) != 1 || events[0].ActorID != "editor" || events[0].Actor != "task-editor" || events[0].Scope != "platform" || events[0].ScopeName == "" || events[0].Status != "succeeded" || events[0].Duration < 0 {
 		t.Fatal(events, err)
 	}
-	if r, _, _, err := store.GetRun(ctx, scheduled); err != nil || r.ResultLevel != inspection.ResultNormal || r.Status != "succeeded" {
+	if r, _, _, err := store.GetRun(ctx, scheduled); err != nil || r.ResultLevel != inspection.ResultInfo || r.Status != "succeeded" {
 		t.Fatalf("retry: %+v %v", r, err)
 	}
 	summary, err := store.Summary(ctx, scope, []string{task.ID})
@@ -280,7 +280,7 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, _, _, err = store.GetRun(ctx, id)
-	if err != nil || run.ReportAttempt != 1 || run.ReportMarkdown != "已有输出" || !run.Partial || run.Status != inspection.RunFailed || run.NotificationRequested || run.ResultLevel != inspection.ResultCritical {
+	if err != nil || run.ReportAttempt != 1 || run.ReportMarkdown != "已有输出" || !run.Partial || run.Status != inspection.RunFailed || run.ResultLevel != inspection.ResultCritical {
 		t.Fatalf("empty retry lost previous report: %#v %v", run, err)
 	}
 	if events, _, err := store.ListEventsPage(ctx, scope, inspection.EventFilter{Levels: []string{"critical"}}, 10, nil); err != nil || len(events) != 0 {
@@ -362,32 +362,32 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	}
 	var rule string
 	if err = pool.QueryRow(ctx, `INSERT INTO inspection_notification_rules(scope_id,name,conditions)
- VALUES($1,'日报','[{"field":"level","operator":"equals","values":["normal"]}]') RETURNING id`, scope).Scan(&rule); err != nil {
+ VALUES($1,'日报','[{"field":"level","operator":"equals","values":["info"]}]') RETURNING id`, scope).Scan(&rule); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = pool.Exec(ctx, `INSERT INTO inspection_notification_rule_channels(rule_id,channel_id,subject_template,body_template) VALUES($1,$2,'{{level}}','{{content}} {{unchecked}}')`, rule, channel); err != nil {
+	if _, err = pool.Exec(ctx, `INSERT INTO inspection_notification_rule_channels(rule_id,channel_id,subject_template,body_template) VALUES($1,$2,'{{.level}}','{{.content}} {{.unchecked}}')`, rule, channel); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = pool.Exec(ctx, "UPDATE inspection_runs SET trigger='schedule',task_id=$2 WHERE id=$1", id, taskID); err != nil {
 		t.Fatal(err)
 	}
-	daily := inspection.ExecutionResult{ResultLevel: inspection.ResultNormal, ReportMarkdown: "完整状态报告", NotificationRequested: true, Unchecked: []string{"日志缺失"}}
+	daily := inspection.ExecutionResult{ResultLevel: inspection.ResultInfo, ReportMarkdown: "完整状态报告", Unchecked: []string{"日志缺失"}}
 	if err = store.CompleteRun(ctx, second, daily, nil); err != nil {
 		t.Fatal(err)
 	}
 	var subject, body string
-	if err = pool.QueryRow(ctx, `SELECT subject,message FROM inspection_run_notifications WHERE run_id=$1 AND channel_id=$2`, id, channel).Scan(&subject, &body); err != nil || subject != "normal" || body != "完整状态报告 - 日志缺失" {
+	if err = pool.QueryRow(ctx, `SELECT subject,message FROM inspection_run_notifications WHERE run_id=$1 AND channel_id=$2`, id, channel).Scan(&subject, &body); err != nil || subject != "info" || body != "完整状态报告 - 日志缺失" {
 		t.Fatalf("delivery: %q %q %v", subject, body, err)
 	}
 	run, _, _, err = store.GetRun(ctx, id)
-	if err != nil || run.ResultLevel != inspection.ResultNormal || len(run.Unchecked) != 1 || run.ReportMarkdown != daily.ReportMarkdown || run.TargetStates[0].Status != "not_checked" {
+	if err != nil || run.ResultLevel != inspection.ResultInfo || len(run.Unchecked) != 1 || run.ReportMarkdown != daily.ReportMarkdown || run.TargetStates[0].Status != "not_checked" {
 		t.Fatalf("report: %+v %v", run, err)
 	}
 	if _, err := pool.Exec(ctx, "UPDATE inspection_tasks SET name='变更', labels='{}' WHERE id=$1", taskID); err != nil {
 		t.Fatal(err)
 	}
-	events, _, err = store.ListEventsPage(ctx, scope, inspection.EventFilter{Levels: []string{"normal"}}, 10, nil)
-	if err != nil || len(events) != 1 || events[0].ID != id || events[0].TaskName != "草稿" || events[0].TaskLabels["env"] != "test" || len(events[0].Unchecked) != 1 || !events[0].Notify {
+	events, _, err = store.ListEventsPage(ctx, scope, inspection.EventFilter{Levels: []string{"info"}}, 10, nil)
+	if err != nil || len(events) != 1 || events[0].ID != id || events[0].TaskName != "草稿" || events[0].TaskLabels["env"] != "test" || len(events[0].Unchecked) != 1 || events[0].NotificationStatus != "pending" {
 		t.Fatal(events, err)
 	}
 }
@@ -484,7 +484,7 @@ func TestInspectionHistoryExcludesInactiveDescendantScopes(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM inspection_tasks WHERE next_run_at <= $1`, now).Scan(&due); err != nil || due != 2 {
 		t.Fatalf("inactive due tasks=%d err=%v", due, err)
 	}
-	events, _, err := store.ListEventsPage(ctx, root, inspection.EventFilter{Levels: []string{"normal"}}, 200, nil)
+	events, _, err := store.ListEventsPage(ctx, root, inspection.EventFilter{Levels: []string{"info"}}, 200, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

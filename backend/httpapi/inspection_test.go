@@ -97,7 +97,7 @@ func TestInspectionSchedulePreview(t *testing.T) {
 }
 
 func TestInspectionToolBudgetDefaultAndOverride(t *testing.T) {
-	for body, want := range map[string]int{`{}`: 24, `{"max_tool_calls":12}`: 12, `{"max_tool_calls":0}`: 0} {
+	for body, want := range map[string]int{`{}`: 64, `{"max_tool_calls":12}`: 12, `{"max_tool_calls":0}`: 0} {
 		req := httptest.NewRequest(http.MethodPost, "/inspection-tasks/debug", strings.NewReader(body))
 		task, ok := (inspectionHandler{}).decodeTaskInput(httptest.NewRecorder(), req)
 		if !ok || task.MaxToolCalls != want {

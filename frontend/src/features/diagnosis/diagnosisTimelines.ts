@@ -408,8 +408,7 @@ export function actionPending(item: DiagnosisLiveTimelineItem) {
 
 function groupStatus(actions: DiagnosisLiveTimelineItem[]) {
   if (actions.some(actionPending)) return '执行中';
-  if (actions.some((action) => action.status?.startsWith('失败')))
-    return '失败';
+  if (actions.some((action) => action.status === '已失败')) return '已失败';
   return (
     actions.find((action) => action.status !== '已完成')?.status ?? '已完成'
   );
@@ -588,9 +587,7 @@ export function diagnosisAnswerView(
           ? '已完成'
           : detail.error_code === 'cancelled'
             ? '已取消'
-            : nested
-              ? '失败'
-              : '失败，正在重新评估';
+            : '已失败';
       action.output =
         detail.output === undefined
           ? detailText(detail.error ? { error: detail.error } : {})
@@ -700,7 +697,7 @@ export function diagnosisAnswerView(
         queued: '排队中',
         running: '执行中',
         succeeded: '已完成',
-        failed: '失败',
+        failed: '已失败',
         cancelled: '已取消'
       };
       item.label = `子智能体 · ${task.objective || '未命名任务'}`;

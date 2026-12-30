@@ -196,7 +196,7 @@ my-skill/
 
 资源类型技能至少覆盖：Host、Docker、Kubernetes、MCP、Artifact、Repository、KnowledgeBase、PostgreSQL、MySQL、Oracle、OceanBase、MongoDB、Redis、TongRDS、Elasticsearch、MinIO、Nacos、Nginx、TongHttpServer、Kafka、RocketMQ、RabbitMQ、NATS、Prometheus、Loki、Tempo、Jaeger、SkyWalking 和 Alertmanager。
 
-资源诊断技能说明调查能力、工具选择、参数来源与证据边界。巡检技能聚焦资源特有的检查方法和报告口径。取证要求、默认分级、未核实项和通知意向由[巡检执行契约](intelligent-inspection-v2.md#报告与巡检事件)统一规定。
+资源诊断技能说明调查能力、工具选择、参数来源与证据边界。巡检技能聚焦资源特有的检查方法和报告口径。取证要求、默认分级和未核实项由[巡检执行契约](intelligent-inspection-v2.md#报告与巡检事件)统一规定。
 
 章节是面向推理的自然语言约束，不是必须按固定步骤执行的工作流或 DSL。工具稳定业务名、关键对象如何从前一步结果取得、分页/截断和 Direct/Agent 差异应写入正文；完整输入 Schema、实时工具别名和返回字段仍以本轮 Tool Catalog 为准，避免在技能内复制会过期的 Schema。
 

@@ -45,8 +45,17 @@ func (s *draftStore) ListTasksPage(context.Context, string, TaskFilter, int, int
 	s.listReads++
 	return Page[Task]{}, nil
 }
-func (s *draftStore) ResolveTargets(context.Context, Task) ([]string, error) {
-	return []string{"resource"}, nil
+func TestIndividualResourceGrant(t *testing.T) {
+	ctx := authorization.WithResourceUseFilter(t.Context(), authorization.ResourceFilter{ResourceIDs: []string{"db"}})
+	service := NewService(&draftStore{}, draftResources{})
+	task := Task{ScopeID: "scope-1", TargetResourceIDs: []string{"db"}}
+	if err := service.validateTargets(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	task.TargetScopeIDs = []string{"scope-1"}
+	if service.validateTargets(ctx, task) == nil {
+		t.Fatal("scope accepted with only a resource grant")
+	}
 }
 func (s *draftStore) CreateManualRun(_ context.Context, task Task, _ time.Time) (string, error) {
 	s.runs++

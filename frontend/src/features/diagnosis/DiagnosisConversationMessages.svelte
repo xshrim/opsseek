@@ -338,6 +338,15 @@
   });
 </script>
 
+{#snippet actionStatus(status: string | undefined)}
+  <span
+    class="diagnosis-live-action-status"
+    class:running={status === '执行中'}
+    class:completed={status === '已完成'}
+    class:failed={status === '已失败'}>{status}</span
+  >
+{/snippet}
+
 {#snippet toolRow(action: DiagnosisLiveTimelineItem, child: boolean)}
   {@const key = `process-action-${action.id}`}
   {@const label = diagnosisActionLabel(action)}
@@ -362,10 +371,7 @@
           />{:else}<Wrench size={13} />{/if}</span
       >
       <span class="diagnosis-live-action-label">{label}</span>
-      <span
-        class="diagnosis-live-action-status"
-        class:error={action.status?.startsWith('失败')}>{action.status}</span
-      >
+      {@render actionStatus(action.status)}
       <small>{duration(action, now)}</small>
       {#if !child && action.elapsed && action.elapsed !== '—'}<small
           class="action-total">总耗时 {action.elapsed}</small
@@ -431,10 +437,9 @@
               >
             {/each}
           {/if}
-        </span><span
-          class="diagnosis-live-action-status"
-          class:error={item.status === '失败'}>{item.status}</span
-        ><small>{duration(item, now)}</small
+        </span>
+        {@render actionStatus(item.status)}
+        <small>{duration(item, now)}</small
         >{#if !actionPending(item) && item.elapsed && item.elapsed !== '—'}<small
             class="action-total">总耗时 {item.elapsed}</small
           >{/if}
@@ -642,11 +647,9 @@
                                   /^子智能体\s*·\s*/,
                                   ''
                                 )}</span
-                              ><span
-                                class="diagnosis-live-action-status"
-                                class:error={item.status === '失败'}
-                                >{item.status}</span
-                              ><small>{duration(item, now)}</small>
+                              >
+                              {@render actionStatus(item.status)}
+                              <small>{duration(item, now)}</small>
                             </button>
                             {#if item.detail}
                               <p class="diagnosis-investigation-detail error">

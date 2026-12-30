@@ -26,6 +26,7 @@ type inspectionService interface {
 
 	ListRunsPage(context.Context, string, inspection.RunFilter, int, *inspection.RunCursor) ([]inspection.Run, bool, error)
 
+	EventNotifications(context.Context, string, string, int, int) (inspection.EventNotifications, error)
 	ListEventsPage(context.Context, string, inspection.EventFilter, int, *pagination.Position) ([]inspection.Event, bool, error)
 	Summary(context.Context, string, []string) (inspection.Summary, error)
 	ListChannelsPage(context.Context, string, string, int, int) (inspection.Page[inspection.NotificationChannel], error)
@@ -83,6 +84,7 @@ func registerInspectionRoutes(router chi.Router, service inspectionService, audi
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-tasks", h.listTasks)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-summary", h.summary)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-events", h.listEvents)
+	router.With(guard(authorization.InspectionManage), guard(authorization.NotificationRead)).Get("/inspection-events/{eventID}/notifications", h.eventNotifications)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-applications", h.listApplications)
 	router.With(guard(authorization.InspectionExecute)).Post("/inspection-tasks/{taskID}/runs", h.manualRun)
 	router.With(guard(authorization.InspectionManage)).Patch("/inspection-tasks/{taskID}/status", h.setTaskStatus)
@@ -187,7 +189,7 @@ func (h inspectionHandler) decodeTaskInput(w http.ResponseWriter, r *http.Reques
 	return h.taskInput(w, r, body)
 }
 
-func defaultTaskRequest() taskRequest { return taskRequest{TimeoutSeconds: 300, MaxToolCalls: 24} }
+func defaultTaskRequest() taskRequest { return taskRequest{TimeoutSeconds: 300, MaxToolCalls: 64} }
 
 func (h inspectionHandler) taskInput(w http.ResponseWriter, r *http.Request, body taskRequest) (inspection.Task, bool) {
 	if ((body.ProviderID != "" || body.ModelName != "") && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.ProviderUse)) ||
@@ -269,6 +271,32 @@ func (h inspectionHandler) listRuns(w http.ResponseWriter, r *http.Request) {
 	writeCursorPage(w, r, items, more, func(last inspection.Run) inspection.RunCursor {
 		return inspection.RunCursor{WindowStart: last.WindowStart, ID: last.ID}
 	})
+}
+
+func (h inspectionHandler) eventNotifications(w http.ResponseWriter, r *http.Request) {
+	req, ok := parsePageRequest(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	// Both the inspection and notification grants must cover the event scope.
+	if managed, ok := authorization.ResourceFilterFromContext(ctx); ok {
+		read, _ := authorization.ScopeFilterFromContext(ctx)
+		common := []string{}
+		for _, id := range managed.ScopeIDs {
+			if read.Allows(id) {
+				common = append(common, id)
+			}
+		}
+		read.ScopeIDs = common
+		ctx = authorization.WithScopeFilter(ctx, read)
+	}
+	records, err := h.service.EventNotifications(ctx, r.URL.Query().Get("scope_id"), chi.URLParam(r, "eventID"), req.Page, req.PageSize)
+	if err != nil {
+		writeInspectionError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, records)
 }
 
 func (h inspectionHandler) listEvents(w http.ResponseWriter, r *http.Request) {

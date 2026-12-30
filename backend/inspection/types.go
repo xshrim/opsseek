@@ -23,7 +23,7 @@ const (
 	RunFailed    = "failed"
 	RunCancelled = "cancelled"
 
-	ResultNormal   = "normal"
+	ResultInfo     = "info"
 	ResultNotice   = "notice"
 	ResultWarning  = "warning"
 	ResultCritical = "critical"
@@ -31,7 +31,7 @@ const (
 
 // MaxResultLevel preserves the highest inspection result level across failed attempts.
 func MaxResultLevel(left, right string) string {
-	levels := []string{ResultNormal, ResultNotice, ResultWarning, ResultCritical}
+	levels := []string{ResultInfo, ResultNotice, ResultWarning, ResultCritical}
 	if slices.Index(levels, right) > slices.Index(levels, left) {
 		return right
 	}
@@ -71,8 +71,9 @@ type TaskPatch struct {
 	Labels               *map[string]string `json:"labels"`
 	TimeoutSeconds       *int               `json:"timeout_seconds"`
 	Retries              *int               `json:"retries"`
-	MaxToolCalls         *int               `json:"max_tool_calls"`
-	MaxTokens            *int64             `json:"max_tokens"`
+
+	MaxToolCalls *int   `json:"max_tool_calls"`
+	MaxTokens    *int64 `json:"max_tokens"`
 }
 
 func (p TaskPatch) apply(v Task) Task {
@@ -160,10 +161,11 @@ type Task struct {
 	SkillVersionID       string            `json:"skill_version_id,omitempty"`
 	TimeoutSeconds       int               `json:"timeout_seconds"`
 	Retries              int               `json:"retries"`
-	MaxToolCalls         int               `json:"max_tool_calls"`
-	MaxTokens            int64             `json:"max_tokens"`
-	CreatedBy            string            `json:"created_by,omitempty"`
-	UpdatedBy            string            `json:"updated_by,omitempty"`
+
+	MaxToolCalls int    `json:"max_tool_calls"`
+	MaxTokens    int64  `json:"max_tokens"`
+	CreatedBy    string `json:"created_by,omitempty"`
+	UpdatedBy    string `json:"updated_by,omitempty"`
 }
 
 func (t Task) Timeout() time.Duration { return time.Duration(t.TimeoutSeconds) * time.Second }
@@ -209,23 +211,22 @@ type Run struct {
 	Status         string                     `json:"status"`
 	WindowStart    time.Time                  `json:"window_start"`
 
-	ReportAttempt         int              `json:"report_attempt,omitempty"`
-	Attempts              []AttemptSummary `json:"attempts,omitempty"`
-	Unchecked             []string         `json:"unchecked"`
-	ReportMarkdown        string           `json:"report_markdown,omitempty"`
-	ResultLevel           string           `json:"result_level"`
-	NotificationRequested bool             `json:"notification_requested"`
-	NotificationReason    string           `json:"notification_reason,omitempty"`
-	ToolCallCount         int              `json:"tool_call_count,omitempty"`
-	TotalTokens           int64            `json:"total_tokens,omitempty"`
-	Partial               bool             `json:"partial,omitempty"`
-	ErrorCode             string           `json:"error_code,omitempty"`
-	ErrorMessage          string           `json:"error_message,omitempty"`
-	StartedAt             *time.Time       `json:"started_at,omitempty"`
-	CompletedAt           *time.Time       `json:"completed_at,omitempty"`
-	TargetStates          []TargetState    `json:"target_states,omitempty"`
-	ExecutionIDs          []string         `json:"execution_ids,omitempty"`
-	EvidenceIDs           []string         `json:"evidence_ids,omitempty"`
+	ReportAttempt  int              `json:"report_attempt,omitempty"`
+	Attempts       []AttemptSummary `json:"attempts,omitempty"`
+	Unchecked      []string         `json:"unchecked"`
+	ReportMarkdown string           `json:"report_markdown,omitempty"`
+	ResultLevel    string           `json:"result_level"`
+
+	ToolCallCount int           `json:"tool_call_count,omitempty"`
+	TotalTokens   int64         `json:"total_tokens,omitempty"`
+	Partial       bool          `json:"partial,omitempty"`
+	ErrorCode     string        `json:"error_code,omitempty"`
+	ErrorMessage  string        `json:"error_message,omitempty"`
+	StartedAt     *time.Time    `json:"started_at,omitempty"`
+	CompletedAt   *time.Time    `json:"completed_at,omitempty"`
+	TargetStates  []TargetState `json:"target_states,omitempty"`
+	ExecutionIDs  []string      `json:"execution_ids,omitempty"`
+	EvidenceIDs   []string      `json:"evidence_ids,omitempty"`
 }
 
 type TargetState struct {
@@ -243,41 +244,43 @@ type Job struct {
 }
 
 type ExecutionResult struct {
-	ReportAttempt         int
-	AllowPreviousReport   bool
-	ReportMarkdown        string
-	ResultLevel           string
-	NotificationRequested bool
-	NotificationReason    string
-	ToolCallCount         int
-	TotalTokens           int64
-	Partial               bool
-	TargetStates          []TargetState
-	ExecutionIDs          []string
-	EvidenceIDs           []string
-	Unchecked             []string
+	ReportAttempt       int
+	AllowPreviousReport bool
+	ReportMarkdown      string
+	ResultLevel         string
+
+	ToolCallCount int
+	TotalTokens   int64
+	Partial       bool
+	TargetStates  []TargetState
+	ExecutionIDs  []string
+	EvidenceIDs   []string
+	Unchecked     []string
 }
 
 // Event is the final result of a successful non-debug run. ID is the run ID.
 type Event struct {
-	ID         string            `json:"id"`
-	TaskID     string            `json:"tid"`
-	TaskName   string            `json:"task"`
-	TaskLabels map[string]string `json:"labels"`
-	ScopeID    string            `json:"sid"`
-	Scope      string            `json:"scope"`
-	ScopeName  string            `json:"sname"`
-	Trigger    string            `json:"trigger"`
-	ActorID    string            `json:"uid"`
-	Actor      string            `json:"actor"`
-	CreatedAt  time.Time         `json:"ctime"`
-	Duration   int64             `json:"duration"` // milliseconds
-	Status     string            `json:"status"`
-	Level      string            `json:"level"`
-	Unchecked  []string          `json:"unchecked"`
-	Content    string            `json:"content"`
-	Notify     bool              `json:"notify"`
-	Reason     string            `json:"reason"`
+	ProjectID          string            `json:"pid"`
+	Project            string            `json:"project"`
+	TeamID             string            `json:"gid"`
+	Team               string            `json:"team"`
+	NotificationStatus string            `json:"notification_status,omitempty"`
+	ID                 string            `json:"id"`
+	TaskID             string            `json:"tid"`
+	TaskName           string            `json:"task"`
+	TaskLabels         map[string]string `json:"labels"`
+	ScopeID            string            `json:"sid"`
+	Scope              string            `json:"scope"`
+	ScopeName          string            `json:"sname"`
+	Trigger            string            `json:"trigger"`
+	ActorID            string            `json:"uid"`
+	Actor              string            `json:"actor"`
+	CreatedAt          time.Time         `json:"ctime"`
+	Duration           int64             `json:"duration"` // milliseconds
+	Status             string            `json:"status"`
+	Level              string            `json:"level"`
+	Unchecked          []string          `json:"unchecked"`
+	Content            string            `json:"content"`
 }
 
 type RunCursor struct {
@@ -323,18 +326,16 @@ type NotificationChannel struct {
 
 type NotificationProvider = notification.ProviderDescriptor
 
-// NotificationRule routes requested inspection notifications. Every matching
-// rule contributes its own notifications to the run.
 type NotificationRulePatch struct {
-	ScopeID          string                 `json:"scope_id"`
-	Name             *string                `json:"name"`
-	Status           *string                `json:"status"`
-	Conditions       *[]RuleCondition       `json:"conditions"`
-	ActiveDays       *[]string              `json:"active_days"`
-	ActiveDates      *[]string              `json:"active_dates"`
-	ActiveStart      *string                `json:"active_start"`
-	ActiveEnd        *string                `json:"active_end"`
-	ChannelTemplates *[]RuleChannelTemplate `json:"channel_templates"`
+	ScopeID     string                `json:"scope_id"`
+	Name        *string               `json:"name"`
+	Status      *string               `json:"status"`
+	Conditions  *[]RuleCondition      `json:"conditions"`
+	ActiveDays  *[]string             `json:"active_days"`
+	ActiveDates *[]string             `json:"active_dates"`
+	ActiveStart *string               `json:"active_start"`
+	ActiveEnd   *string               `json:"active_end"`
+	Targets     *[]NotificationTarget `json:"targets"`
 }
 
 func (p NotificationRulePatch) apply(v NotificationRule) NotificationRule {
@@ -359,26 +360,26 @@ func (p NotificationRulePatch) apply(v NotificationRule) NotificationRule {
 	if p.ActiveEnd != nil {
 		v.ActiveEnd = *p.ActiveEnd
 	}
-	if p.ChannelTemplates != nil {
-		v.ChannelTemplates = *p.ChannelTemplates
+	if p.Targets != nil {
+		v.Targets = *p.Targets
 	}
 	return v
 }
 
 type NotificationRule struct {
-	ID               string                `json:"id"`
-	ScopeID          string                `json:"scope_id"`
-	Name             string                `json:"name"`
-	Status           string                `json:"status"`
-	Conditions       []RuleCondition       `json:"conditions"`
-	ActiveDays       []string              `json:"active_days"`
-	ActiveDates      []string              `json:"active_dates"`
-	ActiveStart      string                `json:"active_start,omitempty"`
-	ActiveEnd        string                `json:"active_end,omitempty"`
-	ChannelTemplates []RuleChannelTemplate `json:"channel_templates"`
-	Inherited        bool                  `json:"inherited,omitempty"`
-	CreatedBy        string                `json:"created_by,omitempty"`
-	UpdatedBy        string                `json:"updated_by,omitempty"`
+	ID          string               `json:"id"`
+	ScopeID     string               `json:"scope_id"`
+	Name        string               `json:"name"`
+	Status      string               `json:"status"`
+	Conditions  []RuleCondition      `json:"conditions"`
+	ActiveDays  []string             `json:"active_days"`
+	ActiveDates []string             `json:"active_dates"`
+	ActiveStart string               `json:"active_start,omitempty"`
+	ActiveEnd   string               `json:"active_end,omitempty"`
+	Targets     []NotificationTarget `json:"targets"`
+	Inherited   bool                 `json:"inherited,omitempty"`
+	CreatedBy   string               `json:"created_by,omitempty"`
+	UpdatedBy   string               `json:"updated_by,omitempty"`
 }
 
 // RuleCondition matches one field of an eligible scheduled event.
@@ -391,11 +392,14 @@ type RuleCondition struct {
 	ValueMatch       string   `json:"value_match"`
 }
 
-type RuleChannelTemplate struct {
-	ChannelID       string `json:"channel_id"`
-	SubjectTemplate string `json:"subject_template"`
-	BodyTemplate    string `json:"body_template"`
-	BodyFormat      string `json:"body_format"`
+type NotificationTarget struct {
+	Enabled         bool     `json:"enabled"`
+	Recipients      []string `json:"recipients"`
+	ChannelKind     string   `json:"-"`
+	ChannelID       string   `json:"channel_id"`
+	SubjectTemplate string   `json:"subject_template"`
+	BodyTemplate    string   `json:"body_template"`
+	BodyFormat      string   `json:"body_format"`
 }
 
 type NotificationRecord struct {
@@ -413,12 +417,16 @@ type NotificationRecord struct {
 
 // NotificationJob carries the message rendered when the inspection completed.
 type NotificationJob struct {
-	ID          string
-	ScopeID     string
-	ChannelID   string
-	Subject     string
-	Message     string
-	BodyFormat  string
-	Attempt     int
-	MaxAttempts int
+	Generation    int
+	Interruptions int
+	ConfigVersion int
+	Recipients    []string
+	ID            string
+	ScopeID       string
+	ChannelID     string
+	Subject       string
+	Message       string
+	BodyFormat    string
+	Attempt       int
+	MaxAttempts   int
 }

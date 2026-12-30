@@ -6,6 +6,7 @@
   import TextInput from '../../components/TextInput.svelte';
   import type { NotificationProvider } from '../../lib/api';
 
+  export let editing = false;
   export let providers: NotificationProvider[] = [];
   export let channelName = '';
   export let channelKind = '';
@@ -63,6 +64,7 @@
     options={providers
       .filter((provider) => provider.supported)
       .map((provider) => ({ value: provider.kind, label: provider.name }))}
+    disabled={editing}
     bind:value={channelKind}
     placeholder="选择通知 Provider"
     ariaLabel="通知 Provider"
@@ -70,11 +72,15 @@
   />
 </FormField>
 {#each selectedProvider?.fields ?? [] as field}
-  <FormField label={field.label} required={field.required}>
+  <FormField
+    label={field.label}
+    required={field.required && !(editing && field.secret)}
+  >
     {#if field.type === 'textarea'}
       <TextArea
         rows={3}
-        required={field.required}
+        required={field.required && !(editing && field.secret)}
+        placeholder={editing && field.secret ? '留空保留原值' : ''}
         value={channelConfig[field.name] ?? ''}
         on:input={(event) =>
           setChannelConfig(
@@ -85,7 +91,8 @@
     {:else}
       <TextInput
         type={providerFieldType(field.type)}
-        required={field.required}
+        required={field.required && !(editing && field.secret)}
+        placeholder={editing && field.secret ? '留空保留原值' : ''}
         value={channelConfig[field.name] ?? ''}
         ariaLabel={field.label}
         on:input={(event) =>
@@ -101,7 +108,7 @@
   <TextInput
     type="number"
     min="1"
-    max="10000"
+    max="600"
     bind:value={channelRateLimit}
     ariaLabel="每分钟上限"
     on:input={() => dispatch('channelRateLimit', Number(channelRateLimit))}

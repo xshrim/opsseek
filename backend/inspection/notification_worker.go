@@ -3,11 +3,14 @@ package inspection
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"opsseek/backend/secret"
 )
+
+var errChannelChanged = errors.New("通道已停用或配置版本已变更，已停止投递")
 
 // NotificationWorker delivers reports after the inspection result is durable.
 // A notification failure therefore never discards the report or re-runs AI work.
@@ -38,6 +41,9 @@ func (w *NotificationWorker) Process(ctx context.Context, id string) (bool, erro
 		return claimed, err
 	}
 	err = w.deliver(sendCtx, job)
+	if errors.Is(err, ErrChannelLimit) {
+		return true, nil
+	}
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), min(10*time.Second, w.lease/5))
 	defer cancel()
 	return true, w.store.FinishNotification(finishCtx, job, w.owner, err)
@@ -48,14 +54,24 @@ func (w *NotificationWorker) deliver(ctx context.Context, job NotificationJob) e
 	if err != nil {
 		return err
 	}
-	if channel.Channel.Status != "active" {
-		return fmt.Errorf("notification channel is disabled")
+	if channel.Channel.Status != "active" || channel.Channel.ConfigVersion != job.ConfigVersion {
+		return errChannelChanged
 	}
 	config, err := decryptNotificationConfig(w.cipher, channel)
 	if err != nil {
 		return fmt.Errorf("decrypt notification channel configuration: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(job.Recipients) > 0 {
+		key := recipientKey(channel.Channel.Kind)
+		if key == "" {
+			return errChannelChanged
+		}
+		config[key] = job.Recipients[0]
+	}
+	if err := w.store.StartNotificationAttempt(ctx, job, w.owner, channel.Channel.Name, channel.Channel.Kind, maskedTargets(channel.Channel.Kind, config)); err != nil {
 		return err
 	}
 	config["__body_format"] = job.BodyFormat

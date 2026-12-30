@@ -265,13 +265,16 @@ func (o *Orchestrator) finishDiagnosisExecutionFailure(
 	}
 	completion := events.result(result.Output, true)
 	completion.TargetStates = result.TargetStates
-	if result.ErrorCode == "evidence_access" || result.ErrorCode == "forbidden" || errors.Is(executeErr, authorization.ErrForbidden) {
-		result.ErrorCode = "evidence_access"
+	code := strings.TrimSpace(result.ErrorCode)
+	if code == "evidence_access" || code == "forbidden" || errors.Is(executeErr, authorization.ErrForbidden) {
 		completion.Answer = ""
 		completion.Events = slices.DeleteFunc(completion.Events, func(event CreateEventInput) bool { return event.Type == "assistant.partial" })
+		completion.Status, completion.Code, completion.Message = StatusFailed, "evidence_access", "当前已无权读取采集结果"
+		o.commitFailure(ctx, sessionID, completion)
+		return true
 	}
 
-	code := strings.TrimSpace(result.ErrorCode)
+	completion.recoverPartial = code != "event_sink" && code != "evidence_storage" && code != "execution_queue_timeout"
 	message := strings.TrimSpace(result.ErrorMessage)
 	cause := executeErr
 	if message != "" {

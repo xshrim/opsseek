@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"html"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,8 +58,8 @@ func (s *store) saveNotificationRule(ctx context.Context, input NotificationRule
 			return NotificationRule{}, err
 		}
 	}
-	for _, channel := range input.ChannelTemplates {
-		if _, err = tx.Exec(ctx, `INSERT INTO inspection_notification_rule_channels(rule_id,channel_id,subject_template,body_template,body_format) VALUES($1::text,$2::text,$3,$4,$5)`, id, channel.ChannelID, channel.SubjectTemplate, channel.BodyTemplate, channel.BodyFormat); err != nil {
+	for i, channel := range input.Targets {
+		if _, err = tx.Exec(ctx, `INSERT INTO inspection_notification_rule_channels(rule_id,channel_id,subject_template,body_template,body_format,position,enabled,recipients) VALUES($1::text,$2::text,$3,$4,$5,$6,$7,coalesce($8::text[],'{}'))`, id, channel.ChannelID, channel.SubjectTemplate, channel.BodyTemplate, channel.BodyFormat, i+1, channel.Enabled, channel.Recipients); err != nil {
 			return NotificationRule{}, mapError(err)
 		}
 	}
@@ -80,7 +78,7 @@ func (s *store) saveNotificationRule(ctx context.Context, input NotificationRule
 }
 
 func (s *store) GetNotificationRule(ctx context.Context, scopeID, id string) (NotificationRule, error) {
-	rows, err := s.pool.Query(ctx, ruleSelect+" WHERE rule.deleted_at IS NULL AND rule.scope_id=$1 AND rule.id=$2 ORDER BY route.channel_id", scopeID, id)
+	rows, err := s.pool.Query(ctx, ruleSelect+" WHERE rule.deleted_at IS NULL AND rule.scope_id=$1 AND rule.id=$2 ORDER BY route.position", scopeID, id)
 	if err != nil {
 		return NotificationRule{}, mapError(err)
 	}
@@ -95,7 +93,7 @@ func (s *store) GetNotificationRule(ctx context.Context, scopeID, id string) (No
 	return items[0], nil
 }
 
-const ruleSelect = `SELECT rule.id::text,rule.scope_id::text,rule.name,rule.status,rule.conditions,rule.active_start,rule.active_end,rule.active_days,rule.active_dates,COALESCE(rule.created_by,''),COALESCE(rule.updated_by,''),route.channel_id::text,route.subject_template,route.body_template,route.body_format FROM inspection_notification_rules rule LEFT JOIN inspection_notification_rule_channels route ON route.rule_id=rule.id`
+const ruleSelect = `SELECT rule.id::text,rule.scope_id::text,rule.name,rule.status,rule.conditions,rule.active_start,rule.active_end,rule.active_days,rule.active_dates,COALESCE(rule.created_by,''),COALESCE(rule.updated_by,''),route.channel_id::text,route.subject_template,route.body_template,route.body_format,route.enabled,route.recipients,ch.kind FROM inspection_notification_rules rule LEFT JOIN inspection_notification_rule_channels route ON route.rule_id=rule.id LEFT JOIN notification_channels ch ON ch.id=route.channel_id`
 
 func (s *store) ListNotificationRulesPage(ctx context.Context, scopeID, query string, page, pageSize int) (Page[NotificationRule], error) {
 	paged := page != 0 || pageSize != 0
@@ -119,7 +117,7 @@ func (s *store) ListNotificationRulesPage(ctx context.Context, scopeID, query st
 		selected += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
 		args = append(args, pageSize, (page-1)*pageSize)
 	}
-	queryText := ruleSelect + " WHERE rule.id IN (" + selected + ") ORDER BY rule.created_at,rule.id,route.channel_id"
+	queryText := ruleSelect + " WHERE rule.id IN (" + selected + ") ORDER BY rule.created_at,rule.id,route.position"
 	rows, err := s.pool.Query(ctx, queryText, args...)
 	if err != nil {
 		return Page[NotificationRule]{}, mapError(err)
@@ -142,8 +140,10 @@ func scanNotificationRules(rows pgx.Rows, requestedScopeID string) ([]Notificati
 		var item NotificationRule
 		var conditions, activeDays, activeDates []byte
 		var channelID *string
-		var subject, body, format *string
-		if err := rows.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &conditions, &item.ActiveStart, &item.ActiveEnd, &activeDays, &activeDates, &item.CreatedBy, &item.UpdatedBy, &channelID, &subject, &body, &format); err != nil {
+		var subject, body, format, kind *string
+		var enabled *bool
+		var recipients []string
+		if err := rows.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &conditions, &item.ActiveStart, &item.ActiveEnd, &activeDays, &activeDates, &item.CreatedBy, &item.UpdatedBy, &channelID, &subject, &body, &format, &enabled, &recipients, &kind); err != nil {
 			return nil, err
 		}
 		index, exists := byID[item.ID]
@@ -163,10 +163,10 @@ func scanNotificationRules(rows pgx.Rows, requestedScopeID string) ([]Notificati
 			items[index].Inherited = item.ScopeID != requestedScopeID
 		}
 		if channelID != nil {
-			var channel RuleChannelTemplate
+			channel := NotificationTarget{Enabled: *enabled, Recipients: recipients, ChannelKind: *kind}
 			channel.ChannelID, channel.SubjectTemplate, channel.BodyTemplate, channel.BodyFormat = *channelID, *subject, *body, *format
 
-			items[index].ChannelTemplates = append(items[index].ChannelTemplates, channel)
+			items[index].Targets = append(items[index].Targets, channel)
 		}
 	}
 	return items, rows.Err()
@@ -181,7 +181,7 @@ func (s *store) ListNotificationRecordsPage(ctx context.Context, scopeID, ruleID
 		SELECT id FROM scopes WHERE id=$2::text AND status='active' AND deleted_at IS NULL
 		UNION
 		SELECT child.id FROM scopes child JOIN visible_scopes parent ON child.parent_scope_id=parent.id WHERE child.status='active' AND child.deleted_at IS NULL
-	) SELECT notification.id::text,notification.run_id::text,notification.channel_id::text,channel.name,notification.status,notification.subject,notification.message,NULLIF(notification.error_message,''),notification.created_at,notification.completed_at FROM inspection_run_notifications notification JOIN notification_channels channel ON channel.id=notification.channel_id JOIN inspection_notification_rules rule ON rule.id=notification.rule_id WHERE notification.rule_id=$1::text AND notification.scope_id IN (SELECT id FROM visible_scopes) AND resource_scope_contains(rule.scope_id,$2::text) AND ($3::timestamptz IS NULL OR (notification.created_at,notification.id)<($3::timestamptz,$4::text)) ORDER BY notification.created_at DESC,notification.id DESC LIMIT $5`
+	) SELECT notification.id::text,notification.run_id::text,notification.channel_id::text,coalesce(nullif(notification.channel_name,''),channel.name),notification.status,notification.subject,notification.message,NULLIF(notification.error_message,''),notification.created_at,notification.completed_at FROM inspection_run_notifications notification JOIN notification_channels channel ON channel.id=notification.channel_id JOIN inspection_notification_rules rule ON rule.id=notification.rule_id WHERE notification.rule_id=$1::text AND notification.scope_id IN (SELECT id FROM visible_scopes) AND resource_scope_contains(rule.scope_id,$2::text) AND ($3::timestamptz IS NULL OR (notification.created_at,notification.id)<($3::timestamptz,$4::text)) ORDER BY notification.created_at DESC,notification.id DESC LIMIT $5`
 	args := []any{ruleID, scopeID, beforeCreatedAt, beforeID, limit + 1}
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
@@ -217,28 +217,44 @@ func (s *store) DeleteNotificationRule(ctx context.Context, id, scopeID string) 
 	return nil
 }
 
-func (s *store) matchNotificationRules(ctx context.Context, tx pgx.Tx, event Event) ([]NotificationRule, error) {
+func (s *store) matchNotificationRules(ctx context.Context, tx pgx.Tx, event Event, fields map[string]string) ([]NotificationRule, string, error) {
 	rows, err := tx.Query(ctx, ruleSelect+`
- JOIN notification_channels channel ON channel.id=route.channel_id
  WHERE rule.status='active' AND rule.deleted_at IS NULL AND resource_scope_contains(rule.scope_id,$1)
- AND channel.status='active' AND channel.deleted_at IS NULL AND resource_scope_contains(channel.scope_id,$1)
- ORDER BY rule.id,route.channel_id`, event.ScopeID)
+ ORDER BY rule.id,route.position`, event.ScopeID)
 	if err != nil {
-		return nil, mapError(err)
+		return nil, "", mapError(err)
 	}
 	defer rows.Close()
 	rules, err := scanNotificationRules(rows, event.ScopeID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return slices.DeleteFunc(rules, func(r NotificationRule) bool { return !ruleIsActiveAt(r, event.CreatedAt) || !ruleMatches(r, event) }), nil
+	reason := "没有适用的已启用通知规则。"
+	if len(rules) > 0 {
+		reason = "事件未匹配任何通知规则的条件。"
+	}
+	matched := rules[:0]
+	for _, rule := range rules {
+		if !matchesFields(rule, event.TaskLabels, fields) {
+			continue
+		}
+		if !ruleIsActiveAt(rule, event.CreatedAt) {
+			reason = "命中的通知规则不在生效时段内。"
+			continue
+		}
+		matched = append(matched, rule)
+	}
+	if len(matched) > 0 {
+		reason = "命中的通知规则没有可用通道。"
+	}
+	return matched, reason, nil
 }
 
-func ruleMatches(rule NotificationRule, event Event) bool {
+func matchesFields(rule NotificationRule, labels map[string]string, fields map[string]string) bool {
 	if len(rule.Conditions) == 0 {
 		return true
 	}
-	fields := event.fields()
+
 	matched := false
 	for index, condition := range rule.Conditions {
 		value, ok := fields[condition.Field]
@@ -246,7 +262,7 @@ func ruleMatches(rule NotificationRule, event Event) bool {
 			return false
 		}
 		if condition.Field == "labels" && condition.LabelKey != "" {
-			value = event.TaskLabels[condition.LabelKey]
+			value = labels[condition.LabelKey]
 		}
 		conditionMatched := conditionMatches(value, condition)
 		if index == 0 {
@@ -326,47 +342,39 @@ func ruleIsActiveAtLocation(rule NotificationRule, now time.Time, location *time
 	if location != nil {
 		now = now.In(location)
 	}
-	if len(rule.ActiveDays) > 0 {
-		isWeekend := now.Weekday() == time.Saturday || now.Weekday() == time.Sunday
-		today := now.Format("2006-01-02")
-		isSpecialDate := false
-		for _, date := range rule.ActiveDates {
-			if date == today {
-				isSpecialDate = true
-				break
+	if rule.ActiveStart != "" {
+		current := now.Format("15:04")
+		if rule.ActiveStart < rule.ActiveEnd {
+			if current < rule.ActiveStart || current >= rule.ActiveEnd {
+				return false
 			}
-		}
-		dayMatches := false
-		for _, day := range rule.ActiveDays {
-			switch day {
-			case "workday":
-				dayMatches = dayMatches || (!isWeekend && !isSpecialDate)
-			case "non_workday":
-				dayMatches = dayMatches || isWeekend
-			case "holiday", "specific_date":
-				dayMatches = dayMatches || isSpecialDate
-			}
-		}
-		if !dayMatches {
+		} else if current < rule.ActiveEnd {
+			now = now.AddDate(0, 0, -1)
+		} else if current < rule.ActiveStart {
 			return false
 		}
 	}
-	if rule.ActiveStart == "" {
-		return true
+	weekend := now.Weekday() == time.Saturday || now.Weekday() == time.Sunday
+	for _, day := range rule.ActiveDays {
+		switch day {
+		case "everyday":
+			return true
+		case "workday":
+			if !weekend {
+				return true
+			}
+		case "non_workday":
+			if weekend {
+				return true
+			}
+		case "specific_date":
+			if slices.Contains(rule.ActiveDates, now.Format("2006-01-02")) {
+				return true
+			}
+		}
 	}
-	current := now.Hour()*60 + now.Minute()
-	parse := func(value string) int {
-		parsed, _ := time.Parse("15:04", value)
-		return parsed.Hour()*60 + parsed.Minute()
-	}
-	start, end := parse(rule.ActiveStart), parse(rule.ActiveEnd)
-	if start < end {
-		return current >= start && current < end
-	}
-	return current >= start || current < end
+	return false
 }
-
-var placeholder = regexp.MustCompile(`\{\{\s*([a-z_]+)\s*\}\}`)
 
 func (e Event) fields() map[string]string {
 	labels := make([]string, 0, len(e.TaskLabels))
@@ -380,44 +388,9 @@ func (e Event) fields() map[string]string {
 	}
 	return map[string]string{
 		"id": e.ID, "tid": e.TaskID, "task": e.TaskName, "labels": strings.Join(labels, ", "),
+		"pid": e.ProjectID, "project": e.Project, "gid": e.TeamID, "team": e.Team,
 		"sid": e.ScopeID, "scope": e.Scope, "sname": e.ScopeName, "trigger": e.Trigger, "uid": e.ActorID, "actor": e.Actor,
 		"ctime": e.CreatedAt.Format(time.RFC3339Nano), "duration": strconv.FormatInt(e.Duration, 10), "status": e.Status,
-		"level": e.Level, "unchecked": unchecked, "content": e.Content, "notify": strconv.FormatBool(e.Notify), "reason": e.Reason,
+		"level": e.Level, "unchecked": unchecked, "content": e.Content,
 	}
-}
-
-func validateNotificationTemplate(name, value string) error {
-	fields := Event{}.fields()
-	remaining := placeholder.ReplaceAllStringFunc(value, func(token string) string {
-		if _, ok := fields[placeholder.FindStringSubmatch(token)[1]]; ok {
-			return ""
-		}
-		return token
-	})
-	if strings.Contains(remaining, "{{") || strings.Contains(remaining, "}}") {
-		return fmt.Errorf("invalid %s placeholder", name)
-	}
-	return nil
-}
-
-func renderNotificationTemplate(channel RuleChannelTemplate, e Event) (string, string) {
-	fields := e.fields()
-	render := func(value string, escape bool) string {
-		return placeholder.ReplaceAllStringFunc(value, func(token string) string {
-			field := fields[placeholder.FindStringSubmatch(token)[1]]
-			if escape {
-				return html.EscapeString(field)
-			}
-			return field
-		})
-	}
-	subject := strings.Join(strings.Fields(render(channel.SubjectTemplate, false)), " ")
-	message := render(channel.BodyTemplate, channel.BodyFormat == "html")
-	if subject == "" {
-		subject = e.TaskName
-	}
-	if strings.TrimSpace(message) == "" {
-		message = render("{{content}}", channel.BodyFormat == "html")
-	}
-	return subject, message
 }

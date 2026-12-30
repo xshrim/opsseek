@@ -169,10 +169,10 @@
     { key: 'name', label: '任务名称', width: '21%' },
     { key: 'schedule', label: '定时计划', width: '14%' },
     { key: 'targets', label: '巡检目标', width: '10%' },
-    { key: 'labels', label: '标签' },
+    { key: 'labels', label: '任务标签' },
     { key: 'latest', label: '最近执行', width: '165px' },
-    { key: 'status', label: '状态', width: '64px', align: 'right' },
-    { key: 'actions', label: '操作', width: '200px', align: 'right' }
+    { key: 'status', label: '任务状态', width: '80px', align: 'right' },
+    { key: 'actions', label: '操作', width: '200px', align: 'center' }
   ];
   const taskSearchOptions = [
     { key: 'name', label: '名称', placeholder: '输入任务名称' },
@@ -283,7 +283,7 @@
     return (
       (
         {
-          normal: '正常',
+          info: '信息',
           critical: '严重',
           warning: '警告',
           notice: '提示'
@@ -897,7 +897,7 @@
   }
   .task-table-actions {
     display: flex;
-    justify-content: flex-end;
+    justify-content: center;
     align-items: center;
     white-space: nowrap;
     flex-wrap: wrap;

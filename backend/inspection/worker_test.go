@@ -55,7 +55,7 @@ func (*completedTargetsStore) ClaimJob(context.Context, string, string, time.Dur
 	return Job{ID: "job", RunID: "run", Attempt: 2, MaxAttempts: 2}, true, nil
 }
 func (*completedTargetsStore) GetRun(context.Context, string) (Run, Task, []string, error) {
-	return Run{ID: "run", ReportMarkdown: "此前报告", ResultLevel: ResultWarning, NotificationRequested: true, NotificationReason: "发现风险", ToolCallCount: 4, TotalTokens: 120, Partial: true, TargetStates: []TargetState{{ResourceID: "resource-1", Status: "succeeded"}}}, Task{TimeoutSeconds: 1}, []string{"resource-1"}, nil
+	return Run{ID: "run", ReportMarkdown: "此前报告", ResultLevel: ResultWarning, ToolCallCount: 4, TotalTokens: 120, Partial: true, TargetStates: []TargetState{{ResourceID: "resource-1", Status: "succeeded"}}}, Task{TimeoutSeconds: 1}, []string{"resource-1"}, nil
 }
 func (*completedTargetsStore) StartRun(context.Context, Job) error { return nil }
 func (s *completedTargetsStore) CompleteRun(_ context.Context, _ Job, result ExecutionResult, err error) error {
@@ -144,18 +144,17 @@ func TestPreviousReportUsesItsOwnEvidence(t *testing.T) {
 
 func TestMergeExecutionAttemptPreservesAccumulatedRunState(t *testing.T) {
 	previous := ExecutionResult{
-		ReportMarkdown:        "首轮发现数据库连接拥塞。",
-		ResultLevel:           ResultWarning,
-		NotificationRequested: true,
-		NotificationReason:    "连接池拥塞",
-		ToolCallCount:         3,
-		TotalTokens:           120,
-		ExecutionIDs:          []string{"execution-1"},
-		EvidenceIDs:           []string{"evidence-1"},
+		ReportMarkdown: "首轮发现数据库连接拥塞。",
+		ResultLevel:    ResultWarning,
+
+		ToolCallCount: 3,
+		TotalTokens:   120,
+		ExecutionIDs:  []string{"execution-1"},
+		EvidenceIDs:   []string{"evidence-1"},
 	}
 	current := ExecutionResult{
 		ReportMarkdown: "重试检查恢复正常。",
-		ResultLevel:    ResultNormal,
+		ResultLevel:    ResultInfo,
 		ToolCallCount:  2,
 		TotalTokens:    80,
 		ExecutionIDs:   []string{"execution-2"},
@@ -163,14 +162,14 @@ func TestMergeExecutionAttemptPreservesAccumulatedRunState(t *testing.T) {
 	}
 
 	recovered := mergeExecutionAttempt(previous, current, true)
-	if recovered.ReportMarkdown != current.ReportMarkdown || recovered.ResultLevel != ResultNormal || recovered.NotificationRequested || recovered.NotificationReason != "" || recovered.TotalTokens != 200 {
+	if recovered.ReportMarkdown != current.ReportMarkdown || recovered.ResultLevel != ResultInfo || recovered.TotalTokens != 200 {
 		t.Fatal(recovered)
 	}
 	merged := mergeExecutionAttempt(previous, current, false)
 	if merged.ReportMarkdown != current.ReportMarkdown {
 		t.Fatalf("merged report = %q", merged.ReportMarkdown)
 	}
-	if merged.ResultLevel != ResultWarning || merged.NotificationRequested || merged.NotificationReason != "" {
+	if merged.ResultLevel != ResultWarning {
 		t.Fatalf("merged notification state = %+v", merged)
 	}
 	if merged.ToolCallCount != 5 || merged.TotalTokens != 200 || len(merged.ExecutionIDs) != 1 || len(merged.EvidenceIDs) != 1 {

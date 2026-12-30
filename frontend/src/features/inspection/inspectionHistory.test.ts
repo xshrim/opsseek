@@ -95,8 +95,7 @@ function run(id: string, status = 'running'): InspectionRun {
     task_id: 'task',
     window_start: '2026-01-01',
     trigger: 'manual',
-    notification_requested: false,
-    result_level: 'normal'
+    result_level: 'info'
   };
 }
 
@@ -220,9 +219,9 @@ it('defers evidence and Markdown until a report is opened and reuses its directo
       '任务名称',
       '定时计划',
       '巡检目标',
-      '标签',
+      '任务标签',
       '最近执行',
-      '状态',
+      '任务状态',
       '操作'
     ]);
     const cells = Array.from(
@@ -231,8 +230,9 @@ it('defers evidence and Markdown until a report is opened and reuses its directo
     expect(cells.at(-4)?.querySelector('.tag-list')?.textContent?.trim()).toBe(
       'env=prod'
     );
-    for (const cell of [...headers.slice(-2), ...cells.slice(-2)]) {
-      expect((cell as HTMLElement).style.textAlign).toBe('right');
+    for (const row of [headers, cells]) {
+      expect(row.at(-2)?.getAttribute('style')).toContain('text-align: right');
+      expect(row.at(-1)?.getAttribute('style')).toContain('text-align: center');
     }
     target
       .querySelector<HTMLButtonElement>('[aria-label="展开 Demo"]')

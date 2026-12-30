@@ -106,9 +106,19 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 	input.ActiveDays = distinctIDs(input.ActiveDays)
 	input.ActiveDates = distinctIDs(input.ActiveDates)
 	for _, day := range input.ActiveDays {
-		if day != "workday" && day != "non_workday" && day != "holiday" && day != "specific_date" {
+		if day != "workday" && day != "non_workday" && day != "everyday" && day != "specific_date" {
 			return NotificationRule{}, invalid("rule active day is invalid")
 		}
+	}
+	if len(input.ActiveDays) == 0 || slices.Contains(input.ActiveDays, "everyday") && len(input.ActiveDays) > 1 {
+		return NotificationRule{}, invalid("请选择生效日期，每天不能与其他日期同时选择")
+	}
+	if slices.Contains(input.ActiveDays, "specific_date") {
+		if len(input.ActiveDates) == 0 {
+			return NotificationRule{}, invalid("请填写指定日期")
+		}
+	} else {
+		input.ActiveDates = []string{}
 	}
 	for _, date := range input.ActiveDates {
 		if _, err := time.Parse("2006-01-02", date); err != nil {
@@ -119,10 +129,10 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 		return NotificationRule{}, invalid("rule active_start and active_end must be set together")
 	}
 	if input.ActiveStart != "" {
-		if _, err := time.Parse("15:04", input.ActiveStart); err != nil {
+		if _, err := time.Parse("15:04", input.ActiveStart); err != nil || len(input.ActiveStart) != 5 {
 			return NotificationRule{}, invalid("rule active_start is invalid")
 		}
-		if _, err := time.Parse("15:04", input.ActiveEnd); err != nil {
+		if _, err := time.Parse("15:04", input.ActiveEnd); err != nil || len(input.ActiveEnd) != 5 {
 			return NotificationRule{}, invalid("rule active_end is invalid")
 		}
 		if input.ActiveStart == input.ActiveEnd {
@@ -140,17 +150,22 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 		}
 		input.Conditions[i] = condition
 	}
-	seen := map[string]bool{}
-	for i := range input.ChannelTemplates {
-		channel := &input.ChannelTemplates[i]
+	if len(input.Targets) < 1 || len(input.Targets) > 32 {
+		return NotificationRule{}, invalid("请配置 1 至 32 个通知目标")
+	}
+	for i := range input.Targets {
+		channel := &input.Targets[i]
 		channel.ChannelID = strings.TrimSpace(channel.ChannelID)
 		channel.SubjectTemplate = strings.TrimSpace(channel.SubjectTemplate)
 		channel.BodyTemplate = strings.TrimSpace(channel.BodyTemplate)
 		channel.BodyFormat = strings.TrimSpace(channel.BodyFormat)
-		if seen[channel.ChannelID] || channel.SubjectTemplate == "" || channel.BodyTemplate == "" {
-			return NotificationRule{}, invalid("渠道不可重复，标题和正文不能为空")
+		if channel.SubjectTemplate == "" || channel.BodyTemplate == "" {
+			return NotificationRule{}, invalid("标题和正文不能为空")
 		}
-		seen[channel.ChannelID] = true
+		channel.Recipients = distinctIDs(channel.Recipients)
+		if len(channel.Recipients) > 64 {
+			return NotificationRule{}, invalid("每个通知目标最多配置 64 个通知对象")
+		}
 		if channel.BodyFormat == "" {
 			channel.BodyFormat = "markdown"
 		}
@@ -161,15 +176,13 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 			return NotificationRule{}, invalid("rule channel template is invalid")
 		}
 		if err := validateNotificationTemplate("subject", channel.SubjectTemplate); err != nil {
-			return NotificationRule{}, invalid("rule subject template is invalid")
+			return NotificationRule{}, invalid("通知标题模板无效，请检查字段与 Go 模板语法")
 		}
-		if err := validateNotificationTemplate("body", channel.BodyTemplate); err != nil {
-			return NotificationRule{}, invalid("rule body template is invalid")
+		if err := validateNotificationTemplate(channel.BodyFormat, channel.BodyTemplate); err != nil {
+			return NotificationRule{}, invalid("通知内容模板无效，请检查字段与 Go 模板语法")
 		}
 	}
-	if len(seen) == 0 {
-		return NotificationRule{}, invalid("请至少选择一个通知渠道")
-	}
+
 	return input, nil
 }
 
@@ -181,7 +194,7 @@ func normalizeRuleCondition(input RuleCondition) (RuleCondition, error) {
 	if input.JoinWithPrevious != "all" && input.JoinWithPrevious != "any" {
 		return RuleCondition{}, invalid("rule condition relation is invalid")
 	}
-	if _, ok := (Event{}).fields()[input.Field]; !ok || input.Field == "notify" || input.Field == "trigger" || input.Field == "status" {
+	if _, ok := (Event{}).fields()[input.Field]; !ok || input.Field == "trigger" || input.Field == "status" {
 		return RuleCondition{}, invalid("rule condition field is invalid")
 	}
 	if input.Field == "labels" && len([]rune(input.LabelKey)) > 120 {
@@ -216,7 +229,7 @@ func normalizeRuleCondition(input RuleCondition) (RuleCondition, error) {
 		if input.Field == "scope" && value != "platform" && value != "team" && value != "project" {
 			return RuleCondition{}, invalid("scope condition value is invalid")
 		}
-		if input.Field == "level" && !validResultLevel(value) {
+		if input.Field == "level" && !ValidResultLevel(value) {
 			return RuleCondition{}, invalid("level condition value is invalid")
 		}
 	}
@@ -233,6 +246,6 @@ func normalizeRuleCondition(input RuleCondition) (RuleCondition, error) {
 	return input, nil
 }
 
-func validResultLevel(value string) bool {
-	return value == ResultNormal || value == ResultNotice || value == ResultWarning || value == ResultCritical
+func ValidResultLevel(value string) bool {
+	return value == ResultInfo || value == ResultNotice || value == ResultWarning || value == ResultCritical
 }

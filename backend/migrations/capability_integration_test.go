@@ -303,12 +303,11 @@ func TestInspectionDeletePreservesRuns(t *testing.T) {
 	if run, _, _, err := store.GetRun(ctx, third); err != nil || run.Status != inspection.RunCancelled {
 		t.Fatal(run, err)
 	}
-	if err = store.CompleteRun(ctx, job, inspection.ExecutionResult{ReportMarkdown: "已完成", ResultLevel: inspection.ResultNormal,
-		NotificationRequested: true, NotificationReason: "按需通知",
+	if err = store.CompleteRun(ctx, job, inspection.ExecutionResult{ReportMarkdown: "已完成", ResultLevel: inspection.ResultInfo,
 		TargetStates: []inspection.TargetState{{ResourceID: target, Status: "succeeded", ExecutionID: "test-execution", EvidenceIDs: []string{"test-evidence"}}}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if run, _, _, err := store.GetRun(ctx, first); err != nil || run.ReportMarkdown != "已完成" || run.Status != inspection.RunSucceeded || !run.NotificationRequested || run.NotificationReason != "按需通知" {
+	if run, _, _, err := store.GetRun(ctx, first); err != nil || run.ReportMarkdown != "已完成" || run.Status != inspection.RunSucceeded {
 		t.Fatalf("lost report %v %v", run, err)
 	}
 	var delivered bool

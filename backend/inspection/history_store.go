@@ -21,7 +21,7 @@ func (s *store) ListRunsPage(ctx context.Context, scopeID string, filter RunFilt
 	cte, allowed := visibleInspectionScopes(ctx, 7)
 	query := cte + `SELECT r.id,coalesce(task_id,''),coalesce(task_snapshot->>'name','巡检任务'),r.scope_id,trigger,coalesce(triggered_by,''),
 		coalesce(r.task_snapshot->>'actor',''),r.status,window_start,report_markdown,coalesce(report_attempt,0),result_level,
-		notification_requested,notification_reason,unchecked,tool_call_count,total_tokens,
+		unchecked,tool_call_count,total_tokens,
 		partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids,
  (SELECT jsonb_agg((to_jsonb(a)-'run_id') ORDER BY a.attempt) FROM inspection_attempts a WHERE a.run_id=r.id)
 	FROM (
@@ -40,7 +40,7 @@ func (s *store) ListRunsPage(ctx context.Context, scopeID string, filter RunFilt
 	items := []Run{}
 	for rows.Next() {
 		var item Run
-		if err := rows.Scan(&item.ID, &item.TaskID, &item.TaskName, &item.ScopeID, &item.Trigger, &item.TriggeredBy, &item.ExecutorName, &item.Status, &item.WindowStart, &item.ReportMarkdown, &item.ReportAttempt, &item.ResultLevel, &item.NotificationRequested, &item.NotificationReason, &item.Unchecked, &item.ToolCallCount, &item.TotalTokens, &item.Partial, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.ExecutionIDs, &item.EvidenceIDs, &item.Attempts); err != nil {
+		if err := rows.Scan(&item.ID, &item.TaskID, &item.TaskName, &item.ScopeID, &item.Trigger, &item.TriggeredBy, &item.ExecutorName, &item.Status, &item.WindowStart, &item.ReportMarkdown, &item.ReportAttempt, &item.ResultLevel, &item.Unchecked, &item.ToolCallCount, &item.TotalTokens, &item.Partial, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.ExecutionIDs, &item.EvidenceIDs, &item.Attempts); err != nil {
 			return nil, false, err
 		}
 		items = append(items, item)
@@ -84,11 +84,11 @@ func (s *store) listRunTargets(ctx context.Context, runIDs []string) (map[string
 	return items, rows.Err()
 }
 
-const eventSelect = `SELECT id,tid,task,labels,sid,scope,sname,trigger,uid,actor,ctime,duration,status,level,unchecked,content,notify,reason FROM inspection_events event`
+const eventSelect = `SELECT id,tid,task,labels,sid,scope,sname,pid,project,gid,team,trigger,uid,actor,ctime,duration,status,level,unchecked,content,notification_status FROM inspection_events event`
 
 func scanEvent(row pgx.Row) (Event, error) {
 	var e Event
-	err := row.Scan(&e.ID, &e.TaskID, &e.TaskName, &e.TaskLabels, &e.ScopeID, &e.Scope, &e.ScopeName, &e.Trigger, &e.ActorID, &e.Actor, &e.CreatedAt, &e.Duration, &e.Status, &e.Level, &e.Unchecked, &e.Content, &e.Notify, &e.Reason)
+	err := row.Scan(&e.ID, &e.TaskID, &e.TaskName, &e.TaskLabels, &e.ScopeID, &e.Scope, &e.ScopeName, &e.ProjectID, &e.Project, &e.TeamID, &e.Team, &e.Trigger, &e.ActorID, &e.Actor, &e.CreatedAt, &e.Duration, &e.Status, &e.Level, &e.Unchecked, &e.Content, &e.NotificationStatus)
 	return e, err
 }
 

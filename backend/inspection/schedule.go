@@ -198,11 +198,28 @@ func insertRun(ctx context.Context, tx pgx.Tx, task Task, start time.Time, targe
 	query := `INSERT INTO inspection_runs(task_id,scope_id,window_start,trigger,task_snapshot,triggered_by)
  SELECT NULLIF($1,''),s.id,$3,$4,
  $5::jsonb || jsonb_build_object('scope',s.scope_type,'sname',COALESCE(p.name,t.name,j.name,s.id),
+ 'pid',COALESCE(proj.id,''),'project',COALESCE(proj.name,''),
+ 'gid',COALESCE(t.id,parent.id,''),'team',COALESCE(t.name,parent.name,''),
  'actor',COALESCE(u.name,'')),NULLIF($6,'')
  FROM scopes s
  LEFT JOIN platforms p ON p.scope_id=s.id
  LEFT JOIN teams t ON t.scope_id=s.id
  LEFT JOIN projects j ON j.scope_id=s.id
+ LEFT JOIN LATERAL (
+   SELECT candidate.id,candidate.name,candidate.team_id
+   FROM (
+     SELECT pr.*, count(*) FILTER (WHERE pr.name=$8 AND $8<>'') OVER () AS name_count
+     FROM projects pr JOIN scopes ps ON ps.id=pr.scope_id AND ps.status='active' AND ps.deleted_at IS NULL
+     WHERE pr.deleted_at IS NULL AND resource_scope_contains(s.id,pr.scope_id)
+       AND (pr.scope_id=s.id OR ($8<>'' AND (pr.id=$8 OR pr.name=$8))
+       OR pr.scope_id=ANY($9::text[]) OR pr.scope_id IN (SELECT scope_id FROM resources WHERE id=ANY($10::text[])))
+   ) candidate
+   WHERE candidate.scope_id=s.id OR candidate.id=$8 OR (candidate.name=$8 AND name_count=1)
+      OR candidate.scope_id=ANY($9::text[]) OR candidate.scope_id IN (SELECT scope_id FROM resources WHERE id=ANY($10::text[]))
+   ORDER BY (candidate.scope_id=s.id) DESC,(candidate.id=$8) DESC,(candidate.name=$8 AND name_count=1) DESC,candidate.id
+   LIMIT 1
+ ) proj ON true
+ LEFT JOIN teams parent ON parent.id=proj.team_id AND parent.deleted_at IS NULL
  LEFT JOIN users u ON u.id=$7
  WHERE s.id=$2`
 	if trigger == "schedule" {
@@ -220,7 +237,11 @@ func insertRun(ctx context.Context, tx pgx.Tx, task Task, start time.Time, targe
 	if trigger == "schedule" {
 		actor = task.UpdatedBy
 	}
-	err = tx.QueryRow(ctx, query, task.ID, task.ScopeID, start, trigger, taskRaw, triggeredBy, actor).Scan(&id)
+	projectScopes := make([]string, 0, len(targets.applications))
+	for _, app := range targets.applications {
+		projectScopes = append(projectScopes, app.ProjectScopeID)
+	}
+	err = tx.QueryRow(ctx, query, task.ID, task.ScopeID, start, trigger, taskRaw, triggeredBy, actor, task.Labels["project"], projectScopes, targets.resources).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}

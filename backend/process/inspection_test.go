@@ -52,7 +52,7 @@ func (r *inspectionBatchResources) GetMetadataMany(_ context.Context, ids []stri
 	return inspectionTestResources(r.items).GetMetadataMany(context.Background(), ids)
 }
 
-const validReport = `{"level":"normal","notify":false,"reason":"无需通知","report_markdown":"运行正常","unchecked":[]}`
+const validReport = `{"level":"info","report_markdown":"运行正常","unchecked":[]}`
 
 type inspectionEngineStub struct {
 	calls   int
@@ -122,7 +122,7 @@ func TestInspectionFrozenAppCoverage(t *testing.T) {
 	}}
 	ids := []string{"resource-1"}
 	out, err := runner.Run(t.Context(), run, task, ids)
-	if err != nil || out.ResultLevel != inspection.ResultNormal || len(out.Unchecked) != 0 || !strings.Contains(stub.request.Instruction, "Empty") {
+	if err != nil || out.ResultLevel != inspection.ResultInfo || len(out.Unchecked) != 0 || !strings.Contains(stub.request.Instruction, "Empty") {
 		t.Fatalf("mixed report: %+v %v", out, err)
 	}
 	options := stub.request.Context.BindingOptions["resource-1"]
@@ -215,14 +215,14 @@ func TestInspectionCandidateScopeDoesNotForceCoverage(t *testing.T) {
 	}
 }
 func TestInspectionReportGradesIndependentOfUnchecked(t *testing.T) {
-	for _, level := range []string{"normal", "notice", "warning", "critical"} {
-		raw := strings.Replace(strings.Replace(validReport, "normal", level, 1), "[]", `["无","日志","日志"]`, 1)
+	for _, level := range []string{"info", "notice", "warning", "critical"} {
+		raw := strings.Replace(strings.Replace(validReport, "info", level, 1), "[]", `["无","日志","日志"]`, 1)
 		out, err := decodeInspectionReport(raw)
 		if err != nil || out.ResultLevel != level || len(out.Unchecked) != 1 || out.ReportMarkdown != "运行正常" || out.Partial {
 			t.Fatal(out, err)
 		}
 	}
-	for _, raw := range []string{"{}", strings.Replace(validReport, "normal", "info", 1), strings.Replace(validReport, "运行正常", " ", 1), strings.Replace(validReport, "[]", "null", 1), strings.Replace(validReport, "false", `true,"notify":false`, 1)} {
+	for _, raw := range []string{"{}", strings.Replace(validReport, "info", "normal", 1), strings.Replace(validReport, "运行正常", " ", 1), strings.Replace(validReport, "[]", "null", 1), strings.Replace(validReport, "{", `{"level":"warning",`, 1), strings.Replace(validReport, "{", `{"notify":true,`, 1), validReport + "{}"} {
 		if _, err := decodeInspectionReport(raw); err == nil {
 			t.Fatal(raw)
 		}
@@ -236,7 +236,7 @@ func (interruptedInspection) Execute(context.Context, engine.Request) (engine.Re
 }
 func TestInterruptedInspectionKeepsVerifiedDraft(t *testing.T) {
 	out, err := (inspectionRunner{engine: interruptedInspection{}}).executeInspection(t.Context(), engine.Request{Context: engine.ContextRequest{ResourceIDs: []string{"db"}}})
-	if !errors.Is(err, context.DeadlineExceeded) || out.ReportMarkdown != "已有内容" || !out.Partial || out.NotificationRequested {
+	if !errors.Is(err, context.DeadlineExceeded) || out.ReportMarkdown != "已有内容" || !out.Partial {
 		t.Fatal(out, err)
 	}
 }
@@ -252,7 +252,7 @@ func TestInspectionUnavailableCandidateDoesNotStopOthers(t *testing.T) {
 func TestInspectionRejectsEvidenceOutsideCandidates(t *testing.T) {
 	runner := inspectionRunner{engine: &inspectionEngineStub{}}
 	out, err := runner.executeInspection(t.Context(), engine.Request{Context: engine.ContextRequest{ResourceIDs: []string{"other"}}})
-	if err == nil || !out.Partial || out.ReportMarkdown != "" || len(out.Unchecked) != 1 || out.NotificationRequested {
+	if err == nil || !out.Partial || out.ReportMarkdown != "" || len(out.Unchecked) != 1 {
 		t.Fatal(out, err)
 	}
 }

@@ -93,7 +93,7 @@
   $: invalidLabels = Boolean(parsedTask.error);
   let timeoutSeconds = editingTask?.timeout_seconds ?? 300;
   let retries = editingTask?.retries ?? 1;
-  let maxToolCalls = editingTask?.max_tool_calls ?? 24;
+  let maxToolCalls = editingTask?.max_tool_calls ?? 64;
   let maxTokens = editingTask?.max_tokens ?? 1000000;
   let providers: ReturnType<typeof providerModelGroups> = [];
   let modelsLoading = false;
@@ -208,8 +208,8 @@
 ## 报告格式
 使用简洁的中文 Markdown，按需列出状态、统计、采集窗口及未核实项。来源标记可选。
 
-## 通知策略
-指定满足哪些条件时请求通知。仅需报告时不发送通知。`;
+## 事件分级
+按已确认的影响和紧迫性分级。无明确关注事项为信息，值得关注为提示，需要处理为警告，重大影响或紧迫风险为严重。说明分级依据。`;
   $: expertOptions = localExperts
     .filter((item) => item.status === 'active')
     .map((item) => ({
@@ -541,7 +541,7 @@
         on:click={() =>
           (description = description
             ? `${description}\n\n${descriptionTemplate}`
-            : descriptionTemplate)}>插入描述模板</button
+            : descriptionTemplate)}>插入模板</button
       >
       <MarkdownEditor
         rows={12}
@@ -691,6 +691,7 @@
   }
   .inspection-template-link {
     margin-left: auto;
+    white-space: nowrap;
     font-size: inherit;
     line-height: 1.4;
     padding: 0;

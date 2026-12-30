@@ -7,6 +7,9 @@ import (
 	"time"
 )
 
+func ruleMatches(rule NotificationRule, event Event) bool {
+	return matchesFields(rule, event.TaskLabels, event.fields())
+}
 func TestRuleConditionsUseExplicitValueAndConditionRelations(t *testing.T) {
 	rule := NotificationRule{Conditions: []RuleCondition{
 		{Field: "scope", Operator: "equals", Values: []string{"project", "team"}, ValueMatch: "any"},
@@ -37,7 +40,7 @@ func TestRuleConditionsCanMixAndAndOr(t *testing.T) {
 
 func TestRuleActiveCalendarUsesRuntimeLocalDate(t *testing.T) {
 	location := time.FixedZone("UTC+8", 8*60*60)
-	rule := NotificationRule{ActiveDays: []string{"holiday"}, ActiveDates: []string{"2026-10-01"}}
+	rule := NotificationRule{ActiveDays: []string{"specific_date"}, ActiveDates: []string{"2026-10-01"}}
 	if !ruleIsActiveAtLocation(rule, time.Date(2026, 10, 1, 4, 0, 0, 0, time.UTC), location) {
 		t.Fatal("expected holiday date in runtime timezone to match")
 	}
@@ -48,42 +51,45 @@ func TestRuleActiveCalendarUsesRuntimeLocalDate(t *testing.T) {
 
 func TestRuleActiveWindowSupportsCrossMidnight(t *testing.T) {
 	location := time.FixedZone("UTC+8", 8*60*60)
-	rule := NotificationRule{ActiveStart: "22:00", ActiveEnd: "06:00"}
+	rule := NotificationRule{ActiveDays: []string{"everyday"}, ActiveStart: "22:00", ActiveEnd: "06:00"}
 	if !ruleIsActiveAtLocation(rule, time.Date(2026, 1, 1, 15, 0, 0, 0, time.UTC), location) || !ruleIsActiveAtLocation(rule, time.Date(2026, 1, 1, 21, 0, 0, 0, time.UTC), location) || ruleIsActiveAtLocation(rule, time.Date(2026, 1, 1, 4, 0, 0, 0, time.UTC), location) {
 		t.Fatal("cross-midnight active window mismatch")
 	}
 }
 
 func TestEventTemplateFields(t *testing.T) {
-	event := Event{TaskName: "统计", Reason: "定时报告", ID: "e", TaskID: "t", ScopeID: "s", ActorID: "user-1", Actor: "张三", Scope: "team", ScopeName: "运维", Trigger: "schedule", Status: "succeeded", Duration: 1200, Level: "normal", TaskLabels: map[string]string{"b": "2", "a": "1"}, Content: "{{level}} <b>", Unchecked: []string{"日志"}}
+	event := Event{TaskName: "统计", ID: "e", TaskID: "t", ScopeID: "s", ActorID: "user-1", Actor: "张三", Scope: "team", ProjectID: "pid", Project: "proj", TeamID: "gid", Team: "team", ScopeName: "运维", Trigger: "schedule", Status: "succeeded", Duration: 1200, Level: "info", TaskLabels: map[string]string{"b": "2", "a": "1"}, Content: "{{level}} <b>", Unchecked: []string{"日志"}}
 	raw, _ := json.Marshal(event)
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		t.Fatal(err)
 	}
-	if len(fields) != 18 || len(fields) != len(event.fields()) {
+	if len(fields) != 20 || len(fields) != len(event.fields()) {
 		t.Fatal("template and event field counts differ")
 	}
 	for key := range fields {
 		c, err := normalizeRuleCondition(RuleCondition{Field: key, Operator: "equals", Values: []string{event.fields()[key]}})
-		if key == "notify" || key == "status" || key == "trigger" {
+		if key == "status" || key == "trigger" {
 			if err == nil {
 				t.Fatal(key)
 			}
 		} else if err != nil || !ruleMatches(NotificationRule{Conditions: []RuleCondition{c}}, event) {
 			t.Fatalf("field %s: %v", key, err)
 		}
-		if validateNotificationTemplate("body", "{{"+key+"}}") != nil {
+		if validateNotificationTemplate("body", "{{."+key+"}}") != nil {
 			t.Fatalf("missing %s", key)
 		}
 	}
-	for _, v := range []string{"{{task_revision}}", "{{task_name}}", "{{unknown}}", "{{.Task.Name}}", "{{level"} {
+	for _, v := range []string{"{{notify}}", "{{reason}}", "{{task_revision}}", "{{task_name}}", "{{unknown}}", "{{.Task.Name}}", "{{level"} {
 		if validateNotificationTemplate("body", v) == nil {
 			t.Fatal(v)
 		}
 	}
-	subject, body := renderNotificationTemplate(RuleChannelTemplate{SubjectTemplate: "{{ task }} {{level}} {{uid}} {{actor}}", BodyTemplate: "{{content}} {{labels}} {{unchecked}}", BodyFormat: "html"}, event)
-	if subject != "统计 normal user-1 张三" || body != "{{level}} &lt;b&gt; a=1, b=2 - 日志" {
+	subject, body, err := renderNotificationTemplate(NotificationTarget{SubjectTemplate: "{{ .task }} {{.level}} {{.uid}} {{.actor}}", BodyTemplate: "{{.content}} {{.labels}} {{.unchecked}}", BodyFormat: "html"}, templateData(event, event.fields()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if subject != "统计 info user-1 张三" || body != "{{level}} &lt;b&gt; a=1, b=2 - 日志" {
 		t.Fatal(subject, body)
 	}
 }
@@ -102,5 +108,18 @@ func TestDurationComparison(t *testing.T) {
 		if _, err := normalizeRuleCondition(RuleCondition{Field: "duration", Operator: "gt", Values: []string{v}}); err == nil {
 			t.Fatal(v)
 		}
+	}
+}
+func TestSpecificNightAndTargetResolution(t *testing.T) {
+	r := NotificationRule{ActiveDays: []string{"specific_date"}, ActiveDates: []string{"2026-12-30"}, ActiveStart: "22:00", ActiveEnd: "02:00"}
+	for _, d := range []int{30, 31} {
+		if ruleIsActiveAtLocation(r, time.Date(2026, 12, d, 1, 0, 0, 0, time.UTC), time.UTC) != (d == 31) {
+			t.Fatal(d)
+		}
+	}
+	c := contacts{"@technical": {{email: "alice@example.com"}, {email: "bob@example.com"}}}
+	v, missing := c.resolve(NotificationTarget{ChannelKind: "mail", Recipients: []string{"@technical", "alice@example.com", "@team"}})
+	if len(v) != 2 || len(missing) != 1 {
+		t.Fatal(v, missing)
 	}
 }

@@ -91,6 +91,7 @@ type taskStore interface {
 
 	ListRunsPage(context.Context, string, RunFilter, int, *RunCursor) ([]Run, bool, error)
 
+	EventNotifications(context.Context, string, string, int, int) (EventNotifications, error)
 	ListEventsPage(context.Context, string, EventFilter, int, *pagination.Position) ([]Event, bool, error)
 	Summary(context.Context, string, []string) (Summary, error)
 	SetTaskStatus(context.Context, Task, string) error
@@ -345,7 +346,7 @@ func (s *Service) ListEventsPage(ctx context.Context, scopeID string, filter Eve
 		return nil, false, authorization.ErrForbidden
 	}
 	for _, level := range filter.Levels {
-		if !validResultLevel(level) {
+		if !ValidResultLevel(level) {
 			return nil, false, invalid("inspection event level is invalid")
 		}
 	}
@@ -393,6 +394,7 @@ func (s *Service) SetTaskStatus(ctx context.Context, scopeID, taskID, status str
 
 func (s *Service) validateTargets(ctx context.Context, task Task) error {
 	scopes := append([]string{}, task.TargetScopeIDs...)
+	var resourceScopes []string
 	if len(task.TargetResourceIDs) > 0 {
 		if s.resources == nil {
 			return invalid("resource service is unavailable")
@@ -410,7 +412,7 @@ func (s *Service) validateTargets(ctx context.Context, task Task) error {
 			if r.Status == "disabled" || restricted && !access.Allows(r.ScopeID, r.ID) || limited && !use.Allows(r.ScopeID, r.ID) {
 				return authorization.ErrForbidden
 			}
-			scopes = append(scopes, r.ScopeID)
+			resourceScopes = append(resourceScopes, r.ScopeID)
 		}
 	}
 	if len(task.TargetApplicationIDs) > 0 {
@@ -431,7 +433,10 @@ func (s *Service) validateTargets(ctx context.Context, task Task) error {
 			scopes = append(scopes, app.ProjectScopeID)
 		}
 	}
-	return s.validateTargetScopes(ctx, task.ScopeID, distinctIDs(scopes))
+	if err := s.validateTargetScopes(ctx, task.ScopeID, distinctIDs(scopes)); err != nil {
+		return err
+	}
+	return s.checkScopeContainment(ctx, task.ScopeID, distinctIDs(resourceScopes))
 }
 func (s *Service) validateTargetScopes(ctx context.Context, root string, scopes []string) error {
 	if len(scopes) == 0 {
@@ -439,7 +444,18 @@ func (s *Service) validateTargetScopes(ctx context.Context, root string, scopes 
 	}
 	use, restricted := authorization.ResourceUseFilterFromContext(ctx)
 	for _, target := range scopes {
-		if !allowsScope(ctx, target) || restricted && !use.Allows(target, "") {
+		if restricted && !use.Allows(target, "") {
+			return authorization.ErrForbidden
+		}
+	}
+	return s.checkScopeContainment(ctx, root, scopes)
+}
+func (s *Service) checkScopeContainment(ctx context.Context, root string, scopes []string) error {
+	if len(scopes) == 0 {
+		return nil
+	}
+	for _, target := range scopes {
+		if !allowsScope(ctx, target) {
 			return authorization.ErrForbidden
 		}
 	}
