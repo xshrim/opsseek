@@ -52,7 +52,31 @@ func (r *inspectionBatchResources) GetMetadataMany(_ context.Context, ids []stri
 	return inspectionTestResources(r.items).GetMetadataMany(context.Background(), ids)
 }
 
-const validReport = `{"level":"info","report_markdown":"运行正常","unchecked":[]}`
+const validReport = `{"level":"info","content":"运行正常","evidence":"已确认可用","knowledge":"","reason":"无异常","unchecked":[]}`
+
+func TestInspectionNotificationContent(t *testing.T) {
+	instruction := inspectionReportInstruction("只输出两行")
+	for _, required := range []string{"只输出两行", "严格遵循其模板", "content", "evidence", "knowledge", "reason", "禁止插入"} {
+		if !strings.Contains(instruction, required) {
+			t.Fatalf("missing %q in instruction", required)
+		}
+	}
+	raw := `{"level":"notice","content":"  db[evidence:r]\n  10ms[knowledge:k]\n","evidence":"10ms[evidence:r]","knowledge":"手册[knowledge:k]","reason":"响应变慢[evidence:r]","unchecked":["日志[knowledge:k]"]}`
+	out, err := decodeInspectionReport(raw)
+	if err != nil || out.Content != "  db\n  10ms\n" || out.Evidence != "10ms" || out.Knowledge != "手册" ||
+		out.Reason != "响应变慢" || len(out.Unchecked) != 1 || out.Unchecked[0] != "日志" {
+		t.Fatalf("report=%+v err=%v", out, err)
+	}
+	for _, invalid := range []string{
+		strings.Replace(validReport, "运行正常", "[evidence:r]", 1),
+		strings.Replace(validReport, `"knowledge":"",`, "", 1),
+		strings.Replace(validReport, `"content"`, `"report_markdown"`, 1),
+	} {
+		if _, err := decodeInspectionReport(invalid); err == nil {
+			t.Fatalf("invalid report accepted: %s", invalid)
+		}
+	}
+}
 
 type inspectionEngineStub struct {
 	calls   int
@@ -139,7 +163,7 @@ func TestInspectionFrozenAppCoverage(t *testing.T) {
 	run.Applications = run.Applications[1:]
 	runner.applications = apps[1:]
 	out, err = runner.Run(t.Context(), run, task, nil)
-	if err == nil || !out.Partial || len(out.Unchecked) < 1 || stub.calls != 1 || !strings.Contains(out.Unchecked[0], "Empty") || out.ReportMarkdown != "" {
+	if err == nil || !out.Partial || len(out.Unchecked) < 1 || stub.calls != 1 || !strings.Contains(out.Unchecked[0], "Empty") || out.Content != "" {
 		t.Fatalf("unbound: %+v %v", out, err)
 	}
 }
@@ -218,7 +242,7 @@ func TestInspectionReportGradesIndependentOfUnchecked(t *testing.T) {
 	for _, level := range []string{"info", "notice", "warning", "critical"} {
 		raw := strings.Replace(strings.Replace(validReport, "info", level, 1), "[]", `["无","日志","日志"]`, 1)
 		out, err := decodeInspectionReport(raw)
-		if err != nil || out.ResultLevel != level || len(out.Unchecked) != 1 || out.ReportMarkdown != "运行正常" || out.Partial {
+		if err != nil || out.ResultLevel != level || len(out.Unchecked) != 1 || out.Content != "运行正常" || out.Partial {
 			t.Fatal(out, err)
 		}
 	}
@@ -232,11 +256,11 @@ func TestInspectionReportGradesIndependentOfUnchecked(t *testing.T) {
 type interruptedInspection struct{}
 
 func (interruptedInspection) Execute(context.Context, engine.Request) (engine.Result, error) {
-	return engine.Result{Status: engine.StatusFailed, Output: `{"report_markdown":"已有内容`, Evidence: []engine.EvidenceReference{{ID: "obs", ResourceID: "db", Status: engine.StatusSucceeded}}}, context.DeadlineExceeded
+	return engine.Result{Status: engine.StatusFailed, Output: `{"content":"已有内容`, Evidence: []engine.EvidenceReference{{ID: "obs", ResourceID: "db", Status: engine.StatusSucceeded}}}, context.DeadlineExceeded
 }
 func TestInterruptedInspectionKeepsVerifiedDraft(t *testing.T) {
 	out, err := (inspectionRunner{engine: interruptedInspection{}}).executeInspection(t.Context(), engine.Request{Context: engine.ContextRequest{ResourceIDs: []string{"db"}}})
-	if !errors.Is(err, context.DeadlineExceeded) || out.ReportMarkdown != "已有内容" || !out.Partial {
+	if !errors.Is(err, context.DeadlineExceeded) || out.Content != "已有内容" || !out.Partial {
 		t.Fatal(out, err)
 	}
 }
@@ -252,7 +276,7 @@ func TestInspectionUnavailableCandidateDoesNotStopOthers(t *testing.T) {
 func TestInspectionRejectsEvidenceOutsideCandidates(t *testing.T) {
 	runner := inspectionRunner{engine: &inspectionEngineStub{}}
 	out, err := runner.executeInspection(t.Context(), engine.Request{Context: engine.ContextRequest{ResourceIDs: []string{"other"}}})
-	if err == nil || !out.Partial || out.ReportMarkdown != "" || len(out.Unchecked) != 1 {
+	if err == nil || !out.Partial || out.Content != "" || len(out.Unchecked) != 1 {
 		t.Fatal(out, err)
 	}
 }

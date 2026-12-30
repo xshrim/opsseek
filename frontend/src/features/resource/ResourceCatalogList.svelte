@@ -6,7 +6,8 @@
   import ExpandableTable from '../../components/ExpandableTable.svelte';
   import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
   import ConnectionTest from '../../components/ConnectionTest.svelte';
-  import { Pencil, Power, PowerOff, Trash2 } from 'lucide-svelte';
+  import { Pencil, Trash2 } from 'lucide-svelte';
+  import Switch from '../../components/Switch.svelte';
   import ResourceBrandIcon from '../../components/ResourceBrandIcon.svelte';
   import TagList from '../../components/TagList.svelte';
   import ScopeLevelBadge from '../../components/ScopeLevelBadge.svelte';
@@ -47,6 +48,12 @@
       key: 'connection',
       label: '连接',
       width: '80px',
+      className: 'resource-centered-column'
+    },
+    {
+      key: 'status',
+      label: '状态',
+      width: '68px',
       className: 'resource-centered-column'
     },
     {
@@ -166,6 +173,14 @@
           onTest={() => onTestConnection(resource)}
         /></span
       >
+    {:else if column.key === 'status'}
+      <Switch
+        checked={resource.status === 'active'}
+        disabled={busy || !hasResourcePermission(resource, 'resource:update')}
+        ariaLabel={resource.status === 'active' ? '停用资源' : '启用资源'}
+        tooltip={resource.status === 'active' ? '停用资源' : '启用资源'}
+        on:change={() => onToggleStatus(resource)}
+      />
     {:else if column.key === 'actions'}
       <span class="resource-row-actions" aria-label="资源操作"
         ><button
@@ -177,18 +192,6 @@
             ? '编辑资源'
             : '无编辑权限'}
           aria-label="编辑资源"><Pencil size={15} aria-hidden="true" /></button
-        ><button
-          class="icon-button"
-          type="button"
-          on:click|stopPropagation={() => onToggleStatus(resource)}
-          disabled={busy || !hasResourcePermission(resource, 'resource:update')}
-          data-tooltip={resource.status === 'active' ? '停用资源' : '启用资源'}
-          aria-label={resource.status === 'active' ? '停用资源' : '启用资源'}
-          ><svelte:component
-            this={resource.status === 'active' ? PowerOff : Power}
-            size={15}
-            aria-hidden="true"
-          /></button
         ><button
           class="icon-button danger-action delete-action"
           type="button"

@@ -83,7 +83,22 @@
     (resource) => resourceConnectionChecks[resource.id]?.status === 'succeeded'
   ).length;
   $: failedConnections = testedResources.length - successfulConnections;
-  $: unhealthyObjectCount = unhealthyApplicationCount + failedConnections;
+  $: activeModelProviders = providers.filter(
+    (provider) => provider.status === 'active'
+  );
+  $: testedModelProviders = activeModelProviders.filter(
+    (provider) => provider.last_connection_test
+  );
+  $: healthyModelProviders = testedModelProviders.filter(
+    (provider) => provider.last_connection_test?.status === 'succeeded'
+  ).length;
+  $: failedModelProviders = testedModelProviders.length - healthyModelProviders;
+  $: untestedModelProviders = Math.max(
+    0,
+    activeModelProviders.length - testedModelProviders.length
+  );
+  $: unhealthyObjectCount =
+    unhealthyApplicationCount + failedConnections + failedModelProviders;
   $: untestedConnections = Math.max(
     0,
     connectorResources.length - testedResources.length
@@ -128,6 +143,10 @@
     successfulConnections,
     testedResources.length
   );
+  $: modelHealthRate = percentage(
+    healthyModelProviders,
+    testedModelProviders.length
+  );
   $: applicationHealthStatus =
     applicationCount === 0
       ? '暂无数据'
@@ -147,6 +166,24 @@
         ? '稳定'
         : '关注';
   $: eventStatus = eventCount > 0 ? '需处理' : '正常';
+  $: projectHealthRate = percentage(
+    Math.max(0, projects.length - projectsWithEvents),
+    projects.length
+  );
+  $: projectHealthStatus =
+    projects.length === 0 ? '暂无数据' : projectsWithEvents ? '关注' : '稳定';
+  $: pendingInspectionStatus =
+    inspectionRuns.length === 0
+      ? '暂无数据'
+      : pendingInspectionRuns > 0
+        ? '待处理'
+        : '正常';
+  $: diagnosisActivityStatus =
+    diagnosisSessions.length === 0
+      ? '暂无数据'
+      : activeDiagnosisCount > 0
+        ? '进行中'
+        : '空闲';
 
   $: if (scopeId) void loadScopeActivity(scopeId);
 
@@ -428,6 +465,38 @@
                 ></td
               ></tr
             >
+            <tr
+              ><td>项目健康率</td><td
+                >{projects.length ? `${projectHealthRate}%` : '—'}</td
+              ><td class="no-trend">—</td><td
+                ><span
+                  class:attention={projectHealthStatus === '关注'}
+                  class:neutral={projectHealthStatus === '暂无数据'}
+                  class="metric-status">{projectHealthStatus}</span
+                ></td
+              ></tr
+            >
+            <tr
+              ><td>待执行巡检</td><td>{pendingInspectionRuns}</td><td class="no-trend"
+                >—</td
+              ><td
+                ><span
+                  class:attention={pendingInspectionStatus === '待处理'}
+                  class:neutral={pendingInspectionStatus === '暂无数据'}
+                  class="metric-status">{pendingInspectionStatus}</span
+                ></td
+              ></tr
+            >
+            <tr
+              ><td>活跃诊断会话</td><td>{activeDiagnosisCount}</td><td class="no-trend"
+                >—</td
+              ><td
+                ><span
+                  class:neutral={diagnosisActivityStatus === '暂无数据'}
+                  class="metric-status">{diagnosisActivityStatus}</span
+                ></td
+              ></tr
+            >
           </tbody>
         </table>
       </div>
@@ -543,6 +612,34 @@
               个连接器尚未测试{:else}{successfulConnections} / {testedResources.length}
               个已测连接器正常{#if untestedConnections > 0}
                 · {untestedConnections} 个待测{/if}{/if}</small
+          >
+        </div>
+        <div class="health-rate">
+          <div class="health-rate-heading">
+            <span>模型健康率</span><strong
+              >{percentageLabel(
+                healthyModelProviders,
+                testedModelProviders.length
+              )}</strong
+            >
+          </div>
+          <div
+            class="health-rate-bar"
+            role="progressbar"
+            aria-label="模型健康率"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow={testedModelProviders.length ? modelHealthRate : 0}
+          >
+            <span
+              style={`width:${testedModelProviders.length ? modelHealthRate : 0}%`}
+            ></span>
+          </div>
+          <small
+            >{#if activeModelProviders.length === 0}当前范围无启用模型渠道{:else if testedModelProviders.length === 0}{activeModelProviders.length}
+              个模型渠道尚未测试{:else}{healthyModelProviders} / {testedModelProviders.length}
+              个已测模型渠道正常{#if untestedModelProviders > 0}
+                · {untestedModelProviders} 个待测{/if}{/if}</small
           >
         </div>
       </div>

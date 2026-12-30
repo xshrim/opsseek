@@ -970,26 +970,36 @@
     onNotice('资源关联已保存');
   }
   function mergeWorkspaceEndpoints(items: WorkspaceEndpoint[]) {
-    if (!workspace || items.length === 0) return;
+    if (!workspace || items.length === 0) return false;
     const updates = new globalThis.Map(
       items.map((item) => [item.instance_id, item] as const)
     );
-    workspace = {
-      ...workspace,
-      applications: workspace.applications.map((application) => ({
-        ...application,
-        instances: application.instances.map((instance) => {
-          const update = updates.get(instance.id);
-          return update
-            ? {
-                ...instance,
-                endpoints: update.endpoints,
-                endpoints_pending: update.endpoints_pending
-              }
-            : instance;
-        })
-      }))
-    };
+    let changed = false;
+    const applications = workspace.applications.map((application) => {
+      let applicationChanged = false;
+      const instances = application.instances.map((instance) => {
+        const update = updates.get(instance.id);
+        if (
+          !update ||
+          (instance.endpoints_pending === update.endpoints_pending &&
+            instance.endpoints.length === update.endpoints.length &&
+            instance.endpoints.every(
+              (endpoint, index) => endpoint === update.endpoints[index]
+            ))
+        )
+          return instance;
+        changed = true;
+        applicationChanged = true;
+        return {
+          ...instance,
+          endpoints: update.endpoints,
+          endpoints_pending: update.endpoints_pending
+        };
+      });
+      return applicationChanged ? { ...application, instances } : application;
+    });
+    if (changed) workspace = { ...workspace, applications };
+    return changed;
   }
   function requestTopologyResource(kind: string) {
     const id = randomId();

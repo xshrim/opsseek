@@ -211,11 +211,14 @@ type Run struct {
 	Status         string                     `json:"status"`
 	WindowStart    time.Time                  `json:"window_start"`
 
-	ReportAttempt  int              `json:"report_attempt,omitempty"`
-	Attempts       []AttemptSummary `json:"attempts,omitempty"`
-	Unchecked      []string         `json:"unchecked"`
-	ReportMarkdown string           `json:"report_markdown,omitempty"`
-	ResultLevel    string           `json:"result_level"`
+	ReportAttempt int              `json:"report_attempt,omitempty"`
+	Attempts      []AttemptSummary `json:"attempts,omitempty"`
+	Unchecked     []string         `json:"unchecked"`
+	Evidence      string           `json:"evidence"`
+	Knowledge     string           `json:"knowledge"`
+	Reason        string           `json:"reason"`
+	Content       string           `json:"content,omitempty"`
+	ResultLevel   string           `json:"result_level"`
 
 	ToolCallCount int           `json:"tool_call_count,omitempty"`
 	TotalTokens   int64         `json:"total_tokens,omitempty"`
@@ -244,10 +247,11 @@ type Job struct {
 }
 
 type ExecutionResult struct {
-	ReportAttempt       int
-	AllowPreviousReport bool
-	ReportMarkdown      string
-	ResultLevel         string
+	Evidence, Knowledge, Reason string
+	ReportAttempt               int
+	AllowPreviousReport         bool
+	Content                     string
+	ResultLevel                 string
 
 	ToolCallCount int
 	TotalTokens   int64
@@ -281,6 +285,9 @@ type Event struct {
 	Level              string            `json:"level"`
 	Unchecked          []string          `json:"unchecked"`
 	Content            string            `json:"content"`
+	Evidence           string            `json:"evidence"`
+	Knowledge          string            `json:"knowledge"`
+	Reason             string            `json:"reason"`
 }
 
 type RunCursor struct {
@@ -327,15 +334,16 @@ type NotificationChannel struct {
 type NotificationProvider = notification.ProviderDescriptor
 
 type NotificationRulePatch struct {
-	ScopeID     string                `json:"scope_id"`
-	Name        *string               `json:"name"`
-	Status      *string               `json:"status"`
-	Conditions  *[]RuleCondition      `json:"conditions"`
-	ActiveDays  *[]string             `json:"active_days"`
-	ActiveDates *[]string             `json:"active_dates"`
-	ActiveStart *string               `json:"active_start"`
-	ActiveEnd   *string               `json:"active_end"`
-	Targets     *[]NotificationTarget `json:"targets"`
+	ScopeID      string                   `json:"scope_id"`
+	Name         *string                  `json:"name"`
+	Status       *string                  `json:"status"`
+	Conditions   *[]RuleCondition         `json:"conditions"`
+	ActiveDays   *[]string                `json:"active_days"`
+	ActiveDates  *[]string                `json:"active_dates"`
+	ActiveRanges *[]NotificationTimeRange `json:"active_ranges"`
+	ActiveStart  *string                  `json:"active_start"`
+	ActiveEnd    *string                  `json:"active_end"`
+	Targets      *[]NotificationTarget    `json:"targets"`
 }
 
 func (p NotificationRulePatch) apply(v NotificationRule) NotificationRule {
@@ -354,6 +362,9 @@ func (p NotificationRulePatch) apply(v NotificationRule) NotificationRule {
 	if p.ActiveDates != nil {
 		v.ActiveDates = *p.ActiveDates
 	}
+	if p.ActiveRanges != nil {
+		v.ActiveRanges = *p.ActiveRanges
+	}
 	if p.ActiveStart != nil {
 		v.ActiveStart = *p.ActiveStart
 	}
@@ -367,19 +378,25 @@ func (p NotificationRulePatch) apply(v NotificationRule) NotificationRule {
 }
 
 type NotificationRule struct {
-	ID          string               `json:"id"`
-	ScopeID     string               `json:"scope_id"`
-	Name        string               `json:"name"`
-	Status      string               `json:"status"`
-	Conditions  []RuleCondition      `json:"conditions"`
-	ActiveDays  []string             `json:"active_days"`
-	ActiveDates []string             `json:"active_dates"`
-	ActiveStart string               `json:"active_start,omitempty"`
-	ActiveEnd   string               `json:"active_end,omitempty"`
-	Targets     []NotificationTarget `json:"targets"`
-	Inherited   bool                 `json:"inherited,omitempty"`
-	CreatedBy   string               `json:"created_by,omitempty"`
-	UpdatedBy   string               `json:"updated_by,omitempty"`
+	ID           string                  `json:"id"`
+	ScopeID      string                  `json:"scope_id"`
+	Name         string                  `json:"name"`
+	Status       string                  `json:"status"`
+	Conditions   []RuleCondition         `json:"conditions"`
+	ActiveDays   []string                `json:"active_days"`
+	ActiveDates  []string                `json:"active_dates"`
+	ActiveRanges []NotificationTimeRange `json:"active_ranges"`
+	ActiveStart  string                  `json:"active_start,omitempty"`
+	ActiveEnd    string                  `json:"active_end,omitempty"`
+	Targets      []NotificationTarget    `json:"targets"`
+	Inherited    bool                    `json:"inherited,omitempty"`
+	CreatedBy    string                  `json:"created_by,omitempty"`
+	UpdatedBy    string                  `json:"updated_by,omitempty"`
+}
+
+type NotificationTimeRange struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
 }
 
 // RuleCondition matches one field of an eligible scheduled event.

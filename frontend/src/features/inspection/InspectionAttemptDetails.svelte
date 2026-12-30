@@ -10,7 +10,13 @@
   import { readEvidenceDirectory } from './inspectionHistory';
   export let run: Pick<
     InspectionRun,
-    'execution_ids' | 'target_states' | 'report_markdown' | 'unchecked'
+    | 'execution_ids'
+    | 'target_states'
+    | 'content'
+    | 'unchecked'
+    | 'evidence'
+    | 'knowledge'
+    | 'reason'
   >;
   export let statusLabel: (status: string) => string;
   export let executableTargets: Resource[];
@@ -61,17 +67,6 @@
       next.delete(evidenceId);
       evidenceBusy = next;
     }
-  }
-  function inspectionCitationSources(entries: ExecutionEvidence[] = []) {
-    const citations: Record<string, { title: string; href?: string }> = {};
-    for (const item of entries) {
-      citations[item.id] = {
-        title:
-          item.document_title || item.source || `证据 ${item.id.slice(0, 8)}`,
-        href: item.source_uri
-      };
-    }
-    return citations;
   }
 </script>
 
@@ -151,19 +146,19 @@
     {/if}
   </details>
 {/if}
-{#if run.report_markdown}
+{#if run.content}
   <details
     on:toggle={(event) => {
       reportOpen = event.currentTarget.open;
-      if (reportOpen) void loadRunEvidence();
     }}
   >
     <summary>巡检报告</summary>
     {#if reportOpen}
       <div class="inspection-report diagnosis-markdown">
-        {@html renderDiagnosisMarkdown(run.report_markdown, {
-          citations: inspectionCitationSources(entries)
-        })}
+        {@html renderDiagnosisMarkdown(run.content)}
+        {#each [['分级依据', run.reason], ['证据摘要', run.evidence], ['知识摘要', run.knowledge]] as [title, value]}
+          {#if value}<details><summary>{title}</summary>{value}</details>{/if}
+        {/each}
       </div>{/if}
   </details>
 {/if}

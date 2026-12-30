@@ -3,12 +3,42 @@ import {
   initialWorkspaceSelection,
   projectSelection,
   defaultProviderModel,
+  providerModelGroups,
   providerModelSelection,
   resourceInWorkspace,
   teamSelection
 } from './workspace';
 
 describe('workspace helpers', () => {
+  it('keeps model capabilities when building grouped selector options', () => {
+    expect(
+      providerModelGroups([
+        {
+          provider_id: 'provider-1',
+          provider_type: 'openai',
+          name: 'Primary',
+          default: true,
+          models: [
+            {
+              name: 'gpt-4o',
+              capabilities: ['text', 'tool_calling']
+            }
+          ]
+        }
+      ])
+    ).toMatchObject([
+      {
+        options: [
+          {
+            value: 'gpt-4o',
+            label: 'gpt-4o',
+            capabilities: ['text', 'tool_calling']
+          }
+        ]
+      }
+    ]);
+  });
+
   it('uses the default available channel and skips empty channels', () => {
     const first = {
       provider_id: 'a',

@@ -8,8 +8,11 @@
     NotificationChannel,
     InspectionNotificationRule
   } from '../../lib/api';
+  import { scopeContains, scopeName, type ScopeChoice } from '../../lib/scope';
   export let target: InspectionNotificationRule['targets'][number];
   export let channels: NotificationChannel[];
+  export let scopes: ScopeChoice[] = [];
+  export let targetScopeId = '';
   export let index: number;
   export let remove: () => void;
   const roles = [
@@ -41,6 +44,9 @@
       'matrix',
       'pushbullet'
     ].includes(kind);
+  function channelScopeLabel(id: string | undefined) {
+    return id ? scopeName(scopes, id) : '未指定级别';
+  }
   let rawRecipients = target.recipients
     .filter((v) => !roles.some(([key]) => v === key))
     .join(', ');
@@ -109,8 +115,20 @@
         value={target.channel_id}
         on:change={(e) => selectChannel(String(e.detail))}
         options={channels
-          .filter((c) => c.status === 'active')
-          .map((c) => ({ value: c.id, label: c.name + ' · ' + c.kind }))}
+          .filter(
+            (c) =>
+              c.status === 'active' &&
+              (!scopes.length ||
+                !targetScopeId ||
+                scopeContains(scopes, c.scope_id, targetScopeId))
+          )
+          .map((c) => ({
+            value: c.id,
+            label: c.name + ' · ' + c.kind,
+            description: c.inherited
+              ? `继承自${channelScopeLabel(c.scope_id)}`
+              : `当前级别 · ${channelScopeLabel(c.scope_id)}`
+          }))}
         placeholder="选择通道"
       /></FormField
     >

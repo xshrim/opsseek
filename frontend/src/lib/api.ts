@@ -668,7 +668,7 @@ export interface InspectionDebugProgress {
   event?: Omit<InspectionEvent, 'trigger' | 'notification_status'> & {
     trigger: 'debug';
   };
-  report_markdown?: string;
+  content?: string;
   error_message?: string;
   error_code?: string;
 }
@@ -696,8 +696,11 @@ export interface InspectionRun {
     unchecked?: string[];
     result_level?: string;
   }[];
-  report_markdown?: string;
+  content?: string;
   unchecked?: string[];
+  evidence?: string;
+  knowledge?: string;
+  reason?: string;
   execution_ids?: string[];
   evidence_ids?: string[];
   target_states?: CheckTarget[];
@@ -730,6 +733,9 @@ export interface InspectionEvent {
   level: InspectionRun['result_level'];
   unchecked: string[];
   content: string;
+  evidence: string;
+  knowledge: string;
+  reason: string;
   notification_status:
     | 'unmatched'
     | 'skipped'
@@ -817,6 +823,7 @@ export interface InspectionNotificationRule {
   conditions: InspectionRuleCondition[];
   active_days: ('workday' | 'non_workday' | 'everyday' | 'specific_date')[];
   active_dates: string[];
+  active_ranges: { start: string; end: string }[];
   active_start?: string;
   active_end?: string;
   targets: {

@@ -265,7 +265,7 @@ func (r *Runtime) Execute(parent context.Context, request Request) (result Resul
 	}
 
 	stageCtx, endStage = executionTrace.Stage(ctx, "agent_execution")
-	if collecting && request.supportsCitations() {
+	if collecting && request.Purpose == PurposeDiagnosis {
 		request.Instruction = joinInstructions(request.Instruction, citationGuidance)
 	}
 	result, err = r.executeAgentAndFinalize(stageCtx, request, lifecycle, sink)

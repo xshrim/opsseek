@@ -373,7 +373,7 @@ func TestApplicationInquiryFollowUp(t *testing.T) {
 
 func TestAgentRunnerDynamicallyAddsNativeResourceToolsBetweenSteps(t *testing.T) {
 	modelClient := &dynamicContextModel{}
-	reader := fakeContextResourceReader{resources: map[string]ContextResource{"resource-1": {ID: "resource-1", ScopeID: "scope-1", Kind: "PostgreSQL"}}}
+	reader := fakeContextResourceReader{resources: map[string]ContextResource{"resource-1": {ID: "resource-1", ScopeID: "scope-1", Kind: "PostgreSQL", Name: "生产数据库"}}}
 	provider := fixedToolProvider{accessModeContextProvider: accessModeContextProvider{kinds: []string{"PostgreSQL"}, modes: []string{"direct"}}, value: "ok"}
 	resolver := ResourceContextResolver{Resources: reader, Providers: []ContextProvider{provider}, Authorize: func(context.Context, ContextResource) error { return nil }}
 	audit := &memoryToolCallStore{}
@@ -387,7 +387,29 @@ func TestAgentRunnerDynamicallyAddsNativeResourceToolsBetweenSteps(t *testing.T)
 	runtime := NewWithContext(NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
 		return ModelBuildResult{Client: modelClient, Capabilities: []string{"text", "tool_calling"}}, nil
 	}), resolver, gateway)
-	result, err := runtime.Execute(context.Background(), Request{ExecutionID: "dynamic-tools", ActorID: "actor-1", ScopeID: "scope-1", Task: "inspect", Context: ContextRequest{ResourceIDs: []string{"resource-1"}, DynamicResources: true}, Budget: Budget{MaxIterations: 4, MaxToolCalls: 1, MaxTokens: 2000, MaxOutputBytes: 4096}})
+	var phases []string
+	result, err := runtime.Execute(t.Context(), Request{
+		ExecutionID: "dynamic-tools", ActorID: "actor-1", ScopeID: "scope-1", Task: "inspect",
+		Context: ContextRequest{ResourceIDs: []string{"resource-1"}, DynamicResources: true},
+		Budget:  Budget{MaxIterations: 4, MaxToolCalls: 1, MaxTokens: 2000, MaxOutputBytes: 4096},
+		EventSink: func(event Event) error {
+			if event.Payload["tool"] != "load_resource_context" || (event.Type != "tool.requested" && event.Type != "tool.started") {
+				return nil
+			}
+			phases = append(phases, event.Type)
+			label, _ := json.Marshal(event.Payload["resource"])
+			args, _ := json.Marshal(event.Payload["arguments"])
+			if event.Payload["purpose"] != "加载生产数据库（PostgreSQL）" ||
+				string(label) != `{"kind":"PostgreSQL","name":"生产数据库","target":"target_1"}` ||
+				event.Type == "tool.requested" && string(args) != `{"targets":["target_1"]}` {
+				t.Errorf("load event: %+v", event.Payload)
+			}
+			return nil
+		},
+	})
+	if !slices.Equal(phases, []string{"tool.requested", "tool.started"}) {
+		t.Fatalf("load phases=%v err=%v", phases, err)
+	}
 	if err != nil || result.Output != "动态工具调用完成" {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}

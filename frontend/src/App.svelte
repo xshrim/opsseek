@@ -889,7 +889,8 @@
       | 'resource:create'
       | 'resource:update'
       | 'inspection:manage'
-      | 'inspection:execute',
+      | 'inspection:execute'
+      | 'notification:manage',
     platformAdmin: boolean,
     userId: string | undefined,
     roleList: RoleDefinition[],
@@ -930,6 +931,17 @@
     selectedScopeId,
     scopeChoices,
     'inspection:execute',
+    isPlatformAdmin,
+    currentUser?.id,
+    roles,
+    groups,
+    groupMembers,
+    bindings
+  );
+  $: notificationManageScopes = resourceScopeChoicesForPermission(
+    selectedScopeId,
+    scopeChoices,
+    'notification:manage',
     isPlatformAdmin,
     currentUser?.id,
     roles,
@@ -1552,6 +1564,8 @@
       {:else if view === 'notification'}
         {#if NotificationPage}<NotificationPage
             scopeId={selectedScopeId}
+            scopes={scopeChoices}
+            manageScopes={notificationManageScopes}
             onNotice={(message) => (notice = message)}
             onError={(message) => (errorMessage = message)}
           />{:else}<div class="page-loading" aria-busy="true">

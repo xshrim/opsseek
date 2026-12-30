@@ -802,8 +802,7 @@
     ];
   }
 
-  function modelCapabilityTooltip() {
-    const labels: Record<string, string> = {
+  const modelCapabilityLabels: Record<string, string> = {
       text: '文本',
       stream: '流式',
       tool_calling: '工具调用',
@@ -812,18 +811,28 @@
       audio: '音频',
       vision: '视觉',
       structured_output: '结构化输出'
-    };
+  };
+
+  function modelCapabilityTooltipFor(tags: unknown) {
+    const values = Array.isArray(tags)
+      ? tags.map(String).filter(Boolean)
+      : [];
+    return values.length
+      ? `模型能力：${values.map((tag) => modelCapabilityLabels[tag] ?? tag).join('、')}`
+      : '';
+  }
+
+  function modelCapabilityTooltip() {
     const provider = diagnosisAvailableProviders.find(
       (item) => item.provider_id === selectedProviderId
     );
     const model = provider?.models.find(
       (item) => String(item.name ?? '') === String(llmModelName ?? '')
     );
-    const tags: string[] =
-      model?.capabilities ?? selectedDiagnosisModel?.capabilities ?? [];
-    return tags.length
-      ? `模型能力：${tags.map((tag) => labels[tag] ?? tag).join('、')}`
-      : '模型能力：未声明';
+    const tags = [model?.capabilities, selectedDiagnosisModel?.capabilities].find(
+      (value) => Array.isArray(value) && value.length > 0
+    );
+    return modelCapabilityTooltipFor(tags);
   }
 
   function handleDiagnosisComposerKeydown(event: KeyboardEvent) {
@@ -1395,7 +1404,15 @@
     );
   }
 
-  $: modelGroups = providerModelGroups(diagnosisAvailableProviders);
+  $: modelGroups = providerModelGroups(diagnosisAvailableProviders).map(
+    (group) => ({
+      ...group,
+      options: group.options.map((option) => ({
+        ...option,
+        tooltip: modelCapabilityTooltipFor(option.capabilities) || undefined
+      }))
+    })
+  );
 
   $: diagnosisAvailableModelCount = diagnosisAvailableProviders.reduce(
     (count, provider) => count + provider.models.length,

@@ -181,13 +181,13 @@ it('defers evidence and Markdown until a report is opened and reuses its directo
                 trigger: 'schedule',
                 executor_name: '任务编辑者',
                 execution_ids: ['a'],
-                report_markdown: '**report**'
+                content: '**report**'
               },
               {
                 ...run('2', 'succeeded'),
                 executor_name: '手动操作人',
                 execution_ids: ['b'],
-                report_markdown: 'second'
+                content: 'second'
               }
             ]
           : [];
@@ -231,13 +231,19 @@ it('defers evidence and Markdown until a report is opened and reuses its directo
       'env=prod'
     );
     for (const row of [headers, cells]) {
-      expect(row.at(-2)?.getAttribute('style')).toContain('text-align: right');
+      expect(row.at(-2)?.getAttribute('style')).toContain('text-align: center');
       expect(row.at(-1)?.getAttribute('style')).toContain('text-align: center');
     }
     target
       .querySelector<HTMLButtonElement>('[aria-label="展开 Demo"]')
       ?.click();
     await vi.waitFor(() => expect(target.textContent).toContain('已加载 2 条'));
+    expect(target.textContent).toContain('任务描述');
+    expect(target.textContent).toContain('所属级别');
+    expect(target.textContent).toContain('执行预算');
+    expect(target.textContent!.indexOf('任务描述')).toBeLessThan(
+      target.textContent!.indexOf('执行历史')
+    );
     expect(target.textContent).toContain('自动巡检 · 执行人 任务编辑者');
     expect(target.textContent).toContain('手动触发 · 执行人 手动操作人');
     expect(calls).toEqual([]);
@@ -253,7 +259,7 @@ it('defers evidence and Markdown until a report is opened and reuses its directo
         target.querySelector('.inspection-report strong')?.textContent
       ).toBe('report')
     );
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(0);
     summaries.find((el) => el.textContent === '执行证据')?.click();
     await tick();
     await vi.waitFor(() =>

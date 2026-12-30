@@ -88,7 +88,13 @@ export function providerModelGroups(providers: ProviderAvailability[]) {
     value: provider.provider_id,
     label: provider.name,
     icon: providerBrandIconValue(provider.provider_type),
-    options: provider.models.map(({ name }) => ({ value: name, label: name }))
+    options: provider.models.map((model) => ({
+      value: model.name,
+      label: model.name,
+      capabilities: Array.isArray(model.capabilities)
+        ? model.capabilities.map(String).filter(Boolean)
+        : []
+    }))
   }));
 }
 

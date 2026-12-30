@@ -306,10 +306,10 @@
                 : progress?.error_message || status)}
           </p>
         {/if}
-        {#if progress?.report_markdown}
+        {#if progress?.content}
           <h3>{failed ? '部分报告' : '巡检报告'}</h3>
           <div class="diagnosis-markdown">
-            {@html renderDiagnosisMarkdown(progress.report_markdown)}
+            {@html renderDiagnosisMarkdown(progress.content)}
           </div>
         {/if}
       </div>

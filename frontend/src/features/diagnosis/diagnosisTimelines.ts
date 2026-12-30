@@ -1,4 +1,5 @@
 import { currentDiagnosisEvents } from './diagnosisSession';
+import { resourceContextDisplay } from '../../lib/resourceContextDisplay';
 import { appendSkillAction, createSkillActions } from './diagnosisSkillActions';
 import type {
   DiagnosisEvent,
@@ -292,6 +293,8 @@ export function diagnosisEvidenceTimeline(
     }
     if (Object.prototype.hasOwnProperty.call(payload, 'arguments'))
       item.input = jsonText(payload.arguments);
+    const resource = resourceContextDisplay(item.tool, payload);
+    if (resource) item.input = jsonText(resource.input);
     if (lifecycle === 'tool.requested') item.status = '等待执行';
     if (lifecycle === 'tool.started') item.status = '执行中';
     if (lifecycle === 'tool.completed' || lifecycle === 'tool.failed') {
@@ -571,6 +574,11 @@ export function diagnosisAnswerView(
       action.purpose = detail.purpose.trim();
     if (detail.arguments !== undefined)
       action.input = detailText(detail.arguments);
+    const resource = resourceContextDisplay(action.tool, detail);
+    if (resource) {
+      action.purpose = resource.purpose;
+      action.input = detailText(resource.input);
+    }
     if (lifecycle === 'tool.started') {
       action.startedAt = at;
       action.status = '执行中';

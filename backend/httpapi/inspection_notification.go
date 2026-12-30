@@ -34,15 +34,16 @@ type channelRequest struct {
 	RateLimitPerMinute int               `json:"rate_limit_per_minute"`
 }
 type notificationRuleRequest struct {
-	ScopeID     string                          `json:"scope_id"`
-	Name        string                          `json:"name"`
-	Status      string                          `json:"status"`
-	Conditions  []inspection.RuleCondition      `json:"conditions"`
-	ActiveDays  []string                        `json:"active_days"`
-	ActiveDates []string                        `json:"active_dates"`
-	ActiveStart string                          `json:"active_start"`
-	ActiveEnd   string                          `json:"active_end"`
-	Targets     []inspection.NotificationTarget `json:"targets"`
+	ScopeID      string                             `json:"scope_id"`
+	Name         string                             `json:"name"`
+	Status       string                             `json:"status"`
+	Conditions   []inspection.RuleCondition         `json:"conditions"`
+	ActiveDays   []string                           `json:"active_days"`
+	ActiveDates  []string                           `json:"active_dates"`
+	ActiveRanges []inspection.NotificationTimeRange `json:"active_ranges"`
+	ActiveStart  string                             `json:"active_start"`
+	ActiveEnd    string                             `json:"active_end"`
+	Targets      []inspection.NotificationTarget    `json:"targets"`
 }
 
 func (h inspectionHandler) listChannels(w http.ResponseWriter, r *http.Request) {
@@ -153,7 +154,7 @@ func (h inspectionHandler) createNotificationRule(w http.ResponseWriter, r *http
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.service.CreateNotificationRule(r.Context(), inspection.NotificationRule{ScopeID: body.ScopeID, Name: body.Name, Status: body.Status, Conditions: body.Conditions, ActiveDays: body.ActiveDays, ActiveDates: body.ActiveDates, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd, Targets: body.Targets})
+	item, err := h.service.CreateNotificationRule(r.Context(), inspection.NotificationRule{ScopeID: body.ScopeID, Name: body.Name, Status: body.Status, Conditions: body.Conditions, ActiveDays: body.ActiveDays, ActiveDates: body.ActiveDates, ActiveRanges: body.ActiveRanges, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd, Targets: body.Targets})
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return

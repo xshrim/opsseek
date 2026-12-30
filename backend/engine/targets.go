@@ -20,6 +20,7 @@ var (
 
 type executionTarget struct {
 	key, resourceID string
+	name, kind      string
 	TargetBinding
 }
 
@@ -73,6 +74,35 @@ func (r *TargetRegistry) lookup(key string) (executionTarget, error) {
 		return executionTarget{}, ErrUnknownTarget
 	}
 	return r.ordered[index], nil
+}
+
+// Save only the display fields from the authorized target summary. The model
+// still passes the original key and never supplies these labels itself.
+func (r *TargetRegistry) rememberLabel(key string, item ContextResource) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if i, ok := r.byKey[key]; ok && r.ordered[i].resourceID == item.ID {
+		r.ordered[i].name, r.ordered[i].kind = item.Name, item.Kind
+	}
+}
+
+func (r *TargetRegistry) describeLoad(args, payload map[string]any) {
+	if r == nil {
+		return
+	}
+	key, err := singleTarget(args)
+	if err != nil {
+		return
+	}
+	t, err := r.lookup(key)
+	if err != nil || t.name == "" || t.kind == "" {
+		return
+	}
+	payload["resource"] = map[string]string{"target": key, "name": t.name, "kind": t.kind}
+	payload["purpose"] = fmt.Sprintf("加载%s（%s）", t.name, t.kind)
 }
 
 func (r *TargetRegistry) Subset(keys []string) (*TargetRegistry, error) {
@@ -173,6 +203,7 @@ func (request *Request) targetSummary(page []executionTarget, items []ContextRes
 		item, ok := byID[t.resourceID]
 		var caps targetCapabilities
 		if ok {
+			request.Context.Targets.rememberLabel(t.key, item)
 			info["name"], info["kind"], info["status"] = item.Name, item.Kind, item.Status
 			if item.Status != "disabled" {
 				var cached bool
@@ -402,6 +433,7 @@ func (r *Runtime) setupDynamicContext(ctx context.Context, request *Request) (fu
 			cfg.coverage.loaded(key, len(resolved.Tools) > 0)
 		}
 		item := resolved.Resources[0]
+		registry.rememberLabel(key, item)
 		return ToolResult{Output: map[string]any{"targets": []string{key}, "resource": map[string]string{"name": item.Name, "kind": item.Kind}, "tool_count": len(resolved.Tools), "facts": summarizeObservation(resolved.Facts)}}, nil
 	}})
 	return active.close, nil

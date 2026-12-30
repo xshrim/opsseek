@@ -584,10 +584,10 @@ it('allows actions and bulk selection only on authorized inherited resources', a
   expect(managed.textContent).toContain('可管理');
   expect(
     readonly.querySelectorAll('.resource-row-actions button:disabled')
-  ).toHaveLength(3);
+  ).toHaveLength(2);
   expect(
     managed.querySelectorAll('.resource-row-actions button:enabled')
-  ).toHaveLength(3);
+  ).toHaveLength(2);
   expect(readonly.querySelector('input[type=checkbox]:disabled')).toBeTruthy();
   click('thead input[type=checkbox]');
   expect(readonly.querySelector('input:checked')).toBeNull();

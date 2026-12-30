@@ -329,9 +329,11 @@
           >
         {:else if column.key === 'actions'}
           {#if item.tid}<button
-              class="quiet-button locate-task"
+              class="icon-button locate-task"
+              aria-label={`查看任务 ${item.task}`}
+              data-tooltip="查看任务"
               on:click={() => onTask(item.tid, item.task)}
-              >查看任务<ArrowUpRight size={13} /></button
+              ><ArrowUpRight size={15} /></button
             >{:else}任务已删除{/if}
         {/if}
       </svelte:fragment>
@@ -374,6 +376,11 @@
             <div class="diagnosis-markdown">
               {@html renderDiagnosisMarkdown(item.content)}
             </div>
+            {#each [['分级依据', item.reason], ['证据摘要', item.evidence], ['知识摘要', item.knowledge]] as [title, value]}
+              {#if value}<details>
+                  <summary>{title}</summary>{value}
+                </details>{/if}
+            {/each}
             {#if item.unchecked.length}<strong>未核实项</strong>
               <ul>
                 {#each item.unchecked as entry}<li>{entry}</li>{/each}

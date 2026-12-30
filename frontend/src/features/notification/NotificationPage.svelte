@@ -7,21 +7,23 @@
   import DeleteConfirmationDialog from '../../components/DeleteConfirmationDialog.svelte';
   import { deleteSelected } from '../../lib/deleteSelected';
   import NotificationChannelFields from './NotificationChannelFields.svelte';
+  import NotificationScheduleFields from './NotificationScheduleFields.svelte';
   import NotificationTargetEditor from './NotificationTargetEditor.svelte';
   import TextInput from '../../components/TextInput.svelte';
   import SearchInput from '../../components/SearchInput.svelte';
   import ExpandableTable from '../../components/ExpandableTable.svelte';
   import Pagination from '../../components/Pagination.svelte';
   import LoadMore from '../../components/LoadMore.svelte';
+  import Switch from '../../components/Switch.svelte';
+  import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
   import { pageSizePreference } from '../../lib/paginationPreferences';
   import {
     AlertTriangle,
     Bell,
+    Copy,
     ChevronDown,
     ChevronRight,
     Pencil,
-    Power,
-    PowerOff,
     Plus,
     RefreshCw,
     Send,
@@ -37,8 +39,11 @@
     type NotificationProvider
   } from '../../lib/api';
   import { errorMessage as formatErrorMessage } from '../../lib/errorMessage';
+  import { scopeName, scopeType, type ScopeChoice } from '../../lib/scope';
 
   export let scopeId = '';
+  export let scopes: ScopeChoice[] = [];
+  export let manageScopes: ScopeChoice[] = [];
   export let onNotice: (message: string) => void = () => {};
   export let onError: (message: string) => void = () => {};
 
@@ -66,16 +71,17 @@
   let channelKind = '';
   let channelRateLimit = 30;
   let channelConfig: Record<string, string> = {};
+  let channelScopeId = '';
   let rules: InspectionNotificationRule[] = [];
   let ruleQuery = '';
   let editingRuleId = '';
+  let ruleScopeId = '';
   let ruleName = '';
   let ruleConditions: InspectionRuleCondition[] = [];
 
-  let ruleActiveStart = '';
-  let ruleActiveEnd = '';
   let ruleActiveDays: InspectionNotificationRule['active_days'] = ['everyday'];
-  let ruleActiveDatesText = '';
+  let ruleActiveDates: string[] = [];
+  let ruleActiveRanges: NonNullable<InspectionNotificationRule['active_ranges']> = [];
 
   const defaultSubject = 'OpsSeek 巡检 · {{.task}} · {{.level}}';
   const defaultBody =
@@ -138,6 +144,30 @@
     (channel) => channel.status === 'active'
   ).length;
   $: activeRuleCount = rules.filter((rule) => rule.status === 'active').length;
+  $: ownerOptions = manageScopes.map((item) => ({
+    value: item.id,
+    label: `${scopeType(scopes, item.id) === 'platform' ? '平台' : scopeType(scopes, item.id) === 'team' ? '团队' : '项目'} · ${item.name}`,
+    description: scopePath(item.id)
+  }));
+
+  function scopePath(id: string) {
+    const path: string[] = [];
+    for (
+      let item = scopes.find((scope) => scope.id === id);
+      item;
+      item = scopes.find((scope) => scope.id === item?.parentId)
+    )
+      path.unshift(item.name);
+    return path.join(' / ');
+  }
+
+  function scopeLabel(id: string | undefined) {
+    if (!id) return '未指定级别';
+    const type = scopeType(scopes, id);
+    const label =
+      type === 'platform' ? '平台' : type === 'team' ? '团队' : '项目';
+    return `${label} · ${scopeName(scopes, id)}`;
+  }
 
   $: if (scopeId && scopeId !== loadedScopeId) {
     loadedScopeId = scopeId;
@@ -183,6 +213,7 @@
   let editingChannelId = '';
   function openChannel(channel?: NotificationChannel) {
     editingChannelId = channel?.id ?? '';
+    channelScopeId = channel?.scope_id ?? scopeId;
     channelName = channel?.name ?? '';
     channelKind =
       channel?.kind ?? providers.find((p) => p.supported)?.kind ?? '';
@@ -192,19 +223,25 @@
       if (f.secret) delete channelConfig[f.name];
     channelDialogOpen = true;
   }
+  function copyChannel(channel: NotificationChannel) {
+    openChannel(channel);
+    editingChannelId = '';
+    channelScopeId = scopeId;
+    channelName = `${channel.name}（副本）`;
+  }
   async function saveChannel(status: 'active' | 'disabled' = 'active') {
     busyAction = 'create';
     try {
       if (editingChannelId) {
         await api.updateConfiguredNotificationChannel(editingChannelId, {
-          scope_id: scopeId,
+          scope_id: channelScopeId,
           name: channelName.trim(),
           config: channelConfig,
           rate_limit_per_minute: channelRateLimit
         });
       } else
         await api.createConfiguredNotificationChannel({
-          scope_id: scopeId,
+          scope_id: channelScopeId,
           name: channelName.trim(),
           kind: channelKind,
           config: channelConfig,
@@ -236,7 +273,7 @@
       const updated = await api.updateConfiguredNotificationChannel(
         channel.id,
         {
-          scope_id: scopeId,
+          scope_id: channel.scope_id,
           status
         }
       );
@@ -254,7 +291,7 @@
   async function testChannel(channel: NotificationChannel) {
     busyAction = `test-${channel.id}`;
     try {
-      await api.testConfiguredNotificationChannel(channel.id, scopeId);
+      await api.testConfiguredNotificationChannel(channel.id, channel.scope_id);
       onNotice(`已向「${channel.name}」发送测试通知。`);
     } catch (error) {
       onError(describeError(error, '测试通知通道失败'));
@@ -266,7 +303,10 @@
   async function deleteChannel(channel: NotificationChannel) {
     busyAction = `delete-${channel.id}`;
     try {
-      await api.deleteConfiguredNotificationChannel(channel.id, scopeId);
+      await api.deleteConfiguredNotificationChannel(
+        channel.id,
+        channel.scope_id
+      );
       channels = channels.filter((item) => item.id !== channel.id);
       onNotice(`通知通道「${channel.name}」已删除。`);
     } catch (error) {
@@ -315,40 +355,47 @@
   }
   function resetRule() {
     editingRuleId = '';
+    ruleScopeId = scopeId;
     ruleName = '';
     ruleConditions = [];
 
-    ruleActiveStart = '';
-    ruleActiveEnd = '';
     ruleActiveDays = ['everyday'];
-    ruleActiveDatesText = '';
+    ruleActiveDates = [];
+    ruleActiveRanges = [];
     ruleTargets = [];
   }
   function editRule(rule: InspectionNotificationRule) {
     editingRuleId = rule.id;
+    ruleScopeId = rule.scope_id;
     ruleName = rule.name;
     ruleConditions = rule.conditions.map((condition) => ({
       ...condition,
       values: [...condition.values]
     }));
 
-    ruleActiveStart = rule.active_start ?? '';
-    ruleActiveEnd = rule.active_end ?? '';
     ruleActiveDays = [...(rule.active_days ?? [])];
-    ruleActiveDatesText = (rule.active_dates ?? []).join(', ');
+    ruleActiveDates = [...(rule.active_dates ?? [])];
+    ruleActiveRanges = (rule.active_ranges ?? []).map((item) => ({ ...item }));
     ruleTargets = rule.targets.map((item) => ({
       ...item,
       recipients: [...item.recipients]
     }));
     ruleDialogOpen = true;
   }
-  const ruleColumns = [
+
+  function copyRule(rule: InspectionNotificationRule) {
+    editRule(rule);
+    editingRuleId = '';
+    ruleScopeId = scopeId;
+    ruleName = `${rule.name}（副本）`;
+  }
+  const ruleColumns: ReadonlyTableColumn[] = [
     { key: 'name', label: '规则名称' },
     { key: 'conditions', label: '匹配条件' },
     { key: 'time', label: '生效时段' },
     { key: 'channels', label: '通知通道' },
-    { key: 'status', label: '状态' },
-    { key: 'actions', label: '操作', width: '110px' }
+    { key: 'status', label: '状态', width: '72px', align: 'center' },
+    { key: 'actions', label: '操作', width: '110px', align: 'center' }
   ];
   function conditionText(condition: InspectionRuleCondition) {
     const field =
@@ -506,18 +553,14 @@
     busyAction = 'rule';
     try {
       const body = {
-        scope_id: scopeId,
+        scope_id: ruleScopeId,
         name: ruleName.trim(),
         status,
         conditions: ruleConditions,
 
         active_days: ruleActiveDays,
-        active_dates: ruleActiveDatesText
-          .split(',')
-          .map((value) => value.trim())
-          .filter(Boolean),
-        active_start: ruleActiveStart,
-        active_end: ruleActiveEnd,
+        active_dates: ruleActiveDates,
+        active_ranges: ruleActiveRanges,
         targets: ruleTargets
       };
       const saved = editingRuleId
@@ -526,7 +569,7 @@
               rules.find((r) => r.id === editingRuleId) ?? {},
               body
             ),
-            scope_id: scopeId
+            scope_id: ruleScopeId
           })
         : await api.createInspectionNotificationRule(body);
       rules = [saved, ...rules.filter((rule) => rule.id !== saved.id)];
@@ -548,7 +591,7 @@
     busyAction = `rule-status-${rule.id}`;
     try {
       const updated = await api.updateInspectionNotificationRule(rule.id, {
-        scope_id: scopeId,
+        scope_id: rule.scope_id,
         status
       });
       rules = rules.map((item) => (item.id === updated.id ? updated : item));
@@ -563,7 +606,7 @@
   async function deleteRule(rule: InspectionNotificationRule) {
     busyAction = `rule-${rule.id}`;
     try {
-      await api.deleteInspectionNotificationRule(rule.id, scopeId);
+      await api.deleteInspectionNotificationRule(rule.id, rule.scope_id);
       rules = rules.filter((item) => item.id !== rule.id);
       void loadRulePage();
       if (editingRuleId === rule.id) resetRule();
@@ -588,7 +631,7 @@
     try {
       const { removed, failedIds, failure } = await deleteSelected(
         targets,
-        (rule) => api.deleteInspectionNotificationRule(rule.id, scopeId),
+        (rule) => api.deleteInspectionNotificationRule(rule.id, rule.scope_id),
         describeError
       );
       if (targets !== ruleDeleteTargets) return;
@@ -609,634 +652,645 @@
 </script>
 
 <section class="notification-page">
-  <section class="notification-summary summary-grid" aria-label="通知统计">
-    <article>
-      <span>通知通道</span>
-      <strong>{channels.length}</strong>
-      <small>已配置通道</small>
-    </article>
-    <article>
-      <span>通知规则</span>
-      <strong>{ruleTotal}</strong>
-      <small>当前范围规则</small>
-    </article>
-    <article>
-      <span>启用通道</span>
-      <strong>{activeChannelCount}</strong>
-      <small>当前范围启用</small>
-    </article>
-    <article>
-      <span>生效规则</span>
-      <strong>{activeRuleCount}</strong>
-      <small>当前页生效</small>
-    </article>
-  </section>
-  <div class="notification-workspace">
-    <section class="panel notification-channel-panel">
-      <div class="panel-heading notification-heading">
-        <div class="notification-heading-copy">
-          <h2>通道 <small>CHANNELS</small></h2>
-          <p>{visibleChannels.length} 个通道</p>
-        </div>
-        <SearchInput
-          className="notification-list-search"
-          bind:value={channelQuery}
-          width="100%"
-          height="32px"
-          placeholder="搜索"
-          ariaLabel="搜索通知通道"
-        />
-        <div class="notification-heading-actions">
-          <button
-            class="icon-button"
-            type="button"
-            disabled={loading}
-            on:click={() => loadChannels()}
-            aria-label="刷新通知通道"
-            data-tooltip="刷新通知通道"
-            ><RefreshCw size={15} class={loading ? 'spin' : ''} /></button
-          >
-          <button
-            class="icon-button"
-            type="button"
-            on:click={() => openChannel()}
-            aria-label="新增通道"
-            data-tooltip="新增通道"><Plus size={17} /></button
-          >
-        </div>
-      </div>
-      {#if loadError}
-        <div class="notification-error" role="alert">
-          <AlertTriangle size={15} />{loadError}<button
-            class="quiet-button"
-            type="button"
-            on:click={() => void loadChannels()}>重试</button
-          >
-        </div>
-      {:else if loading && !channels.length}
-        <div class="notification-state">
-          <RefreshCw class="spin" size={22} /><span>正在读取通知通道。</span>
-        </div>
-      {:else}
-        <div class="channel-list compact-scrollbar">
-          {#each visibleChannels as channel (channel.id)}
-            <article class="channel-row">
-              <span class="channel-icon"><Bell size={17} /></span>
-              <div class="channel-main">
-                <strong>{channel.name}</strong><span
-                  >{channel.kind} · {channel.rate_limit_per_minute} / 分钟 · {channel.inherited
-                    ? '继承通道'
-                    : '当前范围及下级范围'}</span
-                >
-              </div>
-              <span
-                class:disabled={channel.status !== 'active'}
-                class="channel-status"
-                >{channel.status === 'active' ? '启用' : '停用'}</span
-              >
-              <div class="inline-actions">
-                {#if !channel.inherited}<button
-                    type="button"
-                    class="quiet-button"
-                    disabled={!!busyAction}
-                    aria-label={`编辑通道 ${channel.name}`}
-                    data-tooltip="编辑通道"
-                    on:click={() => openChannel(channel)}
-                    ><Pencil size={14} /></button
-                  >{/if}
-                <button
-                  class="quiet-button"
-                  type="button"
-                  disabled={busyAction !== '' || channel.inherited}
-                  on:click={() => void toggleChannel(channel)}
-                  data-tooltip={channel.status === 'active'
-                    ? '停用通道'
-                    : '启用通道'}
-                  aria-label={channel.status === 'active'
-                    ? '停用通道'
-                    : '启用通道'}
-                  ><svelte:component
-                    this={channel.status === 'active' ? PowerOff : Power}
-                    size={14}
-                  /></button
-                ><button
-                  class="quiet-button"
-                  type="button"
-                  disabled={busyAction !== '' || channel.status !== 'active'}
-                  on:click={() => testChannel(channel)}
-                  ><Send size={14} />测试</button
-                >
-                {#if !channel.inherited}<button
-                    class="quiet-button danger"
-                    type="button"
-                    disabled={busyAction !== ''}
-                    on:click={() => deleteChannel(channel)}
-                    aria-label={`删除 ${channel.name}`}
-                    ><Trash2 size={14} /></button
-                  >{/if}
-              </div>
-            </article>
-          {:else}
-            <EmptyState className="empty-state"
-              >{channelTerms.length
-                ? '没有匹配的通知通道。'
-                : '当前范围还没有通知通道。'}</EmptyState
-            >
-          {/each}
-        </div>
-      {/if}
+    <section class="notification-summary summary-grid" aria-label="通知统计">
+      <article>
+        <span>通知通道</span>
+        <strong>{channels.length}</strong>
+        <small>已配置通道</small>
+      </article>
+      <article>
+        <span>通知规则</span>
+        <strong>{ruleTotal}</strong>
+        <small>当前范围规则</small>
+      </article>
+      <article>
+        <span>启用通道</span>
+        <strong>{activeChannelCount}</strong>
+        <small>当前范围启用</small>
+      </article>
+      <article>
+        <span>生效规则</span>
+        <strong>{activeRuleCount}</strong>
+        <small>当前页生效</small>
+      </article>
     </section>
-
-    {#if ruleDialogOpen}<ModalDialog
-        title={editingRuleId ? '编辑规则' : '新增规则'}
-        description="配置匹配条件、生效时段与通知目标。"
-        confirmLabel={editingRuleId ? '保存' : '创建'}
-        confirmForm="notification-rule-form"
-        size="wide"
-        busy={busyAction !== ''}
-        confirmDisabled={!ruleName.trim() || ruleChannelIds.length === 0}
-        onCancel={() => {
-          resetRule();
-          ruleDialogOpen = false;
-        }}
-        ><svelte:fragment slot="actions"
-          ><button
-            class="secondary"
-            type="button"
-            disabled={busyAction !== '' ||
-              !ruleName.trim() ||
-              ruleChannelIds.length === 0}
-            on:click={() => void saveRule('disabled')}>暂存</button
-          ></svelte:fragment
-        >
-        <form
-          id="notification-rule-form"
-          class="stack-form"
-          on:submit|preventDefault={() => saveRule()}
-        >
-          <div class="form-grid">
-            <FormField label="规则名称" required
-              ><TextInput
-                bind:value={ruleName}
-                required
-                maxlength={120}
-              /></FormField
+    <div class="notification-workspace">
+      <section class="panel notification-channel-panel">
+        <div class="panel-heading notification-heading">
+          <div class="notification-heading-copy">
+            <h2>通道 <small>CHANNELS</small></h2>
+            <p>{visibleChannels.length} 个通道</p>
+          </div>
+          <SearchInput
+            className="notification-list-search"
+            bind:value={channelQuery}
+            width="100%"
+            height="32px"
+            placeholder="搜索"
+            ariaLabel="搜索通知通道"
+          />
+          <div class="notification-heading-actions">
+            <button
+              class="icon-button"
+              type="button"
+              disabled={loading}
+              on:click={() => loadChannels()}
+              aria-label="刷新通知通道"
+              data-tooltip="刷新通知通道"
+              ><RefreshCw size={15} class={loading ? 'spin' : ''} /></button
+            >
+            <button
+              class="icon-button"
+              type="button"
+              on:click={() => openChannel()}
+              aria-label="新增通道"
+              data-tooltip="新增通道"><Plus size={17} /></button
             >
           </div>
-          <fieldset>
-            <legend>
-              匹配条件
-              <small
-                class="notification-legend-note"
-                aria-label="不添加条件时，规则会匹配当前范围及其子范围内所有成功的定时巡检事件。"
-                data-tooltip="不添加条件时，规则会匹配当前范围及其子范围内所有成功的定时巡检事件。"
-              ></small>
-            </legend>
-            <div class="rule-conditions">
-              {#each ruleConditions as condition, index}
-                <div class="rule-condition">
-                  {#if index > 0}<DropdownSelect
-                      value={condition.join_with_previous ?? 'all'}
-                      on:change={(event) =>
-                        updateCondition(index, {
-                          join_with_previous: eventValue(event) as 'all' | 'any'
-                        })}
-                      options={[
-                        { value: 'all', label: '且' },
-                        { value: 'any', label: '或' }
-                      ]}
-                      ariaLabel="与上一条件的关系"
-                    />{:else}<span class="condition-first-spacer"></span>{/if}
-                  <DropdownSelect
-                    value={condition.field}
-                    on:change={(event) =>
-                      updateCondition(index, {
-                        field: eventValue(
-                          event
-                        ) as InspectionRuleCondition['field'],
-                        label_key: '',
-                        values: [],
-                        operator: 'equals',
-                        value_match: 'any'
-                      })}
-                    options={fieldOptions.filter(
-                      ({ value }) => !['status', 'trigger'].includes(value)
-                    )}
-                    ariaLabel="条件字段"
-                  />
-                  {#if condition.field === 'labels'}<TextInput
-                      value={condition.label_key ?? ''}
-                      on:input={(event) =>
-                        updateCondition(index, {
-                          label_key: eventValue(event)
-                        })}
-                      placeholder="标签键（可选）"
-                      ariaLabel="标签键"
-                    />{/if}
-                  <DropdownSelect
-                    value={condition.operator}
-                    on:change={(event) =>
-                      setConditionOperator(
-                        index,
-                        eventValue(event) as InspectionRuleCondition['operator']
-                      )}
-                    options={condition.field === 'duration'
-                      ? durationOperators
-                      : textOperators}
-                    ariaLabel="条件运算符"
-                  />
-                  <TextInput
-                    value={condition.values.join(', ')}
-                    on:input={(event) =>
-                      updateCondition(index, {
-                        values: eventValue(event)
-                          .split(',')
-                          .map((value: string) => value.trim())
-                          .filter(Boolean)
-                      })}
-                    placeholder={examples[condition.field] ??
-                      '多个值以逗号分隔'}
-                    ariaLabel="条件值"
-                  />
-                  <DropdownSelect
-                    value={condition.value_match}
-                    on:change={(event) =>
-                      updateCondition(index, {
-                        value_match: eventValue(event) as 'all' | 'any'
-                      })}
-                    options={[
-                      { value: 'any', label: '任一值' },
-                      { value: 'all', label: '全部值' }
-                    ]}
-                    ariaLabel="条件值关系"
-                  />
-                  <button
-                    class="quiet-button danger"
-                    type="button"
-                    aria-label="移除条件"
-                    on:click={() =>
-                      (ruleConditions = ruleConditions.filter(
-                        (_, current) => current !== index
-                      ))}><X size={14} /></button
-                  >
-                </div>
-              {/each}
-            </div>
-            <button
+        </div>
+        {#if loadError}
+          <div class="notification-error" role="alert">
+            <AlertTriangle size={15} />{loadError}<button
               class="quiet-button"
               type="button"
-              on:click={() =>
-                (ruleConditions = [...ruleConditions, newCondition()])}
-              ><Plus size={14} />添加条件</button
+              on:click={() => void loadChannels()}>重试</button
             >
-          </fieldset>
-          <fieldset>
-            <legend>
-              生效时段
-              <small
-                class="notification-legend-note"
-                aria-label="按运行环境时区判断；工作日为周一至周五，非工作日为周末。指定日期需填写日期，只在填写的日期生效。留空时间表示全天，结束早于开始时表示跨越午夜。"
-                data-tooltip="按运行环境时区判断；工作日为周一至周五，非工作日为周末。指定日期需填写日期，只在填写的日期生效。留空时间表示全天，结束早于开始时表示跨越午夜。"
-              ></small>
-            </legend>
-            <div class="day-options">
-              {#each [['everyday', '每天'], ['workday', '工作日'], ['non_workday', '周末'], ['specific_date', '指定日期']] as [value, label]}<label
-                  class="check-row"
-                  ><input
-                    type="checkbox"
-                    checked={ruleActiveDays.includes(
-                      value as (typeof ruleActiveDays)[number]
-                    )}
-                    on:change={() =>
-                      (ruleActiveDays = ruleActiveDays.includes(
-                        value as (typeof ruleActiveDays)[number]
-                      )
-                        ? ruleActiveDays.filter((item) => item !== value)
-                        : [
-                            ...ruleActiveDays,
-                            value as (typeof ruleActiveDays)[number]
-                          ])}
-                  />{label}</label
-                >{/each}
+          </div>
+        {:else if loading && !channels.length}
+          <div class="notification-state">
+            <RefreshCw class="spin" size={22} /><span>正在读取通知通道。</span>
+          </div>
+        {:else}
+          <div class="channel-list compact-scrollbar">
+            {#each visibleChannels as channel (channel.id)}
+              <article class="channel-row">
+                <span class="channel-icon"><Bell size={17} /></span>
+                <div class="channel-main">
+                  <strong>{channel.name}</strong><span
+                    >{channel.kind} · {channel.rate_limit_per_minute} / 分钟 · {channel.inherited
+                      ? '继承通道'
+                      : '当前范围及下级范围'}</span
+                  ><small
+                    >{channel.inherited ? '继承自 ' : ''}{scopeLabel(
+                      channel.scope_id
+                    )}</small
+                  >
+                </div>
+                <Switch
+                  checked={channel.status === 'active'}
+                  disabled={!!busyAction || channel.inherited}
+                  ariaLabel={channel.status === 'active'
+                    ? `停用通道 ${channel.name}`
+                    : `启用通道 ${channel.name}`}
+                  tooltip={channel.status === 'active'
+                    ? '停用通道'
+                    : '启用通道'}
+                  on:change={() => void toggleChannel(channel)}
+                />
+                <div class="inline-actions">
+                  {#if !channel.inherited}<button
+                      type="button"
+                      class="icon-button edit-action"
+                      disabled={!!busyAction}
+                      aria-label={`编辑通道 ${channel.name}`}
+                      data-tooltip="编辑通道"
+                      on:click={() => openChannel(channel)}
+                      ><Pencil size={15} /></button
+                    >{/if}
+                  <button
+                    class="icon-button"
+                    type="button"
+                    disabled={busyAction !== '' ||
+                      channel.status !== 'active' ||
+                      channel.inherited}
+                    on:click={() => testChannel(channel)}
+                    data-tooltip="测试通道"
+                    aria-label={`测试通道 ${channel.name}`}
+                    ><Send size={15} /></button
+                  >
+                  {#if channel.inherited}<button
+                      class="icon-button"
+                      type="button"
+                      disabled={busyAction !== ''}
+                      on:click={() => copyChannel(channel)}
+                      data-tooltip="复制到当前级别"
+                      aria-label={`复制通道 ${channel.name} 到当前级别`}
+                      ><Copy size={15} /></button
+                    >{/if}
+                  {#if !channel.inherited}<button
+                      class="icon-button danger-action delete-action"
+                      type="button"
+                      disabled={busyAction !== ''}
+                      on:click={() => deleteChannel(channel)}
+                      data-tooltip="删除通道"
+                      aria-label={`删除 ${channel.name}`}
+                      ><Trash2 size={15} /></button
+                    >{/if}
+                </div>
+              </article>
+            {:else}
+              <EmptyState className="empty-state"
+                >{channelTerms.length
+                  ? '没有匹配的通知通道。'
+                  : '当前范围还没有通知通道。'}</EmptyState
+              >
+            {/each}
+          </div>
+        {/if}
+      </section>
+
+      {#if ruleDialogOpen}<ModalDialog
+          title={editingRuleId ? '编辑规则' : '新增规则'}
+          description="配置匹配条件、生效时段与通知目标。"
+          confirmLabel={editingRuleId ? '保存' : '创建'}
+          confirmForm="notification-rule-form"
+          size="wide"
+          busy={busyAction !== ''}
+          confirmDisabled={!ruleName.trim() ||
+            !ruleScopeId ||
+            ruleChannelIds.length === 0}
+          onCancel={() => {
+            resetRule();
+            ruleDialogOpen = false;
+          }}
+          ><svelte:fragment slot="actions"
+            ><button
+              class="secondary"
+              type="button"
+              disabled={busyAction !== '' ||
+                !ruleName.trim() ||
+                !ruleScopeId ||
+                ruleChannelIds.length === 0}
+              on:click={() => void saveRule('disabled')}>暂存</button
+            ></svelte:fragment
+          >
+          <form
+            id="notification-rule-form"
+            class="stack-form"
+            on:submit|preventDefault={() => saveRule()}
+          >
+            <div class="form-grid">
+              <FormField label="规则名称" required
+                ><TextInput
+                  bind:value={ruleName}
+                  required
+                  maxlength={120}
+                /></FormField
+              >
+              <FormField
+                label="所属级别"
+                help={editingRuleId
+                  ? '已有规则的所属级别不可修改。'
+                  : '规则会在所属级别及其下级范围生效。'}
+                ><DropdownSelect
+                  bind:value={ruleScopeId}
+                  options={ownerOptions}
+                  disabled={Boolean(editingRuleId)}
+                  ariaLabel="规则所属级别"
+                  placeholder="选择所属级别"
+                /></FormField
+              >
             </div>
-            <FormField label="指定日期（YYYY-MM-DD，逗号分隔）"
-              ><TextInput
-                bind:value={ruleActiveDatesText}
-                placeholder="例如：2026-10-01, 2026-10-02"
+            <fieldset>
+              <legend>
+                匹配条件
+                <small
+                  class="notification-legend-note"
+                  aria-label="不添加条件时，规则会匹配当前范围及其子范围内所有成功的定时巡检事件。"
+                  data-tooltip="不添加条件时，规则会匹配当前范围及其子范围内所有成功的定时巡检事件。"
+                ></small>
+              </legend>
+              <div class="rule-conditions">
+                {#each ruleConditions as condition, index}
+                  <div class="rule-condition">
+                    {#if index > 0}<DropdownSelect
+                        value={condition.join_with_previous ?? 'all'}
+                        on:change={(event) =>
+                          updateCondition(index, {
+                            join_with_previous: eventValue(event) as
+                              'all' | 'any'
+                          })}
+                        options={[
+                          { value: 'all', label: '且' },
+                          { value: 'any', label: '或' }
+                        ]}
+                        ariaLabel="与上一条件的关系"
+                      />{:else}<span class="condition-first-spacer"></span>{/if}
+                    <DropdownSelect
+                      value={condition.field}
+                      on:change={(event) =>
+                        updateCondition(index, {
+                          field: eventValue(
+                            event
+                          ) as InspectionRuleCondition['field'],
+                          label_key: '',
+                          values: [],
+                          operator: 'equals',
+                          value_match: 'any'
+                        })}
+                      options={fieldOptions.filter(
+                        ({ value }) => !['status', 'trigger'].includes(value)
+                      )}
+                      ariaLabel="条件字段"
+                    />
+                    {#if condition.field === 'labels'}<TextInput
+                        value={condition.label_key ?? ''}
+                        on:input={(event) =>
+                          updateCondition(index, {
+                            label_key: eventValue(event)
+                          })}
+                        placeholder="标签键（可选）"
+                        ariaLabel="标签键"
+                      />{/if}
+                    <DropdownSelect
+                      value={condition.operator}
+                      on:change={(event) =>
+                        setConditionOperator(
+                          index,
+                          eventValue(
+                            event
+                          ) as InspectionRuleCondition['operator']
+                        )}
+                      options={condition.field === 'duration'
+                        ? durationOperators
+                        : textOperators}
+                      ariaLabel="条件运算符"
+                    />
+                    <TextInput
+                      value={condition.values.join(', ')}
+                      on:input={(event) =>
+                        updateCondition(index, {
+                          values: eventValue(event)
+                            .split(',')
+                            .map((value: string) => value.trim())
+                            .filter(Boolean)
+                        })}
+                      placeholder={examples[condition.field] ??
+                        '多个值以逗号分隔'}
+                      ariaLabel="条件值"
+                    />
+                    <DropdownSelect
+                      value={condition.value_match}
+                      on:change={(event) =>
+                        updateCondition(index, {
+                          value_match: eventValue(event) as 'all' | 'any'
+                        })}
+                      options={[
+                        { value: 'any', label: '任一值' },
+                        { value: 'all', label: '全部值' }
+                      ]}
+                      ariaLabel="条件值关系"
+                    />
+                    <button
+                      class="quiet-button danger"
+                      type="button"
+                      aria-label="移除条件"
+                      on:click={() =>
+                        (ruleConditions = ruleConditions.filter(
+                          (_, current) => current !== index
+                        ))}><X size={14} /></button
+                    >
+                  </div>
+                {/each}
+              </div>
+              <button
+                class="quiet-button"
+                type="button"
+                on:click={() =>
+                  (ruleConditions = [...ruleConditions, newCondition()])}
+                ><Plus size={14} />添加条件</button
+              >
+            </fieldset>
+            <fieldset>
+              <legend>
+                生效时段
+              </legend>
+              <NotificationScheduleFields
+                bind:activeDays={ruleActiveDays}
+                bind:activeDates={ruleActiveDates}
+                bind:activeRanges={ruleActiveRanges}
+              />
+            </fieldset>
+            <fieldset>
+              <legend>通知目标</legend>
+              {#each ruleTargets as target, index (index)}
+                <NotificationTargetEditor
+                  {target}
+                  {channels}
+                  {scopes}
+                  targetScopeId={ruleScopeId}
+                  {index}
+                  remove={() => removeRuleTarget(index)}
+                />
+              {:else}<p class="muted">请至少添加一个通知目标。</p>{/each}
+              <button
+                type="button"
+                class="secondary"
+                on:click={() => addRuleTarget()}>添加通知目标</button
+              >
+            </fieldset>
+          </form></ModalDialog
+        >{/if}
+
+      <section class="panel notification-rule-panel">
+        <div class="panel-heading searchable-heading">
+          <div class="notification-heading-copy">
+            <h2>规则 <small>RULES</small></h2>
+            <p>{ruleTotal} 个规则</p>
+          </div>
+          <SearchInput
+            bind:value={ruleQuery}
+            width="100%"
+            height="32px"
+            placeholder="搜索通知规则"
+            ariaLabel="搜索通知规则"
+          />
+          <div class="searchable-heading-actions">
+            <button
+              class="secondary"
+              type="button"
+              disabled={rulePageLoading}
+              on:click={() => loadRulePage()}
+              aria-label="刷新通知规则"
+              data-tooltip="刷新通知规则"
+              ><RefreshCw
+                size={15}
+                class={rulePageLoading ? 'spin' : ''}
+              /><span>刷新</span></button
+            >
+            <button
+              class="danger-button"
+              type="button"
+              disabled={busyAction !== '' || selectedRuleIds.length === 0}
+              on:click={requestSelectedRulesDelete}
+              aria-label="删除规则"
+              data-tooltip="删除规则"
+              ><Trash2 size={15} /><span>删除规则</span></button
+            >
+            <button
+              class="primary"
+              type="button"
+              aria-label="新增规则"
+              data-tooltip="新增规则"
+              on:click={() => {
+                resetRule();
+                ruleDialogOpen = true;
+              }}><Plus size={16} /><span>新增规则</span></button
+            >
+          </div>
+        </div>
+        {#if rulePageLoading}<div class="notification-state" role="status">
+            <RefreshCw class="spin" size={22} /><span>正在读取通知规则。</span>
+          </div>{:else if rulePageError}<div
+            class="notification-error"
+            role="alert"
+          >
+            <AlertTriangle size={15} />{rulePageError}<button
+              class="quiet-button"
+              type="button"
+              on:click={() => void loadRulePage()}>重试</button
+            >
+          </div>{:else}<ExpandableTable
+            columns={ruleColumns}
+            fillPanel
+            rows={rules}
+            selectable
+            expandable
+            singleExpand
+            togglePlacement="cell"
+            bind:selectedIds={selectedRuleIds}
+            canSelectRow={(rule) => !rule.inherited && !busyAction}
+            onRowToggle={toggleRuleRecords}
+            emptyText={ruleQuery.trim()
+              ? '没有匹配的通知规则。'
+              : '当前范围还没有通知规则。'}
+            emptyRowBorder={false}
+          >
+            <svelte:fragment
+              slot="cell"
+              let:row
+              let:column
+              let:expanded
+              let:toggle
+            >
+              {@const rule = row as InspectionNotificationRule}
+              {#if column.key === 'name'}
+                <button
+                  class="rule-expand-button"
+                  type="button"
+                  aria-label={`${expanded ? '折叠' : '展开'} ${rule.name}`}
+                  aria-expanded={expanded}
+                  on:click|stopPropagation={toggle}
+                >
+                  {#if expanded}<ChevronDown size={14} />{:else}<ChevronRight
+                      size={14}
+                    />{/if}
+                  <strong data-tooltip={rule.name}>{rule.name}</strong>
+                </button>
+                <small class="rule-scope"
+                  >{rule.inherited ? '继承自 ' : ''}{scopeLabel(rule.scope_id)} ·
+                  {rule.inherited
+                    ? '下级范围生效'
+                    : '当前级别及下级范围生效'}</small
+                >
+              {:else if column.key === 'conditions'}
+                <span class="rule-conditions-text"
+                  >{rule.conditions.length
+                    ? rule.conditions
+                        .map(
+                          (condition, index) =>
+                            `${index ? (condition.join_with_previous === 'any' ? ' 或 ' : ' 且 ') : ''}${conditionText(condition)}`
+                        )
+                        .join('')
+                    : '匹配所有成功的定时巡检事件'}</span
+                >
+              {:else if column.key === 'time'}
+                {rule.active_ranges?.length
+                  ? `${rule.active_ranges.map((range) => `${range.start}–${range.end}`).join('、')}（运行环境时区）`
+                  : '全天生效'}
+              {:else if column.key === 'channels'}
+                {(rule.targets ?? []).length} 个通道
+              {:else if column.key === 'status'}
+                <Switch
+                  checked={rule.status === 'active'}
+                  disabled={busyAction !== '' || rule.inherited}
+                  ariaLabel={rule.status === 'active'
+                    ? `停用 ${rule.name}`
+                    : `启用 ${rule.name}`}
+                  tooltip={rule.status === 'active' ? '停用规则' : '启用规则'}
+                  on:change={() => void toggleRule(rule)}
+                />
+              {:else if column.key === 'actions'}
+                <div class="inline-actions">
+                  <button
+                    class="icon-button edit-action"
+                    type="button"
+                    disabled={busyAction !== '' || rule.inherited}
+                    on:click={() => editRule(rule)}
+                    data-tooltip="编辑规则"
+                    aria-label={`编辑 ${rule.name}`}
+                    ><Pencil size={15} /></button
+                  >{#if rule.inherited}<button
+                      class="icon-button"
+                      type="button"
+                      disabled={busyAction !== ''}
+                      on:click={() => copyRule(rule)}
+                      data-tooltip="复制到当前级别"
+                      aria-label={`复制规则 ${rule.name} 到当前级别`}
+                      ><Copy size={15} /></button
+                    >{:else}<button
+                      class="icon-button danger-action delete-action"
+                      type="button"
+                      disabled={busyAction !== ''}
+                      on:click={() => deleteRule(rule)}
+                      data-tooltip="删除规则"
+                      aria-label={`删除 ${rule.name}`}
+                      ><Trash2 size={15} /></button
+                    >{/if}
+                </div>
+              {/if}
+            </svelte:fragment>
+            <svelte:fragment slot="details" let:row>
+              {@const rule = row as InspectionNotificationRule}
+              <div class="notification-records">
+                {#if recordsLoading}<p class="muted">
+                    正在读取通知记录…
+                  </p>{:else if notificationRecords.length}
+                  {#each notificationRecords as record}<div
+                      class="notification-record-row"
+                    >
+                      <div>
+                        <strong>{record.channel_name}</strong><span
+                          >{record.subject}</span
+                        >
+                      </div>
+                      <span class="notification-record-status"
+                        >{record.status}</span
+                      >
+                      <time>{new Date(record.created_at).toLocaleString()}</time
+                      >
+                      {#if record.error_message}<small
+                          class="notification-record-error"
+                          >{record.error_message}</small
+                        >{/if}
+                    </div>{/each}
+                {:else if !recordsError}
+                  <p class="muted">该规则暂无通知记录。</p>
+                {/if}
+                {#if recordsError && notificationRecords.length}<p
+                    class="notification-record-error"
+                    role="alert"
+                  >
+                    {recordsError}<button
+                      class="quiet-button"
+                      type="button"
+                      on:click={() => void loadRuleRecords(rule.id, true)}
+                      >重试</button
+                    >
+                  </p>{/if}
+                {#if recordsError && !notificationRecords.length}<p
+                    class="notification-record-error"
+                    role="alert"
+                  >
+                    {recordsError}<button
+                      class="quiet-button"
+                      type="button"
+                      on:click={() => void loadRuleRecords(rule.id)}
+                      >重试</button
+                    >
+                  </p>{/if}
+                {#if recordsHasMore && !recordsLoading}<div
+                    class="notification-records-load-more"
+                  >
+                    <LoadMore
+                      label="加载更多通知记录"
+                      loading={recordsLoadingMore}
+                      failed={!!recordsError}
+                      loadingLabel="正在加载通知记录"
+                      shownCount={notificationRecords.length}
+                      onClick={() => void loadMoreRecords()}
+                    />
+                  </div>{/if}
+              </div>
+            </svelte:fragment>
+          </ExpandableTable>
+          <Pagination
+            page={rulePage}
+            total={ruleTotal}
+            onPageChange={(page) => (rulePage = page)}
+          />
+        {/if}
+      </section>
+    </div>
+
+    {#if ruleDeleteTargets.length}
+      <DeleteConfirmationDialog
+        title={ruleDeleteTargets.length === 1
+          ? `删除通知规则“${ruleDeleteTargets[0].name}”？`
+          : `删除 ${ruleDeleteTargets.length} 个通知规则？`}
+        name={ruleDeleteTargets.length === 1
+          ? ruleDeleteTargets[0].name
+          : `删除 ${ruleDeleteTargets.length} 个通知规则`}
+        description={ruleDeleteTargets.length === 1
+          ? '删除后规则停止匹配，已有通知记录保留。'
+          : `即将删除所选的 ${ruleDeleteTargets.length} 个通知规则，已有通知记录保留。`}
+        impact="此操作不可撤销。"
+        busy={busyAction !== ''}
+        onCancel={() => (ruleDeleteTargets = [])}
+        onConfirm={deleteSelectedRules}
+      />
+    {/if}
+    {#if channelDialogOpen}<ModalDialog
+        title={editingChannelId ? '编辑通道' : '新增通道'}
+        description="配置通道 Provider 和发送参数。"
+        confirmLabel={editingChannelId ? '保存' : '创建'}
+        confirmForm="notification-channel-form"
+        size="wide"
+        busy={busyAction !== ''}
+        confirmDisabled={!channelName.trim() || !channelKind || !channelScopeId}
+        onCancel={() => (channelDialogOpen = false)}
+        ><svelte:fragment slot="actions"
+          >{#if !editingChannelId}<button
+              class="secondary"
+              type="button"
+              disabled={busyAction !== '' ||
+                !channelName.trim() ||
+                !channelKind ||
+                !channelScopeId}
+              on:click={() => void saveChannel('disabled')}>暂存</button
+            >{/if}</svelte:fragment
+        >
+        <form
+          id="notification-channel-form"
+          class="stack-form"
+          on:submit|preventDefault={() => saveChannel()}
+        >
+          <div class="form-grid">
+            <FormField
+              label="所属级别"
+              help={editingChannelId
+                ? '已有通道的所属级别不可修改。'
+                : '通道会被所属级别及其下级范围的规则使用。'}
+              ><DropdownSelect
+                bind:value={channelScopeId}
+                options={ownerOptions}
+                disabled={Boolean(editingChannelId)}
+                ariaLabel="通道所属级别"
+                placeholder="选择所属级别"
               /></FormField
             >
-            <div class="form-grid">
-              <FormField label="开始时间"
-                ><input
-                  type="time"
-                  bind:value={ruleActiveStart}
-                  aria-label="规则开始时间"
-                /></FormField
-              ><FormField label="结束时间"
-                ><input
-                  type="time"
-                  bind:value={ruleActiveEnd}
-                  aria-label="规则结束时间"
-                /></FormField
-              >
-            </div>
-          </fieldset>
-          <fieldset>
-            <legend>通知目标</legend>
-            {#each ruleTargets as target, index (index)}
-              <NotificationTargetEditor
-                {target}
-                {channels}
-                {index}
-                remove={() => removeRuleTarget(index)}
-              />
-            {:else}<p class="muted">请至少添加一个通知目标。</p>{/each}
-            <button
-              type="button"
-              class="secondary"
-              on:click={() => addRuleTarget()}>添加通知目标</button
-            >
-          </fieldset>
+            <NotificationChannelFields
+              editing={Boolean(editingChannelId)}
+              {providers}
+              bind:channelName
+              bind:channelKind
+              bind:channelRateLimit
+              bind:channelConfig
+            />
+          </div>
         </form></ModalDialog
       >{/if}
-
-    <section class="panel notification-rule-panel">
-      <div class="panel-heading searchable-heading">
-        <div class="notification-heading-copy">
-          <h2>规则 <small>RULES</small></h2>
-          <p>{ruleTotal} 个规则</p>
-        </div>
-        <SearchInput
-          bind:value={ruleQuery}
-          width="100%"
-          height="32px"
-          placeholder="搜索通知规则"
-          ariaLabel="搜索通知规则"
-        />
-        <div class="searchable-heading-actions">
-          <button
-            class="secondary"
-            type="button"
-            disabled={rulePageLoading}
-            on:click={() => loadRulePage()}
-            aria-label="刷新通知规则"
-            data-tooltip="刷新通知规则"
-            ><RefreshCw size={15} class={rulePageLoading ? 'spin' : ''} /><span
-              >刷新</span
-            ></button
-          >
-          <button
-            class="danger-button"
-            type="button"
-            disabled={busyAction !== '' || selectedRuleIds.length === 0}
-            on:click={requestSelectedRulesDelete}
-            aria-label="删除规则"
-            data-tooltip="删除规则"
-            ><Trash2 size={15} /><span>删除规则</span></button
-          >
-          <button
-            class="primary"
-            type="button"
-            aria-label="新增规则"
-            data-tooltip="新增规则"
-            on:click={() => {
-              resetRule();
-              ruleDialogOpen = true;
-            }}><Plus size={16} /><span>新增规则</span></button
-          >
-        </div>
-      </div>
-      {#if rulePageLoading}<div class="notification-state" role="status">
-          <RefreshCw class="spin" size={22} /><span>正在读取通知规则。</span>
-        </div>{:else if rulePageError}<div
-          class="notification-error"
-          role="alert"
-        >
-          <AlertTriangle size={15} />{rulePageError}<button
-            class="quiet-button"
-            type="button"
-            on:click={() => void loadRulePage()}>重试</button
-          >
-        </div>{:else}<ExpandableTable
-          columns={ruleColumns}
-          fillPanel
-          rows={rules}
-          selectable
-          expandable
-          singleExpand
-          togglePlacement="cell"
-          bind:selectedIds={selectedRuleIds}
-          canSelectRow={(rule) => !rule.inherited && !busyAction}
-          onRowToggle={toggleRuleRecords}
-          emptyText={ruleQuery.trim()
-            ? '没有匹配的通知规则。'
-            : '当前范围还没有通知规则。'}
-          emptyRowBorder={false}
-        >
-          <svelte:fragment
-            slot="cell"
-            let:row
-            let:column
-            let:expanded
-            let:toggle
-          >
-            {@const rule = row as InspectionNotificationRule}
-            {#if column.key === 'name'}
-              <button
-                class="rule-expand-button"
-                type="button"
-                aria-label={`${expanded ? '折叠' : '展开'} ${rule.name}`}
-                aria-expanded={expanded}
-                on:click|stopPropagation={toggle}
-              >
-                {#if expanded}<ChevronDown size={14} />{:else}<ChevronRight
-                    size={14}
-                  />{/if}
-                <strong data-tooltip={rule.name}>{rule.name}</strong>
-              </button>
-              <small class="rule-scope"
-                >{rule.inherited ? '继承规则' : '当前范围及下级范围'}</small
-              >
-            {:else if column.key === 'conditions'}
-              <span class="rule-conditions-text"
-                >{rule.conditions.length
-                  ? rule.conditions
-                      .map(
-                        (condition, index) =>
-                          `${index ? (condition.join_with_previous === 'any' ? ' 或 ' : ' 且 ') : ''}${conditionText(condition)}`
-                      )
-                      .join('')
-                  : '匹配所有成功的定时巡检事件'}</span
-              >
-            {:else if column.key === 'time'}
-              {rule.active_start
-                ? `${rule.active_start}–${rule.active_end}（运行环境时区）`
-                : '全天生效'}
-            {:else if column.key === 'channels'}
-              {(rule.targets ?? []).length} 个通道
-            {:else if column.key === 'status'}
-              <span
-                class="channel-status"
-                class:disabled={rule.status !== 'active'}
-                >{rule.status === 'active' ? '启用' : '停用'}</span
-              >
-            {:else if column.key === 'actions'}
-              <div class="inline-actions">
-                <button
-                  class="quiet-button"
-                  type="button"
-                  disabled={busyAction !== '' || rule.inherited}
-                  on:click={() => editRule(rule)}
-                  aria-label={`编辑 ${rule.name}`}><Pencil size={14} /></button
-                ><button
-                  class="quiet-button"
-                  type="button"
-                  disabled={busyAction !== '' || rule.inherited}
-                  on:click={() => void toggleRule(rule)}
-                  data-tooltip={rule.status === 'active'
-                    ? '停用规则'
-                    : '启用规则'}
-                  aria-label={rule.status === 'active'
-                    ? '停用规则'
-                    : '启用规则'}
-                  ><svelte:component
-                    this={rule.status === 'active' ? PowerOff : Power}
-                    size={14}
-                  /></button
-                >{#if !rule.inherited}<button
-                    class="quiet-button danger"
-                    type="button"
-                    disabled={busyAction !== ''}
-                    on:click={() => deleteRule(rule)}
-                    aria-label={`删除 ${rule.name}`}
-                    ><Trash2 size={14} /></button
-                  >{/if}
-              </div>
-            {/if}
-          </svelte:fragment>
-          <svelte:fragment slot="details" let:row>
-            {@const rule = row as InspectionNotificationRule}
-            <div class="notification-records">
-              {#if recordsLoading}<p class="muted">
-                  正在读取通知记录…
-                </p>{:else if notificationRecords.length}
-                {#each notificationRecords as record}<div
-                    class="notification-record-row"
-                  >
-                    <div>
-                      <strong>{record.channel_name}</strong><span
-                        >{record.subject}</span
-                      >
-                    </div>
-                    <span class="notification-record-status"
-                      >{record.status}</span
-                    >
-                    <time>{new Date(record.created_at).toLocaleString()}</time>
-                    {#if record.error_message}<small
-                        class="notification-record-error"
-                        >{record.error_message}</small
-                      >{/if}
-                  </div>{/each}
-              {:else if !recordsError}
-                <p class="muted">该规则暂无通知记录。</p>
-              {/if}
-              {#if recordsError && notificationRecords.length}<p
-                  class="notification-record-error"
-                  role="alert"
-                >
-                  {recordsError}<button
-                    class="quiet-button"
-                    type="button"
-                    on:click={() => void loadRuleRecords(rule.id, true)}
-                    >重试</button
-                  >
-                </p>{/if}
-              {#if recordsError && !notificationRecords.length}<p
-                  class="notification-record-error"
-                  role="alert"
-                >
-                  {recordsError}<button
-                    class="quiet-button"
-                    type="button"
-                    on:click={() => void loadRuleRecords(rule.id)}>重试</button
-                  >
-                </p>{/if}
-              {#if recordsHasMore && !recordsLoading}<div
-                  class="notification-records-load-more"
-                >
-                  <LoadMore
-                    label="加载更多通知记录"
-                    loading={recordsLoadingMore}
-                    failed={!!recordsError}
-                    loadingLabel="正在加载通知记录"
-                    shownCount={notificationRecords.length}
-                    onClick={() => void loadMoreRecords()}
-                  />
-                </div>{/if}
-            </div>
-          </svelte:fragment>
-        </ExpandableTable>
-        <Pagination
-          page={rulePage}
-          total={ruleTotal}
-          onPageChange={(page) => (rulePage = page)}
-        />
-      {/if}
-    </section>
-  </div>
-
-  {#if ruleDeleteTargets.length}
-    <DeleteConfirmationDialog
-      title={ruleDeleteTargets.length === 1
-        ? `删除通知规则“${ruleDeleteTargets[0].name}”？`
-        : `删除 ${ruleDeleteTargets.length} 个通知规则？`}
-      name={ruleDeleteTargets.length === 1
-        ? ruleDeleteTargets[0].name
-        : `删除 ${ruleDeleteTargets.length} 个通知规则`}
-      description={ruleDeleteTargets.length === 1
-        ? '删除后规则停止匹配，已有通知记录保留。'
-        : `即将删除所选的 ${ruleDeleteTargets.length} 个通知规则，已有通知记录保留。`}
-      impact="此操作不可撤销。"
-      busy={busyAction !== ''}
-      onCancel={() => (ruleDeleteTargets = [])}
-      onConfirm={deleteSelectedRules}
-    />
-  {/if}
-  {#if channelDialogOpen}<ModalDialog
-      title={editingChannelId ? '编辑通道' : '新增通道'}
-      description="配置通道 Provider 和发送参数。"
-      confirmLabel={editingChannelId ? '保存' : '创建'}
-      confirmForm="notification-channel-form"
-      size="wide"
-      busy={busyAction !== ''}
-      confirmDisabled={!channelName.trim() || !channelKind}
-      onCancel={() => (channelDialogOpen = false)}
-      ><svelte:fragment slot="actions"
-        >{#if !editingChannelId}<button
-            class="secondary"
-            type="button"
-            disabled={busyAction !== '' || !channelName.trim() || !channelKind}
-            on:click={() => void saveChannel('disabled')}>暂存</button
-          >{/if}</svelte:fragment
-      >
-      <form
-        id="notification-channel-form"
-        class="stack-form"
-        on:submit|preventDefault={() => saveChannel()}
-      >
-        <div class="form-grid">
-          <NotificationChannelFields
-            editing={Boolean(editingChannelId)}
-            {providers}
-            bind:channelName
-            bind:channelKind
-            bind:channelRateLimit
-            bind:channelConfig
-          />
-        </div>
-      </form></ModalDialog
-    >{/if}
-</section>
+  </section>
 
 <style>
   .notification-page {
@@ -1303,15 +1357,32 @@
     border-radius: 0.45rem;
     background: var(--theme-bg-raised);
   }
-  .notification-channel-panel .channel-status {
-    grid-column: 3;
-    grid-row: 1;
-  }
   .notification-channel-panel .inline-actions {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
     grid-column: 1 / -1;
-    justify-content: flex-end;
     padding-top: 0.35rem;
     border-top: 1px solid var(--theme-border);
+  }
+  .notification-rule-panel .inline-actions {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+  }
+  :global(.notification-channel-panel .inline-actions .icon-button),
+  :global(.notification-rule-panel .inline-actions .icon-button) {
+    width: 28px;
+    height: 28px;
+    color: var(--action-icon-fg, var(--theme-fg-muted));
+    font-size: 0;
+  }
+  :global(.notification-channel-panel .inline-actions .icon-button:hover),
+  :global(.notification-rule-panel .inline-actions .icon-button:hover) {
+    color: var(--action-icon-fg, var(--theme-icon-fg));
+    background: var(--action-icon-bg, var(--theme-bg-hover));
   }
   .notification-rule-panel :global(.pagination) {
     margin-top: auto;
@@ -1445,12 +1516,6 @@
     grid-column: 1 / -1;
     color: var(--theme-danger) !important;
   }
-  .day-options {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.8rem;
-    padding: 0.2rem 0 0.6rem;
-  }
   .notification-legend-note {
     display: inline-grid;
     width: 7px;
@@ -1501,14 +1566,6 @@
   .channel-main span {
     color: var(--theme-fg-muted);
     font-size: 0.78rem;
-  }
-  .channel-status {
-    white-space: nowrap;
-    color: var(--theme-success);
-    font-size: 0.8rem;
-  }
-  .channel-status.disabled {
-    color: var(--theme-fg-muted);
   }
   @media (max-width: 900px) {
     .rule-condition {

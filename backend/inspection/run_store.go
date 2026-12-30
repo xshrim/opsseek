@@ -11,6 +11,7 @@ import (
 
 	"opsseek/backend/authorization"
 	"opsseek/backend/capability"
+	"opsseek/backend/engine"
 	"opsseek/backend/observability"
 )
 
@@ -52,7 +53,7 @@ func (s *store) ClaimJob(ctx context.Context, id, owner string, lease time.Durat
 			return Job{}, false, err
 		}
 		if _, err = tx.Exec(ctx, `UPDATE inspection_runs SET status=$2,completed_at=now(),updated_at=now(),error_code=$3,error_message=$4,
- report_attempt=NULL,report_markdown='',unchecked='{}',execution_ids='{}',evidence_ids='{}',partial=false WHERE id=$1`, job.RunID, status, code, message); err != nil {
+ report_attempt=NULL,evidence='',knowledge='',reason='',content='',unchecked='{}',execution_ids='{}',evidence_ids='{}',partial=false WHERE id=$1`, job.RunID, status, code, message); err != nil {
 			return Job{}, false, err
 		}
 	} else {
@@ -98,7 +99,7 @@ func lockJob(ctx context.Context, tx pgx.Tx, job Job) (int, int, error) {
 func (s *store) GetRun(ctx context.Context, id string) (Run, Task, []string, error) {
 	var run Run
 	var taskRaw []byte
-	err := s.pool.QueryRow(ctx, `SELECT id::text,COALESCE(task_id::text,''),scope_id::text,trigger,COALESCE(triggered_by,''),status,window_start,report_markdown,result_level,unchecked,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids,coalesce(report_attempt,0),task_snapshot FROM inspection_runs WHERE id=$1::text`, id).Scan(&run.ID, &run.TaskID, &run.ScopeID, &run.Trigger, &run.TriggeredBy, &run.Status, &run.WindowStart, &run.ReportMarkdown, &run.ResultLevel, &run.Unchecked, &run.ToolCallCount, &run.TotalTokens, &run.Partial, &run.ErrorCode, &run.ErrorMessage, &run.StartedAt, &run.CompletedAt, &run.ExecutionIDs, &run.EvidenceIDs, &run.ReportAttempt, &taskRaw)
+	err := s.pool.QueryRow(ctx, `SELECT id::text,COALESCE(task_id::text,''),scope_id::text,trigger,COALESCE(triggered_by,''),status,window_start,content,evidence,knowledge,reason,result_level,unchecked,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids,coalesce(report_attempt,0),task_snapshot FROM inspection_runs WHERE id=$1::text`, id).Scan(&run.ID, &run.TaskID, &run.ScopeID, &run.Trigger, &run.TriggeredBy, &run.Status, &run.WindowStart, &run.Content, &run.Evidence, &run.Knowledge, &run.Reason, &run.ResultLevel, &run.Unchecked, &run.ToolCallCount, &run.TotalTokens, &run.Partial, &run.ErrorCode, &run.ErrorMessage, &run.StartedAt, &run.CompletedAt, &run.ExecutionIDs, &run.EvidenceIDs, &run.ReportAttempt, &taskRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Run{}, Task{}, nil, ErrNotFound
 	}
@@ -106,6 +107,7 @@ func (s *store) GetRun(ctx context.Context, id string) (Run, Task, []string, err
 		return Run{}, Task{}, nil, mapError(err)
 	}
 	var snapshot runSnapshot
+	run.Content = engine.InspectionText(run.Content)
 	if err := json.Unmarshal(taskRaw, &snapshot); err != nil {
 		return Run{}, Task{}, nil, err
 	}
@@ -151,7 +153,8 @@ func (s *store) StartRun(ctx context.Context, job Job) error {
 func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult, runErr error) error {
 	runID := job.RunID
 	if errors.Is(runErr, authorization.ErrForbidden) || errors.Is(runErr, authorization.ErrInvalidSubject) {
-		result.ReportMarkdown = ""
+		result.Content = ""
+		result.Evidence, result.Knowledge, result.Reason = "", "", ""
 		result.Unchecked = nil
 		result.AllowPreviousReport = false
 		runErr = authorization.ErrForbidden
@@ -182,7 +185,7 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 	if err := persistTargetStates(ctx, tx, runID, result.TargetStates); err != nil {
 		return err
 	}
-	if runErr == nil && (result.Partial || strings.TrimSpace(result.ReportMarkdown) == "") {
+	if runErr == nil && (result.Partial || strings.TrimSpace(result.Content) == "") {
 		runErr = errors.New("inspection report is empty or incomplete")
 	}
 	status := RunSucceeded
@@ -192,7 +195,7 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 	if errors.Is(runErr, context.Canceled) {
 		status = RunCancelled
 	}
-	partial := result.Partial || runErr != nil && (strings.TrimSpace(result.ReportMarkdown) != "" || len(result.EvidenceIDs) > 0)
+	partial := result.Partial || runErr != nil && (strings.TrimSpace(result.Content) != "" || len(result.EvidenceIDs) > 0)
 	retrying := runErr != nil && !errors.Is(runErr, authorization.ErrForbidden) && !IsInvalid(runErr) && attempt < maxAttempts && !taskDeleted && !errors.Is(runErr, context.Canceled)
 	if retrying {
 		status = RunQueued
@@ -203,7 +206,7 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 	if err = saveAttempt(ctx, tx, job, result, errorCode(runErr)); err != nil {
 		return err
 	}
-	if strings.TrimSpace(result.ReportMarkdown) != "" {
+	if strings.TrimSpace(result.Content) != "" {
 		result.ReportAttempt = attempt
 	}
 	if attempt > 1 {
@@ -212,7 +215,7 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 			return err
 		}
 		result = mergeExecutionAttempt(previous, result, runErr == nil)
-		partial = partial || runErr != nil && strings.TrimSpace(result.ReportMarkdown) != ""
+		partial = partial || runErr != nil && strings.TrimSpace(result.Content) != ""
 	}
 	if runErr != nil {
 		result.ResultLevel = MaxResultLevel(result.ResultLevel, ResultWarning)
@@ -221,8 +224,8 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 	if retrying {
 		completedAtSQL = "NULL"
 	}
-	updateRunSQL := `UPDATE inspection_runs SET status=$2,report_attempt=NULLIF($13::integer,0),report_markdown=$3,result_level=$4,unchecked=COALESCE($12::text[],'{}'),tool_call_count=$5,total_tokens=$6,partial=$7,error_code=$8,error_message=$9,execution_ids=COALESCE($10::text[], '{}'),evidence_ids=COALESCE($11::text[], '{}'),completed_at=` + completedAtSQL + `,updated_at=now() WHERE id=$1::text`
-	tag, err := tx.Exec(ctx, updateRunSQL, runID, status, result.ReportMarkdown, result.ResultLevel, result.ToolCallCount, result.TotalTokens, partial, errorCode(runErr), errorText(runErr), result.ExecutionIDs, result.EvidenceIDs, result.Unchecked, result.ReportAttempt)
+	updateRunSQL := `UPDATE inspection_runs SET status=$2,report_attempt=NULLIF($13::integer,0),content=$3,evidence=$14,knowledge=$15,reason=$16,result_level=$4,unchecked=COALESCE($12::text[],'{}'),tool_call_count=$5,total_tokens=$6,partial=$7,error_code=$8,error_message=$9,execution_ids=COALESCE($10::text[], '{}'),evidence_ids=COALESCE($11::text[], '{}'),completed_at=` + completedAtSQL + `,updated_at=now() WHERE id=$1::text`
+	tag, err := tx.Exec(ctx, updateRunSQL, runID, status, result.Content, result.ResultLevel, result.ToolCallCount, result.TotalTokens, partial, errorCode(runErr), errorText(runErr), result.ExecutionIDs, result.EvidenceIDs, result.Unchecked, result.ReportAttempt, result.Evidence, result.Knowledge, result.Reason)
 	if err != nil {
 		return mapError(err)
 	}
@@ -286,8 +289,8 @@ func saveAttempt(ctx context.Context, tx pgx.Tx, job Job, result ExecutionResult
 
 func loadPreviousExecutionResult(ctx context.Context, tx pgx.Tx, runID string) (ExecutionResult, error) {
 	var result ExecutionResult
-	err := tx.QueryRow(ctx, `SELECT coalesce(report_attempt,0),unchecked,report_markdown,result_level,tool_call_count,total_tokens,execution_ids,evidence_ids FROM inspection_runs WHERE id=$1`, runID).
-		Scan(&result.ReportAttempt, &result.Unchecked, &result.ReportMarkdown, &result.ResultLevel, &result.ToolCallCount, &result.TotalTokens, &result.ExecutionIDs, &result.EvidenceIDs)
+	err := tx.QueryRow(ctx, `SELECT coalesce(report_attempt,0),unchecked,content,evidence,knowledge,reason,result_level,tool_call_count,total_tokens,execution_ids,evidence_ids FROM inspection_runs WHERE id=$1`, runID).
+		Scan(&result.ReportAttempt, &result.Unchecked, &result.Content, &result.Evidence, &result.Knowledge, &result.Reason, &result.ResultLevel, &result.ToolCallCount, &result.TotalTokens, &result.ExecutionIDs, &result.EvidenceIDs)
 	return result, err
 }
 
@@ -297,8 +300,9 @@ func mergeExecutionAttempt(previous, current ExecutionResult, successful bool) E
 	if successful {
 		return current
 	}
-	if current.AllowPreviousReport && strings.TrimSpace(current.ReportMarkdown) == "" && previous.ReportAttempt > 0 {
-		current.ReportMarkdown, current.ReportAttempt = previous.ReportMarkdown, previous.ReportAttempt
+	if current.AllowPreviousReport && strings.TrimSpace(current.Content) == "" && previous.ReportAttempt > 0 {
+		current.Content, current.ReportAttempt = previous.Content, previous.ReportAttempt
+		current.Evidence, current.Knowledge, current.Reason = previous.Evidence, previous.Knowledge, previous.Reason
 		current.Unchecked, current.ExecutionIDs, current.EvidenceIDs = previous.Unchecked, previous.ExecutionIDs, previous.EvidenceIDs
 	}
 	current.ResultLevel = MaxResultLevel(previous.ResultLevel, current.ResultLevel)

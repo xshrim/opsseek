@@ -19,19 +19,29 @@ func TestInspectionRuleDeliveryStatus(t *testing.T) {
 		}
 	}
 	must(Apply(ctx, pool))
-	migrate := func(suffix string) {
+	migrate := func(name string) {
 		t.Helper()
-		sql, err := migrationFiles.ReadFile("sql/0020_inspection_rule_delivery" + suffix + ".sql")
+		sql, err := migrationFiles.ReadFile("sql/" + name + ".sql")
 		must(err)
 		_, err = pool.Exec(ctx, string(sql))
 		must(err)
 	}
-	migrate(".down")
+	migrate("0022_inspection_details.down")
+	migrate("0021_inspection_targets.down")
+	migrate("0020_inspection_rule_delivery.down")
 	var scope, run string
 	must(pool.QueryRow(ctx, "SELECT id FROM scopes WHERE scope_type='platform'").Scan(&scope))
-	must(pool.QueryRow(ctx, `INSERT INTO inspection_runs(scope_id,window_start,trigger,status,completed_at,task_snapshot)
-		VALUES($1,now(),'manual','succeeded',now(),'{"name":"日报","notification_policy":"never"}') RETURNING id`, scope).Scan(&run))
-	migrate("")
+	must(pool.QueryRow(ctx, `INSERT INTO inspection_runs(scope_id,window_start,trigger,status,completed_at,task_snapshot,report_markdown)
+		VALUES($1,now(),'manual','succeeded',now(),'{"name":"日报","notification_policy":"never"}','旧正文') RETURNING id`, scope).Scan(&run))
+	migrate("0020_inspection_rule_delivery")
+	migrate("0021_inspection_targets")
+	migrate("0022_inspection_details")
+	var preserved bool
+	must(pool.QueryRow(ctx, `SELECT content='旧正文' AND evidence='' AND knowledge='' AND reason=''
+		FROM inspection_events WHERE id=$1`, run).Scan(&preserved))
+	if !preserved {
+		t.Fatal("inspection report lost during migration")
+	}
 	check := func(want string) {
 		t.Helper()
 		var got string

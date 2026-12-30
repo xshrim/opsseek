@@ -74,6 +74,50 @@ function snapshot(
 }
 
 describe('diagnosis session event handling', () => {
+  it('labels live and replayed resource loads without guessing from another call', () => {
+    const run = { id: 'r', session_id: 'session-1', sequence: 1, attempt: 1 };
+    let current = snapshot({ runs: [{ ...run, status: 'running' }] });
+    const call = { run_id: run.id, attempt: 1, tool: 'load_resource_context' };
+    const resource = { name: '订单库', kind: 'PostgreSQL' };
+    const args = { targets: ['target_1'] };
+    current = appendDiagnosisEvent(
+      current,
+      'tool.requested',
+      {
+        ...call,
+        call_id: 'live',
+        arguments: args,
+        resource: { ...resource, target: 'target_1' }
+      },
+      1
+    )!;
+    const expected = {
+      purpose: '加载订单库（PostgreSQL）',
+      input: expect.stringMatching(/target_1[\s\S]*订单库[\s\S]*PostgreSQL/)
+    };
+    expect(diagnosisLiveTimeline(current).at(-1)?.actions?.[0]).toMatchObject(
+      expected
+    );
+    current = appendDiagnosisEvent(
+      current,
+      'tool.requested',
+      { ...call, call_id: 'old', arguments: args },
+      2
+    )!;
+    expect(
+      diagnosisLiveTimeline(current).at(-1)?.actions?.[0]?.input
+    ).toBeDefined();
+    current = appendDiagnosisEvent(
+      current,
+      'tool.completed',
+      { ...call, call_id: 'old', output: { ...args, resource } },
+      3
+    )!;
+    expect(diagnosisLiveTimeline(current).at(-1)?.actions?.[0]).toMatchObject(
+      expected
+    );
+  });
+
   it('groups only adjacent preloads in each agent and preserves the order when copied', () => {
     const run = { id: 'r', session_id: 'session-1', sequence: 1, attempt: 1 };
     let current = snapshot({ runs: [{ ...run, status: 'running' }] });

@@ -320,6 +320,9 @@ func (factory *agentToolFactory) internalTools() ([]tool.Tool, error) {
 			if request.EventSink != nil {
 				for _, phase := range []string{"tool.requested", "tool.started"} {
 					payload := toolEventPayload(call, def.Name, map[string]any{"activity": def.Source, "purpose": toolPurpose(def, args)})
+					if def.Source == "engine-context" && def.Name == "load_resource_context" {
+						request.Context.Targets.describeLoad(args, payload)
+					}
 					if phase == "tool.requested" {
 						payload["arguments"] = redactValue(args)
 					}

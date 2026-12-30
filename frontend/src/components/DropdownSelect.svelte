@@ -572,7 +572,7 @@
               {#each activeGroupOptions as option (option.value)}
                 <button
                   type="button"
-                  data-tooltip={option.value}
+                  data-tooltip={option.tooltip || option.value}
                   class:selected={selectedGroup?.value === activeGroup &&
                     value === option.value}
                   on:click={() => {

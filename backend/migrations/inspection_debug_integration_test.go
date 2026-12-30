@@ -104,7 +104,7 @@ func TestInspectionDebugLiveProgress(t *testing.T) {
 			{Type: "tool.requested", Payload: map[string]any{"tool": "db_status", "purpose": "检查数据库", "call_id": "db1", "arguments": map[string]any{"password": "private", "name": "db"}}},
 			{Type: "tool.completed", Payload: map[string]any{"tool": "db_status", "call_id": "db1", "duration_ms": 23, "output": map[string]any{"token": "private", "state": "ready"}}},
 			{Type: "model.started", Payload: map[string]any{"model_name": "test"}},
-			{Type: "assistant.delta", Payload: map[string]any{"text": `{"level":"info","report_markdown":"数据库\n`}},
+			{Type: "assistant.delta", Payload: map[string]any{"text": `{"level":"info","content":"数据库\n`}},
 			{Type: "assistant.delta", Payload: map[string]any{"text": `正常\u4e`}},
 		} {
 			event.ExecutionID, event.ActorID, event.ScopeID = execution, task.CreatedBy, scope
@@ -134,7 +134,7 @@ func TestInspectionDebugLiveProgress(t *testing.T) {
 		if err != nil || p.Status != "running" || len(p.Steps) != 5 || p.Steps[4].Text != "数据库\n正常" || strings.Contains(string(body), "private") || p.Steps[1].CallID != "db1" || !strings.Contains(p.Steps[1].Input, "db") || !strings.Contains(p.Steps[2].Output, "ready") || p.Steps[2].Duration == nil || *p.Steps[2].Duration != 23 {
 			t.Errorf("live progress: %s %v", body, err)
 		}
-		return inspection.ExecutionResult{ReportMarkdown: "报告完成", ResultLevel: inspection.ResultInfo, ExecutionIDs: []string{execution}, TargetStates: []inspection.TargetState{{ResourceID: target, Status: "succeeded", ExecutionID: execution, EvidenceIDs: []string{"e1"}}}}, nil
+		return inspection.ExecutionResult{Content: "报告完成", ResultLevel: inspection.ResultInfo, ExecutionIDs: []string{execution}, TargetStates: []inspection.TargetState{{ResourceID: target, Status: "succeeded", ExecutionID: execution, EvidenceIDs: []string{"e1"}}}}, nil
 	})
 	if claimed, err := inspection.NewWorker(store, runner, "worker", time.Minute).Process(ctx, job); err != nil || !claimed {
 		t.Fatalf("worker: %v %v", claimed, err)

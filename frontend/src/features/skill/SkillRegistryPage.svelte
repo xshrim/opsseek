@@ -10,8 +10,6 @@
     Download,
     LayersPlus,
     Pencil,
-    Power,
-    PowerOff,
     Plus,
     RefreshCw,
     Trash2
@@ -29,9 +27,11 @@
   import SearchInput from '../../components/SearchInput.svelte';
   import Tag from '../../components/Tag.svelte';
   import ExpandableTable from '../../components/ExpandableTable.svelte';
+  import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
   import FormField from '../../components/FormField.svelte';
   import TextInput from '../../components/TextInput.svelte';
+  import Switch from '../../components/Switch.svelte';
   import ModalDialog from '../../components/ModalDialog.svelte';
   import DeleteConfirmationDialog from '../../components/DeleteConfirmationDialog.svelte';
   import { deleteSelected } from '../../lib/deleteSelected';
@@ -113,15 +113,15 @@
     workflow: '工作流',
     execution: '历史执行'
   };
-  const columns = [
+  const columns: ReadonlyTableColumn[] = [
     { key: 'name', label: '名称', width: '22%' },
     { key: 'objects', label: '对象', width: '12%' },
     { key: 'tags', label: '标签', width: '18%' },
     { key: 'description', label: '描述' },
     { key: 'version', label: '版本', width: '88px' },
     { key: 'references', label: '引用', width: '64px' },
-    { key: 'status', label: '状态', width: '72px' },
-    { key: 'actions', label: '操作', width: '132px' }
+    { key: 'status', label: '状态', width: '72px', align: 'center' },
+    { key: 'actions', label: '操作', width: '132px', align: 'center' }
   ];
   const searchOptions = [
     { key: 'name', label: '名称', placeholder: '输入技能名称' },
@@ -825,7 +825,17 @@
             >{row.description}</span
           >
         {:else if column.key === 'version'}{row.version || '—'}
-        {:else if column.key === 'status'}{skillStatusLabel(row.status)}
+        {:else if column.key === 'status'}<Switch
+            checked={row.status === 'active'}
+            disabled={busy ||
+              !canManageRow(row) ||
+              (row.reference_count ?? 0) > 0}
+            ariaLabel={row.status === 'active'
+              ? `停用 ${skillLabel(row)}`
+              : `启用 ${skillLabel(row)}`}
+            tooltip={row.status === 'active' ? '停用' : '启用'}
+            on:change={() => void toggleSkillStatus(row)}
+          />
         {:else if column.key === 'references'}{#if manageScopes.some((s) => s.id === row.scope_id)}<button
               class="text-link"
               aria-label={`查看 ${skillLabel(row)} 的引用`}
@@ -854,20 +864,6 @@
               data-tooltip="编辑"
               on:click|stopPropagation={() => void runRowAction(row, 'edit')}
               ><Pencil size={15} /></button
-            ><button
-              class="icon-button"
-              disabled={busy ||
-                !canManageRow(row) ||
-                (row.reference_count ?? 0) > 0}
-              aria-label={row.status === 'active'
-                ? `停用 ${skillLabel(row)}`
-                : `启用 ${skillLabel(row)}`}
-              data-tooltip={row.status === 'active' ? '停用' : '启用'}
-              on:click|stopPropagation={() => void toggleSkillStatus(row)}
-              ><svelte:component
-                this={row.status === 'active' ? PowerOff : Power}
-                size={15}
-              /></button
             ><button
               class="icon-button delete-action"
               disabled={busy || !canModifyRow(row)}

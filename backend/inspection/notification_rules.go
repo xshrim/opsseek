@@ -35,18 +35,22 @@ func (s *store) saveNotificationRule(ctx context.Context, input NotificationRule
 	if err != nil {
 		return NotificationRule{}, err
 	}
+	activeRanges, err := json.Marshal(input.ActiveRanges)
+	if err != nil {
+		return NotificationRule{}, err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return NotificationRule{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var id string
-	args := []any{input.ScopeID, input.Name, input.Status, conditions, input.ActiveStart, input.ActiveEnd, activeDays, activeDates, authorization.ActorID(ctx)}
-	query := `INSERT INTO inspection_notification_rules(scope_id,name,status,conditions,active_start,active_end,active_days,active_dates,created_by,updated_by)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''),NULLIF($9,'')) RETURNING id`
+	args := []any{input.ScopeID, input.Name, input.Status, conditions, input.ActiveStart, input.ActiveEnd, activeDays, activeDates, activeRanges, authorization.ActorID(ctx)}
+	query := `INSERT INTO inspection_notification_rules(scope_id,name,status,conditions,active_start,active_end,active_days,active_dates,active_ranges,created_by,updated_by)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),NULLIF($10,'')) RETURNING id`
 	if update {
-		query = `UPDATE inspection_notification_rules SET name=$2,status=$3,conditions=$4,active_start=$5,active_end=$6,active_days=$7,active_dates=$8,updated_by=NULLIF($9,''),updated_at=now()
- WHERE scope_id=$1 AND id=$10 AND deleted_at IS NULL RETURNING id`
+		query = `UPDATE inspection_notification_rules SET name=$2,status=$3,conditions=$4,active_start=$5,active_end=$6,active_days=$7,active_dates=$8,active_ranges=$9,updated_by=NULLIF($10,''),updated_at=now()
+ WHERE scope_id=$1 AND id=$11 AND deleted_at IS NULL RETURNING id`
 		args = append(args, input.ID)
 	}
 	err = tx.QueryRow(ctx, query, args...).Scan(&id)
@@ -93,7 +97,7 @@ func (s *store) GetNotificationRule(ctx context.Context, scopeID, id string) (No
 	return items[0], nil
 }
 
-const ruleSelect = `SELECT rule.id::text,rule.scope_id::text,rule.name,rule.status,rule.conditions,rule.active_start,rule.active_end,rule.active_days,rule.active_dates,COALESCE(rule.created_by,''),COALESCE(rule.updated_by,''),route.channel_id::text,route.subject_template,route.body_template,route.body_format,route.enabled,route.recipients,ch.kind FROM inspection_notification_rules rule LEFT JOIN inspection_notification_rule_channels route ON route.rule_id=rule.id LEFT JOIN notification_channels ch ON ch.id=route.channel_id`
+const ruleSelect = `SELECT rule.id::text,rule.scope_id::text,rule.name,rule.status,rule.conditions,rule.active_start,rule.active_end,rule.active_days,rule.active_dates,rule.active_ranges,COALESCE(rule.created_by,''),COALESCE(rule.updated_by,''),route.channel_id::text,route.subject_template,route.body_template,route.body_format,route.enabled,route.recipients,ch.kind FROM inspection_notification_rules rule LEFT JOIN inspection_notification_rule_channels route ON route.rule_id=rule.id LEFT JOIN notification_channels ch ON ch.id=route.channel_id`
 
 func (s *store) ListNotificationRulesPage(ctx context.Context, scopeID, query string, page, pageSize int) (Page[NotificationRule], error) {
 	paged := page != 0 || pageSize != 0
@@ -138,12 +142,12 @@ func scanNotificationRules(rows pgx.Rows, requestedScopeID string) ([]Notificati
 	byID := make(map[string]int)
 	for rows.Next() {
 		var item NotificationRule
-		var conditions, activeDays, activeDates []byte
+		var conditions, activeDays, activeDates, activeRanges []byte
 		var channelID *string
 		var subject, body, format, kind *string
 		var enabled *bool
 		var recipients []string
-		if err := rows.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &conditions, &item.ActiveStart, &item.ActiveEnd, &activeDays, &activeDates, &item.CreatedBy, &item.UpdatedBy, &channelID, &subject, &body, &format, &enabled, &recipients, &kind); err != nil {
+		if err := rows.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &conditions, &item.ActiveStart, &item.ActiveEnd, &activeDays, &activeDates, &activeRanges, &item.CreatedBy, &item.UpdatedBy, &channelID, &subject, &body, &format, &enabled, &recipients, &kind); err != nil {
 			return nil, err
 		}
 		index, exists := byID[item.ID]
@@ -155,6 +159,9 @@ func scanNotificationRules(rows pgx.Rows, requestedScopeID string) ([]Notificati
 				return nil, err
 			}
 			if err := json.Unmarshal(activeDates, &item.ActiveDates); err != nil {
+				return nil, err
+			}
+			if err := json.Unmarshal(activeRanges, &item.ActiveRanges); err != nil {
 				return nil, err
 			}
 			items = append(items, item)
@@ -342,18 +349,36 @@ func ruleIsActiveAtLocation(rule NotificationRule, now time.Time, location *time
 	if location != nil {
 		now = now.In(location)
 	}
-	if rule.ActiveStart != "" {
-		current := now.Format("15:04")
-		if rule.ActiveStart < rule.ActiveEnd {
-			if current < rule.ActiveStart || current >= rule.ActiveEnd {
-				return false
+	ranges := rule.ActiveRanges
+	if len(ranges) == 0 && rule.ActiveStart != "" {
+		ranges = []NotificationTimeRange{{Start: rule.ActiveStart, End: rule.ActiveEnd}}
+	}
+	if len(ranges) == 0 {
+		return activeDayMatches(rule, now)
+	}
+	current := now.Format("15:04")
+	for _, item := range ranges {
+		if item.Start == "" || item.End == "" {
+			continue
+		}
+		candidate := now
+		inside := false
+		if item.Start < item.End {
+			inside = current >= item.Start && current < item.End
+		} else {
+			inside = current >= item.Start || current < item.End
+			if current < item.End {
+				candidate = candidate.AddDate(0, 0, -1)
 			}
-		} else if current < rule.ActiveEnd {
-			now = now.AddDate(0, 0, -1)
-		} else if current < rule.ActiveStart {
-			return false
+		}
+		if inside && activeDayMatches(rule, candidate) {
+			return true
 		}
 	}
+	return false
+}
+
+func activeDayMatches(rule NotificationRule, now time.Time) bool {
 	weekend := now.Weekday() == time.Saturday || now.Weekday() == time.Sunday
 	for _, day := range rule.ActiveDays {
 		switch day {
@@ -392,5 +417,6 @@ func (e Event) fields() map[string]string {
 		"sid": e.ScopeID, "scope": e.Scope, "sname": e.ScopeName, "trigger": e.Trigger, "uid": e.ActorID, "actor": e.Actor,
 		"ctime": e.CreatedAt.Format(time.RFC3339Nano), "duration": strconv.FormatInt(e.Duration, 10), "status": e.Status,
 		"level": e.Level, "unchecked": unchecked, "content": e.Content,
+		"evidence": e.Evidence, "knowledge": e.Knowledge, "reason": e.Reason,
 	}
 }

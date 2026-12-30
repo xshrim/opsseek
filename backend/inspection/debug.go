@@ -66,7 +66,7 @@ type DebugProgress struct {
 	Cursor       string      `json:"cursor,omitempty"`
 	Status       string      `json:"status"`
 	Event        *Event      `json:"event,omitempty"`
-	Report       string      `json:"report_markdown,omitempty"`
+	Content      string      `json:"content,omitempty"`
 	ErrorCode    string      `json:"error_code,omitempty"`
 	ErrorMessage string      `json:"error_message,omitempty"`
 	Steps        []DebugStep `json:"steps"`
@@ -101,7 +101,7 @@ func (s *store) DebugProgress(ctx context.Context, scope, id, actor, cursor stri
 	filter, restricted := authorization.ResourceUseFilterFromContext(ctx)
 	var allowed bool
 	err := s.pool.QueryRow(ctx, `SELECT coalesce(nullif(r.task_snapshot->>'actor',''),r.triggered_by),r.status,
- CASE WHEN r.status='succeeded' THEN '' ELSE r.report_markdown END,
+ CASE WHEN r.status='succeeded' THEN '' ELSE r.content END,
  (SELECT to_jsonb(result) FROM inspection_results result WHERE result.id=r.id),r.error_code,r.error_message,
  bool_and(COALESCE(res.scope_id=ANY($4::text[]) OR t.resource_id=ANY($5::text[]),t.resource_id IS NULL))
  AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(NULLIF(r.task_snapshot->'resolved_applications','null'::jsonb)) a
@@ -109,7 +109,7 @@ func (s *store) DebugProgress(ctx context.Context, scope, id, actor, cursor stri
  FROM inspection_runs r LEFT JOIN inspection_run_targets t ON t.run_id=r.id
  LEFT JOIN resources res ON res.id=t.resource_id
  WHERE r.id=$1 AND r.scope_id=$2 AND r.trigger='debug' AND r.triggered_by=$3
- GROUP BY r.id`, id, scope, actor, filter.ScopeIDs, filter.ResourceIDs).Scan(&progress.ExecutorName, &progress.Status, &progress.Report, &progress.Event, &progress.ErrorCode, &progress.ErrorMessage, &allowed)
+ GROUP BY r.id`, id, scope, actor, filter.ScopeIDs, filter.ResourceIDs).Scan(&progress.ExecutorName, &progress.Status, &progress.Content, &progress.Event, &progress.ErrorCode, &progress.ErrorMessage, &allowed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DebugProgress{}, ErrNotFound
 	}
@@ -120,6 +120,10 @@ func (s *store) DebugProgress(ctx context.Context, scope, id, actor, cursor stri
 		return DebugProgress{}, authorization.ErrForbidden
 	}
 	progress.ErrorMessage = engine.SafeDisplayText(progress.ErrorMessage)
+	progress.Content = engine.InspectionText(progress.Content)
+	if progress.Event != nil {
+		progress.Event.Content = engine.InspectionText(progress.Event.Content)
+	}
 	// Debug has a single attempt. Execution IDs on the run are only finalized
 	// after the worker finishes, so use the same deterministic IDs as the runner.
 	executionID := engine.AttemptExecutionID("inspection", id, 1, "report", 1)
@@ -245,19 +249,19 @@ func ReportPreview(raw string) string {
 		if err != nil {
 			return ""
 		}
-		if key == "report_markdown" {
+		if key == "content" {
 			tail := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw[dec.InputOffset():]), ":"))
 			if !strings.HasPrefix(tail, `"`) {
 				return ""
 			}
 			var report string
 			if dec.Decode(&report) == nil {
-				return report
+				return engine.InspectionText(report)
 			}
 			// A chunk can end in the middle of an escape such as \u4e00.
 			for n := 0; n <= 5 && n < len(tail); n++ {
 				if json.Unmarshal([]byte(tail[:len(tail)-n]+`"`), &report) == nil {
-					return report
+					return engine.InspectionText(report)
 				}
 			}
 			return ""

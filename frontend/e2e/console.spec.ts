@@ -537,6 +537,10 @@ test('overview retains the bottom gap with empty resources and risks', async ({
   await page.goto('/');
   await expect(page.locator('.resource-star-card .empty-state')).toBeVisible();
   await expect(page.locator('.empty-exceptions')).toBeVisible();
+  await expect(
+    page.locator('.runtime-health-card').getByText('模型健康率', { exact: true })
+  ).toBeVisible();
+  await expect(page.locator('.score-table tbody tr')).toHaveCount(7);
   expect(
     await page
       .locator('.overview-bottom')
@@ -1517,7 +1521,7 @@ test.describe('T07 console', () => {
     await expect(row.getByRole('checkbox')).toBeEnabled();
     await expect(
       row.locator('.resource-row-actions button:enabled')
-    ).toHaveCount(3);
+    ).toHaveCount(2);
     await expect(page.locator('.resource-delete-selected')).toBeDisabled();
     await expect(page.locator('.catalog-root')).toContainText('1');
     await row.getByRole('button', { name: '编辑资源' }).click();
@@ -1527,8 +1531,9 @@ test.describe('T07 console', () => {
     );
     await expect(dialog).toContainText('团队 · 平台工程');
     await dialog.getByRole('button', { name: '取消', exact: true }).click();
-    await row.getByRole('button', { name: '停用资源' }).click();
-    await expect(row.getByRole('button', { name: '启用资源' })).toBeEnabled();
+    const statusSwitch = row.getByRole('switch', { name: '停用资源' });
+    await statusSwitch.click();
+    await expect(statusSwitch).toHaveAttribute('aria-checked', 'false');
     await expect(row).toContainText('可管理');
     await row.getByRole('checkbox').check();
     await expect(page.locator('.resource-delete-selected')).toBeEnabled();
@@ -2560,9 +2565,11 @@ test.describe('T10 and T11 workbenches', () => {
       const width = () => input.evaluate((el) => el.clientWidth);
       const initial = await width();
       const channelCount = page.locator('.provider-heading > span');
-      if (view === '模型') await expect(channelCount).toHaveText('1 个大模型渠道');
+      if (view === '模型')
+        await expect(channelCount).toHaveText('1 个大模型渠道');
       await input.fill('查询较长的搜索内容'.repeat(6));
-      if (view === '模型') await expect(channelCount).toHaveText('0 个大模型渠道');
+      if (view === '模型')
+        await expect(channelCount).toHaveText('0 个大模型渠道');
       await expect(clear).toBeVisible();
       await expect(clear).toHaveCSS('position', 'absolute');
       expect(await width()).toBe(initial);
@@ -2575,7 +2582,8 @@ test.describe('T10 and T11 workbenches', () => {
       await clear.click();
       await expect(input).toHaveValue('');
       await expect(input).toBeFocused();
-      if (view === '模型') await expect(channelCount).toHaveText('1 个大模型渠道');
+      if (view === '模型')
+        await expect(channelCount).toHaveText('1 个大模型渠道');
       expect(await width()).toBe(initial);
     }
   });
@@ -3417,13 +3425,20 @@ test('observability unifies user input and distinguishes every step kind', async
       input: '检查主机',
       metadata: { trigger: 'manual' }
     },
+    {
+      kind: 'tool',
+      name: 'load_resource_context',
+      input: { targets: ['target_1'] },
+      metadata: {
+        resource: { target: 'target_1', name: '订单库', kind: 'PostgreSQL' }
+      }
+    },
     ...[
       'execution',
       'skill',
       'expert',
       'model',
       'causal_chain',
-      'tool',
       'knowledge',
       'workflow',
       'evidence'
@@ -3489,6 +3504,17 @@ test('observability unifies user input and distinguishes every step kind', async
     await inputs.last().click();
     await expect(detail).toContainText('手动触发');
     await expect(detail).toContainText('自动输入 · 巡检');
+    await page.keyboard.press('Escape');
+    await page
+      .locator('.trace-flow')
+      .getByText('加载订单库（PostgreSQL）')
+      .click();
+    await expect(detail.locator('.trace-payload').first()).toContainText(
+      '订单库'
+    );
+    await expect(detail.locator('.trace-payload').first()).toContainText(
+      'target_1'
+    );
     await page.keyboard.press('Escape');
   }
 });
@@ -3845,7 +3871,7 @@ test('inspection links tasks and reports and preserves event paging and scroll',
   }
   expect(
     (await view.locator('.locate-task').first().boundingBox())!.height
-  ).toBeLessThan(24);
+  ).toBeLessThan(32);
   await scroll.evaluate((el) => (el.scrollTop = 90));
   await tasks.click();
   await tasks.press('ArrowRight');
@@ -3875,9 +3901,9 @@ test('inspection links tasks and reports and preserves event paging and scroll',
     '手动巡检不执行通知投递'
   );
   await view.getByRole('tab', { name: '事件字段' }).click();
-  await expect(view.locator('.event-fields tbody tr')).toHaveCount(16);
+  await expect(view.locator('.event-fields tbody tr')).toHaveCount(23);
   await expect(view.locator('.event-fields')).not.toContainText('notify');
-  await expect(view.locator('.event-fields')).not.toContainText('reason');
+  await expect(view.locator('.event-fields')).toContainText('分级依据');
   const taskRequest = page.waitForRequest(
     (r) =>
       r.url().includes('inspection-tasks?') &&
@@ -4003,7 +4029,7 @@ test('inspection discovers new runs, separates attempt evidence and releases col
           attempts,
           report_attempt: attempts.length,
           execution_ids: attempts.at(-1)?.execution_ids,
-          report_markdown: done ? '新正文' : '首次正文',
+          content: done ? '新正文' : '首次正文',
           result_level: 'info'
         }
       ])
@@ -4024,12 +4050,12 @@ test('inspection discovers new runs, separates attempt evidence and releases col
   await expect(article).toContainText('报告来自第 1 次尝试');
   await article.getByText('巡检报告', { exact: true }).click();
   await expect(article).toContainText('首次正文');
-  await expect.poll(() => directories).toEqual(['exec-1']);
+  await expect.poll(() => directories).toEqual([]);
   last.status = 'succeeded';
   await expect(article).toContainText('报告来自第 2 次尝试', { timeout: 9000 });
   await article.getByText('巡检报告', { exact: true }).click();
   await expect(article).toContainText('新正文');
-  await expect.poll(() => directories).toEqual(['exec-1', 'exec-2']);
+  await expect.poll(() => directories).toEqual([]);
   await expect(page.locator('#inspection-events-tab i')).toBeVisible();
   await row.getByRole('button', { name: /折叠/ }).click();
   await expect(article).toHaveCount(0);
@@ -4413,7 +4439,7 @@ test('inspection debug tracks one run across close and reopen and shows early fa
   await expect(tool).toContainText('123 ms');
   await expect(tool.locator('pre').last()).toBeVisible();
   await expect(tool.locator('pre').last()).toContainText('ok');
-  await expect(details.locator('aside dt')).toHaveCount(16);
+  await expect(details.locator('aside dt')).toHaveCount(23);
   await expect(details.locator('summary')).toHaveCount(3);
   await expect(details.getByText('检索知识', { exact: true })).toBeVisible();
   await expect(

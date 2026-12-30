@@ -143,7 +143,18 @@
 .skill-list-actions {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
+}
+.skill-list-actions .icon-button {
+  width: 28px;
+  height: 28px;
+  color: var(--action-icon-fg, var(--theme-fg-muted));
+  font-size: 0;
+}
+.skill-list-actions .icon-button:hover {
+  color: var(--action-icon-fg, var(--theme-icon-fg));
+  background: var(--action-icon-bg, var(--theme-bg-hover));
 }
 .skill-row-details {
   contain: inline-size;

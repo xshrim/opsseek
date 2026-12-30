@@ -103,6 +103,9 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 	if input.Conditions == nil {
 		input.Conditions = []RuleCondition{}
 	}
+	if input.ActiveRanges == nil {
+		input.ActiveRanges = []NotificationTimeRange{}
+	}
 	input.ActiveDays = distinctIDs(input.ActiveDays)
 	input.ActiveDates = distinctIDs(input.ActiveDates)
 	for _, day := range input.ActiveDays {
@@ -123,6 +126,23 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 	for _, date := range input.ActiveDates {
 		if _, err := time.Parse("2006-01-02", date); err != nil {
 			return NotificationRule{}, invalid("rule active date must use YYYY-MM-DD")
+		}
+	}
+	if len(input.ActiveRanges) > 32 {
+		return NotificationRule{}, invalid("rule active ranges must not exceed 32 entries")
+	}
+	for _, item := range input.ActiveRanges {
+		if len(item.Start) != 5 || len(item.End) != 5 {
+			return NotificationRule{}, invalid("rule active range is invalid")
+		}
+		if _, err := time.Parse("15:04", item.Start); err != nil {
+			return NotificationRule{}, invalid("rule active range start is invalid")
+		}
+		if _, err := time.Parse("15:04", item.End); err != nil {
+			return NotificationRule{}, invalid("rule active range end is invalid")
+		}
+		if item.Start == item.End {
+			return NotificationRule{}, invalid("rule active range start and end must differ")
 		}
 	}
 	if (input.ActiveStart == "") != (input.ActiveEnd == "") {

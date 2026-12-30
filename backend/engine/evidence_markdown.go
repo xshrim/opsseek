@@ -11,6 +11,11 @@ import (
 
 var conversationCitation = regexp.MustCompile(`\[(?:evidence|knowledge):[^\[\]\r\n]*\]`)
 
+// Inspection reports double as notification bodies. Their evidence is stored separately.
+func InspectionText(value string) string {
+	return conversationCitation.ReplaceAllString(value, "")
+}
+
 // Keep examples in code blocks and inline code verbatim. Edit the original
 // source so a bad marker cannot change the formatting of the rest of the reply.
 func filterConversationCitations(output string, keep func(string) bool) string {

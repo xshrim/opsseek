@@ -1,6 +1,7 @@
 <script lang="ts">
   import InspectionTaskEditor from './InspectionTaskEditor.svelte';
   import InspectionRunHistory from './InspectionRunHistory.svelte';
+  import InspectionTaskDetails from './InspectionTaskDetails.svelte';
   import { scopeContains, type ScopeChoice } from '../../lib/scope';
   import { freeSearchQuery } from '../../components/searchInput';
   import { onDestroy } from 'svelte';
@@ -12,6 +13,7 @@
   import TagList from '../../components/TagList.svelte';
   import { labelEntries } from './inspectionTargets';
   import SearchInput from '../../components/SearchInput.svelte';
+  import Switch from '../../components/Switch.svelte';
   import Pagination from '../../components/Pagination.svelte';
   import { pageSizePreference } from '../../lib/paginationPreferences';
   import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
@@ -30,8 +32,6 @@
     Pencil,
     Play,
     Plus,
-    Power,
-    PowerOff,
     RefreshCw,
     Trash2
   } from 'lucide-svelte';
@@ -171,7 +171,7 @@
     { key: 'targets', label: '巡检目标', width: '10%' },
     { key: 'labels', label: '任务标签' },
     { key: 'latest', label: '最近执行', width: '165px' },
-    { key: 'status', label: '任务状态', width: '80px', align: 'right' },
+    { key: 'status', label: '任务状态', width: '80px', align: 'center' },
     { key: 'actions', label: '操作', width: '200px', align: 'center' }
   ];
   const taskSearchOptions = [
@@ -638,9 +638,13 @@
                 emptyText="未设置标签"
               />
             </div>
-          {:else if column.key === 'status'}<span
-              class="task-status {task.status}">{statusLabel(task.status)}</span
-            >{:else if column.key === 'actions'}<span
+          {:else if column.key === 'status'}<Switch
+              checked={task.status === 'active'}
+              disabled={busy || !canManage.has(task.scope_id)}
+              ariaLabel={task.status === 'active' ? '停用任务' : '启用任务'}
+              tooltip={task.status === 'active' ? '停用任务' : '启用任务'}
+              on:change={() => void setStatus(task)}
+            />{:else if column.key === 'actions'}<span
               class="task-table-actions"
             >
               <button
@@ -667,19 +671,6 @@
               >
               <button
                 class="icon-button"
-                disabled={busy || !canManage.has(task.scope_id)}
-                on:click={() => setStatus(task)}
-                data-tooltip={task.status === 'active'
-                  ? '停用任务'
-                  : '启用任务'}
-                aria-label={task.status === 'active' ? '停用任务' : '启用任务'}
-                ><svelte:component
-                  this={task.status === 'active' ? PowerOff : Power}
-                  size={15}
-                /></button
-              >
-              <button
-                class="icon-button"
                 aria-label="删除"
                 data-tooltip="删除"
                 disabled={busy || !canManage.has(task.scope_id)}
@@ -691,6 +682,11 @@
             </span>{/if}
         </svelte:fragment>
         <svelte:fragment slot="details" let:row={task}>
+          <InspectionTaskDetails
+            {task}
+            scopeLabel={ownerPath(task.scope_id, scopes)}
+            {statusLabel}
+          />
           <InspectionRunHistory
             onEvents={() => showEvents(task)}
             onReport={(id) => showEvents(task, id)}
@@ -884,16 +880,6 @@
   .task-labels {
     min-width: 60px;
     contain: inline-size;
-  }
-  .task-status {
-    white-space: nowrap;
-    color: var(--theme-success);
-    font-size: 0.8rem;
-    font-weight: 700;
-  }
-  .task-status.draft,
-  .task-status.disabled {
-    color: var(--theme-fg-muted);
   }
   .task-table-actions {
     display: flex;

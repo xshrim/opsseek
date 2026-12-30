@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"opsseek/backend/engine"
 	"opsseek/backend/pagination"
 )
 
@@ -20,7 +21,7 @@ func (s *store) ListRunsPage(ctx context.Context, scopeID string, filter RunFilt
 	}
 	cte, allowed := visibleInspectionScopes(ctx, 7)
 	query := cte + `SELECT r.id,coalesce(task_id,''),coalesce(task_snapshot->>'name','巡检任务'),r.scope_id,trigger,coalesce(triggered_by,''),
-		coalesce(r.task_snapshot->>'actor',''),r.status,window_start,report_markdown,coalesce(report_attempt,0),result_level,
+		coalesce(r.task_snapshot->>'actor',''),r.status,window_start,content,evidence,knowledge,reason,coalesce(report_attempt,0),result_level,
 		unchecked,tool_call_count,total_tokens,
 		partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids,
  (SELECT jsonb_agg((to_jsonb(a)-'run_id') ORDER BY a.attempt) FROM inspection_attempts a WHERE a.run_id=r.id)
@@ -40,9 +41,10 @@ func (s *store) ListRunsPage(ctx context.Context, scopeID string, filter RunFilt
 	items := []Run{}
 	for rows.Next() {
 		var item Run
-		if err := rows.Scan(&item.ID, &item.TaskID, &item.TaskName, &item.ScopeID, &item.Trigger, &item.TriggeredBy, &item.ExecutorName, &item.Status, &item.WindowStart, &item.ReportMarkdown, &item.ReportAttempt, &item.ResultLevel, &item.Unchecked, &item.ToolCallCount, &item.TotalTokens, &item.Partial, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.ExecutionIDs, &item.EvidenceIDs, &item.Attempts); err != nil {
+		if err := rows.Scan(&item.ID, &item.TaskID, &item.TaskName, &item.ScopeID, &item.Trigger, &item.TriggeredBy, &item.ExecutorName, &item.Status, &item.WindowStart, &item.Content, &item.Evidence, &item.Knowledge, &item.Reason, &item.ReportAttempt, &item.ResultLevel, &item.Unchecked, &item.ToolCallCount, &item.TotalTokens, &item.Partial, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.ExecutionIDs, &item.EvidenceIDs, &item.Attempts); err != nil {
 			return nil, false, err
 		}
+		item.Content = engine.InspectionText(item.Content)
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -84,11 +86,12 @@ func (s *store) listRunTargets(ctx context.Context, runIDs []string) (map[string
 	return items, rows.Err()
 }
 
-const eventSelect = `SELECT id,tid,task,labels,sid,scope,sname,pid,project,gid,team,trigger,uid,actor,ctime,duration,status,level,unchecked,content,notification_status FROM inspection_events event`
+const eventSelect = `SELECT id,tid,task,labels,sid,scope,sname,pid,project,gid,team,trigger,uid,actor,ctime,duration,status,level,unchecked,content,evidence,knowledge,reason,notification_status FROM inspection_events event`
 
 func scanEvent(row pgx.Row) (Event, error) {
 	var e Event
-	err := row.Scan(&e.ID, &e.TaskID, &e.TaskName, &e.TaskLabels, &e.ScopeID, &e.Scope, &e.ScopeName, &e.ProjectID, &e.Project, &e.TeamID, &e.Team, &e.Trigger, &e.ActorID, &e.Actor, &e.CreatedAt, &e.Duration, &e.Status, &e.Level, &e.Unchecked, &e.Content, &e.NotificationStatus)
+	err := row.Scan(&e.ID, &e.TaskID, &e.TaskName, &e.TaskLabels, &e.ScopeID, &e.Scope, &e.ScopeName, &e.ProjectID, &e.Project, &e.TeamID, &e.Team, &e.Trigger, &e.ActorID, &e.Actor, &e.CreatedAt, &e.Duration, &e.Status, &e.Level, &e.Unchecked, &e.Content, &e.Evidence, &e.Knowledge, &e.Reason, &e.NotificationStatus)
+	e.Content = engine.InspectionText(e.Content)
 	return e, err
 }
 

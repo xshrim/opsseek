@@ -18,6 +18,9 @@ export const fieldLabels: Record<EventField, string> = {
   status: '执行状态',
   unchecked: '未核实项',
   content: '结果内容',
+  evidence: '证据摘要',
+  knowledge: '知识摘要',
+  reason: '分级依据',
   id: '事件 ID',
   tid: '任务 ID',
   sid: '范围 ID'

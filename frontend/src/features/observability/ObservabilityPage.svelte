@@ -2,6 +2,7 @@
   import ClearFilters from '../../components/ClearFilters.svelte';
   import CountFilter from '../../components/CountFilter.svelte';
   import { executionStatusColor } from '../../lib/executionStatus';
+  import { resourceContextDisplay } from '../../lib/resourceContextDisplay';
   import { onDestroy, tick } from 'svelte';
   import {
     Activity,
@@ -170,6 +171,8 @@
     return stepIconMap[value as keyof typeof stepIconMap] || Activity;
   }
   function stepName(step: (typeof steps)[number]) {
+    const resource = resourceContextDisplay(step.name, step.metadata ?? {});
+    if (resource) return resource.purpose;
     return step.name || stepLabel(step.kind);
   }
   function showStepName(step: (typeof steps)[number]) {
@@ -872,7 +875,12 @@
               </div>{/if}
             <section class="trace-payload">
               <h4>输入</h4>
-              <pre>{pretty(selectedStep.input)}</pre>
+              <pre>{pretty(
+                  resourceContextDisplay(
+                    selectedStep.name,
+                    selectedStep.metadata ?? {}
+                  )?.input ?? selectedStep.input
+                )}</pre>
             </section>
             {#if selectedStep.kind !== 'user_input'}<section
                 class="trace-payload"

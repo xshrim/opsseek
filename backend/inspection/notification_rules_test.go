@@ -57,14 +57,35 @@ func TestRuleActiveWindowSupportsCrossMidnight(t *testing.T) {
 	}
 }
 
+func TestRuleActiveWindowSupportsMultipleRanges(t *testing.T) {
+	location := time.FixedZone("UTC+8", 8*60*60)
+	rule := NotificationRule{
+		ActiveDays: []string{"everyday"},
+		ActiveRanges: []NotificationTimeRange{
+			{Start: "09:00", End: "12:00"},
+			{Start: "13:00", End: "18:00"},
+		},
+	}
+	if !ruleIsActiveAtLocation(rule, time.Date(2026, 1, 1, 2, 0, 0, 0, time.UTC), location) {
+		t.Fatal("expected first range to match")
+	}
+	if !ruleIsActiveAtLocation(rule, time.Date(2026, 1, 1, 9, 30, 0, 0, time.UTC), location) {
+		t.Fatal("expected second range to match")
+	}
+	if ruleIsActiveAtLocation(rule, time.Date(2026, 1, 1, 4, 0, 0, 0, time.UTC), location) {
+		t.Fatal("unexpected match between ranges")
+	}
+}
+
 func TestEventTemplateFields(t *testing.T) {
 	event := Event{TaskName: "统计", ID: "e", TaskID: "t", ScopeID: "s", ActorID: "user-1", Actor: "张三", Scope: "team", ProjectID: "pid", Project: "proj", TeamID: "gid", Team: "team", ScopeName: "运维", Trigger: "schedule", Status: "succeeded", Duration: 1200, Level: "info", TaskLabels: map[string]string{"b": "2", "a": "1"}, Content: "{{level}} <b>", Unchecked: []string{"日志"}}
+	event.Evidence, event.Knowledge, event.Reason = "连接数 30", "数据库手册", "低于阈值"
 	raw, _ := json.Marshal(event)
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		t.Fatal(err)
 	}
-	if len(fields) != 20 || len(fields) != len(event.fields()) {
+	if len(fields) != 23 || len(fields) != len(event.fields()) {
 		t.Fatal("template and event field counts differ")
 	}
 	for key := range fields {

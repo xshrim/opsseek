@@ -39,8 +39,8 @@ func TestOptionalCitationsInStructuredOutput(t *testing.T) {
 		input, want string
 		count       int
 	}{
-		{`{"report_markdown":"状态正常","unchecked":[]}`, `{"report_markdown":"状态正常","unchecked":[]}`, 0},
-		{`{"report_markdown":"状态正常[evidence:fake]","unchecked":["缓慢[evidence:ok]"]}`, `{"report_markdown":"状态正常","unchecked":["缓慢[evidence:ok]"]}`, 1},
+		{`{"content":"状态正常","unchecked":[]}`, `{"content":"状态正常","unchecked":[]}`, 0},
+		{`{"content":"状态正常[evidence:fake]","unchecked":["缓慢[evidence:ok]"]}`, `{"content":"状态正常","unchecked":["缓慢[evidence:ok]"]}`, 1},
 		{`{"level":"critical","level":"normal","reason":"异常[knowledge:ok]"}`, `{"level":"critical","level":"normal","reason":"异常"}`, 0},
 		{`{"facts":["正常[evidence:ok]","超时[evidence:failed]","部分[evidence:partial]"]}`, `{"facts":["正常[evidence:ok]","超时","部分"]}`, 1},
 	} {
@@ -67,6 +67,22 @@ func TestMarkdownEvidenceReportAllowsFlexibleStructureAndKnowledgeMarkers(t *tes
 	}
 	if len(ids) != 2 {
 		t.Fatalf("citation IDs = %#v, want both tool and knowledge evidence", ids)
+	}
+}
+
+func TestInspectionDoesNotRequestInlineCitations(t *testing.T) {
+	runtime := New(fakeRunner{run: func(_ context.Context, req Request) (Result, error) {
+		if strings.Contains(req.Instruction, citationGuidance) {
+			t.Fatalf("unexpected inspection instruction: %s", req.Instruction)
+		}
+		return Result{Output: "正常"}, nil
+	}})
+	result, err := runtime.Execute(t.Context(), Request{
+		ScopeID: "scope", Task: "检查连接", Purpose: PurposeInspection, Profile: ProfileInspection,
+		RequireEvidenceStorage: true, EvidenceReferences: []EvidenceReference{{ID: "ok", Status: StatusSucceeded}},
+	})
+	if err != nil || result.Output != "正常" {
+		t.Fatalf("result=%+v err=%v", result, err)
 	}
 }
 

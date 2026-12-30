@@ -399,11 +399,11 @@ input[type='checkbox'][aria-checked='mixed'] {
   --theme-code-string: #0a6b2f;
   --theme-accent-contrast: #fff;
   --theme-success: #2f7956;
-  --theme-warning: #a46719;
+  --theme-warning: #8f5a0b;
   --theme-danger: #bc4839;
   --theme-danger-action: #b84b38;
   --theme-danger-action-hover: #9f3d2d;
-  --theme-info: #3979b9;
+  --theme-info: #356fa8;
   --theme-flow-wire: #8e817b;
   --theme-evidence: #396693;
   --theme-trace-diagnosis: #3466a3;
