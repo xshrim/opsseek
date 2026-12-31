@@ -57,7 +57,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/skill-registry.html*', (route) =>
     route.fulfill({
       contentType: 'text/html',
-      body: `<html><body><main id="fixture"></main><output id="notice"></output><script type="module">${imports}import '/opsseek/e2e/fixtures/skill-registry.ts';</script></body></html>`
+      body: `<html><body><main id="fixture" style="display:flex;flex-direction:column;height:100dvh"></main><output id="notice"></output><script type="module">${imports}import '/opsseek/e2e/fixtures/skill-registry.ts';</script></body></html>`
     })
   );
   await page.route('**/api/v1/**', (route) =>
@@ -93,6 +93,21 @@ test.beforeEach(async ({ page }) => {
     });
   });
   await page.goto('skill-registry.html');
+});
+
+test('disabled skill actions stay neutral on hover', async ({ page }) => {
+  const actions = page.locator('.skill-list-actions').first();
+  for (const name of ['编辑 内置示例', '删除 内置示例']) {
+    const button = actions.getByRole('button', { name, exact: true });
+    await expect(button).toBeDisabled();
+    const idle = await button.evaluate((el) => {
+      const { color, backgroundColor } = getComputedStyle(el);
+      return { color, backgroundColor };
+    });
+    await button.hover();
+    await expect(button).toHaveCSS('color', idle.color);
+    await expect(button).toHaveCSS('background-color', idle.backgroundColor);
+  }
 });
 
 test('version timeline selects independent snapshots without background highlighting in both themes', async ({

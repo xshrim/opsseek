@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"opsseek/backend/internal/clienttls"
 )
 
 type httpExecutor struct {
@@ -76,57 +76,12 @@ func normalizeHTTPURL(value string) string {
 }
 
 func httpTLSConfig(config map[string]any, secret map[string]string) (*tls.Config, error) {
-	caText := strings.TrimSpace(secret["tls_ca"])
-	certText := strings.TrimSpace(secret["tls_cert"])
-	keyText := strings.TrimSpace(secret["tls_key"])
 	insecure, _ := config["tls_insecure"].(bool)
-	if caText == "" && certText == "" && keyText == "" && !insecure {
-		return nil, nil
-	}
-	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: insecure}
-	if caText != "" {
-		ca, err := httpTLSMaterial(caText)
-		if err != nil {
-			return nil, connectorError(CategoryConfiguration, "decode TLS CA certificate", false, err)
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(ca) {
-			return nil, connectorError(CategoryConfiguration, "parse TLS CA certificate", false, errors.New("CA certificate is not valid PEM"))
-		}
-		tlsConfig.RootCAs = pool
-	}
-	if certText == "" && keyText == "" {
-		return tlsConfig, nil
-	}
-	if certText == "" || keyText == "" {
-		return nil, connectorError(CategoryConfiguration, "parse TLS client certificate", false, errors.New("client certificate and key must be provided together"))
-	}
-	cert, err := httpTLSMaterial(certText)
+	cfg, err := clienttls.Config(insecure, secret)
 	if err != nil {
-		return nil, connectorError(CategoryConfiguration, "decode TLS client certificate", false, err)
+		return nil, connectorError(CategoryConfiguration, "configure HTTP TLS", false, err)
 	}
-	key, err := httpTLSMaterial(keyText)
-	if err != nil {
-		return nil, connectorError(CategoryConfiguration, "decode TLS client key", false, err)
-	}
-	clientCert, err := tls.X509KeyPair(cert, key)
-	if err != nil {
-		return nil, connectorError(CategoryConfiguration, "parse TLS client certificate", false, err)
-	}
-	tlsConfig.Certificates = []tls.Certificate{clientCert}
-	return tlsConfig, nil
-}
-
-func httpTLSMaterial(value string) ([]byte, error) {
-	trimmed := strings.TrimSpace(value)
-	if strings.Contains(trimmed, "-----BEGIN") {
-		return []byte(trimmed), nil
-	}
-	decoded, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(trimmed), ""))
-	if err != nil {
-		return nil, err
-	}
-	return decoded, nil
+	return cfg, nil
 }
 
 func (e *httpExecutor) get(ctx context.Context, operation, path string, values url.Values) (json.RawMessage, error) {

@@ -5,10 +5,19 @@ import (
 	"testing"
 )
 
-func TestWebhookProviderRejectsInsecureOrUnknownConfig(t *testing.T) {
+func TestWebhookProviderValidatesEndpointsAndConfig(t *testing.T) {
 	registry := DefaultProviderRegistry()
+	for _, endpoint := range []string{"http://example.com/hook", "https://example.com/hook", "HTTP://example.com:8080/hook"} {
+		if err := registry.Validate("webhook", map[string]string{"url": endpoint}); err != nil {
+			t.Errorf("Validate(%q): %v", endpoint, err)
+		}
+	}
 	for _, config := range []map[string]string{
-		{"url": "http://example.com/hook"},
+		{"url": "ftp://example.com/hook"},
+		{"url": "http:///hook"},
+		{"url": "http://user:password@example.com/hook"},
+		{"url": "http://example.com/hook", "tls_insecure": "true"},
+		{"url": "http://example.com/hook", "tls_ca": "invalid"},
 		{"url": "https://user:password@example.com/hook"},
 		{"url": "https://example.com/hook", "token": "unexpected"},
 		{},

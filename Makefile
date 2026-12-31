@@ -5,6 +5,7 @@ CONTAINERD_COMPOSE_FILE := $(if $(wildcard /run/containerd/containerd.sock),-f d
 WEBUI_DIST := backend/webui/dist
 IMAGE_REPOSITORY ?= opsseek
 IMAGE_TAG ?= local
+WEBHOOK_PORT ?= 9090
 DOCKERFILE ?= deploy/Dockerfile
 # Use pipe fallback semantics so an unavailable proxy does not block the
 # development workflow. A comma only falls back for 404/410 responses.
@@ -68,7 +69,7 @@ endef
 	mcp-image docker-mcp-image host-mcp-image kubernetes-mcp-image nats-mcp-image \
 	mcp-test docker-mcp-test host-mcp-test kubernetes-mcp-test nats-mcp-test \
 	backend-lint frontend-lint deploy-lint helm-lint lint \
-	quality format format-check llm-provider-test
+	quality format format-check llm-provider-test webhook
 
 help: ## Show available commands.
 	@awk 'BEGIN {FS = ":.*## "; printf "OpsSeek development commands:\n\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-22s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -389,3 +390,31 @@ format-check: ## Check source formatting without modifying files.
 
 llm-provider-test: ## Test the configured external LLM through the ADK Runner.
 	set -a; source .env; set +a; cd backend && go test -tags=integration ./llm -run TestSiliconFlowThroughADKRunner -v
+
+define webhook-server
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        size = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(size).decode("utf-8", "replace")
+        print("=== Headers ===\n", self.headers, "=== Body ===\n", body, flush=True)
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def log_message(self, *args):
+        pass
+
+with HTTPServer(("0.0.0.0", int(sys.argv[1])), Handler) as server:
+    print(f"Listening on http://0.0.0.0:{server.server_port}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+endef
+
+webhook: export WEBHOOK_SCRIPT := $(webhook-server)
+webhook: ## Start a test Webhook server and print POST headers and bodies (WEBHOOK_PORT=9090).
+	@python3 -c "$$WEBHOOK_SCRIPT" "$(WEBHOOK_PORT)"

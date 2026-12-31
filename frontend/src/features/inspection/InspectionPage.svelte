@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { createStatusUpdates, withStatus } from '../../lib/statusUpdates';
   import InspectionTaskEditor from './InspectionTaskEditor.svelte';
   import InspectionRunHistory from './InspectionRunHistory.svelte';
   import InspectionTaskDetails from './InspectionTaskDetails.svelte';
@@ -36,7 +37,9 @@
     Trash2
   } from 'lucide-svelte';
 
+  export let deliveryScopes: string[] = [];
   export let scopeId = '';
+  const taskUpdates = createStatusUpdates(() => scopeId);
   export let scopes: ScopeChoice[] = [];
   export let executeScopes: ScopeChoice[] = [];
   export let manageScopes: ScopeChoice[] = [];
@@ -203,11 +206,13 @@
     void loadTaskPage();
   }
 
-  async function loadTaskPage() {
+  async function loadTaskPage(background = false) {
     const generation = ++taskPageGeneration;
-    taskPageLoading = true;
-    taskPageError = '';
-    tasks = [];
+    if (!background) {
+      taskPageLoading = true;
+      taskPageError = '';
+      tasks = [];
+    }
     try {
       const result = await api.inspectionTasks(
         scopeId,
@@ -225,8 +230,9 @@
       taskPageTotal = result.total ?? result.items.length;
     } catch (error) {
       if (generation === taskPageGeneration) {
-        taskPageError = describeError(error, '巡检任务列表加载失败');
-        onError(describeError(error, '巡检任务列表加载失败'));
+        const message = describeError(error, '巡检任务列表加载失败');
+        if (!background) taskPageError = message;
+        onError(message);
       }
     } finally {
       if (generation === taskPageGeneration) taskPageLoading = false;
@@ -372,19 +378,20 @@
       busy = false;
     }
   }
-  async function setStatus(task: InspectionTask) {
-    busy = true;
-    try {
-      const status = task.status === 'active' ? 'disabled' : 'active';
-      await api.setInspectionTaskStatus(task.id, task.scope_id, status);
-      await loadTaskPage();
-      await load();
-      onNotice(status === 'active' ? '已启用巡检任务。' : '已停用巡检任务。');
-    } catch (error) {
-      onError(describeError(error, '更新巡检任务失败'));
-    } finally {
-      busy = false;
-    }
+  function setStatus(task: InspectionTask) {
+    if (busy || !canManage.has(task.scope_id)) return;
+    void taskUpdates.toggle(
+      task,
+      (status) => api.setInspectionTaskStatus(task.id, task.scope_id, status),
+      (_, status) => {
+        tasks = withStatus(tasks, { id: task.id, status });
+        // The status endpoint returns no task. Sync revision and scheduling in place.
+        void loadTaskPage(!taskPageLoading);
+        void load(true);
+        onNotice(status === 'active' ? '已启用巡检任务。' : '已停用巡检任务。');
+      },
+      (error) => onError(describeError(error, '更新巡检任务失败'))
+    );
   }
   async function deleteTask() {
     if (!deletingTask || busy) return;
@@ -639,7 +646,8 @@
               />
             </div>
           {:else if column.key === 'status'}<Switch
-              checked={task.status === 'active'}
+              checked={$taskUpdates.get(task.id) ?? task.status === 'active'}
+              pending={$taskUpdates.has(task.id)}
               disabled={busy || !canManage.has(task.scope_id)}
               ariaLabel={task.status === 'active' ? '停用任务' : '启用任务'}
               tooltip={task.status === 'active' ? '停用任务' : '启用任务'}
@@ -648,7 +656,7 @@
               class="task-table-actions"
             >
               <button
-                class="icon-button"
+                class="icon-button list-action"
                 aria-label="立即运行"
                 data-tooltip="立即运行"
                 disabled={busy ||
@@ -657,20 +665,20 @@
                 on:click={() => runTask(task)}><Play size={15} /></button
               >
               <button
-                class="icon-button"
+                class="icon-button list-action"
                 aria-label="查看事件"
                 data-tooltip="查看事件"
                 on:click={() => showEvents(task)}><History size={15} /></button
               >
               <button
-                class="icon-button"
+                class="icon-button edit-action"
                 aria-label="编辑"
                 data-tooltip="编辑任务"
                 disabled={busy || !canManage.has(task.scope_id)}
                 on:click={() => openEditor(task)}><Pencil size={15} /></button
               >
               <button
-                class="icon-button"
+                class="icon-button delete-action"
                 aria-label="删除"
                 data-tooltip="删除"
                 disabled={busy || !canManage.has(task.scope_id)}
@@ -706,6 +714,7 @@
     />
   </div>
   {#key scopeId}<InspectionEvents
+      {deliveryScopes}
       active={tab === 'events'}
       bind:pending
       onTask={locateTask}
@@ -898,10 +907,6 @@
     .inspection-metrics {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-  }
-  .task-table-actions button {
-    flex: none;
-    width: 28px;
   }
   @container (max-width:720px) {
     .inspection-tabs {

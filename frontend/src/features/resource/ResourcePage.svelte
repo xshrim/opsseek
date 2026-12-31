@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { createStatusUpdates } from '../../lib/statusUpdates';
   import { freeSearchQuery } from '../../components/searchInput';
   import { onDestroy, onMount } from 'svelte';
   import { Plus, RefreshCw, Trash2 } from 'lucide-svelte';
@@ -65,6 +66,7 @@
   export let formatDate: (value: string) => string;
   export let resourceIcon: (kind: string) => string;
   export let selectedScopeId = '';
+  const resourceUpdates = createStatusUpdates(() => selectedScopeId);
   export let scopeName: (id: string) => string;
   export let onNotice: (message: string) => void = () => {};
   export let onError: (message: string) => void = () => {};
@@ -188,18 +190,28 @@
         onError(describeError(error, '资源应用引用加载失败'));
     }
   }
-  async function toggleResourceStatus(resource: Resource) {
+  function toggleResourceStatus(resource: Resource) {
     if (busy || !hasResourcePermission(resource, 'resource:update')) return;
-    const status = resource.status === 'active' ? 'disabled' : 'active';
-    busy = true;
-    try {
-      upsertResource(await updateResourceRecord(resource.id, { status }));
-      onNotice(status === 'active' ? '资源已启用。' : '资源已停用。');
-    } catch (error) {
-      onError(describeError(error, '更新资源状态失败'));
-    } finally {
-      busy = false;
-    }
+    void resourceUpdates.toggle(
+      resource,
+      (status) => updateResourceRecord(resource.id, { status }),
+      (updated, status) => {
+        // A status response can omit list-only fields such as permissions.
+        const apply = (item: Resource) =>
+          item.id === resource.id
+            ? {
+                ...item,
+                status: updated.status,
+                updated_at: updated.updated_at
+              }
+            : item;
+        resources = resources.map(apply);
+        serverResourceItems = serverResourceItems.map(apply);
+        if (resourcePageLoading) void loadResourceCatalogPage();
+        onNotice(status === 'active' ? '资源已启用。' : '资源已停用。');
+      },
+      (error) => onError(describeError(error, '更新资源状态失败'))
+    );
   }
   async function loadConnectionCheck(id: string, signal: AbortSignal) {
     const current =
@@ -590,6 +602,7 @@
               void testResourceRowConnection(resource)}
             onEdit={openResourceEditor}
             onDelete={requestResourceDelete}
+            pendingStatuses={$resourceUpdates}
             onToggleStatus={toggleResourceStatus}
           >
             <svelte:fragment slot="details" let:resource let:resourceCheck>

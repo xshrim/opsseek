@@ -146,16 +146,6 @@
   justify-content: center;
   gap: 4px;
 }
-.skill-list-actions .icon-button {
-  width: 28px;
-  height: 28px;
-  color: var(--action-icon-fg, var(--theme-fg-muted));
-  font-size: 0;
-}
-.skill-list-actions .icon-button:hover {
-  color: var(--action-icon-fg, var(--theme-icon-fg));
-  background: var(--action-icon-bg, var(--theme-bg-hover));
-}
 .skill-row-details {
   contain: inline-size;
   min-width: 0;
@@ -868,14 +858,12 @@
   top: 50%;
   right: 0;
   z-index: 1;
-  width: 24px;
-  padding: 0;
   transform: translateY(-50%);
 }
 .skill-create-file-status {
   position: absolute;
   top: 50%;
-  right: 25px;
+  right: 31px;
   z-index: 1;
   margin: 0;
   color: var(--theme-fg-muted);

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { labelTags } from '../../lib/labels';
+  import { notificationProviderIcon } from '../../lib/iconifyIcons';
   import { tick } from 'svelte';
   import { Trash2 } from 'lucide-svelte';
   import DropdownSelect from '../../components/DropdownSelect.svelte';
@@ -6,11 +8,13 @@
   import { fieldLabels, eventKeys } from '../inspection/inspectionEvent';
   import type {
     NotificationChannel,
+    NotificationProvider,
     InspectionNotificationRule
   } from '../../lib/api';
   import { scopeContains, scopeName, type ScopeChoice } from '../../lib/scope';
   export let target: InspectionNotificationRule['targets'][number];
   export let channels: NotificationChannel[];
+  export let providers: NotificationProvider[] = [];
   export let scopes: ScopeChoice[] = [];
   export let targetScopeId = '';
   export let index: number;
@@ -90,7 +94,7 @@
   }
 </script>
 
-<section class="target">
+<section class="target" aria-label={'通知目标 ' + (index + 1)}>
   <div class="target-head">
     <strong>目标 {index + 1}</strong>
     <label
@@ -102,16 +106,18 @@
     >
     <button
       type="button"
-      class="icon-button"
+      class="icon-button delete-action"
       on:click={remove}
       data-tooltip="删除目标"
-      aria-label={'删除目标 ' + (index + 1)}><Trash2 size={14} /></button
+      aria-label={'删除目标 ' + (index + 1)}><Trash2 size={15} /></button
     >
   </div>
   <div class="pair">
     <FormField label="通知渠道" required
       ><DropdownSelect
         ariaLabel="通知渠道"
+        searchable
+        showIcons
         value={target.channel_id}
         on:change={(e) => selectChannel(String(e.detail))}
         options={channels
@@ -122,13 +128,27 @@
                 !targetScopeId ||
                 scopeContains(scopes, c.scope_id, targetScopeId))
           )
-          .map((c) => ({
-            value: c.id,
-            label: c.name + ' · ' + c.kind,
-            description: c.inherited
+          .map((c) => {
+            const tags = labelTags(c.labels);
+            const scope = c.inherited
               ? `继承自${channelScopeLabel(c.scope_id)}`
-              : `当前级别 · ${channelScopeLabel(c.scope_id)}`
-          }))}
+              : `当前级别 · ${channelScopeLabel(c.scope_id)}`;
+            return {
+              value: c.id,
+              label:
+                c.name +
+                ' · ' +
+                (providers.find((p) => p.kind === c.kind)?.name || c.kind),
+              icon: notificationProviderIcon(c.kind),
+              description: [
+                scope,
+                ...tags.slice(0, 2),
+                ...(tags.length > 2 ? ['+' + (tags.length - 2)] : [])
+              ].join(' · '),
+              searchFields: { provider: c.kind, labels: tags.join(' ') },
+              tooltip: tags.length ? [scope, ...tags].join(' · ') : ''
+            };
+          })}
         placeholder="选择通道"
       /></FormField
     >
@@ -205,10 +225,20 @@
     display: grid;
     gap: 10px;
     min-width: 0;
-    padding: 8px 0;
+    padding: 0 12px 12px;
+    background: var(--theme-bg-raised);
+    border: 1px solid var(--theme-border-strong);
+    border-radius: 5px;
   }
   .target :global(+ .target) {
-    border-top: 1px solid var(--theme-divider);
+    margin-top: 14px;
+  }
+  .target-head {
+    margin: 0 -12px;
+    padding: 2px 6px 2px 12px;
+    background: var(--theme-bg-subtle);
+    border-bottom: 1px solid var(--theme-divider);
+    border-radius: 4px 4px 0 0;
   }
   .target-head,
   .roles,
@@ -278,7 +308,7 @@
     background: var(--theme-bg-accent-soft);
     color: var(--theme-action);
   }
-  @media (max-width: 680px) {
+  @container (max-width: 610px) {
     .pair,
     .content {
       grid-template-columns: minmax(0, 1fr);

@@ -309,14 +309,19 @@ type Summary struct {
 	TodayEventCount    int                        `json:"today_event_count"`
 }
 
+const DefaultChannelRateLimit = 1000
+
 type NotificationChannelPatch struct {
-	ScopeID            string            `json:"scope_id"`
-	Name               *string           `json:"name"`
-	Status             *string           `json:"status"`
-	RateLimitPerMinute *int              `json:"rate_limit_per_minute"`
-	Config             map[string]string `json:"config"`
+	RateLimitPerMinute *int               `json:"rate_limit_per_minute"`
+	ClearTLS           bool               `json:"clear_tls"`
+	ScopeID            string             `json:"scope_id"`
+	Name               *string            `json:"name"`
+	Status             *string            `json:"status"`
+	Labels             *map[string]string `json:"labels"`
+	Config             map[string]string  `json:"config"`
 }
 type NotificationChannel struct {
+	RateLimitPerMinute int               `json:"rate_limit_per_minute"`
 	ID                 string            `json:"id"`
 	ScopeID            string            `json:"scope_id"`
 	Name               string            `json:"name"`
@@ -324,7 +329,7 @@ type NotificationChannel struct {
 	Config             map[string]string `json:"config"`
 	ConfigVersion      int               `json:"config_version"`
 	Status             string            `json:"status"`
-	RateLimitPerMinute int               `json:"rate_limit_per_minute"`
+	Labels             map[string]string `json:"labels"`
 	Inherited          bool              `json:"inherited,omitempty"`
 
 	CreatedBy string `json:"created_by,omitempty"`
@@ -333,20 +338,41 @@ type NotificationChannel struct {
 
 type NotificationProvider = notification.ProviderDescriptor
 
+type NotificationSchedule struct {
+	Days       []string                `json:"days,omitempty"`
+	Dates      []string                `json:"dates,omitempty"`
+	DayNumbers []int                   `json:"day_numbers,omitempty"`
+	Ranges     []NotificationTimeRange `json:"ranges,omitempty"`
+}
+
 type NotificationRulePatch struct {
-	ScopeID      string                   `json:"scope_id"`
-	Name         *string                  `json:"name"`
-	Status       *string                  `json:"status"`
-	Conditions   *[]RuleCondition         `json:"conditions"`
-	ActiveDays   *[]string                `json:"active_days"`
-	ActiveDates  *[]string                `json:"active_dates"`
-	ActiveRanges *[]NotificationTimeRange `json:"active_ranges"`
-	ActiveStart  *string                  `json:"active_start"`
-	ActiveEnd    *string                  `json:"active_end"`
-	Targets      *[]NotificationTarget    `json:"targets"`
+	ValidFrom         *string                  `json:"valid_from"`
+	ValidUntil        *string                  `json:"valid_until"`
+	Labels            *map[string]string       `json:"labels"`
+	ActiveDayNumbers  *[]int                   `json:"active_day_numbers"`
+	ExceptionSchedule *NotificationSchedule    `json:"exception_schedule"`
+	ScopeID           string                   `json:"scope_id"`
+	Name              *string                  `json:"name"`
+	Status            *string                  `json:"status"`
+	Conditions        *[]RuleCondition         `json:"conditions"`
+	ActiveDays        *[]string                `json:"active_days"`
+	ActiveDates       *[]string                `json:"active_dates"`
+	ActiveRanges      *[]NotificationTimeRange `json:"active_ranges"`
+	ActiveStart       *string                  `json:"active_start"`
+	ActiveEnd         *string                  `json:"active_end"`
+	Targets           *[]NotificationTarget    `json:"targets"`
 }
 
 func (p NotificationRulePatch) apply(v NotificationRule) NotificationRule {
+	if p.ValidFrom != nil {
+		v.ValidFrom = *p.ValidFrom
+	}
+	if p.ValidUntil != nil {
+		v.ValidUntil = *p.ValidUntil
+	}
+	if p.Labels != nil {
+		v.Labels = *p.Labels
+	}
 	if p.Name != nil {
 		v.Name = *p.Name
 	}
@@ -355,6 +381,12 @@ func (p NotificationRulePatch) apply(v NotificationRule) NotificationRule {
 	}
 	if p.Conditions != nil {
 		v.Conditions = *p.Conditions
+	}
+	if p.ActiveDayNumbers != nil {
+		v.ActiveDayNumbers = *p.ActiveDayNumbers
+	}
+	if p.ExceptionSchedule != nil {
+		v.ExceptionSchedule = *p.ExceptionSchedule
 	}
 	if p.ActiveDays != nil {
 		v.ActiveDays = *p.ActiveDays
@@ -378,20 +410,26 @@ func (p NotificationRulePatch) apply(v NotificationRule) NotificationRule {
 }
 
 type NotificationRule struct {
-	ID           string                  `json:"id"`
-	ScopeID      string                  `json:"scope_id"`
-	Name         string                  `json:"name"`
-	Status       string                  `json:"status"`
-	Conditions   []RuleCondition         `json:"conditions"`
-	ActiveDays   []string                `json:"active_days"`
-	ActiveDates  []string                `json:"active_dates"`
-	ActiveRanges []NotificationTimeRange `json:"active_ranges"`
-	ActiveStart  string                  `json:"active_start,omitempty"`
-	ActiveEnd    string                  `json:"active_end,omitempty"`
-	Targets      []NotificationTarget    `json:"targets"`
-	Inherited    bool                    `json:"inherited,omitempty"`
-	CreatedBy    string                  `json:"created_by,omitempty"`
-	UpdatedBy    string                  `json:"updated_by,omitempty"`
+	ValidFrom         string                  `json:"valid_from,omitempty"`
+	ValidUntil        string                  `json:"valid_until,omitempty"`
+	Labels            map[string]string       `json:"labels"`
+	ActiveDayNumbers  []int                   `json:"active_day_numbers,omitempty"`
+	ExceptionSchedule NotificationSchedule    `json:"exception_schedule"`
+	TargetCount       int                     `json:"target_count"`
+	ID                string                  `json:"id"`
+	ScopeID           string                  `json:"scope_id"`
+	Name              string                  `json:"name"`
+	Status            string                  `json:"status"`
+	Conditions        []RuleCondition         `json:"conditions"`
+	ActiveDays        []string                `json:"active_days"`
+	ActiveDates       []string                `json:"active_dates"`
+	ActiveRanges      []NotificationTimeRange `json:"active_ranges"`
+	ActiveStart       string                  `json:"active_start,omitempty"`
+	ActiveEnd         string                  `json:"active_end,omitempty"`
+	Targets           []NotificationTarget    `json:"targets"`
+	Inherited         bool                    `json:"inherited,omitempty"`
+	CreatedBy         string                  `json:"created_by,omitempty"`
+	UpdatedBy         string                  `json:"updated_by,omitempty"`
 }
 
 type NotificationTimeRange struct {
@@ -420,6 +458,8 @@ type NotificationTarget struct {
 }
 
 type NotificationRecord struct {
+	ScopeID      string     `json:"scope_id"`
+	RetryAttempt int        `json:"retry_attempt,omitempty"`
 	ID           string     `json:"id"`
 	RunID        string     `json:"run_id"`
 	ChannelID    string     `json:"channel_id"`

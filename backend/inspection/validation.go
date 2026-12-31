@@ -41,7 +41,7 @@ func normalizeTask(input Task) (Task, error) {
 	input.TargetResourceIDs = distinctIDs(input.TargetResourceIDs)
 	input.TargetScopeIDs = distinctIDs(input.TargetScopeIDs)
 	var err error
-	if input.Labels, err = normalizeLabels(input.Labels); err != nil {
+	if input.Labels, err = normalizeLabels(input.Labels, false); err != nil {
 		return Task{}, err
 	}
 	input.TargetApplicationIDs = distinctIDs(input.TargetApplicationIDs)
@@ -65,7 +65,7 @@ func normalizeTask(input Task) (Task, error) {
 	return input, nil
 }
 
-func normalizeLabels(values map[string]string) (map[string]string, error) {
+func normalizeLabels(values map[string]string, allowKeyOnly bool) (map[string]string, error) {
 	if len(values) == 0 {
 		return map[string]string{}, nil
 	}
@@ -75,8 +75,11 @@ func normalizeLabels(values map[string]string) (map[string]string, error) {
 	normalized := make(map[string]string, len(values))
 	for key, value := range values {
 		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
-		if key == "" || value == "" || len([]rune(key)) > 120 || len([]rune(value)) > 500 {
-			return nil, invalid("label keys and values must be non-empty and within length limits")
+		if key == "" || len([]rune(key)) > 120 || len([]rune(value)) > 500 {
+			return nil, invalid("label keys must contain 1 to 120 characters and values at most 500 characters")
+		}
+		if !allowKeyOnly && value == "" {
+			return nil, invalid("label values must be non-empty")
 		}
 		if _, exists := normalized[key]; exists {
 			return nil, invalid("duplicate label key")
@@ -90,6 +93,22 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 	input.ID, input.ScopeID, input.Name = strings.TrimSpace(input.ID), strings.TrimSpace(input.ScopeID), strings.TrimSpace(input.Name)
 	input.Status = strings.TrimSpace(input.Status)
 	input.ActiveStart, input.ActiveEnd = strings.TrimSpace(input.ActiveStart), strings.TrimSpace(input.ActiveEnd)
+	input.ValidFrom = strings.TrimSpace(input.ValidFrom)
+	input.ValidUntil = strings.TrimSpace(input.ValidUntil)
+	for _, value := range []string{input.ValidFrom, input.ValidUntil} {
+		if value == "" {
+			continue
+		}
+		if day, err := time.Parse(time.DateOnly, value); err != nil || day.Year() < 1 {
+			return NotificationRule{}, invalid("有效期限应为有效的 YYYY-MM-DD 日期")
+		}
+	}
+	if input.ValidFrom != "" && input.ValidUntil == "" {
+		return NotificationRule{}, invalid("请选择有效期限的结束日期")
+	}
+	if input.ValidFrom > input.ValidUntil {
+		return NotificationRule{}, invalid("有效期限的结束日期不能早于开始日期")
+	}
 
 	if input.ScopeID == "" || input.Name == "" || len([]rune(input.Name)) > 120 {
 		return NotificationRule{}, invalid("rule scope_id and name are required; name must not exceed 120 characters")
@@ -100,50 +119,22 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 	if input.Status != "active" && input.Status != "disabled" {
 		return NotificationRule{}, invalid("rule status is invalid")
 	}
+	labels, err := normalizeLabels(input.Labels, true)
+	if err != nil {
+		return NotificationRule{}, err
+	}
+	input.Labels = labels
 	if input.Conditions == nil {
 		input.Conditions = []RuleCondition{}
 	}
-	if input.ActiveRanges == nil {
-		input.ActiveRanges = []NotificationTimeRange{}
+	active := input.activeSchedule()
+	if err := active.normalize(false); err != nil {
+		return NotificationRule{}, err
 	}
-	input.ActiveDays = distinctIDs(input.ActiveDays)
-	input.ActiveDates = distinctIDs(input.ActiveDates)
-	for _, day := range input.ActiveDays {
-		if day != "workday" && day != "non_workday" && day != "everyday" && day != "specific_date" {
-			return NotificationRule{}, invalid("rule active day is invalid")
-		}
-	}
-	if len(input.ActiveDays) == 0 || slices.Contains(input.ActiveDays, "everyday") && len(input.ActiveDays) > 1 {
-		return NotificationRule{}, invalid("请选择生效日期，每天不能与其他日期同时选择")
-	}
-	if slices.Contains(input.ActiveDays, "specific_date") {
-		if len(input.ActiveDates) == 0 {
-			return NotificationRule{}, invalid("请填写指定日期")
-		}
-	} else {
-		input.ActiveDates = []string{}
-	}
-	for _, date := range input.ActiveDates {
-		if _, err := time.Parse("2006-01-02", date); err != nil {
-			return NotificationRule{}, invalid("rule active date must use YYYY-MM-DD")
-		}
-	}
-	if len(input.ActiveRanges) > 32 {
-		return NotificationRule{}, invalid("rule active ranges must not exceed 32 entries")
-	}
-	for _, item := range input.ActiveRanges {
-		if len(item.Start) != 5 || len(item.End) != 5 {
-			return NotificationRule{}, invalid("rule active range is invalid")
-		}
-		if _, err := time.Parse("15:04", item.Start); err != nil {
-			return NotificationRule{}, invalid("rule active range start is invalid")
-		}
-		if _, err := time.Parse("15:04", item.End); err != nil {
-			return NotificationRule{}, invalid("rule active range end is invalid")
-		}
-		if item.Start == item.End {
-			return NotificationRule{}, invalid("rule active range start and end must differ")
-		}
+	input.ActiveDays, input.ActiveDates = active.Days, active.Dates
+	input.ActiveDayNumbers, input.ActiveRanges = active.DayNumbers, active.Ranges
+	if err := input.ExceptionSchedule.normalize(true); err != nil {
+		return NotificationRule{}, err
 	}
 	if (input.ActiveStart == "") != (input.ActiveEnd == "") {
 		return NotificationRule{}, invalid("rule active_start and active_end must be set together")

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { createStatusUpdates, withStatus } from '../../lib/statusUpdates';
   import CountFilter from '../../components/CountFilter.svelte';
   import { freeSearchQuery } from '../../components/searchInput';
   import { onDestroy } from 'svelte';
@@ -46,6 +47,7 @@
   export let skills: SkillCatalogItem[] = [];
   export let resources: Resource[] = [];
   export let scopeId = '';
+  const skillUpdates = createStatusUpdates(() => scopeId);
   export let scopeName: (id: string) => string;
   export let manageScopes: ScopeChoice[] = [];
   export let onReload: () => void | Promise<void> = () => {};
@@ -121,7 +123,7 @@
     { key: 'version', label: '版本', width: '88px' },
     { key: 'references', label: '引用', width: '64px' },
     { key: 'status', label: '状态', width: '72px', align: 'center' },
-    { key: 'actions', label: '操作', width: '132px', align: 'center' }
+    { key: 'actions', label: '操作', width: '152px', align: 'center' }
   ];
   const searchOptions = [
     { key: 'name', label: '名称', placeholder: '输入技能名称' },
@@ -259,19 +261,20 @@
     else if (action === 'edit') await startEdit();
     else if (action === 'delete') openDialog('delete');
   }
-  async function toggleSkillStatus(item: SkillCatalogItem) {
-    if (busy || !canManageRow(item) || (item.reference_count ?? 0) > 0) return;
-    busy = true;
-    const status = item.status === 'active' ? 'disabled' : 'active';
-    try {
-      await api.updateSkill(item.id, { status });
-      await reloadSkills();
-      onNotice(status === 'active' ? '技能已启用。' : '技能已停用。');
-    } catch (error) {
-      onError(errorMessage(error, '更新技能状态失败'));
-    } finally {
-      busy = false;
-    }
+  function toggleSkillStatus(item: SkillCatalogItem) {
+    if (busy || !canModifyRow(item)) return;
+    void skillUpdates.toggle(
+      item,
+      (status) => api.updateSkill(item.id, { status }),
+      (updated, status) => {
+        skillPageItems = withStatus(skillPageItems, updated);
+        skills = withStatus(skills, updated);
+        if (skillPageLoading) void loadSkillPage();
+        if (configSkillId === item.id) configStatus = updated.status;
+        onNotice(status === 'active' ? '技能已启用。' : '技能已停用。');
+      },
+      (error) => onError(errorMessage(error, '更新技能状态失败'))
+    );
   }
   function requestSelectedSkillsDelete() {
     skillDeleteTargets = selectedSkillIds
@@ -826,10 +829,9 @@
           >
         {:else if column.key === 'version'}{row.version || '—'}
         {:else if column.key === 'status'}<Switch
-            checked={row.status === 'active'}
-            disabled={busy ||
-              !canManageRow(row) ||
-              (row.reference_count ?? 0) > 0}
+            checked={$skillUpdates.get(row.id) ?? row.status === 'active'}
+            pending={$skillUpdates.has(row.id)}
+            disabled={busy || !canModifyRow(row)}
             ariaLabel={row.status === 'active'
               ? `停用 ${skillLabel(row)}`
               : `启用 ${skillLabel(row)}`}
@@ -844,21 +846,21 @@
             >{:else}{row.reference_count ?? 0}{/if}
         {:else}<div class="skill-list-actions">
             <button
-              class="icon-button"
+              class="icon-button list-action"
               disabled={busy}
               aria-label={`查看 ${skillLabel(row)}`}
               data-tooltip="查看"
               aria-expanded={expanded}
               on:click|stopPropagation={toggle}><Eye size={15} /></button
             ><button
-              class="icon-button"
+              class="icon-button list-action"
               disabled={busy || !manageScopes.length}
               aria-label={`克隆技能 ${skillLabel(row)}`}
               data-tooltip="克隆技能"
               on:click|stopPropagation={() => void runRowAction(row, 'clone')}
               ><LayersPlus size={15} /></button
             ><button
-              class="icon-button"
+              class="icon-button edit-action"
               disabled={busy || !canModifyRow(row)}
               aria-label={`编辑 ${skillLabel(row)}`}
               data-tooltip="编辑"

@@ -448,6 +448,12 @@
       ProjectAdmin: '项目管理员',
       ProjectOperator: '项目操作员',
       ProjectViewer: '项目观察员',
+      PlatformNotificationChannelManager: '平台通知通道管理员',
+      TeamNotificationChannelManager: '团队通知通道管理员',
+      ProjectNotificationChannelManager: '项目通知通道管理员',
+      PlatformNotificationRuleManager: '平台通知规则管理员',
+      TeamNotificationRuleManager: '团队通知规则管理员',
+      ProjectNotificationRuleManager: '项目通知规则管理员',
       ResourceAdmin: '资源管理员',
       ResourceOperator: '资源操作员',
       ResourceViewer: '资源观察员'
@@ -591,6 +597,13 @@
       'diagnosis:read': '查看诊断记录和结果',
       'inspection:manage': '管理自动巡检任务',
       'inspection:execute': '执行自动巡检',
+      'notification:read': '查看通知通道和规则摘要',
+      'notification:channel:manage': '管理通知通道和凭据',
+      'notification:channel:use': '在规则中使用本级及继承的通道',
+      'notification:rule:manage': '管理通知规则、时段和目标',
+      'notification:delivery:read': '查看投递记录，正文另需巡检管理权限',
+      'notification:test': '测试本级通知通道',
+      'notification:retry': '重试本级失败投递',
       'audit:read': '查看审计日志'
     };
     return descriptions[permission] ?? '暂无权限说明';
@@ -1850,7 +1863,7 @@
                 /></label
               >
               <button
-                class="icon-button danger-action delete-action"
+                class="icon-button delete-action"
                 type="button"
                 data-tooltip="移除此授权"
                 aria-label="移除此授权"
@@ -1916,13 +1929,13 @@
                       ></label
                     >
                     <button
-                      class="icon-button danger-action delete-action"
+                      class="icon-button delete-action"
                       type="button"
                       data-tooltip="移除资源权限"
                       aria-label="移除资源权限"
                       on:click={() =>
                         removeNewUserResourceGrant(grantIndex, resourceIndex)}
-                      ><Trash2 size={14} aria-hidden="true" /></button
+                      ><Trash2 size={15} aria-hidden="true" /></button
                     >
                   </div>
                 {/each}

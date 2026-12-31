@@ -370,7 +370,7 @@ func (s *managementStore) IsPlatformAdmin(ctx context.Context, userID string) (b
 }
 
 func (s *managementStore) HasPlatformRole(ctx context.Context, userID string) (bool, error) {
-	return s.hasPlatformRole(ctx, userID, []string{"PlatformAdmin", "PlatformOperator", "PlatformViewer"})
+	return s.hasPlatformRole(ctx, userID, []string{"PlatformAdmin", "PlatformOperator", "PlatformViewer", "PlatformNotificationChannelManager", "PlatformNotificationRuleManager"})
 }
 
 func (s *managementStore) hasPlatformRole(ctx context.Context, userID string, roleNames []string) (bool, error) {

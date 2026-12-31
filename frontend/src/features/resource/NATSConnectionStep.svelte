@@ -79,7 +79,7 @@
     {configurationAttempted}
     {credentialConfigured}
     validate={dockerTLSValueValid}
-    help="CA 证书、客户端证书和私钥支持粘贴 PEM 文本或 Base64 编码，也支持导入 PEM 文件。客户端证书和私钥必须成对。"
+    help="CA 证书、客户端证书和私钥支持粘贴 PEM 文本或 Base64 编码，也支持导入 PEM 文件。"
     legend="TLS 客户端配置（可选）"
     onChange={onConfigurationChange}
   />

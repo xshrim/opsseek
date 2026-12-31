@@ -79,6 +79,7 @@
     ApiError,
     type ConnectionCheck,
     type ConnectorCapability,
+    type NotificationAccess,
     type Group,
     type Platform,
     type Project,
@@ -225,6 +226,9 @@
   let previousSidebarCompact = false;
   let userMenuOpen = false;
   let profileOpen = false;
+  let notificationAccess: NotificationAccess = {};
+  $: canReadNotifications =
+    notificationAccess['notification:read']?.includes(selectedScopeId) ?? false;
   let isPlatformAdmin = false;
   let hasPlatformRole = false;
   let selectedTeamId = '';
@@ -503,9 +507,21 @@
         api.teams(),
         api.schemas().catch(() => []),
         api.projects(),
-        Promise.allSettled([api.groups(), api.roles(), api.bindings()])
+        Promise.allSettled([
+          api.groups(),
+          api.roles(),
+          api.bindings(),
+          api.notificationAccess()
+        ])
       ]);
       if (generation !== workspaceGeneration) return;
+      notificationAccess =
+        permissionResult[3].status === 'fulfilled'
+          ? permissionResult[3].value
+          : {};
+      if (permissionResult[3].status === 'rejected') {
+        errorMessage = '无法读取通知权限，请刷新工作区。';
+      }
       platform = loadedPlatform;
       teams = teamPage;
       schemas = loadedSchemas;
@@ -537,6 +553,27 @@
         platform.scope.id,
         hasPlatformRole || isPlatformAdmin
       );
+      // Dedicated notification roles may have no access to the member directory.
+      const readable = notificationAccess['notification:read'] ?? [];
+      if (
+        !memberDataAvailable &&
+        readable.length &&
+        !readable.includes(initialSelection.scopeId)
+      ) {
+        const team = teams.find((item) => readable.includes(item.scope.id));
+        const project = projects.find((item) =>
+          readable.includes(item.scope.id)
+        );
+        if (team) {
+          initialSelection.teamId = team.id;
+          initialSelection.projectId = '';
+          initialSelection.scopeId = team.scope.id;
+        } else if (project) {
+          initialSelection.teamId = project.team_id;
+          initialSelection.projectId = project.id;
+          initialSelection.scopeId = project.scope.id;
+        }
+      }
       selectedTeamId = initialSelection.teamId;
       selectedProjectId = initialSelection.projectId;
       selectedScopeId = initialSelection.scopeId;
@@ -656,6 +693,7 @@
 
       currentUser = null;
       memberDataAvailable = false;
+      notificationAccess = {};
       isPlatformAdmin = false;
       hasPlatformRole = false;
       profileOpen = false;
@@ -889,8 +927,7 @@
       | 'resource:create'
       | 'resource:update'
       | 'inspection:manage'
-      | 'inspection:execute'
-      | 'notification:manage',
+      | 'inspection:execute',
     platformAdmin: boolean,
     userId: string | undefined,
     roleList: RoleDefinition[],
@@ -931,17 +968,6 @@
     selectedScopeId,
     scopeChoices,
     'inspection:execute',
-    isPlatformAdmin,
-    currentUser?.id,
-    roles,
-    groups,
-    groupMembers,
-    bindings
-  );
-  $: notificationManageScopes = resourceScopeChoicesForPermission(
-    selectedScopeId,
-    scopeChoices,
-    'notification:manage',
     isPlatformAdmin,
     currentUser?.id,
     roles,
@@ -1188,16 +1214,17 @@
             class="nav-item-label">巡检</span
           ></button
         >
-        <button
-          aria-label="通知"
-          class:active={view === 'notification'}
-          class="nav-item"
-          on:click={() => chooseView('notification')}
-          data-tooltip={sidebarCompact ? '通知' : undefined}
-          ><Bell size={18} strokeWidth={1.8} aria-hidden="true" /><span
-            class="nav-item-label">通知</span
-          ></button
-        >
+        {#if canReadNotifications}<button
+            aria-label="通知"
+            class:active={view === 'notification'}
+            class="nav-item"
+            on:click={() => chooseView('notification')}
+            data-tooltip={sidebarCompact ? '通知' : undefined}
+            ><Bell size={18} strokeWidth={1.8} aria-hidden="true" /><span
+              class="nav-item-label">通知</span
+            ></button
+          >
+        {/if}
         <button
           aria-label="观测"
           class:active={view === 'observability'}
@@ -1339,6 +1366,7 @@
             }}
             onOpenDiagnosis={() => chooseView('diagnosis')}
             onOpenInspection={() => chooseView('inspection')}
+            {canReadNotifications}
             onOpenNotifications={() => chooseView('notification')}
             onOpenModels={() => chooseView('llm')}
             onOpenAccess={() => chooseView('access')}
@@ -1549,6 +1577,8 @@
       {:else if view === 'inspection'}
         {#if InspectionPage}<InspectionPage
             scopes={scopeChoices}
+            deliveryScopes={notificationAccess['notification:delivery:read'] ??
+              []}
             manageScopes={inspectionManageScopes}
             executeScopes={inspectionExecuteScopes}
             scopeId={selectedScopeId}
@@ -1562,13 +1592,13 @@
             正在加载页面…
           </div>{/if}
       {:else if view === 'notification'}
-        {#if NotificationPage}<NotificationPage
-            scopeId={selectedScopeId}
-            scopes={scopeChoices}
-            manageScopes={notificationManageScopes}
-            onNotice={(message) => (notice = message)}
-            onError={(message) => (errorMessage = message)}
-          />{:else}<div class="page-loading" aria-busy="true">
+        {#if NotificationPage}{#key notificationAccess}<NotificationPage
+              scopeId={selectedScopeId}
+              scopes={scopeChoices}
+              access={notificationAccess}
+              onNotice={(message) => (notice = message)}
+              onError={(message) => (errorMessage = message)}
+            />{/key}{:else}<div class="page-loading" aria-busy="true">
             正在加载页面…
           </div>{/if}
       {:else if view === 'diagnosis'}
@@ -1622,7 +1652,7 @@
           </div>{/if}
       {:else if view === 'skill'}
         {#if SkillRegistryPage}<SkillRegistryPage
-            {skills}
+            bind:skills
             {resources}
             manageScopes={skillManageScopes}
             scopeId={selectedScopeId}

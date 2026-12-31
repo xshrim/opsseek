@@ -67,7 +67,7 @@
     disabled={!tlsSupported}
     validate={dockerTLSValueValid}
     help={tlsSupported
-      ? 'CA 证书、客户端证书和私钥支持粘贴 PEM 文本或 Base64 编码，也支持导入 PEM 文件。客户端证书和私钥必须成对。'
+      ? 'CA 证书、客户端证书和私钥支持粘贴 PEM 文本或 Base64 编码，也支持导入 PEM 文件。'
       : '当前 Management API 地址不是 HTTPS，TLS 客户端配置不可用。请输入 HTTPS 地址后再配置。'}
     legend="TLS 客户端配置（可选）"
     onChange={onConfigurationChange}

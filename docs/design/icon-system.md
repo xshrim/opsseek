@@ -11,6 +11,18 @@
 
 不使用 theSVG Color。品牌图标优先保持单色和主题可控，避免彩色 Logo 在深色主题下产生对比度问题。
 
+## 纯图标操作按钮
+
+表格操作列和独立的新增、编辑、删除按钮统一使用 `frontend/src/components/components.css` 中的 `icon-button`，按操作语义搭配以下类名。
+
+| 操作 | 附加类名 | 悬停、按下和键盘聚焦时的图标色与背景色 |
+| --- | --- | --- |
+| 新增、刷新、查看、复制等 | `list-action` | `--theme-fg-muted` 和 `--theme-bg-accent-soft` |
+| 编辑 | `edit-action` | `--theme-fg-muted` 和 `--theme-bg-accent-soft` |
+| 删除、移除、清空 | `delete-action` | `--theme-danger` 和 `--theme-bg-danger-soft` |
+
+按钮尺寸为 29 × 29 px，圆角 4 px，默认使用透明背景和 `--theme-fg-muted`。图标通常为 15 px，新增的加号为 16 px。禁用时不触发悬停配色。按钮通过 `aria-label` 提供操作名称，页面局部样式只负责排列和定位。
+
 ## 命名空间
 
 命名空间是图标值的来源前缀，不是资源 scope、权限域或数据库表。它让渲染器可以判断应该使用哪一种图标数据和渲染方式。

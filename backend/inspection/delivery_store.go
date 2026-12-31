@@ -43,8 +43,9 @@ func (s *store) createRunNotifications(ctx context.Context, tx pgx.Tx, runID str
 				batch.Queue(`INSERT INTO inspection_run_notifications(run_id,scope_id,rule_id,channel_id,subject,message,body_format,max_attempts,rule_name,rule_conditions,channel_name,channel_kind,config_version,target_position,recipient_position,recipients,status,error_message,completed_at)
  SELECT $1,$2,$3,id,$5,$6,$7,3,$8,$9,name,kind,config_version,$10,$11,$12,
  CASE WHEN $13::text='' THEN 'queued' ELSE 'failed' END,$13,CASE WHEN $13<>'' THEN now() END
- FROM notification_channels WHERE id=$4 AND status='active' AND deleted_at IS NULL AND resource_scope_contains(scope_id,$2)
- ON CONFLICT(run_id,rule_id,channel_id,target_position,recipient_position) DO NOTHING`, runID, event.ScopeID, rule.ID, target.ChannelID, subject, body, target.BodyFormat, rule.Name, rule.Conditions, i+1, index, recipients, problem)
+ FROM notification_channels ch WHERE id=$4 AND status='active' AND deleted_at IS NULL
+ AND notification_channel_allows(ch,$2) AND notification_channel_allows(ch,$14)
+ ON CONFLICT(run_id,rule_id,channel_id,target_position,recipient_position) DO NOTHING`, runID, event.ScopeID, rule.ID, target.ChannelID, subject, body, target.BodyFormat, rule.Name, rule.Conditions, i+1, index, recipients, problem, rule.ScopeID)
 			}
 			if templateErr != nil {
 				enqueue(1, "", "模板渲染失败或内容为空")
@@ -79,6 +80,9 @@ func (s *store) createRunNotifications(ctx context.Context, tx pgx.Tx, runID str
 		if queued {
 			return nil
 		}
+	}
+	if len(rules) > 0 {
+		reason = "没有在事件范围内可用且已启用的通知目标。"
 	}
 	_, err = tx.Exec(ctx, `UPDATE inspection_runs SET notification_skip_reason=$2 WHERE id=$1`, runID, reason)
 	return mapError(err)
@@ -132,12 +136,12 @@ func (s *store) StartNotificationAttempt(ctx context.Context, job NotificationJo
 		return err
 	}
 	defer tx.Rollback(context.WithoutCancel(ctx))
-	ok, err := reserveChannel(ctx, tx, job.ChannelID)
+	ok, err := s.reserveChannel(ctx, tx, job.ChannelID)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		tag, err := tx.Exec(ctx, `UPDATE inspection_run_notifications SET status='queued',lease_owner='',lease_expires_at=NULL,available_at=date_trunc('minute',now())+interval '1 minute'
+		tag, err := tx.Exec(ctx, `UPDATE inspection_run_notifications SET status='queued',lease_owner='',lease_expires_at=NULL,available_at=date_trunc('minute',clock_timestamp())+interval '1 minute'
  WHERE id=$1 AND lease_owner=$2 AND lease_generation=$3 AND status='leased' AND lease_expires_at>clock_timestamp() AND attempt=$4-1`, job.ID, owner, job.Generation, job.Attempt)
 		if err != nil {
 			return err
@@ -153,7 +157,7 @@ func (s *store) StartNotificationAttempt(ctx context.Context, job NotificationJo
 	tag, err := tx.Exec(ctx, `UPDATE inspection_run_notifications SET attempt=$3::int,
  delivery_attempts=delivery_attempts || jsonb_build_object('number',$3::int,'generation',$7::int,'started_at',clock_timestamp(),'channel_name',$4::text,'channel_kind',$5::text,'targets',$6::text[])
  WHERE id=$1 AND lease_owner=$2 AND attempt=$3-1 AND status='leased' AND lease_expires_at>clock_timestamp() AND lease_generation=$7
- AND EXISTS(SELECT 1 FROM notification_channels ch WHERE ch.id=channel_id AND ch.config_version=$8 AND ch.status='active' AND ch.deleted_at IS NULL)`, job.ID, owner, job.Attempt, name, kind, targets, job.Generation, job.ConfigVersion)
+ AND EXISTS(SELECT 1 FROM notification_channels ch WHERE ch.id=channel_id AND ch.config_version=$8 AND ch.status='active' AND ch.deleted_at IS NULL AND notification_channel_allows(ch,inspection_run_notifications.scope_id))`, job.ID, owner, job.Attempt, name, kind, targets, job.Generation, job.ConfigVersion)
 	if err != nil {
 		return mapError(err)
 	}
@@ -184,6 +188,31 @@ func (s *store) FinishNotification(ctx context.Context, job NotificationJob, own
 		completed_at=CASE WHEN $4<>'queued' THEN now() END
 		WHERE id=$1 AND lease_owner=$2 AND lease_generation=$7 AND (attempt=$3 OR (attempt=$3-1 AND $5<>'')) AND status='leased' AND lease_expires_at>clock_timestamp()`,
 		job.ID, owner, job.Attempt, status, deliveryError(sendErr), delay.String(), job.Generation)
+	if err != nil {
+		return mapError(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrConflict
+	}
+	return nil
+}
+
+// Only a completed, failed provider attempt is eligible. Retain the frozen
+// content, recipients, channel version and delivery ID across manual retries.
+const retryEligible = `n.status='failed' AND n.attempt BETWEEN 1 AND 9
+ AND n.delivery_attempts->-1->>'completed_at' IS NOT NULL
+ AND n.delivery_attempts->-1->>'number'=n.attempt::text
+ AND coalesce(n.delivery_attempts->-1->>'error','')<>''
+ AND ch.status='active' AND ch.deleted_at IS NULL AND ch.config_version=n.config_version
+ AND r.status='active' AND r.deleted_at IS NULL AND r.delivery_updated_at<=n.created_at
+ AND notification_channel_allows(ch,n.scope_id) AND notification_channel_allows(ch,r.scope_id)`
+
+func (s *store) RetryNotification(ctx context.Context, scopeID, id string, attempt int) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE inspection_run_notifications n
+ SET status='queued',max_attempts=n.attempt+1,available_at=now(),completed_at=NULL,
+ lease_owner='',lease_expires_at=NULL,error_message='',updated_at=now()
+ FROM notification_channels ch,inspection_notification_rules r
+ WHERE n.scope_id=$1 AND n.id=$2 AND n.attempt=$3 AND ch.id=n.channel_id AND r.id=n.rule_id AND `+retryEligible, scopeID, id, attempt)
 	if err != nil {
 		return mapError(err)
 	}

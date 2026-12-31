@@ -85,13 +85,21 @@ type EventNotifications struct {
 }
 
 func (s *Service) EventNotifications(ctx context.Context, scope, id string, page, size int) (EventNotifications, error) {
-	if !allowsScope(ctx, scope) {
+	primary, ok := authorization.ScopeFilterFromContext(ctx)
+	if !ok || primary.Permission != authorization.InspectionManage || !primary.Allows(scope) || !hasNotificationGrant(ctx, authorization.NotificationDeliveryRead, scope) {
 		return EventNotifications{}, authorization.ErrForbidden
 	}
 	if id == "" || page < 1 || size < 1 || size > pagination.MaxLimit {
 		return EventNotifications{}, invalid("无效的通知记录查询")
 	}
-	return s.store.EventNotifications(ctx, scope, id, page, size)
+	allowed := []string{}
+	for _, id := range primary.ScopeIDs {
+		if hasNotificationGrant(ctx, authorization.NotificationDeliveryRead, id) {
+			allowed = append(allowed, id)
+		}
+	}
+	primary.ScopeIDs = allowed
+	return s.store.EventNotifications(authorization.WithScopeFilter(ctx, primary), scope, id, page, size)
 }
 
 func (s *store) EventNotifications(ctx context.Context, scope, id string, page, size int) (EventNotifications, error) {
@@ -112,7 +120,7 @@ func (s *store) EventNotifications(ctx context.Context, scope, id string, page, 
 	if result.Total == 0 {
 		return result, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id,coalesce(rule_id,''),rule_name,rule_conditions,channel_id,channel_name,channel_kind,status,config_version,target_position,interruptions,error_message,created_at,completed_at,delivery_attempts
+	rows, err := s.pool.Query(ctx, `SELECT id,scope_id,coalesce(rule_id,''),rule_name,rule_conditions,channel_id,channel_name,channel_kind,status,config_version,target_position,interruptions,error_message,created_at,completed_at,delivery_attempts
  FROM inspection_run_notifications WHERE run_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3`, id, size, (page-1)*size)
 	if err != nil {
 		return result, mapError(err)
@@ -121,7 +129,7 @@ func (s *store) EventNotifications(ctx context.Context, scope, id string, page, 
 	for rows.Next() {
 		var d EventDelivery
 		d.RunID = id
-		if err = rows.Scan(&d.ID, &d.RuleID, &d.RuleName, &d.Conditions, &d.ChannelID, &d.ChannelName, &d.ChannelKind, &d.Status, &d.ConfigVersion, &d.TargetPosition, &d.Interruptions, &d.ErrorMessage, &d.CreatedAt, &d.CompletedAt, &d.Attempts); err != nil {
+		if err = rows.Scan(&d.ID, &d.ScopeID, &d.RuleID, &d.RuleName, &d.Conditions, &d.ChannelID, &d.ChannelName, &d.ChannelKind, &d.Status, &d.ConfigVersion, &d.TargetPosition, &d.Interruptions, &d.ErrorMessage, &d.CreatedAt, &d.CompletedAt, &d.Attempts); err != nil {
 			return result, err
 		}
 		result.Items = append(result.Items, d)

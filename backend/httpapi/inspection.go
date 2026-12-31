@@ -84,22 +84,25 @@ func registerInspectionRoutes(router chi.Router, service inspectionService, audi
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-tasks", h.listTasks)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-summary", h.summary)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-events", h.listEvents)
-	router.With(guard(authorization.InspectionManage), guard(authorization.NotificationRead)).Get("/inspection-events/{eventID}/notifications", h.eventNotifications)
+	router.With(guard(authorization.InspectionManage), h.notificationCapabilities(authorization.NotificationDeliveryRead)).Get("/inspection-events/{eventID}/notifications", h.eventNotifications)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-applications", h.listApplications)
 	router.With(guard(authorization.InspectionExecute)).Post("/inspection-tasks/{taskID}/runs", h.manualRun)
 	router.With(guard(authorization.InspectionManage)).Patch("/inspection-tasks/{taskID}/status", h.setTaskStatus)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-runs", h.listRuns)
+	router.Get("/notification-access", h.notificationAccess)
+	router.With(guard(authorization.NotificationRetry), h.notificationCapabilities(authorization.NotificationDeliveryRead)).Post("/notification-deliveries/{deliveryID}/retry", h.retryNotification)
 	router.With(guard(authorization.NotificationRead)).Get("/notification-providers", h.listNotificationProviders)
-	router.With(guard(authorization.NotificationManage)).Post("/notification-channels", h.createConfiguredChannel)
-	router.With(guard(authorization.NotificationRead)).Get("/notification-channels", h.listChannels)
-	router.With(guard(authorization.NotificationManage)).Patch("/notification-channels/{channelID}", h.updateConfiguredChannel)
-	router.With(guard(authorization.NotificationManage)).Delete("/notification-channels/{channelID}", h.deleteConfiguredChannel)
+	router.With(guard(authorization.NotificationChannelManage)).Post("/notification-channels", h.createConfiguredChannel)
+	router.With(guard(authorization.NotificationRead), h.notificationCapabilities(authorization.NotificationChannelManage)).Get("/notification-channels", h.listChannels)
+	router.With(guard(authorization.NotificationChannelManage)).Patch("/notification-channels/{channelID}", h.updateConfiguredChannel)
+	router.With(guard(authorization.NotificationChannelManage)).Delete("/notification-channels/{channelID}", h.deleteConfiguredChannel)
+	router.With(guard(authorization.NotificationTest), h.notificationCapabilities(authorization.NotificationChannelManage)).Post("/notification-channels/test", h.testChannelDraft)
 	router.With(guard(authorization.NotificationTest)).Post("/notification-channels/{channelID}/test", h.testConfiguredChannel)
-	router.With(guard(authorization.NotificationRead)).Get("/inspection-notification-rules", h.listNotificationRules)
-	router.With(guard(authorization.NotificationRead)).Get("/inspection-notification-rules/{ruleID}/notifications", h.listNotificationRecords)
-	router.With(guard(authorization.NotificationManage)).Post("/inspection-notification-rules", h.createNotificationRule)
-	router.With(guard(authorization.NotificationManage)).Patch("/inspection-notification-rules/{ruleID}", h.updateNotificationRule)
-	router.With(guard(authorization.NotificationManage)).Delete("/inspection-notification-rules/{ruleID}", h.deleteNotificationRule)
+	router.With(guard(authorization.NotificationRead), h.notificationCapabilities(authorization.NotificationRuleManage)).Get("/inspection-notification-rules", h.listNotificationRules)
+	router.With(guard(authorization.NotificationDeliveryRead), h.notificationCapabilities(authorization.InspectionManage, authorization.NotificationRetry)).Get("/inspection-notification-rules/{ruleID}/notifications", h.listNotificationRecords)
+	router.With(guard(authorization.NotificationRuleManage), h.notificationCapabilities(authorization.NotificationChannelUse)).Post("/inspection-notification-rules", h.createNotificationRule)
+	router.With(guard(authorization.NotificationRuleManage), h.notificationCapabilities(authorization.NotificationChannelUse)).Patch("/inspection-notification-rules/{ruleID}", h.updateNotificationRule)
+	router.With(guard(authorization.NotificationRuleManage)).Delete("/inspection-notification-rules/{ruleID}", h.deleteNotificationRule)
 }
 func (h inspectionHandler) createTask(w http.ResponseWriter, r *http.Request) {
 	input, ok := h.decodeTaskInput(w, r)
@@ -278,20 +281,7 @@ func (h inspectionHandler) eventNotifications(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	ctx := r.Context()
-	// Both the inspection and notification grants must cover the event scope.
-	if managed, ok := authorization.ResourceFilterFromContext(ctx); ok {
-		read, _ := authorization.ScopeFilterFromContext(ctx)
-		common := []string{}
-		for _, id := range managed.ScopeIDs {
-			if read.Allows(id) {
-				common = append(common, id)
-			}
-		}
-		read.ScopeIDs = common
-		ctx = authorization.WithScopeFilter(ctx, read)
-	}
-	records, err := h.service.EventNotifications(ctx, r.URL.Query().Get("scope_id"), chi.URLParam(r, "eventID"), req.Page, req.PageSize)
+	records, err := h.service.EventNotifications(r.Context(), r.URL.Query().Get("scope_id"), chi.URLParam(r, "eventID"), req.Page, req.PageSize)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return

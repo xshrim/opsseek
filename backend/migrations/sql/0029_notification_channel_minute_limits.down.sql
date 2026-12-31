@@ -1,0 +1,3 @@
+ALTER TABLE notification_channels DROP COLUMN rate_limit_per_minute;
+DELETE FROM notification_channel_limits;
+DELETE FROM notification_draft_test_limits;

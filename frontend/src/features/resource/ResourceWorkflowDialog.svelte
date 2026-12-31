@@ -2,6 +2,7 @@
   import { Plus, Trash2 } from 'lucide-svelte';
   import type { ResourceDraftTestState } from './resourceDrafts';
   import { onDestroy, tick } from 'svelte';
+  import ConnectionTestHeading from '../../components/ConnectionTestHeading.svelte';
   import ModalDialog from '../../components/ModalDialog.svelte';
   import McpServerSelect from './McpServerSelect.svelte';
   import ResourceBasicConfigStep from './ResourceBasicConfigStep.svelte';
@@ -669,7 +670,11 @@
   </svelte:fragment>
   <div class="resource-add-workflow" bind:this={formRoot}>
     <section class="resource-add-content type-selection-content">
-      <div class="resource-section-heading"><h3>基础配置</h3></div>
+      <ConnectionTestHeading
+        className="resource-section-heading"
+        title="基础配置"
+        showTest={false}
+      />
       <ResourceBasicConfigStep
         bind:category
         bind:form
@@ -689,22 +694,15 @@
     </section>
     {#if category && form}
       <section class="resource-add-content resource-configuration">
-        <div class="resource-section-heading">
-          <h3>{resourceConfigTitle(resourceKind, form)}</h3>
-          <output
-            class="resource-check-result"
-            class:failed={check?.status !== 'succeeded'}
-            data-tooltip={checkMessage || undefined}
-            aria-live="polite">{checkMessage}</output
-          >
-          <button
-            class="primary modal-action"
-            type="button"
-            disabled={busy || check?.busy}
-            on:click={() => (editor ? testConnection(editor) : checkSchema())}
-            >{check?.busy ? '测试中…' : '连接测试'}</button
-          >
-        </div>
+        <ConnectionTestHeading
+          className="resource-section-heading"
+          title={resourceConfigTitle(resourceKind, form)}
+          message={checkMessage}
+          succeeded={check?.status === 'succeeded'}
+          busy={check?.busy}
+          disabled={busy}
+          onTest={() => (editor ? testConnection(editor) : checkSchema())}
+        />
         {#if isKnowledgeBase}
           <div class="resource-config-mode" role="group" aria-label="知识来源">
             {#each [['local', 'Local 知识库', '由平台托管文档并建立向量索引。'], ['dify', 'Dify 知识库', '连接 Dify 数据集，检索已有文档。']] as [source, title, description]}
@@ -753,13 +751,14 @@
                         proxy.replicas.indexOf(ref) !== i)}
                   />
                   <button
+                    class="icon-button delete-action"
                     type="button"
                     data-tooltip="移除副本"
                     aria-label={'移除副本 ' + (i + 2)}
                     on:click={() => {
                       proxy.replicas.splice(i, 1);
                       editor = editor;
-                    }}><Trash2 size={14} /></button
+                    }}><Trash2 size={15} /></button
                   >
                 </div>
               {/each}
@@ -879,7 +878,6 @@
     gap: 10px;
     align-items: center;
   }
-  .proxy-node button,
   .add-replica {
     display: inline-flex;
     align-items: center;

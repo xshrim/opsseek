@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"opsseek/backend/notification"
+
 	"github.com/nikoksr/notify"
 	notifybark "github.com/nikoksr/notify/service/bark"
 	notifydingding "github.com/nikoksr/notify/service/dingding"
@@ -61,6 +63,20 @@ type WebhookError struct {
 func (e *WebhookError) Error() string { return fmt.Sprintf("webhook returned HTTP %d", e.Status) }
 
 func (s NotifySender) Send(ctx context.Context, kind string, config map[string]string, subject, message string) error {
+	if notification.TLSEndpoint(kind) != "" {
+		cfg, err := notification.TLSConfig(kind, config)
+		if err != nil {
+			return err
+		}
+		if cfg != nil {
+			client := newNotificationTLSClient(cfg)
+			defer client.CloseIdleConnections()
+			s.Client = client
+			if kind != "webhook" && kind != "msteams" {
+				return sendTLSNotification(ctx, client, kind, config, subject, message)
+			}
+		}
+	}
 	if kind == "webhook" {
 		return s.sendWebhook(ctx, config, subject, message)
 	}
@@ -101,6 +117,9 @@ func (s NotifySender) service(kind string, c map[string]string) (notify.Notifier
 		return n, nil
 	case "msteams":
 		n := notifymsteams.New()
+		if s.Client != nil {
+			n.SetHTTPClient(s.Client)
+		}
 		n.AddReceivers(c["webhook_url"])
 		return n, nil
 	case "dingding":
@@ -235,10 +254,9 @@ func (s NotifySender) sendFCM(ctx context.Context, c map[string]string, subject,
 }
 
 func (s NotifySender) sendWebhook(ctx context.Context, c map[string]string, subject, message string) error {
-	target := c["url"]
-	parsed, err := url.ParseRequestURI(target)
-	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Hostname() == "" || parsed.User != nil {
-		return fmt.Errorf("webhook URL must be a valid HTTPS URL without embedded credentials")
+	target := strings.TrimSpace(c["url"])
+	if err := notification.ValidateWebhookURL(target); err != nil {
+		return err
 	}
 	var failure *WebhookError
 	now := time.Now
@@ -246,7 +264,7 @@ func (s NotifySender) sendWebhook(ctx context.Context, c map[string]string, subj
 		now = s.Now
 	}
 	service := notifyhttp.New()
-	service.AddReceivers(&notifyhttp.Webhook{URL: target, ContentType: "application/json", Header: http.Header{}, BuildPayload: func(title, msg string) any {
+	service.AddReceivers(&notifyhttp.Webhook{URL: target, Method: http.MethodPost, ContentType: "application/json", Header: http.Header{}, BuildPayload: func(title, msg string) any {
 		if recipient := c["__recipient"]; recipient != "" {
 			return map[string]any{"title": title, "message": msg, "format": c["__body_format"], "recipients": []string{recipient}}
 		}
@@ -281,7 +299,7 @@ func (s NotifySender) sendWebhook(ctx context.Context, c map[string]string, subj
 	if s.Client != nil {
 		service.WithClient(s.Client)
 	}
-	err = notify.NewWithServices(service).Send(ctx, subject, message)
+	err := notify.NewWithServices(service).Send(ctx, subject, message)
 	if failure != nil {
 		return failure
 	}

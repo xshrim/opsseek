@@ -1526,7 +1526,7 @@
             />
             <div class="application-candidate-pane-actions">
               <button
-                class="icon-button"
+                class="icon-button list-action"
                 type="button"
                 data-tooltip={allCandidatesSelected ? '清空选择' : '全选应用'}
                 aria-label={allCandidatesSelected ? '清空选择' : '全选应用'}
@@ -1538,7 +1538,7 @@
                 /></button
               >
               <button
-                class="icon-button danger-action"
+                class="icon-button delete-action"
                 type="button"
                 data-tooltip="删除所选应用"
                 aria-label="删除所选应用"
@@ -1547,7 +1547,7 @@
                 on:click={removeSelectedCandidates}><Trash2 size={15} /></button
               >
               <button
-                class="icon-button"
+                class="icon-button list-action"
                 type="button"
                 data-tooltip="刷新应用列表"
                 aria-label="刷新应用列表"
@@ -1874,7 +1874,7 @@
                             />
                           {/if}
                           <button
-                            class="icon-button"
+                            class="icon-button delete-action"
                             type="button"
                             aria-label="移除资源关联"
                             data-tooltip="移除资源关联"
@@ -1882,7 +1882,7 @@
                               removeResourceBinding(
                                 activeCandidate.key,
                                 binding.key
-                              )}><X size={14} /></button
+                              )}><X size={15} /></button
                           >
                           <ChevronDown
                             class={`application-binding-collapse-icon${collapsedBindingKeys.has(binding.key) ? ' collapsed' : ''}`}
@@ -2017,7 +2017,7 @@
                         {:else}<span>—</span>{/if}
                       {:else}
                         <button
-                          class="icon-button danger-action"
+                          class="icon-button delete-action"
                           type="button"
                           aria-label="移除应用依赖"
                           data-tooltip="移除应用依赖"
@@ -2025,7 +2025,7 @@
                             removeApplicationDependency(
                               activeCandidate.key,
                               row.index
-                            )}><X size={14} /></button
+                            )}><X size={15} /></button
                         >
                       {/if}
                     </svelte:fragment>

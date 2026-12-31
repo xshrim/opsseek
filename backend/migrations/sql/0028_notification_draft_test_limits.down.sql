@@ -1,0 +1,1 @@
+DROP TABLE notification_draft_test_limits;

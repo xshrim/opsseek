@@ -815,15 +815,35 @@ export interface InspectionRuleCondition {
   value_match: 'all' | 'any';
 }
 
+export interface NotificationSchedule {
+  days: (
+    | 'workday'
+    | 'non_workday'
+    | 'everyday'
+    | 'weekly'
+    | 'monthly'
+    | 'specific_date'
+  )[];
+  dates: string[];
+  day_numbers: number[];
+  ranges: { start: string; end: string }[];
+}
+
 export interface InspectionNotificationRule {
+  valid_from?: string;
+  valid_until?: string;
+  labels?: Record<string, string>;
+  target_count?: number;
   id: string;
   scope_id: string;
   name: string;
   status: 'active' | 'disabled';
   conditions: InspectionRuleCondition[];
-  active_days: ('workday' | 'non_workday' | 'everyday' | 'specific_date')[];
+  active_days: NotificationSchedule['days'];
+  active_day_numbers?: number[];
+  exception_schedule?: Partial<NotificationSchedule>;
   active_dates: string[];
-  active_ranges: { start: string; end: string }[];
+  active_ranges: NotificationSchedule['ranges'];
   active_start?: string;
   active_end?: string;
   targets: {
@@ -868,6 +888,8 @@ export interface EventNotifications {
   items: EventNotificationRecord[];
 }
 export interface NotificationRecord {
+  scope_id: string;
+  retry_attempt?: number;
   id: string;
   run_id: string;
   channel_id: string;
@@ -892,7 +914,20 @@ export interface InspectionSummary {
   today_failed_runs: number;
   today_event_count: number;
 }
+export type NotificationAccess = Partial<
+  Record<
+    | 'notification:read'
+    | 'notification:channel:manage'
+    | 'notification:channel:use'
+    | 'notification:rule:manage'
+    | 'notification:test'
+    | 'notification:delivery:read'
+    | 'notification:retry',
+    string[]
+  >
+>;
 export interface NotificationChannel {
+  rate_limit_per_minute: number;
   id: string;
   scope_id: string;
   name: string;
@@ -900,7 +935,7 @@ export interface NotificationChannel {
   config?: Record<string, string>;
   config_version?: number;
   status: string;
-  rate_limit_per_minute: number;
+  labels: Record<string, string>;
   inherited?: boolean;
   created_by?: string;
   updated_by?: string;
@@ -913,6 +948,7 @@ export interface NotificationProviderField {
   secret: boolean;
 }
 export interface NotificationProvider {
+  tls_endpoint?: string;
   kind: string;
   name: string;
   source_version: string;
@@ -2755,6 +2791,13 @@ export const api = {
       `api/v1/inspection-tasks/${taskId}/status`,
       patch({ scope_id: scopeId, status })
     ),
+  notificationAccess: () =>
+    request<NotificationAccess>('api/v1/notification-access'),
+  retryNotification: (id: string, scopeId: string, attempt: number) =>
+    request<{ status: 'queued' }>(
+      `api/v1/notification-deliveries/${encodeURIComponent(id)}/retry`,
+      json({ scope_id: scopeId, attempt })
+    ),
   notificationChannels: (scopeId: string) =>
     requestItems<NotificationChannel>(
       `api/v1/notification-channels?scope_id=${encodeURIComponent(scopeId)}`
@@ -2777,6 +2820,15 @@ export const api = {
     request<void>(
       `api/v1/notification-channels/${encodeURIComponent(id)}?scope_id=${encodeURIComponent(scopeId)}`,
       { method: 'DELETE' }
+    ),
+  testNotificationChannelDraft: (
+    scopeId: string,
+    kind: string,
+    config: Record<string, string>
+  ) =>
+    request<{ status: 'sent' }>(
+      'api/v1/notification-channels/test',
+      json({ scope_id: scopeId, kind, config })
     ),
   testConfiguredNotificationChannel: (id: string, scopeId: string) =>
     request<{ status: string }>(

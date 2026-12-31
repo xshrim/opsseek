@@ -7,15 +7,18 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"opsseek/backend/audit"
+	"opsseek/backend/authorization"
 	"opsseek/backend/inspection"
 	"opsseek/backend/pagination"
 )
 
 type notificationAdminService interface {
+	RetryNotification(context.Context, string, string, int) error
 	ListNotificationProviders(context.Context, string) ([]inspection.NotificationProvider, error)
 	CreateConfiguredChannel(context.Context, inspection.NotificationChannel, map[string]string) (inspection.NotificationChannel, error)
 	UpdateConfiguredChannel(context.Context, string, inspection.NotificationChannelPatch) (inspection.NotificationChannel, error)
 	DeleteConfiguredChannel(context.Context, string, string) error
+	TestChannelDraft(context.Context, string, string, map[string]string) error
 	TestConfiguredChannel(context.Context, string, string) error
 	CreateNotificationRule(context.Context, inspection.NotificationRule) (inspection.NotificationRule, error)
 	UpdateNotificationRule(context.Context, string, inspection.NotificationRulePatch) (inspection.NotificationRule, error)
@@ -26,24 +29,30 @@ type notificationAdminService interface {
 }
 
 type channelRequest struct {
+	RateLimitPerMinute *int              `json:"rate_limit_per_minute"`
 	ScopeID            string            `json:"scope_id"`
 	Name               string            `json:"name"`
 	Kind               string            `json:"kind"`
 	Config             map[string]string `json:"config"`
 	Status             string            `json:"status"`
-	RateLimitPerMinute int               `json:"rate_limit_per_minute"`
+	Labels             map[string]string `json:"labels"`
 }
 type notificationRuleRequest struct {
-	ScopeID      string                             `json:"scope_id"`
-	Name         string                             `json:"name"`
-	Status       string                             `json:"status"`
-	Conditions   []inspection.RuleCondition         `json:"conditions"`
-	ActiveDays   []string                           `json:"active_days"`
-	ActiveDates  []string                           `json:"active_dates"`
-	ActiveRanges []inspection.NotificationTimeRange `json:"active_ranges"`
-	ActiveStart  string                             `json:"active_start"`
-	ActiveEnd    string                             `json:"active_end"`
-	Targets      []inspection.NotificationTarget    `json:"targets"`
+	ValidFrom         string                             `json:"valid_from"`
+	ValidUntil        string                             `json:"valid_until"`
+	Labels            map[string]string                  `json:"labels"`
+	ActiveDayNumbers  []int                              `json:"active_day_numbers"`
+	ExceptionSchedule inspection.NotificationSchedule    `json:"exception_schedule"`
+	ScopeID           string                             `json:"scope_id"`
+	Name              string                             `json:"name"`
+	Status            string                             `json:"status"`
+	Conditions        []inspection.RuleCondition         `json:"conditions"`
+	ActiveDays        []string                           `json:"active_days"`
+	ActiveDates       []string                           `json:"active_dates"`
+	ActiveRanges      []inspection.NotificationTimeRange `json:"active_ranges"`
+	ActiveStart       string                             `json:"active_start"`
+	ActiveEnd         string                             `json:"active_end"`
+	Targets           []inspection.NotificationTarget    `json:"targets"`
 }
 
 func (h inspectionHandler) listChannels(w http.ResponseWriter, r *http.Request) {
@@ -77,7 +86,15 @@ func (h inspectionHandler) createConfiguredChannel(w http.ResponseWriter, r *htt
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.service.CreateConfiguredChannel(r.Context(), inspection.NotificationChannel{ScopeID: body.ScopeID, Name: body.Name, Kind: body.Kind, Status: body.Status, RateLimitPerMinute: body.RateLimitPerMinute}, body.Config)
+	limit := inspection.DefaultChannelRateLimit
+	if body.RateLimitPerMinute != nil {
+		limit = *body.RateLimitPerMinute
+		if limit <= 0 {
+			writeError(w, r, http.StatusBadRequest, "invalid_request", "每分钟上限必须为正整数")
+			return
+		}
+	}
+	item, err := h.service.CreateConfiguredChannel(r.Context(), inspection.NotificationChannel{RateLimitPerMinute: limit, ScopeID: body.ScopeID, Name: body.Name, Kind: body.Kind, Status: body.Status, Labels: body.Labels}, body.Config)
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
@@ -108,6 +125,23 @@ func (h inspectionHandler) deleteConfiguredChannel(w http.ResponseWriter, r *htt
 	}
 	h.recordNotificationAudit(r, "notification.channel.delete", "notification_channel", id, scopeID)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h inspectionHandler) testChannelDraft(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ScopeID string            `json:"scope_id"`
+		Kind    string            `json:"kind"`
+		Config  map[string]string `json:"config"`
+	}
+	if !decodeRequest(w, r, &body) {
+		return
+	}
+	if err := h.service.TestChannelDraft(r.Context(), body.ScopeID, body.Kind, body.Config); err != nil {
+		writeInspectionError(w, r, err)
+		return
+	}
+	h.recordNotificationAudit(r, "notification.channel.test_draft", "notification_provider", body.Kind, body.ScopeID)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
 }
 
 func (h inspectionHandler) testConfiguredChannel(w http.ResponseWriter, r *http.Request) {
@@ -154,7 +188,13 @@ func (h inspectionHandler) createNotificationRule(w http.ResponseWriter, r *http
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	item, err := h.service.CreateNotificationRule(r.Context(), inspection.NotificationRule{ScopeID: body.ScopeID, Name: body.Name, Status: body.Status, Conditions: body.Conditions, ActiveDays: body.ActiveDays, ActiveDates: body.ActiveDates, ActiveRanges: body.ActiveRanges, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd, Targets: body.Targets})
+	item, err := h.service.CreateNotificationRule(r.Context(), inspection.NotificationRule{
+		ScopeID: body.ScopeID, Name: body.Name, Labels: body.Labels, Status: body.Status, Conditions: body.Conditions,
+		ValidFrom: body.ValidFrom, ValidUntil: body.ValidUntil,
+		ActiveDays: body.ActiveDays, ActiveDates: body.ActiveDates, ActiveDayNumbers: body.ActiveDayNumbers,
+		ActiveRanges: body.ActiveRanges, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd,
+		ExceptionSchedule: body.ExceptionSchedule, Targets: body.Targets,
+	})
 	if err != nil {
 		writeInspectionError(w, r, err)
 		return
@@ -192,4 +232,55 @@ func (h inspectionHandler) recordNotificationAudit(r *http.Request, action, targ
 		return
 	}
 	_ = h.auditor.Record(r.Context(), audit.Event{ActorUserID: currentUser(r).ID, Action: action, TargetType: targetType, TargetID: targetID, ScopeID: scopeID, Result: "success", RequestID: middleware.GetReqID(r.Context()), ClientIP: requestClientIP(r)})
+}
+
+// Keep the primary grant intact when a response or write needs multiple permissions.
+func (h inspectionHandler) notificationCapabilities(permissions ...authorization.Permission) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := r.Context()
+			for _, permission := range permissions {
+				filter, err := h.authorization.ScopeFilter(ctx, authorization.Subject{UserID: currentUser(r).ID}, permission)
+				if err != nil {
+					writeInternalError(w, r, "notification permissions", err)
+					return
+				}
+				ctx = authorization.WithCapabilityFilter(ctx, filter)
+			}
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+func (h inspectionHandler) notificationAccess(w http.ResponseWriter, r *http.Request) {
+	access := map[authorization.Permission][]string{}
+	for _, permission := range []authorization.Permission{
+		authorization.NotificationRead, authorization.NotificationChannelManage, authorization.NotificationChannelUse,
+		authorization.NotificationRuleManage, authorization.NotificationTest, authorization.NotificationDeliveryRead, authorization.NotificationRetry,
+	} {
+		f, err := h.authorization.ScopeFilter(r.Context(), authorization.Subject{UserID: currentUser(r).ID}, permission)
+		if err != nil {
+			writeInternalError(w, r, "notification permissions", err)
+			return
+		}
+		access[permission] = append([]string{}, f.ScopeIDs...)
+	}
+	writeJSON(w, http.StatusOK, access)
+}
+
+func (h inspectionHandler) retryNotification(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		ScopeID string `json:"scope_id"`
+		Attempt int    `json:"attempt"`
+	}
+	if !decodeRequest(w, r, &input) {
+		return
+	}
+	id := chi.URLParam(r, "deliveryID")
+	if err := h.service.RetryNotification(r.Context(), input.ScopeID, id, input.Attempt); err != nil {
+		writeInspectionError(w, r, err)
+		return
+	}
+	h.recordNotificationAudit(r, "notification.delivery.retry", "inspection_run_notification", id, input.ScopeID)
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
 }

@@ -62,7 +62,7 @@ for (const theme of ['light', 'dark']) {
       const styles = getComputedStyle(document.documentElement);
       const color = (name: string) => {
         const probe = document.createElement('span');
-        probe.style.color = styles.getPropertyValue(name);
+        probe.style.color = styles.getPropertyValue(name) || name;
         document.body.append(probe);
         const value = getComputedStyle(probe).color;
         probe.remove();
@@ -71,37 +71,52 @@ for (const theme of ['light', 'dark']) {
       return {
         danger: color('--theme-danger'),
         dangerBg: color('--theme-bg-danger-soft'),
-        editBg: color('--theme-bg-edit-hover'),
-        selectedBg: color('--theme-bg-selected'),
-        edit: color('--theme-icon-fg')
+        muted: color('--theme-fg-muted'),
+        hover: color('--theme-bg-accent-soft'),
+        transparent: color('transparent')
       };
     });
     for (const skin of [
       'resource-row-actions',
       'application-table-actions',
       'access-row-actions',
+      'skill-list-actions',
       'diagnosis-session-actions'
     ]) {
       const actions = page.locator(`[aria-label="${skin}"]`);
-      await actions.locator('..').hover();
       for (const [name, foreground, background] of [
-        [
-          '编辑',
-          tokens.edit,
-          skin === 'resource-row-actions' && theme === 'light'
-            ? tokens.editBg
-            : tokens.selectedBg
-        ],
+        ['新增', tokens.muted, tokens.hover],
+        ['编辑', tokens.muted, tokens.hover],
         ['删除', tokens.danger, tokens.dangerBg]
       ]) {
         const button = actions.getByRole('button', { name });
+        await page.mouse.move(0, 0);
+        await expect(button).toHaveCSS('color', tokens.muted);
+        await expect(button).toHaveCSS('background-color', tokens.transparent);
+        await expect(button).toHaveCSS('width', '29px');
+        await expect(button).toHaveCSS('height', '29px');
+        await expect(button).toHaveCSS('border-radius', '4px');
+        await expect(button).toHaveCSS('padding', '0px');
+        await expect(button.locator('svg')).toHaveAttribute(
+          'width',
+          name === '新增' ? '16' : '15'
+        );
+        await actions.locator('..').hover();
         await button.hover();
         await expect(button).toHaveCSS('color', foreground);
         await expect(button).toHaveCSS('background-color', background);
         await expect(button).toHaveCSS('border-top-width', '0px');
         await page.mouse.down();
+        await expect(button).toHaveCSS('color', foreground);
         await expect(button).toHaveCSS('background-color', background);
         await page.mouse.up();
+        await page.mouse.move(0, 0);
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Tab');
+        await expect(button).toBeFocused();
+        await expect(button).toHaveCSS('color', foreground);
+        await expect(button).toHaveCSS('background-color', background);
+        await button.blur();
       }
     }
     await expect(page.getByLabel('应用依赖表格').locator('th')).toHaveCSS(

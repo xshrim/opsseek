@@ -60,6 +60,18 @@ async function pageData(
         contentType: 'application/json',
         body: JSON.stringify(body)
       });
+    if (path.endsWith('/notification-access')) {
+      const scopes = [ids.platform, ids.team, ids.project];
+      return json({
+        'notification:read': scopes,
+        'notification:delivery:read': scopes,
+        'notification:rule:manage': platformAdmin ? scopes : [],
+        'notification:channel:manage': platformAdmin ? scopes : [],
+        'notification:channel:use': platformAdmin ? scopes : [],
+        'notification:test': platformAdmin ? scopes : [],
+        'notification:retry': platformAdmin ? scopes : []
+      });
+    }
     if (path.endsWith('/auth/bootstrap')) return json({ required: false });
     if (path.endsWith('/auth/me/context'))
       return json({
@@ -504,7 +516,7 @@ async function pageData(
           kind: 'webhook',
           webhook_url: 'https://hooks.example.test/incident',
           status: 'active',
-          rate_limit_per_minute: 30
+          labels: {}
         },
         201
       );
@@ -538,7 +550,9 @@ test('overview retains the bottom gap with empty resources and risks', async ({
   await expect(page.locator('.resource-star-card .empty-state')).toBeVisible();
   await expect(page.locator('.empty-exceptions')).toBeVisible();
   await expect(
-    page.locator('.runtime-health-card').getByText('模型健康率', { exact: true })
+    page
+      .locator('.runtime-health-card')
+      .getByText('模型健康率', { exact: true })
   ).toBeVisible();
   await expect(page.locator('.score-table tbody tr')).toHaveCount(7);
   expect(
@@ -1043,7 +1057,6 @@ test('workspace panels share the bottom gap and scroll independently', async ({
         form: 'Direct',
         config: { host: 'cache.local' },
         labels: {},
-        rate_limit_per_minute: 30,
         conditions: [],
         targets: []
       })
@@ -1531,9 +1544,11 @@ test.describe('T07 console', () => {
     );
     await expect(dialog).toContainText('团队 · 平台工程');
     await dialog.getByRole('button', { name: '取消', exact: true }).click();
-    const statusSwitch = row.getByRole('switch', { name: '停用资源' });
-    await statusSwitch.click();
-    await expect(statusSwitch).toHaveAttribute('aria-checked', 'false');
+    await row.getByRole('switch', { name: '停用资源' }).click();
+    await expect(row.getByRole('switch', { name: '启用资源' })).toHaveAttribute(
+      'aria-checked',
+      'false'
+    );
     await expect(row).toContainText('可管理');
     await row.getByRole('checkbox').check();
     await expect(page.locator('.resource-delete-selected')).toBeEnabled();
@@ -1545,6 +1560,7 @@ test.describe('T07 console', () => {
     await pageData(page, false, true);
     const resource = {
       id: 'redis-edit',
+      connection_test: true,
       permissions: ['resource:read', 'resource:use', 'resource:update'],
       scope_id: ids.platform,
       name: 'redis-example',
@@ -1593,7 +1609,7 @@ test.describe('T07 console', () => {
         });
       return route.fallback();
     });
-    await page.route('**/api/v1/connection-tests/draft?kind=redis', (route) => {
+    await page.route('**/api/v1/connection-tests/resource-draft', (route) => {
       checks.push(route.request().postDataJSON());
       return route.fulfill({
         json: { status: 'succeeded', message: 'ok', latency_ms: 3 }
@@ -1622,6 +1638,12 @@ test.describe('T07 console', () => {
     expect(heights).toEqual([30, 30, 30]);
     await dialog.getByRole('textbox', { name: '资源名称' }).fill('renamed');
     await expect.poll(() => checks.length).toBe(1);
+    expect(checks[0]).toMatchObject({
+      kind: 'Redis',
+      resource_id: resource.id,
+      clear_credential: false
+    });
+    expect(checks[0]).not.toHaveProperty('credential');
     const patch = page.waitForRequest(
       (req) =>
         req.method() === 'PATCH' && req.url().endsWith('/resources/redis-edit/')
@@ -4660,4 +4682,1520 @@ test.describe('I009 inspection console', () => {
       page.getByText('"database is reachable"', { exact: true })
     ).toBeVisible();
   });
+});
+
+test('notification channel toolbar matches the model channel icons and interaction states', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  await page.goto('./');
+  async function toolbarStyles(tab: string, selector: string) {
+    await page.getByRole('button', { name: tab, exact: true }).click();
+    const buttons = page.locator(selector).locator('button.icon-button');
+    await expect(buttons).toHaveCount(2);
+    const states = [];
+    for (const button of await buttons.all()) {
+      await expect(button).toBeEnabled();
+      const style = () =>
+        button.evaluate((el) => {
+          const {
+            width,
+            height,
+            color,
+            backgroundColor,
+            borderRadius,
+            padding
+          } = getComputedStyle(el);
+          const icon = el.querySelector('svg');
+          return {
+            width,
+            height,
+            color,
+            backgroundColor,
+            borderRadius,
+            padding,
+            icon: icon?.getAttribute('width'),
+            shape: icon?.innerHTML
+          };
+        });
+      await page.mouse.move(0, 0);
+      states.push(await style());
+      await button.hover();
+      states.push(await style());
+      await page.mouse.down();
+      states.push(await style());
+      await page.mouse.move(0, 0);
+      await page.mouse.up();
+    }
+    return states;
+  }
+  const model = await toolbarStyles('模型', '.provider-list .list-toolbar');
+  expect(await toolbarStyles('通知', '.notification-heading-actions')).toEqual(
+    model
+  );
+});
+
+test('notification owner selectors show single-line options without help below', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  await page.route('**/notification-providers?**', (route) =>
+    route.fulfill({ json: collection([]) })
+  );
+  await page.goto('./');
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true });
+  await button('通知').click();
+  for (const kind of ['通道', '规则']) {
+    await button('新增' + kind).click();
+    const name = kind + '所属级别';
+    const field = page.locator('.form-field').filter({ has: button(name) });
+    await expect(field).toBeVisible();
+    await expect(field.locator('.form-field-message')).toHaveCount(0);
+    await button(name).click();
+    const options = page.getByRole('listbox', { name }).getByRole('option');
+    await expect(options.first()).toBeVisible();
+    await expect(options.locator('small')).toHaveCount(0);
+    await button(name).click();
+    await button('取消').click();
+  }
+});
+
+test('notification rule dialog opens over the right column and can be dragged across the page', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  await page.goto('./');
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true });
+  await button('通知').click();
+  await button('新增规则').click();
+  const panel = page.locator('.notification-rule-panel');
+  const dialog = page.getByRole('dialog', { name: '新增规则' });
+  await expect(dialog).toBeVisible();
+  const bounds = (await panel.boundingBox())!;
+  expect((await dialog.boundingBox())!.width).toBeCloseTo(
+    bounds.width * 0.9,
+    0
+  );
+  const mask = (await page.locator('.dialog-target-mask').boundingBox())!;
+  expect(mask.x).toBeCloseTo(bounds.x, 0);
+  expect(mask.width).toBeCloseTo(bounds.width, 0);
+  await expect(dialog.locator('.form-grid .form-field-label')).toHaveText([
+    /规则名称/,
+    '有效期限',
+    '所属级别'
+  ]);
+  const row = (await dialog.locator('.form-grid').boundingBox())!;
+  const tags = (await dialog
+    .locator('#notification-rule-form > .form-field')
+    .first()
+    .boundingBox())!;
+  expect(tags.width).toBeCloseTo(row.width, 0);
+  expect(tags.y).toBeGreaterThan(row.y + row.height);
+  const initial = (await dialog.boundingBox())!;
+  expect(initial.x).toBeGreaterThanOrEqual(bounds.x);
+  expect(initial.y).toBeLessThan(bounds.y);
+  await button('新增通道').click({ trial: true });
+  await dialog.locator('h2').hover();
+  await page.mouse.down();
+  await page.mouse.move(1, 1, { steps: 5 });
+  await page.mouse.up();
+  const moved = (await dialog.boundingBox())!;
+  expect(moved.x).toBeLessThan(bounds.x);
+  expect(moved.x).toBeGreaterThanOrEqual(0);
+  expect(moved.y).toBeLessThan(initial.y);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(async () => {
+      const box = (await dialog.boundingBox())!;
+      return box.x + box.width <= 390 && box.y + box.height <= 844;
+    })
+    .toBe(true);
+  await button('取消').click();
+});
+
+test('notification rule actions retain contrast on hover in both themes', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  await page.goto('./');
+  await page.getByRole('button', { name: '通知', exact: true }).click();
+  await page.getByRole('button', { name: '新增规则' }).click();
+  const form = page.locator('#notification-rule-form');
+  const active = form.getByRole('group', { name: '生效时段' });
+  const except = form.getByRole('group', { name: '例外时段' });
+  await except.getByRole('switch').click();
+  const actions = [
+    form.getByRole('button', { name: '添加条件' }),
+    form.getByRole('button', { name: '添加通知目标' })
+  ];
+  for (const group of [active, except]) {
+    await group.getByRole('button', { name: '每周' }).click();
+    for (const name of ['工作日', '周末', '全选', '清空'])
+      actions.push(group.getByRole('button', { name, exact: true }));
+  }
+  for (const colorScheme of ['dark', 'light'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator('html')).toHaveAttribute(
+      'data-theme',
+      colorScheme
+    );
+    for (const action of actions) {
+      await action.hover();
+      const ratio = await action.evaluate((el) => {
+        function luminance(rgb: string) {
+          const [r, g, b] = (rgb.match(/\d+/g) ?? []).map((value) => {
+            const c = Number(value) / 255;
+            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+        }
+        const style = getComputedStyle(el);
+        const fg = luminance(style.color),
+          bg = luminance(style.backgroundColor);
+        return Math.max(fg, bg) / Math.min(fg, bg);
+      });
+      expect
+        .soft(ratio, colorScheme + ' ' + (await action.innerText()))
+        .toBeGreaterThanOrEqual(4.5);
+    }
+  }
+});
+
+test('notification targets have separate panels and a thin full-width add button', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  await page.goto('./');
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true });
+  await button('通知').click();
+  await button('新增规则').click();
+  const group = page.getByRole('group', { name: '通知目标', exact: true });
+  const add = button('添加通知目标');
+  const panels = group.getByRole('region', { name: /通知目标 \d+/ });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(add).toHaveCSS('text-align', 'center');
+    await expect(add).toHaveCSS('height', '12px');
+    const innerWidth = await group.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return (
+        el.clientWidth -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight)
+      );
+    });
+    await expect
+      .poll(() => add.evaluate((el) => el.offsetWidth))
+      .toBe(innerWidth);
+    await add.click();
+    await panels.first().getByLabel('通知标题').fill('第一条');
+    await add.click();
+    await expect(panels).toHaveCount(2);
+    await panels.last().getByLabel('通知标题').fill('第二条');
+    await expect(panels.first()).toHaveCSS('border-bottom-style', 'solid');
+    const [first, second] = await panels.evaluateAll((nodes) =>
+      nodes.map((node) => node.getBoundingClientRect())
+    );
+    expect(second.top - first.bottom).toBeGreaterThanOrEqual(10);
+    expect(await add.evaluate((el) => el.offsetWidth)).toBeCloseTo(
+      first.width,
+      0
+    );
+    await button('删除目标 1').click();
+    await expect(panels).toHaveCount(1);
+    await expect(panels.first().getByLabel('通知标题')).toHaveValue('第二条');
+    await button('删除目标 1').click();
+    await expect(panels).toHaveCount(0);
+  }
+});
+
+test('notification schedule validates custom intervals and submits selected dates', async ({
+  page
+}) => {
+  await page.clock.setFixedTime(new Date('2024-02-15T12:00:00Z'));
+  await pageData(page, false, true);
+  await page.route('**/notification-providers?**', (route) =>
+    route.fulfill({ json: collection([]) })
+  );
+  await page.route('**/notification-channels?**', (route) =>
+    route.fulfill({
+      json: collection([
+        {
+          id: 'mail-a',
+          scope_id: ids.platform,
+          kind: 'mail',
+          name: '邮件',
+          status: 'active',
+          labels: { team: 'ops', region: 'east', env: 'prod' }
+        }
+      ])
+    })
+  );
+  await page.route('**/inspection-notification-rules', (route) =>
+    route.fulfill({ json: { id: 'rule-a', ...route.request().postDataJSON() } })
+  );
+  await page.goto('./');
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true });
+  await button('通知').click();
+  await button('新增规则').click();
+  const form = page.locator('#notification-rule-form');
+  const schedule = form.getByRole('group', { name: '生效时段' });
+  await expect(schedule).toContainText('每日 · 全天');
+  await form.getByLabel(/规则名称/).fill('值班通知');
+  const validity = button('有效期限');
+  await expect(validity).toHaveText('长期有效');
+  await validity.click();
+  const calendar = form.getByRole('group', { name: '选择有效期限' });
+  await expect(calendar.locator('input')).toHaveCount(0);
+  await expect(
+    calendar.getByRole('button', { name: /^\d{4}-\d{2}-\d{2}$/ })
+  ).toHaveCount(42);
+  await expect(button('确定')).toBeDisabled();
+  await button('2024-02-29').click();
+  await expect(button('确定')).toBeEnabled();
+  await button('下个月').click();
+  await button('2024-03-12').click();
+  await expect(button('2024-03-01')).toHaveAttribute('aria-pressed', 'true');
+  await expect(calendar).toContainText('2024-02-29 至 2024-03-12');
+  await button('2024-03-12').click();
+  await expect(button('2024-03-01')).toHaveAttribute('aria-pressed', 'false');
+  await button('上个月').click();
+  await button('2024-02-29').click();
+  await button('确定').click();
+  await expect(validity).toHaveText('2024-02-29 至 2024-03-12');
+  await validity.click();
+  await button('2024-02-10').click();
+  await page.keyboard.press('Escape');
+  await expect(validity).toHaveText('2024-02-29 至 2024-03-12');
+  const tags = form.getByLabel('规则标签', { exact: true });
+  await tags.fill('team=dba');
+  await tags.press('Enter');
+  await button('添加通知目标').click();
+  await button('通知渠道').click();
+  const search = page.getByLabel('搜索通知渠道', { exact: true });
+  await search.fill('env=staging');
+  await expect(page.getByRole('option', { name: /邮件/ })).toHaveCount(0);
+  await search.fill('env=prod');
+  await page.getByRole('option', { name: /邮件/ }).click();
+  await expect(button('创建')).toBeEnabled();
+  const datesMode = schedule.getByRole('group', { name: '日期模式' });
+  const timeMode = schedule.getByRole('group', { name: '时间模式' });
+  await datesMode.getByRole('button', { name: '自定义' }).click();
+  await expect(button('创建')).toBeDisabled();
+  await expect(button('暂存')).toBeDisabled();
+  const dates = schedule.getByRole('button', { name: /^\d{4}-\d{2}-\d{2}$/ });
+  const selected = await dates.evaluateAll((nodes) =>
+    nodes.slice(10, 13).map((node) => node.getAttribute('aria-label'))
+  );
+  await dates.nth(10).click();
+  await dates.nth(12).click({ modifiers: ['Shift'] });
+  await expect(schedule).toContainText('已选 3 天');
+  await button('每周').click();
+  await expect(
+    schedule
+      .getByRole('group', { name: '选择星期' })
+      .getByRole('button', { pressed: true })
+  ).toHaveText(['周一', '周二', '周三', '周四', '周五']);
+  await button('夜间').click();
+  await expect(schedule).toContainText('周一至周五 · 18:00–次日 06:00');
+  await datesMode.getByRole('button', { name: '自定义' }).click();
+  await timeMode.getByRole('button', { name: '自定义' }).click();
+  const ranges = schedule.getByRole('textbox');
+  await expect(ranges).toHaveCount(1);
+  await expect(ranges.first()).toHaveValue('18:00 -- 06:00');
+  await button('添加时段').click();
+  const interval = ranges.nth(1);
+  await expect(interval).toBeFocused();
+  await expect(interval).toHaveAttribute('placeholder', '00:00 -- 00:00');
+  await interval.pressSequentially('09000900');
+  await expect(interval).toHaveValue('09:00 -- 09:00');
+  await expect(schedule.getByRole('alert')).toContainText('起止时间不能相同');
+  await expect(button('创建')).toBeDisabled();
+  await interval.fill('09:00 -- 24:10');
+  await expect(schedule.getByRole('alert')).toContainText('24 小时制');
+  await expect(button('暂存')).toBeDisabled();
+  await interval.click();
+  await interval.pressSequentially('09001100');
+  await expect(interval).toHaveValue('09:00 -- 11:00');
+  await interval.press('Home');
+  await interval.pressSequentially('08');
+  await expect(interval).toHaveValue('08:00 -- 11:00');
+  await interval.press('Backspace');
+  await expect(button('创建')).toBeDisabled();
+  await interval.press('9');
+  await button('选择第 2 个时间段').click();
+  await schedule.getByLabel('结束分钟').selectOption('30');
+  await expect(interval).toHaveValue('09:00 -- 11:30');
+  await schedule.getByLabel('结束分钟').press('Escape');
+  await expect(interval).toBeFocused();
+  await button('全天').click();
+  await timeMode.getByRole('button', { name: '自定义' }).click();
+  await expect(interval).toHaveValue('09:00 -- 11:30');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.setViewportSize({ width: 390, height: 850 });
+  await button('选择第 2 个时间段').click();
+  await expect(schedule.getByLabel('开始小时')).toHaveValue('09');
+  await expect(schedule.getByLabel('结束分钟')).toHaveValue('30');
+  await expect
+    .poll(() => schedule.evaluate((el) => el.scrollWidth - el.clientWidth))
+    .toBe(0);
+  await button('选择第 2 个时间段').click();
+  const except = form.getByRole('group', { name: '例外时段' });
+  const enableException = except.getByRole('switch');
+  await expect(enableException).not.toBeChecked();
+  await enableException.click();
+  for (const group of [schedule, except]) {
+    const columns = await group
+      .locator('.choices > .selection')
+      .evaluateAll((nodes) =>
+        nodes.map((el) => {
+          const { width, top } = el.getBoundingClientRect();
+          return { width, top };
+        })
+      );
+    expect(columns).toHaveLength(2);
+    expect(columns[0].top).toBeCloseTo(columns[1].top, 0);
+    expect(columns[0].width).toBeCloseTo(columns[1].width, 0);
+  }
+  await expect(button('创建')).toBeDisabled();
+  await expect(except.getByRole('button', { name: '夜间' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await except.getByRole('button', { name: '每周' }).click();
+  const selectedWeekdays = except
+    .getByRole('group', { name: '选择星期' })
+    .getByRole('button', { pressed: true });
+  await expect(selectedWeekdays).toHaveText(['周六', '周日']);
+  await expect(except).toContainText('周六、周日 · 18:00–次日 06:00');
+  await except.getByRole('button', { name: '周五' }).click();
+  await except.getByRole('button', { name: '每日' }).click();
+  await except.getByRole('button', { name: '每周' }).click();
+  await expect(selectedWeekdays).toHaveText(['周五', '周六', '周日']);
+  await except.getByRole('button', { name: '每月' }).click();
+  await expect(
+    except.getByRole('group', { name: '选择每月日期' }).getByRole('button')
+  ).toHaveCount(31);
+  await except.getByRole('button', { name: '31 日', exact: true }).click();
+  await except.getByRole('button', { name: '1 日', exact: true }).click();
+  await expect(except).toContainText('每月 1、31 日 · 18:00–次日 06:00');
+  await expect
+    .poll(() => except.evaluate((el) => el.scrollWidth - el.clientWidth))
+    .toBe(0);
+  await enableException.click();
+  await enableException.click();
+  await expect(
+    except.getByRole('button', { name: '31 日', exact: true })
+  ).toHaveAttribute('aria-pressed', 'true');
+  const create = page.waitForRequest(
+    (req) =>
+      req.url().endsWith('/inspection-notification-rules') &&
+      req.method() === 'POST'
+  );
+  await button('创建').click();
+  expect((await create).postDataJSON()).toMatchObject({
+    labels: { team: 'dba' },
+    valid_from: '2024-02-29',
+    valid_until: '2024-03-12',
+    active_days: ['specific_date'],
+    active_dates: selected,
+    exception_schedule: {
+      days: ['monthly'],
+      day_numbers: [1, 31],
+      ranges: [{ start: '18:00', end: '06:00' }]
+    },
+    active_ranges: [
+      { start: '18:00', end: '06:00' },
+      { start: '09:00', end: '11:30' }
+    ]
+  });
+  await expect(form).toHaveCount(0);
+});
+
+test('notification schedule edits weekly and monthly selections and clears an exception', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  const rule = {
+    id: 'weekly',
+    scope_id: ids.platform,
+    name: '值班',
+    valid_from: '2024-02-29',
+    valid_until: '2099-12-31',
+    labels: { team: 'dba' },
+    status: 'active',
+    active_days: ['weekly'],
+    active_day_numbers: [2, 4, 7],
+    active_dates: [],
+    active_ranges: [],
+    exception_schedule: { days: ['specific_date'], dates: ['2027-10-01'] },
+    conditions: [],
+    targets: [
+      {
+        channel_id: 'mail-a',
+        enabled: true,
+        recipients: [],
+        subject_template: '巡检',
+        body_template: '{{.content}}',
+        body_format: 'plain'
+      }
+    ]
+  };
+  await page.route('**/inspection-notification-rules?**', (route) =>
+    route.fulfill({ json: collection([rule]) })
+  );
+  await page.route('**/inspection-notification-rules/weekly', (route) =>
+    route.fulfill({ json: { ...rule, ...route.request().postDataJSON() } })
+  );
+  await page.goto('./');
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true });
+  await button('通知').click();
+  await expect(page.getByText('例外 · 2027-10-01 · 全天')).toBeVisible();
+  await expect(page.locator('.rule-labels')).toContainText('team=dba');
+  await expect(
+    page.getByText('有效期 · 2024-02-29 至 2099-12-31')
+  ).toBeVisible();
+  await button('编辑 值班').click();
+  await expect(button('有效期限')).toHaveText('2024-02-29 至 2099-12-31');
+  await button('有效期限').click();
+  const calendar = page.getByRole('group', { name: '选择有效期限' });
+  await expect(calendar).toContainText('2024-02-29 至 2099-12-31');
+  await expect(
+    calendar.getByRole('button', { name: '2024-02-29' })
+  ).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await button('清除有效期限').click();
+  await expect(page.getByText('长期有效')).toBeVisible();
+  await page.locator('#notification-rule-form .text-input-tag').hover();
+  await button('移除 team=dba').click();
+  const active = page.getByRole('group', { name: '生效时段' });
+  const except = page.getByRole('group', { name: '例外时段' });
+  const pick = (name: string) =>
+    active.getByRole('button', { name, exact: true }).click();
+  await expect(active).toContainText('周二、周四、周日 · 全天');
+  await expect(except.getByRole('button', { name: '全天' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await expect(
+    except.getByRole('button', { name: '移除日期 2027-10-01' })
+  ).toBeVisible();
+  await pick('周日');
+  await pick('周六');
+  await pick('每月');
+  await expect(button('保存')).toBeDisabled();
+  await pick('15 日');
+  await pick('每周');
+  await expect(active).toContainText('周二、周四、周六 · 全天');
+  await except.getByRole('button', { name: '每月' }).click();
+  await except.getByRole('button', { name: '1 日', exact: true }).click();
+  await except.getByRole('button', { name: '15 日', exact: true }).click();
+  await except.getByRole('button', { name: '31 日', exact: true }).click();
+  await except
+    .getByRole('group', { name: '时间模式' })
+    .getByRole('button', { name: '自定义' })
+    .click();
+  await except.getByRole('textbox').fill('12:00 -- 13:30');
+  await active
+    .getByRole('group', { name: '时间模式' })
+    .getByRole('button', { name: '日间' })
+    .click();
+  await expect(except).toContainText('每月 1、15、31 日 · 12:00–13:30');
+  await except.getByRole('switch').click();
+  const update = page.waitForRequest(
+    (req) =>
+      req.method() === 'PATCH' &&
+      req.url().endsWith('/inspection-notification-rules/weekly')
+  );
+  await button('保存').click();
+  const patch = (await update).postDataJSON();
+  expect(patch.labels).toEqual({});
+  expect(patch.active_day_numbers).toEqual([2, 4, 6]);
+  expect(patch.exception_schedule).toEqual({});
+  expect(patch.valid_from).toBe('');
+  expect(patch.valid_until).toBe('');
+});
+
+test('notification schedule clears the legacy time window when switching to all day', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  const rule = {
+    id: 'legacy',
+    scope_id: ids.platform,
+    name: '夜班',
+    valid_until: '2099-12-31',
+    status: 'active',
+    active_days: ['workday'],
+    active_dates: [],
+    active_ranges: [],
+    active_start: '22:00',
+    active_end: '02:00',
+    conditions: [],
+    targets: [
+      {
+        channel_id: 'mail-a',
+        enabled: true,
+        recipients: [],
+        subject_template: '巡检',
+        body_template: '{{.content}}',
+        body_format: 'plain'
+      }
+    ]
+  };
+  await page.route('**/inspection-notification-rules?**', (route) =>
+    route.fulfill({ json: collection([rule]) })
+  );
+  await page.route('**/inspection-notification-rules/legacy', (route) =>
+    route.fulfill({ json: { ...rule, ...route.request().postDataJSON() } })
+  );
+  await page.goto('./');
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true });
+  await button('通知').click();
+  await expect(page.getByText('周一至周五 · 22:00–次日 02:00')).toBeVisible();
+  await expect(page.getByText('有效至 2099-12-31')).toBeVisible();
+  await button('编辑 夜班').click();
+  await expect(button('有效期限')).toHaveText('有效至 2099-12-31');
+  await expect(
+    page.getByRole('textbox', { name: '第 1 个时间段' })
+  ).toHaveValue('22:00 -- 02:00');
+  const labels = page.getByLabel('规则标签', { exact: true });
+  await labels.fill('night');
+  await labels.press('Enter');
+  const metadata = page.waitForRequest(
+    (req) =>
+      req.method() === 'PATCH' &&
+      req.url().endsWith('/inspection-notification-rules/legacy')
+  );
+  await button('保存').click();
+  expect((await metadata).postDataJSON()).toEqual({
+    scope_id: ids.platform,
+    labels: { night: '' }
+  });
+  await button('编辑 夜班').click();
+  await button('有效期限').click();
+  await button('上一年').click();
+  await button('2098-12-28').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(button('2098-12-29')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await button('确定').click();
+  await expect(button('有效期限')).toHaveText('2098-12-29');
+  await button('全天').click();
+  const update = page.waitForRequest(
+    (req) =>
+      req.method() === 'PATCH' &&
+      req.url().endsWith('/inspection-notification-rules/legacy')
+  );
+  await button('保存').click();
+  expect((await update).postDataJSON()).toEqual({
+    scope_id: ids.platform,
+    active_start: '',
+    active_end: '',
+    valid_from: '2098-12-29',
+    valid_until: '2098-12-29'
+  });
+});
+
+test('notification viewer can read summaries without management or testing actions', async ({
+  page
+}) => {
+  await pageData(page);
+  await page.route('**/notification-channels?**', (route) =>
+    route.fulfill({
+      json: collection([
+        {
+          id: 'mail',
+          name: '值班',
+          scope_id: ids.team,
+          status: 'active',
+          kind: 'mail',
+          labels: {}
+        }
+      ])
+    })
+  );
+  await page.route('**/inspection-notification-rules?**', (route) =>
+    route.fulfill({
+      json: collection([
+        {
+          id: 'rule',
+          name: '值班规则',
+          scope_id: ids.team,
+          conditions: [],
+          targets: [],
+          target_count: 2,
+          status: 'active'
+        }
+      ])
+    })
+  );
+  await page.goto('./');
+  await page.getByRole('button', { name: '通知', exact: true }).click();
+  await expect(page.getByText('2 个目标')).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: '展开 值班规则' })
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', {
+      name: /新增规则|新增通道|编辑通道|测试通道|删除规则|编辑 值班规则/
+    })
+  ).toHaveCount(0);
+  await expect(
+    page.locator('.notification-rule-panel input[type=checkbox]')
+  ).toHaveCount(0);
+});
+
+test('notification provider options and selected value show local brand logos', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  const brands = {
+    dingding: 'DingTalk',
+    lark: 'Lark',
+    slack: 'Slack',
+    telegram: 'Telegram',
+    wechat: 'WeChat Official Account',
+    discord: 'Discord',
+    msteams: 'Microsoft Teams',
+    bark: 'Bark',
+    fcm: 'Firebase Cloud Messaging',
+    googlechat: 'Google Chat',
+    mailgun: 'Mailgun',
+    mailtrap: 'Mailtrap',
+    matrix: 'Matrix',
+    pagerduty: 'PagerDuty',
+    plivo: 'Plivo SMS',
+    pushbullet: 'Pushbullet',
+    pushover: 'Pushover',
+    rocketchat: 'Rocket.Chat',
+    sendgrid: 'SendGrid',
+    textmagic: 'TextMagic',
+    twilio: 'Twilio SMS',
+    viber: 'Viber'
+  };
+  const providers = {
+    ...brands,
+    mail: 'SMTP Email',
+    webhook: 'Webhook',
+    future: 'Future'
+  };
+  await page.route('**/notification-providers?**', (route) =>
+    route.fulfill({
+      json: collection(
+        Object.entries(providers).map(([kind, name]) => ({
+          kind,
+          name,
+          supported: true,
+          fields: []
+        }))
+      )
+    })
+  );
+  await page.route('**/notification-channels?**', (route) =>
+    route.fulfill({
+      json: collection([
+        {
+          id: 'lark-1',
+          scope_id: ids.platform,
+          name: '值班群',
+          kind: 'lark',
+          status: 'active',
+          labels: {}
+        }
+      ])
+    })
+  );
+  await page.goto('./');
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true });
+  await button('通知').click();
+  await button('新增通道').click();
+  const trigger = button('通知 Provider');
+  await expect(trigger).toHaveText('DingTalk');
+  await trigger.click();
+  const options = page
+    .getByRole('listbox', { name: '通知 Provider' })
+    .getByRole('option');
+  await expect(options).toHaveText(Object.values(providers));
+  const logos = options.locator('.dropdown-select-icon svg');
+  await expect(logos).toHaveCount(Object.keys(providers).length);
+  const shapes = await logos.evaluateAll((nodes) =>
+    nodes.map((node) => node.innerHTML)
+  );
+  expect(new Set(shapes).size).toBe(shapes.length);
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(options.locator('img')).toHaveCount(0);
+    expect(
+      await logos.evaluateAll((nodes) =>
+        nodes.every((node) => {
+          const color = getComputedStyle(node).color;
+          return [...node.querySelectorAll('path')].every((path) => {
+            const style = getComputedStyle(path);
+            return (
+              style.fill === color ||
+              (style.fill === 'none' && style.stroke === color)
+            );
+          });
+        })
+      )
+    ).toBe(true);
+  }
+  const selected = trigger.locator('.dropdown-select-icon svg');
+  expect(await selected.innerHTML()).toBe(shapes[0]);
+  await page.getByRole('option', { name: 'Lark', exact: true }).click();
+  await expect(trigger).toHaveText('Lark');
+  expect(await selected.innerHTML()).toBe(shapes[1]);
+  await button('取消').click();
+  await button('编辑通道 值班群').click();
+  await expect(trigger).toBeDisabled();
+  expect(await selected.innerHTML()).toBe(shapes[1]);
+});
+
+test('notification connection test uses only the current draft and selected scope permissions', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  await page.route('**/notification-access', (route) =>
+    route.fulfill({
+      json: {
+        'notification:read': [ids.platform, ids.team],
+        'notification:channel:manage': [ids.platform, ids.team],
+        'notification:test': [ids.platform]
+      }
+    })
+  );
+  await page.route('**/notification-providers?**', (route) =>
+    route.fulfill({
+      json: collection([
+        {
+          kind: 'webhook',
+          tls_endpoint: 'url',
+          name: 'Webhook',
+          supported: true,
+          fields: [
+            {
+              name: 'url',
+              label: 'Webhook URL',
+              type: 'url',
+              required: true,
+              secret: true
+            },
+            {
+              name: 'signing_secret',
+              label: 'Signing Secret',
+              type: 'password',
+              required: false,
+              secret: true
+            }
+          ]
+        }
+      ])
+    })
+  );
+  const requests: unknown[] = [];
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/notification-channels/test', async (route) => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) await pending;
+    if (requests.length === 2)
+      return route.fulfill({
+        status: 400,
+        json: { error: { code: 'E0024', message: '测试通知发送失败' } }
+      });
+    return route.fulfill({ json: { status: 'sent' } });
+  });
+  let saved: unknown;
+  await page.route('**/notification-channels', (route) => {
+    saved = route.request().postDataJSON();
+    return route.fulfill({ json: {} });
+  });
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true });
+  await page.goto('./');
+  await button('通知').click();
+  await button('新增通道').click();
+  const dialog = page.getByRole('dialog', { name: '新增通道' });
+  const heading = dialog.locator('.connection-test-heading');
+  const result = heading.locator('output');
+  const action = heading.getByRole('button', { name: '连接测试' });
+  await expect(action).toBeVisible();
+  await expect(action).toHaveCSS('height', '30px');
+  await action.click();
+  await expect(result).toContainText('请填写 Webhook URL');
+  expect(requests).toHaveLength(0);
+  const url = dialog.getByLabel('Webhook URL', { exact: true });
+  const ca = dialog.getByPlaceholder(/粘贴CA 证书/);
+  const cert = dialog.getByPlaceholder(/粘贴客户端证书/);
+  const key = dialog.getByPlaceholder(/粘贴客户端私钥/);
+  await expect(ca).toBeDisabled();
+  await url.fill('http://example.invalid/notify');
+  await expect(cert).toBeDisabled();
+  await url.fill('https://example.invalid/notify');
+  await expect(ca).toBeEnabled();
+  await expect(dialog.locator('.basics input').last()).toHaveAttribute(
+    'aria-label',
+    '每分钟上限'
+  );
+  const pairNotes = dialog.locator(
+    '.tls-credential-field .form-field-label-note'
+  );
+  for (const label of ['客户端证书', '客户端私钥']) {
+    const note = dialog
+      .locator('.form-field-heading')
+      .filter({ hasText: label })
+      .locator('.form-field-label-note');
+    await note.hover();
+    await expect(page.getByRole('tooltip')).toContainText(
+      /服务端.*验证客户端身份.*成对提供/
+    );
+  }
+  for (const field of [cert, key]) {
+    await field.fill('Y2VydA==');
+    await expect(pairNotes.and(dialog.locator('.warning'))).toHaveCount(2);
+    await expect(dialog.locator('.channel-tls [role="alert"]')).toHaveCount(0);
+    await expect(action).toBeDisabled();
+    await field.clear();
+    await expect(action).toBeEnabled();
+  }
+  await action.click();
+  await expect(button('测试中…')).toBeDisabled();
+  await url.fill('https://example.invalid/ops');
+  release();
+  await expect(action).toBeEnabled();
+  await expect(result).toBeEmpty();
+  expect(requests).toEqual([
+    {
+      scope_id: ids.platform,
+      kind: 'webhook',
+      config: { url: 'https://example.invalid/notify' }
+    }
+  ]);
+  await action.click();
+  await expect(result).toContainText('测试通知发送失败');
+  await dialog.getByLabel('Signing Secret', { exact: true }).fill('sample');
+  await expect(result).toBeEmpty();
+  await dialog.getByLabel('通道名称', { exact: true }).fill('生产值守群');
+  await ca.fill('Y2E=');
+  await cert.fill('Y2VydA==');
+  await expect(button('创建')).toBeDisabled();
+  await key.fill('a2V5');
+  await expect(pairNotes.and(dialog.locator('.warning'))).toHaveCount(0);
+  const skip = dialog.getByRole('switch', { name: '跳过服务端证书校验' });
+  const caWarning = dialog
+    .locator('.form-field-heading')
+    .filter({ hasText: 'CA 证书' })
+    .getByLabel(/无法确认服务器身份/);
+  await expect(skip).not.toBeChecked();
+  await expect(caWarning).toHaveCount(0);
+  await skip.click();
+  await expect(skip).toBeChecked();
+  await expect(dialog.getByText(/无法确认服务器身份/)).toHaveCount(0);
+  await expect(caWarning).toBeVisible();
+  await caWarning.hover();
+  await expect(page.getByRole('tooltip')).toContainText('无法确认服务器身份');
+  await skip.click();
+  await expect(caWarning).toHaveCount(0);
+  await action.click();
+  await expect(result).toContainText('测试通知已发送');
+  await expect(button('创建')).toBeEnabled();
+  expect(requests[2]).toEqual({
+    scope_id: ids.platform,
+    kind: 'webhook',
+    config: {
+      url: 'https://example.invalid/ops',
+      signing_secret: 'sample',
+      tls_ca: 'Y2E=',
+      tls_cert: 'Y2VydA==',
+      tls_key: 'a2V5'
+    }
+  });
+  expect(saved).toBeUndefined();
+  const httpConfig = {
+    url: 'http://example.invalid/ops',
+    signing_secret: 'sample'
+  };
+  await url.fill(httpConfig.url);
+  await expect(dialog.getByLabel(/HTTP 明文传输/)).toBeVisible();
+  await expect(ca).toBeDisabled();
+  await action.click();
+  await expect(result).toContainText('测试通知已发送');
+  expect(requests[3]).toEqual({
+    scope_id: ids.platform,
+    kind: 'webhook',
+    config: httpConfig
+  });
+  await button('通道所属级别').click();
+  await page.getByRole('option', { name: /团队/ }).first().click();
+  await expect(action).toHaveCount(0);
+  await expect(result).toHaveCount(0);
+  await button('创建').click();
+  await expect(dialog).toHaveCount(0);
+  expect(saved).toHaveProperty('config', httpConfig);
+});
+
+test('notification editing retains masked HTTPS credentials and supports explicit TLS removal', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  const channel = {
+    id: 'tls-channel',
+    name: '生产监控',
+    scope_id: ids.platform,
+    kind: 'webhook',
+    status: 'active',
+    rate_limit_per_minute: 42,
+    config: {
+      url: 'configured',
+      tls_https: 'true',
+      tls_ca: 'configured',
+      tls_cert: 'configured',
+      tls_key: 'configured'
+    }
+  };
+  await page.route('**/notification-providers?**', (route) =>
+    route.fulfill({
+      json: collection([
+        {
+          kind: 'webhook',
+          name: 'Webhook',
+          supported: true,
+          tls_endpoint: 'url',
+          fields: [
+            {
+              name: 'url',
+              label: 'Webhook URL',
+              type: 'url',
+              required: true,
+              secret: true
+            }
+          ]
+        }
+      ])
+    })
+  );
+  await page.route('**/notification-channels?**', (route) =>
+    route.fulfill({ json: collection([channel]) })
+  );
+  const changes: unknown[] = [];
+  await page.route('**/notification-channels/tls-channel', (route) => {
+    changes.push(route.request().postDataJSON());
+    return route.fulfill({ json: channel });
+  });
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true });
+  await page.goto('./');
+  await button('通知').click();
+  const dialog = page.getByRole('dialog', { name: '编辑通道' });
+  const key = dialog.getByPlaceholder(/粘贴客户端私钥/);
+  await button('编辑通道 生产监控').click();
+  await expect(key).toBeEnabled();
+  await expect(key).toHaveValue('');
+  const skip = dialog.getByRole('switch', { name: '跳过服务端证书校验' });
+  const caNote = dialog
+    .locator('.form-field-heading')
+    .filter({ hasText: 'CA 证书' })
+    .locator('.form-field-label-note');
+  await skip.click();
+  await expect(caNote).toHaveAttribute(
+    'data-tooltip',
+    /无法确认服务器身份。TLS 凭据已加密保存/
+  );
+  await skip.click();
+  await expect(caNote).toHaveAttribute('data-tooltip', /^TLS 凭据已加密保存/);
+  await expect(dialog.getByLabel('Webhook URL', { exact: true })).toHaveValue(
+    ''
+  );
+  const rate = dialog.getByLabel('每分钟上限', { exact: true });
+  await rate.fill('0');
+  await expect(button('保存')).toBeDisabled();
+  await rate.fill('42');
+  await button('保存').click();
+  await expect(dialog).toHaveCount(0);
+  expect(changes[0]).toMatchObject({
+    clear_tls: false,
+    rate_limit_per_minute: 42
+  });
+  expect(changes[0]).toHaveProperty('config', {});
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button('编辑通道 生产监控').click();
+  await dialog
+    .getByLabel('Webhook URL', { exact: true })
+    .fill('http://example.invalid/ops');
+  await expect(button('保存')).toBeDisabled();
+  await dialog.getByRole('checkbox', { name: /清除已保存的/ }).check();
+  await expect(key).toBeDisabled();
+  expect(
+    await dialog
+      .locator('.modal-dialog-content')
+      .evaluate((el) => el.scrollWidth <= el.clientWidth)
+  ).toBe(true);
+  await button('保存').click();
+  await expect(dialog).toHaveCount(0);
+  expect(changes[1]).toMatchObject({
+    clear_tls: true,
+    rate_limit_per_minute: 42
+  });
+  expect(changes[1]).toHaveProperty('config', {
+    url: 'http://example.invalid/ops'
+  });
+});
+
+test('notification channel dialog groups provider fields, persists tags and drops stale credentials', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  const field = (
+    name: string,
+    label: string,
+    type = 'string',
+    required = true,
+    secret = false
+  ) => ({ name, label, type, required, secret });
+  await page.route('**/notification-providers?**', (route) =>
+    route.fulfill({
+      json: collection([
+        {
+          kind: 'googlechat',
+          name: 'Google Chat',
+          supported: true,
+          fields: [
+            field(
+              'credentials_json',
+              'Service Account JSON',
+              'textarea',
+              true,
+              true
+            ),
+            field('space', 'Space')
+          ]
+        },
+        {
+          kind: 'mail',
+          name: 'SMTP Email',
+          supported: true,
+          fields: [
+            field('sender_address', 'Sender Address', 'email'),
+            field('smtp_host', 'SMTP Host'),
+            field('smtp_port', 'SMTP Port', 'number', false),
+            field('receivers', 'Recipients'),
+            field('smtp_user', 'SMTP User', 'string', false),
+            field('smtp_password', 'SMTP Password', 'password', false, true)
+          ]
+        }
+      ])
+    })
+  );
+  const channels: Record<string, unknown>[] = [];
+  await page.route('**/notification-channels?**', (route) =>
+    route.fulfill({ json: collection(channels) })
+  );
+  await page.route('**/notification-channels', (route) => {
+    const body = route.request().postDataJSON();
+    const item = {
+      ...body,
+      id: 'mail-1',
+      config: { ...body.config, smtp_password: 'configured' }
+    };
+    channels.push(item);
+    return route.fulfill({ json: item });
+  });
+  await page.goto('./');
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true });
+  await button('通知').click();
+  await button('新增通道').click();
+  const dialog = page.getByRole('dialog', { name: '新增通道' });
+  const input = (name: string) => page.getByLabel(name, { exact: true });
+  await expect(input('Service Account JSON')).toBeVisible();
+  const layout = await dialog
+    .locator('.basics .form-field')
+    .evaluateAll((fields) =>
+      fields.map((field) => ({
+        y: field.getBoundingClientRect().top,
+        name: field.querySelector('.form-field-heading')?.textContent?.trim()
+      }))
+    );
+  expect(layout.map(({ name }) => name)).toEqual([
+    '通道名称*',
+    'Provider*',
+    '每分钟上限*',
+    '所属级别*'
+  ]);
+  const basics = (await dialog.locator('.basics').boundingBox())!;
+  const labels = (await dialog
+    .locator('.channel-labels .form-field')
+    .boundingBox())!;
+  expect(labels.width).toBeCloseTo(basics.width, 0);
+  expect(labels.y).toBeGreaterThan(basics.y + basics.height);
+  expect(new Set(layout.map(({ y }) => y)).size).toBe(1);
+  expect((await dialog.boundingBox())!.width).toBeCloseTo(780, 0);
+  await expect(input('每分钟上限')).toHaveValue('1000');
+  await input('每分钟上限').fill('2345');
+  await input('通道名称').fill('生产值守邮箱');
+  await input('通道标签').fill('env=prod');
+  await input('通道标签').press('Enter');
+  await input('Service Account JSON').fill('{"type": "service_account"}');
+  await button('通知 Provider').click();
+  await page.getByRole('option', { name: 'SMTP Email' }).click();
+  await expect(input('Service Account JSON')).toHaveCount(0);
+  await input('SMTP Host').fill('smtp.example.com');
+  await input('SMTP Port').fill('587');
+  await input('SMTP User').fill('ops');
+  await input('SMTP Password').fill('example');
+  await input('Sender Address').fill('ops@example.com');
+  await input('Recipients').fill('oncall@example.com');
+  expect(
+    await dialog
+      .locator('.field-row')
+      .evaluateAll((rows) => rows.map((row) => row.children.length))
+  ).toEqual([4, 4, 2]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(() =>
+      dialog.evaluate((el) => {
+        const content = el.querySelector('.modal-dialog-content')!;
+        const fields = el.querySelectorAll('.basics .form-field');
+        return (
+          content.scrollWidth <= content.clientWidth &&
+          el.getBoundingClientRect().width <= 390 &&
+          fields[1].getBoundingClientRect().top >
+            fields[0].getBoundingClientRect().top
+        );
+      })
+    )
+    .toBe(true);
+  await button('创建').click();
+  await expect(button('编辑通道 生产值守邮箱')).toBeVisible();
+  expect(channels[0]).toMatchObject({
+    kind: 'mail',
+    labels: { env: 'prod' },
+    config: {
+      smtp_host: 'smtp.example.com',
+      smtp_port: '587',
+      receivers: 'oncall@example.com'
+    }
+  });
+  expect(channels[0].config).not.toHaveProperty('credentials_json');
+  expect(channels[0]).toHaveProperty('rate_limit_per_minute', 2345);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await input('搜索通知通道').fill('env=dev');
+  await expect(button('编辑通道 生产值守邮箱')).toHaveCount(0);
+  await input('搜索通知通道').fill('env=prod');
+  await button('编辑通道 生产值守邮箱').click();
+  await expect(button('通道所属级别')).toBeDisabled();
+  await expect(input('每分钟上限')).toHaveValue('2345');
+  await expect(input('SMTP Password')).toHaveValue('');
+  await expect(input('SMTP Password')).toHaveAttribute(
+    'placeholder',
+    '留空保留原值'
+  );
+  await expect(button('移除 env=prod')).toHaveCount(1);
+});
+
+test('notification channel manager creates a channel without sharing options and cannot edit rules', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  await page.route('**/notification-access', (route) =>
+    route.fulfill({
+      json: {
+        'notification:read': [ids.platform, ids.team],
+        'notification:channel:manage': [ids.platform, ids.team],
+        'notification:test': [ids.platform, ids.team]
+      }
+    })
+  );
+  await page.route('**/notification-providers?**', (route) =>
+    route.fulfill({
+      json: collection([
+        { kind: 'mail', name: '邮件', supported: true, fields: [] }
+      ])
+    })
+  );
+  await page.route('**/notification-channels', (route) =>
+    route.fulfill({
+      json: { id: 'channel', ...route.request().postDataJSON() }
+    })
+  );
+  await page.goto('./');
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true });
+  await button('通知').click();
+  await button('新增通道').click();
+  await expect(button('新增规则')).toHaveCount(0);
+  await page.getByLabel('通道名称', { exact: true }).fill('通道一');
+  await expect(button('通道可用范围')).toHaveCount(0);
+  await expect(button('指定下级范围')).toHaveCount(0);
+  const create = page.waitForRequest(
+    (r) => r.url().endsWith('/notification-channels') && r.method() === 'POST'
+  );
+  await button('创建').click();
+  const channel = (await create).postDataJSON();
+  expect(channel.scope_id).toBe(ids.platform);
+  expect(channel).not.toHaveProperty('share_mode');
+  expect(channel).not.toHaveProperty('shared_scope_ids');
+});
+
+test('notification retry uses the delivery owner and recorded attempt after confirmation', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  await page.route('**/inspection-notification-rules?**', (route) =>
+    route.fulfill({
+      json: collection([
+        {
+          id: 'r',
+          name: '巡检',
+          scope_id: ids.platform,
+          conditions: [],
+          targets: [],
+          status: 'active'
+        }
+      ])
+    })
+  );
+  await page.route(
+    '**/inspection-notification-rules/r/notifications?**',
+    (route) =>
+      route.fulfill({
+        json: collection([
+          {
+            id: 'd',
+            scope_id: ids.team,
+            channel_name: '邮件',
+            subject: '告警',
+            message: '巡检正文',
+            retry_attempt: 3,
+            status: 'failed',
+            created_at: user.created_at
+          }
+        ])
+      })
+  );
+  await page.route('**/notification-deliveries/d/retry', (route) =>
+    route.fulfill({ status: 202, json: { status: 'queued' } })
+  );
+  await page.goto('./');
+  const button = (name: string) =>
+    page.getByRole('button', { name, exact: true });
+  await button('通知').click();
+  await button('展开 巡检').click();
+  await button('重新投递').click();
+  await expect(page.getByText(/可能产生重复通知/)).toBeVisible();
+  const retry = page.waitForRequest((r) =>
+    r.url().endsWith('/notification-deliveries/d/retry')
+  );
+  await button('确认投递').click();
+  expect((await retry).postDataJSON()).toEqual({
+    scope_id: ids.team,
+    attempt: 3
+  });
+});
+
+for (const [tab, endpoint, region] of [
+  ['资源', 'resources', '.resource-catalog-row'],
+  ['通知', 'notification-channels', '.notification-channel-panel'],
+  ['通知', 'inspection-notification-rules', '.notification-rule-panel'],
+  ['巡检', 'inspection-tasks', '#inspection-tasks'],
+  ['技能', 'skills', '.skill-list-panel'],
+  ['专家', 'experts', '.expert-card-grid'],
+  ['专家', 'expert-groups', '.expert-card-grid']
+] as const) {
+  test(`status changes preserve rows and isolate pending switches in ${endpoint}`, async ({
+    page
+  }) => {
+    await pageData(page, false, true);
+    await page.route('**/api/v1/roles/', (route) =>
+      route.fulfill({
+        json: collection([
+          {
+            id: 'role',
+            name: 'Manager',
+            scope_type: 'platform',
+            permissions: ['skill:manage', 'inspection:manage']
+          }
+        ])
+      })
+    );
+    if (tab === '通知')
+      await page.route('**/notification-providers?**', (route) =>
+        route.fulfill({ json: collection([]) })
+      );
+    if (endpoint === 'expert-groups')
+      await page.route('**/api/v1/experts?**', (route) =>
+        route.fulfill({ json: collection([]) })
+      );
+    const fields: Record<string, object> = {
+      resources: {
+        kind: 'Redis',
+        form: 'Direct',
+        config: { host: 'cache.local' },
+        permissions: ['resource:read', 'resource:update', 'resource:delete']
+      },
+      'notification-channels': { kind: 'webhook', rate_limit_per_minute: 1000 },
+      'inspection-notification-rules': {
+        conditions: [],
+        targets: [],
+        active_days: [],
+        active_dates: [],
+        active_ranges: []
+      },
+      'inspection-tasks': {
+        revision: 1,
+        cron: '0 * * * *',
+        target_scope_ids: [],
+        target_resource_ids: [],
+        target_application_ids: []
+      }
+    };
+    const rows = ['one', 'two'].map((id) => ({
+      id,
+      name: id,
+      status: 'active',
+      scope_id: ids.platform,
+      ...(fields[endpoint] ?? { source: 'user', tags: [], config: {} })
+    }));
+    let reads = 0;
+    const updates: string[] = [];
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(`**/api/v1/${endpoint}?**`, (route) => {
+      reads++;
+      return route.fulfill({ json: collection(rows) });
+    });
+    const suffix =
+      endpoint === 'resources'
+        ? '/'
+        : endpoint === 'inspection-tasks'
+          ? '/status'
+          : '';
+    await page.route(`**/api/v1/${endpoint}/*${suffix}`, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      const id = new URL(route.request().url()).pathname
+        .split(`/${endpoint}/`)[1]
+        .split('/')[0];
+      const status = route.request().postDataJSON().status;
+      updates.push(id);
+      if (id === 'one') await pending;
+      if (id === 'two')
+        return route.fulfill({
+          status: 400,
+          json: { error: { code: 'E0024', message: '状态更新失败' } }
+        });
+      rows[0].status = status;
+      return route.fulfill(
+        endpoint === 'inspection-tasks' ? { status: 204 } : { json: rows[0] }
+      );
+    });
+    await page.goto('./');
+    await page.getByRole('button', { name: tab, exact: true }).click();
+    const controls = page.locator(region).getByRole('switch');
+    await expect(controls).toHaveCount(2);
+    const first = controls.first(),
+      second = controls.last();
+    if (endpoint === 'inspection-notification-rules') {
+      await page.getByRole('checkbox', { name: '选择 one' }).check();
+      await page.getByRole('button', { name: /展开 one/ }).click();
+    }
+    const original = await first.elementHandle();
+    const initialReads = reads;
+    await first.click();
+    await expect(first).not.toBeChecked();
+    await expect(first).toHaveAttribute('aria-busy', 'true');
+    await expect(first).toHaveCSS('opacity', '1');
+    await expect(second).toBeEnabled();
+    await expect(second).toHaveCSS('opacity', '1');
+    await first.evaluate((el) => (el as HTMLButtonElement).click());
+    await second.click();
+    await expect.poll(() => updates.length).toBe(2);
+    await expect(second).toBeChecked();
+    await expect(second).toBeEnabled();
+    await expect(first).not.toBeChecked();
+    release();
+    await expect(first).toBeEnabled();
+    await expect(first).not.toBeChecked();
+    await expect(second).toBeChecked();
+    expect(updates).toEqual(['one', 'two']);
+    if (endpoint === 'inspection-tasks')
+      await expect.poll(() => reads).toBe(initialReads + 1);
+    else expect(reads).toBe(initialReads);
+    expect(await original.evaluate((el) => el.isConnected)).toBe(true);
+    await first.click();
+    await expect(first).toBeChecked();
+    await expect(first).toBeEnabled();
+    expect(rows[0].status).toBe('active');
+    if (endpoint === 'inspection-notification-rules') {
+      await expect(
+        page.getByRole('checkbox', { name: '选择 one' })
+      ).toBeChecked();
+      await expect(
+        page.getByRole('button', { name: /折叠 one/ })
+      ).toBeVisible();
+    }
+  });
+}
+
+test('filtered notification rules remain visible until the status search refresh completes', async ({
+  page
+}) => {
+  await pageData(page, false, true);
+  const rules = ['one', 'two'].map((id) => ({
+    id,
+    scope_id: ids.platform,
+    name: id,
+    status: 'active',
+    conditions: [],
+    targets: [],
+    active_days: [],
+    active_ranges: [],
+    active_dates: []
+  }));
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let refreshing = false;
+  await page.route('**/inspection-notification-rules?**', async (route) => {
+    const query = new URL(route.request().url()).searchParams.get('q');
+    if (query && rules[0].status === 'disabled') {
+      refreshing = true;
+      await pending;
+    }
+    return route.fulfill({
+      json: collection(rules.filter((row) => row.status === query))
+    });
+  });
+  await page.route('**/inspection-notification-rules/one', (route) => {
+    rules[0].status = route.request().postDataJSON().status;
+    return route.fulfill({ json: rules[0] });
+  });
+  await page.goto('./');
+  await page.getByRole('button', { name: '通知', exact: true }).click();
+  await page.getByRole('textbox', { name: '搜索通知规则' }).fill('active');
+  const panel = page.locator('.notification-rule-panel');
+  await panel.getByRole('button', { name: '展开 two' }).click();
+  const original = await panel
+    .getByRole('switch', { name: '停用 two' })
+    .elementHandle();
+  await panel.getByRole('switch', { name: '停用 one' }).click();
+  await expect.poll(() => refreshing).toBe(true);
+  await expect(panel.getByRole('switch', { name: '启用 one' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: '折叠 two' })).toBeVisible();
+  release();
+  await expect(panel.getByRole('switch')).toHaveCount(1);
+  await expect(panel.getByRole('button', { name: '折叠 two' })).toBeVisible();
+  expect(await original.evaluate((el) => el.isConnected)).toBe(true);
 });

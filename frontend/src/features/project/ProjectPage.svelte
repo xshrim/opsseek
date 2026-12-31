@@ -221,7 +221,7 @@
     {
       key: 'actions',
       label: '操作',
-      width: '9%',
+      width: '96px',
       align: 'center',
       className: 'application-actions-column'
     }
@@ -1765,15 +1765,15 @@
                               data-tooltip="编辑项目"
                               aria-label={`编辑项目 ${project.name}`}
                               on:click={() => (editingProject = project)}
-                              ><Pencil size={14} aria-hidden="true" /></button
+                              ><Pencil size={15} aria-hidden="true" /></button
                             >{/if}
                           {#if canManageProject(project, 'delete')}<button
-                              class="icon-button danger-action delete-action"
+                              class="icon-button delete-action"
                               type="button"
                               data-tooltip="删除项目"
                               aria-label={`删除项目 ${project.name}`}
                               on:click={() => (deletingProject = project)}
-                              ><Trash2 size={14} aria-hidden="true" /></button
+                              ><Trash2 size={15} aria-hidden="true" /></button
                             >{/if}
                         </span>
                       </div>
@@ -2004,13 +2004,13 @@
                     {:else if column.key === 'actions'}
                       <span class="application-table-actions">
                         <button
-                          class="icon-button edit-action"
+                          class="icon-button list-action"
                           type="button"
                           data-tooltip="AI 诊断"
                           aria-label="AI 诊断"
                           on:click|stopPropagation={() =>
                             onOpenApplicationDiagnosis(selectedProject, row)}
-                          ><Sparkles size={14} /></button
+                          ><Sparkles size={15} /></button
                         >
                         {#if canUpdateSelectedProject}<button
                             class="icon-button edit-action"
@@ -2022,13 +2022,13 @@
                             ><Pencil size={15} /></button
                           >{/if}
                         {#if canDeleteSelectedProject}<button
-                            class="icon-button danger-action delete-action"
+                            class="icon-button delete-action"
                             type="button"
                             data-tooltip="删除应用"
                             aria-label={`删除应用 ${row.name}`}
                             on:click|stopPropagation={() =>
                               (deletingApplications = [row])}
-                            ><Trash2 size={14} /></button
+                            ><Trash2 size={15} /></button
                           >{/if}
                       </span>
                     {/if}
@@ -2238,7 +2238,7 @@
                 {relationshipApplication?.name ?? ''}
               </span>
               {#if canUpdateSelectedProject}<button
-                  class="icon-button"
+                  class="icon-button list-action"
                   type="button"
                   aria-label={relationTab === 'resources'
                     ? '添加资源关联'
@@ -2252,7 +2252,7 @@
                     void openApplicationEditor(
                       relationshipApplication,
                       relationTab === 'resources' ? 'bindings' : 'applications'
-                    )}><Plus size={15} /></button
+                    )}><Plus size={16} /></button
                 >{/if}
             </div>
             {#key `${relationTab}:${relationTab === 'resources' ? resourcePage : dependencyPage}`}
@@ -2314,9 +2314,9 @@
                               void openApplicationEditor(
                                 row.application!,
                                 'bindings'
-                              )}><Pencil size={13} /></button
+                              )}><Pencil size={15} /></button
                           >{/if}{#if row.application && canDeleteSelectedProject}<button
-                            class="icon-button danger-action delete-action"
+                            class="icon-button delete-action"
                             type="button"
                             aria-label="删除资源关联"
                             data-tooltip="删除资源关联"
@@ -2328,7 +2328,7 @@
                                 onError(
                                   describeError(error, '删除资源关联失败')
                                 )
-                              )}><Trash2 size={13} /></button
+                              )}><Trash2 size={15} /></button
                           >{/if}
                       </span>
                     </div>
@@ -2404,9 +2404,9 @@
                               void openApplicationEditor(
                                 row.application,
                                 'applications'
-                              )}><Pencil size={13} /></button
+                              )}><Pencil size={15} /></button
                           >{/if}{#if canDeleteSelectedProject}<button
-                            class="icon-button danger-action delete-action"
+                            class="icon-button delete-action"
                             type="button"
                             aria-label="删除应用依赖"
                             data-tooltip="删除应用依赖"
@@ -2419,7 +2419,7 @@
                                 onError(
                                   describeError(error, '删除应用依赖失败')
                                 )
-                              )}><Trash2 size={13} /></button
+                              )}><Trash2 size={15} /></button
                           >{/if}
                       </span>
                     </div>

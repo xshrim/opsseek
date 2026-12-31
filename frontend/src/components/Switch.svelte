@@ -4,6 +4,7 @@
   export let checked: boolean | undefined = undefined;
   export let defaultOn = false;
   export let disabled = false;
+  export let pending = false;
   export let ariaLabel = '开关';
   export let className = '';
   export let tooltip = '';
@@ -13,7 +14,7 @@
   $: isChecked = checked ?? internalValue;
 
   function toggle() {
-    if (disabled) return;
+    if (disabled || pending) return;
     const next = !isChecked;
     if (checked === undefined) internalValue = next;
     else checked = next;
@@ -28,6 +29,8 @@
   type="button"
   role="switch"
   aria-checked={isChecked}
+  aria-busy={pending || undefined}
+  aria-disabled={pending || undefined}
   aria-label={ariaLabel}
   data-tooltip={tooltip || undefined}
   {disabled}
@@ -68,6 +71,9 @@
   .switch-control:focus-visible {
     outline: 3px solid var(--theme-focus);
     outline-offset: 2px;
+  }
+  .switch-control[aria-busy='true'] {
+    cursor: progress;
   }
   .switch-control:disabled {
     opacity: 0.58;

@@ -106,7 +106,7 @@
     {credentialConfigured}
     disabled={!tlsSupported}
     help={tlsSupported
-      ? 'CA 证书、客户端证书和私钥支持粘贴 PEM 文本或 Base64 编码，也支持导入 PEM 文件。数据库和工具参数统一使用 Base64；客户端证书和私钥必须成对。'
+      ? 'CA 证书、客户端证书和私钥支持粘贴 PEM 文本或 Base64 编码，也支持导入 PEM 文件。数据库和工具参数统一使用 Base64。'
       : '当前 Docker Host URL 不支持 TLS 配置。请选择 tcp:// 或 https:// 后再配置。'}
     validate={dockerTLSValueValid}
     legend="TLS 客户端配置（可选）"

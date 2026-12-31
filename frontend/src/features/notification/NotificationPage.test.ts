@@ -15,6 +15,7 @@ it('loads all visible channels once and selects only manageable rules in the tab
   }));
   const rules = [false, true].map((inherited, index) => ({
     id: String(index),
+    scope_id: inherited ? 'parent' : 'test',
     name: `规则${index}`,
     inherited,
     conditions: [],
@@ -23,7 +24,9 @@ it('loads all visible channels once and selects only manageable rules in the tab
         channel_id: '0',
         subject_template: '{{.task}}',
         body_template: '{{.content}}',
-        body_format: 'plain', enabled: true, recipients: []
+        body_format: 'plain',
+        enabled: true,
+        recipients: []
       }
     ],
     status: 'active'
@@ -48,7 +51,18 @@ it('loads all visible channels once and selects only manageable rules in the tab
   });
   const target = document.createElement('div');
   document.body.append(target);
-  const page = mount(NotificationPage, { target, props: { scopeId: 'test' } });
+  const page = mount(NotificationPage, {
+    target,
+    props: {
+      scopeId: 'test',
+      access: {
+        'notification:read': ['test'],
+        'notification:rule:manage': ['test'],
+        'notification:channel:use': ['test'],
+        'notification:delivery:read': ['test']
+      }
+    }
+  });
   try {
     await vi.waitFor(() =>
       expect(target.querySelectorAll('.channel-row')).toHaveLength(51)

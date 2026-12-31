@@ -550,20 +550,6 @@
   align-items: center;
   gap: 2px;
 }
-.diagnosis-heading-actions .icon-button,
-.diagnosis-head-actions .icon-button {
-  width: 29px;
-  min-height: 29px;
-  padding: 0;
-  border: 0;
-  background: var(--action-icon-bg, transparent);
-  color: var(--action-icon-fg, var(--diagnosis-muted));
-}
-.diagnosis-heading-actions .icon-button:hover,
-.diagnosis-head-actions .icon-button:hover {
-  color: var(--action-icon-fg, var(--diagnosis-accent));
-  background: var(--action-icon-bg, var(--diagnosis-accent-soft));
-}
 .diagnosis-session-search {
   width: 100%;
   margin-bottom: 11px;
@@ -668,31 +654,13 @@
   transform: translateY(-50%);
   transition: opacity 120ms ease;
 }
+.diagnosis-session-item:is(:hover, :focus-within) .diagnosis-session-row-f {
+  padding-right: 100px;
+}
 .diagnosis-session-item:hover .diagnosis-session-actions,
 .diagnosis-session-item:focus-within .diagnosis-session-actions {
   opacity: 1;
   pointer-events: auto;
-}
-.diagnosis-session-actions button {
-  display: grid;
-  place-items: center;
-  width: 23px;
-  height: 23px;
-  padding: 0;
-  color: var(--action-icon-fg, var(--diagnosis-muted));
-  background: var(--action-icon-bg, transparent);
-  border: 0;
-  border-radius: 4px;
-}
-.diagnosis-session-actions button:hover {
-  color: var(--action-icon-fg, var(--diagnosis-accent));
-  background: var(--action-icon-bg, transparent);
-}
-.diagnosis-session-actions .share-action {
-  color: var(--theme-info, var(--diagnosis-muted));
-}
-.diagnosis-session-actions .share-action:is(:hover, :focus-visible, :active) {
-  --action-icon-bg: var(--theme-bg-selected);
 }
 .diagnosis-empty {
   padding: 15px 8px;
@@ -1704,7 +1672,7 @@
 }
 .diagnosis-user-actions {
   display: flex;
-  min-height: 20px;
+  min-height: 29px;
   align-items: center;
   justify-content: flex-end;
   gap: 2px;
@@ -1719,21 +1687,6 @@
 .diagnosis-message-f.user:hover .diagnosis-user-actions,
 .diagnosis-message-f.user:focus-within .diagnosis-user-actions {
   opacity: 1;
-}
-.diagnosis-user-action {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 20px;
-  padding: 0;
-  color: var(--diagnosis-subtle);
-  background: transparent;
-  border: 0;
-  border-radius: 4px;
-}
-.diagnosis-user-action:hover {
-  color: var(--diagnosis-accent);
-  background: var(--diagnosis-surface);
 }
 .diagnosis-answer-actions {
   display: flex;
@@ -2031,7 +1984,6 @@
   gap: 2px;
   flex: 0 0 auto;
 }
-.diagnosis-guidance-actions button,
 .diagnosis-guidance-editing button {
   display: inline-flex;
   align-items: center;
@@ -2043,7 +1995,6 @@
   background: transparent;
   border: 0;
 }
-.diagnosis-guidance-actions button:hover,
 .diagnosis-guidance-editing button:hover {
   color: var(--diagnosis-accent);
   background: var(--diagnosis-accent-soft);

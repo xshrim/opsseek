@@ -67,28 +67,31 @@
         </div>
         <div class="diagnosis-guidance-actions">
           <button
+            class="icon-button list-action"
             type="button"
             aria-label={paused ? '继续执行' : '立即引导'}
             data-tooltip={paused ? '继续执行' : '立即引导'}
             on:click={() => void onGuide(message)}
           >
-            <Send size={14} />
+            <Send size={15} />
           </button>
           <button
+            class="icon-button edit-action"
             type="button"
             aria-label="编辑引导消息"
             data-tooltip="编辑"
             on:click={() => onEdit(message)}
           >
-            <FilePenLine size={14} />
+            <FilePenLine size={15} />
           </button>
           <button
+            class="icon-button delete-action"
             type="button"
             aria-label="删除引导消息"
             data-tooltip="删除"
             on:click={() => void onDelete(message)}
           >
-            <Trash2 size={14} />
+            <Trash2 size={15} />
           </button>
         </div>
       </div>

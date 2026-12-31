@@ -16,4 +16,4 @@ func invalid(message string) error { return &ValidationError{Message: message} }
 
 func IsInvalid(err error) bool { var target *ValidationError; return errors.As(err, &target) }
 
-var ErrChannelLimit = errors.New("通知通道已达到每分钟上限，请稍后重试")
+var ErrChannelLimit = errors.New("通知通道已达到每分钟发送上限，请稍后重试")

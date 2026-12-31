@@ -3,6 +3,7 @@
   import Switch from '../../components/Switch.svelte';
   import TextArea from '../../components/TextArea.svelte';
   import FilePicker from '../../components/FilePicker.svelte';
+  import { tlsPairIncomplete } from './resourceWorkflow';
 
   export let ca = '';
   export let cert = '';
@@ -17,6 +18,24 @@
   export let validate: (value: string) => boolean = () => true;
   export let fileLabelPrefix = '';
   export let credentialConfigured = false;
+
+  $: savedNote = credentialConfigured
+    ? 'TLS 凭据已加密保存；留空会保留现有凭据，重新导入可替换。'
+    : '';
+  $: caNote =
+    showSkipVerify && skipVerify && !disabled
+      ? '已跳过服务端证书校验，无法确认服务器身份。' + savedNote
+      : savedNote;
+  $: pairIncomplete = !disabled && tlsPairIncomplete(cert, key);
+  $: notes = {
+    ca: caNote,
+    cert:
+      '服务端通过客户端证书验证客户端身份。请与对应的客户端私钥成对提供。' +
+      savedNote,
+    key:
+      '客户端用私钥签名，供服务端验证客户端身份。请与客户端证书成对提供。TLS 握手时不会传输私钥。' +
+      savedNote
+  };
 
   type CredentialField = 'ca' | 'cert' | 'key';
   let selectedFileNames: Record<CredentialField, string> = {
@@ -92,9 +111,8 @@
         {@const value = entry[1] as string}
         <FormField
           label={fileLabel(field)}
-          labelNote={credentialConfigured
-            ? 'TLS 凭据已加密保存；留空会保留现有凭据，重新导入可替换。'
-            : ''}
+          labelNote={notes[field]}
+          labelNoteTone={field === 'ca' || pairIncomplete ? 'warning' : 'muted'}
           className="tls-credential-field"
           asLabel={false}
           invalid={invalid(value)}
@@ -102,8 +120,10 @@
         >
           {#if field === 'ca' && showSkipVerify}<Switch
               bind:checked={skipVerify}
-              ariaLabel={skipVerify ? '跳过TLS校验' : '开启TLS校验'}
-              tooltip={skipVerify ? '跳过TLS校验' : '开启TLS校验'}
+              ariaLabel="跳过服务端证书校验"
+              tooltip={skipVerify
+                ? '已跳过服务端证书校验，点击恢复校验'
+                : '已开启服务端证书校验，点击跳过校验'}
               on:change={onChange}
             />{/if}
           <FilePicker
@@ -124,7 +144,8 @@
             placeholder={`粘贴${fileLabel(field)} PEM 文本或 Base64 编码`}
             spellcheck={false}
             on:input={(event) => {
-              const next = (event.currentTarget as HTMLTextAreaElement).value;
+              const next = (event.detail.currentTarget as HTMLTextAreaElement)
+                .value;
               if (field === 'ca') ca = next;
               if (field === 'cert') cert = next;
               if (field === 'key') key = next;

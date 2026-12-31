@@ -652,6 +652,7 @@
   tbody
   > tr.resource-catalog-row
   > td:last-child {
+  padding-inline: 2px;
   border-radius: 0;
 }
 .resource-expandable-table
@@ -990,19 +991,6 @@
   justify-content: center;
   gap: 2px;
 }
-.resource-row-actions .icon-button {
-  width: 28px;
-  height: 28px;
-  color: var(--action-icon-fg, var(--theme-fg-muted));
-  font-size: 0;
-}
-.resource-row-actions .icon-button:hover {
-  color: var(--action-icon-fg, var(--theme-icon-fg));
-  background: var(--action-icon-bg, var(--theme-bg-hover));
-}
-:root:not([data-theme='dark']) .resource-row-actions {
-  --edit-action-hover-bg: var(--theme-bg-edit-hover);
-}
 .resource-platform {
   overflow: hidden;
   color: var(--theme-fg-muted);
@@ -1209,37 +1197,7 @@
   padding-bottom: 9px;
 }
 .resource-section-heading {
-  --modal-action-height: 30px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  height: var(--modal-action-height);
   margin-bottom: 11px;
-}
-.resource-section-heading .modal-action {
-  flex: none;
-  white-space: nowrap;
-}
-.resource-check-result {
-  min-width: 0;
-  margin-left: auto;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  white-space: nowrap;
-  color: var(--theme-success);
-  font-size: 12px;
-  line-height: 20px;
-}
-.resource-check-result.failed {
-  color: var(--theme-danger);
-}
-.resource-section-heading h3 {
-  flex: none;
-  margin: 0;
-  color: var(--theme-fg-strong);
-  font-size: 14px;
-  line-height: 20px;
 }
 .resource-add-workflow i:not(.required-mark) {
   margin-right: 3px;
@@ -2453,10 +2411,6 @@
   .resource-row-actions {
     gap: 2px;
   }
-  .resource-row-actions .icon-button {
-    width: 25px;
-    height: 25px;
-  }
   .resource-row-details {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2537,13 +2491,6 @@
 :root[data-theme='dark'] .resource-connection-cell .status-label.unknown {
   color: var(--theme-fg-muted);
   background: var(--theme-bg-surface);
-}
-:root[data-theme='dark'] .resource-row-actions .icon-button {
-  color: var(--action-icon-fg, var(--theme-icon-fg));
-}
-:root[data-theme='dark'] .resource-row-actions .icon-button:hover {
-  color: var(--action-icon-fg, var(--theme-icon-fg));
-  background: var(--action-icon-bg, var(--theme-bg-selected));
 }
 :root[data-theme='dark'] .resource-add-menu {
   color: var(--theme-fg);

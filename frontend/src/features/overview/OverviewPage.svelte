@@ -31,6 +31,7 @@
   export let onOpenProject: (project: Project) => void;
   export let onOpenDiagnosis: () => void;
   export let onOpenInspection: () => void;
+  export let canReadNotifications = false;
   export let onOpenNotifications: () => void;
   export let onOpenModels: () => void;
   export let onOpenAccess: () => void;
@@ -409,9 +410,11 @@
     >
       <header class="overview-card-heading">
         <h2 id="scorecard-heading">关键指标</h2>
-        <button class="overview-link" on:click={onOpenNotifications}
-          >通知管理 <ArrowUpRight size={14} aria-hidden="true" /></button
-        >
+        {#if canReadNotifications}<button
+            class="overview-link"
+            on:click={onOpenNotifications}
+            >通知管理 <ArrowUpRight size={14} aria-hidden="true" /></button
+          >{/if}
       </header>
       <div class="score-table-wrap">
         <table class="score-table">
@@ -477,8 +480,8 @@
               ></tr
             >
             <tr
-              ><td>待执行巡检</td><td>{pendingInspectionRuns}</td><td class="no-trend"
-                >—</td
+              ><td>待执行巡检</td><td>{pendingInspectionRuns}</td><td
+                class="no-trend">—</td
               ><td
                 ><span
                   class:attention={pendingInspectionStatus === '待处理'}
@@ -488,8 +491,8 @@
               ></tr
             >
             <tr
-              ><td>活跃诊断会话</td><td>{activeDiagnosisCount}</td><td class="no-trend"
-                >—</td
+              ><td>活跃诊断会话</td><td>{activeDiagnosisCount}</td><td
+                class="no-trend">—</td
               ><td
                 ><span
                   class:neutral={diagnosisActivityStatus === '暂无数据'}

@@ -741,14 +741,14 @@
               {#if message.role === 'user'}
                 <div class="diagnosis-user-actions">
                   {#if isLastDiagnosisUser(index)}<button
-                      class="diagnosis-user-action"
+                      class="icon-button edit-action"
                       aria-label="编辑并重新发送"
                       data-tooltip="编辑并重新发送"
                       on:click={(event) => beginMessageEdit(message, event)}
-                      ><Pencil size={13} /></button
+                      ><Pencil size={15} /></button
                     >{/if}
                   <button
-                    class="diagnosis-user-action"
+                    class="icon-button list-action"
                     aria-label="复制问题"
                     data-tooltip="复制问题"
                     on:click={() =>
@@ -756,8 +756,8 @@
                         markMessageCopied(`question-${message.id}`)
                       )}
                     >{#if copiedMessageKey === `question-${message.id}`}<Check
-                        size={13}
-                      />{:else}<Copy size={13} />{/if}</button
+                        size={15}
+                      />{:else}<Copy size={15} />{/if}</button
                   >
                 </div>
               {/if}

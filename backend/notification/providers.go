@@ -3,6 +3,7 @@ package notification
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -17,6 +18,7 @@ type ProviderField struct {
 	Secret   bool   `json:"secret"`
 }
 type ProviderDescriptor struct {
+	TLSEndpoint   string          `json:"tls_endpoint,omitempty"`
 	Kind          string          `json:"kind"`
 	Name          string          `json:"name"`
 	SourceVersion string          `json:"source_version"`
@@ -33,13 +35,13 @@ func field(name, label, typ string, required, secret bool) ProviderField {
 
 func DefaultProviderRegistry() ProviderRegistry {
 	available := func(kind, name string, fields []ProviderField) ProviderDescriptor {
-		return ProviderDescriptor{Kind: kind, Name: name, SourceVersion: NotifyProviderMatrixVersion, Supported: true, Fields: fields, MaxPayload: 64 << 10, RateLimiting: true}
+		return ProviderDescriptor{Kind: kind, Name: name, SourceVersion: NotifyProviderMatrixVersion, Supported: true, TLSEndpoint: TLSEndpoint(kind), Fields: fields, MaxPayload: 64 << 10, RateLimiting: true}
 	}
 	unavailable := func(kind, name string) ProviderDescriptor {
 		return ProviderDescriptor{Kind: kind, Name: name, SourceVersion: NotifyProviderMatrixVersion, MaxPayload: 64 << 10, RateLimiting: true}
 	}
 	providers := []ProviderDescriptor{
-		available("webhook", "HTTPS Webhook", []ProviderField{field("url", "Webhook URL", "url", true, true), field("signing_secret", "Signing Secret", "password", false, true)}),
+		available("webhook", "Webhook", []ProviderField{field("url", "Webhook URL", "url", true, true), field("signing_secret", "Signing Secret", "password", false, true)}),
 		available("slack", "Slack", []ProviderField{field("api_token", "Bot Token", "password", true, true), field("channel_id", "Channel ID", "string", true, false)}),
 		available("telegram", "Telegram", []ProviderField{field("api_token", "Bot Token", "password", true, true), field("chat_id", "Chat ID", "string", true, false)}),
 		available("discord", "Discord", []ProviderField{field("bot_token", "Bot Token", "password", true, true), field("channel_id", "Channel ID", "string", true, false)}),
@@ -85,6 +87,15 @@ func (r ProviderRegistry) Get(kind string) (ProviderDescriptor, bool) {
 	return provider, ok
 }
 
+// ValidateWebhookURL applies the same endpoint policy to configuration and delivery.
+func ValidateWebhookURL(value string) error {
+	parsed, err := url.ParseRequestURI(value)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" || parsed.User != nil {
+		return fmt.Errorf("webhook URL must be a valid HTTP or HTTPS URL without embedded credentials")
+	}
+	return nil
+}
+
 func (r ProviderRegistry) Validate(kind string, config map[string]string) error {
 	provider, ok := r.Get(kind)
 	if !ok || !provider.Supported {
@@ -96,17 +107,20 @@ func (r ProviderRegistry) Validate(kind string, config map[string]string) error 
 			return fmt.Errorf("provider field %q is required", field.Name)
 		}
 		if field.Type == "url" && value != "" {
+			if provider.Kind == "webhook" {
+				if err := ValidateWebhookURL(value); err != nil {
+					return err
+				}
+				continue
+			}
 			parsed, err := url.ParseRequestURI(value)
 			if err != nil || parsed.Scheme == "" || parsed.Hostname() == "" || parsed.User != nil {
 				return fmt.Errorf("provider field %q must be a valid URL without embedded credentials", field.Name)
 			}
-			if kind == "webhook" && !strings.EqualFold(parsed.Scheme, "https") {
-				return fmt.Errorf("webhook URL must use HTTPS")
-			}
 		}
 	}
 	for name := range config {
-		known := false
+		known := provider.TLSEndpoint != "" && slices.Contains(tlsKeys, name)
 		for _, field := range provider.Fields {
 			if field.Name == name {
 				known = true
@@ -117,7 +131,8 @@ func (r ProviderRegistry) Validate(kind string, config map[string]string) error 
 			return fmt.Errorf("unknown provider field %q", name)
 		}
 	}
-	return nil
+	_, err := TLSConfig(provider.Kind, config)
+	return err
 }
 
 func (r ProviderRegistry) PublicConfig(kind string, config map[string]string) map[string]string {
@@ -133,6 +148,21 @@ func (r ProviderRegistry) PublicConfig(kind string, config map[string]string) ma
 			public[field.Name] = config[field.Name]
 		}
 	}
+	if provider.TLSEndpoint != "" {
+		for _, key := range tlsKeys {
+			if config[key] == "" {
+				continue
+			}
+			if key == "tls_insecure" {
+				public[key] = config[key]
+			} else {
+				public[key] = "configured"
+			}
+		}
+		if endpoint := config[provider.TLSEndpoint]; endpoint != "" {
+			public["tls_https"] = fmt.Sprint(strings.HasPrefix(strings.ToLower(endpoint), "https://"))
+		}
+	}
 	return public
 }
 func (r ProviderRegistry) MergeConfig(kind string, current, patch map[string]string) map[string]string {
@@ -145,8 +175,17 @@ func (r ProviderRegistry) MergeConfig(kind string, current, patch map[string]str
 		return merged
 	}
 	for _, field := range provider.Fields {
-		if value, supplied := patch[field.Name]; supplied && (!field.Secret || strings.TrimSpace(value) != "") {
-			merged[field.Name] = strings.TrimSpace(value)
+		raw, supplied := patch[field.Name]
+		value := strings.TrimSpace(raw)
+		if supplied && (!field.Secret || value != "") && value != merged[field.Name] {
+			merged[field.Name] = value
+		}
+	}
+	if provider.TLSEndpoint != "" {
+		for _, key := range tlsKeys {
+			if value := strings.TrimSpace(patch[key]); value != "" {
+				merged[key] = value
+			}
 		}
 	}
 	return merged

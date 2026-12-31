@@ -2,6 +2,7 @@ package inspection
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -20,8 +21,8 @@ func TestWebhookRetryPolicy(t *testing.T) {
 		{429, "999999999999999999999999", 24 * time.Hour}, {425, "-1", 2 * time.Second},
 	} {
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("Idempotency-Key") != "delivery" {
-				t.Error("missing delivery key")
+			if r.Method != http.MethodPost || r.Header.Get("Idempotency-Key") != "delivery" {
+				t.Error("expected a POST with the delivery key")
 			}
 			w.Header().Set("Retry-After", tc.after)
 			w.WriteHeader(tc.status)
@@ -36,5 +37,25 @@ func TestWebhookRetryPolicy(t *testing.T) {
 	}
 	if notificationRetryDelay(2, errors.New("offline")) != 2*time.Second {
 		t.Fatal("network delay")
+	}
+}
+
+func TestWebhookSendsSignedHTTP(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("Idempotency-Key") != "delivery" {
+			t.Error("expected a POST with the delivery key")
+		}
+		body, err := io.ReadAll(r.Body)
+		stamp := r.Header.Get("X-OpsSeek-Timestamp")
+		if err != nil || len(body) == 0 || stamp == "" || r.Header.Get("X-OpsSeek-Signature") != signWebhook(stamp, body, []byte("test")) {
+			t.Error("expected a signed webhook")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	sender := NotifySender{Client: srv.Client()}
+	config := map[string]string{"url": srv.URL, "signing_secret": "test", "__delivery_id": "delivery"}
+	if err := sender.Send(t.Context(), "webhook", config, "test", "message"); err != nil {
+		t.Fatal(err)
 	}
 }

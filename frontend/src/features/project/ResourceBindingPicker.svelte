@@ -115,7 +115,7 @@
 
 <div class="resource-binding-picker" bind:this={root}>
   <button
-    class="resource-binding-picker-trigger"
+    class="icon-button list-action resource-binding-picker-trigger"
     type="button"
     aria-label={selectedResource
       ? `更换关联资源：${selectedResource.name}`
@@ -124,7 +124,7 @@
     aria-expanded={open}
     data-tooltip={selectedResource ? '更换关联资源' : '选择关联资源'}
     on:click|preventDefault|stopPropagation={toggle}
-    ><ListPlus size={17} /></button
+    ><ListPlus size={16} /></button
   >
   {#if open}
     <div
@@ -206,25 +206,9 @@
     display: grid;
     flex: 0 0 auto;
     place-items: center;
-    width: 28px;
-    height: 28px;
   }
-  .resource-binding-picker-trigger {
-    display: grid;
-    place-items: center;
-    width: 27px;
-    height: 27px;
-    padding: 0;
-    color: var(--theme-fg-muted);
-    background: transparent;
-    border: 0;
-    border-radius: 4px;
-  }
-  .resource-binding-picker-trigger:hover,
-  .resource-binding-picker-trigger:focus-visible,
   .resource-binding-picker-trigger[aria-expanded='true'] {
-    color: var(--theme-action);
-    background: var(--theme-bg-selected);
+    background: var(--theme-bg-accent-soft);
   }
   .resource-binding-picker-menu {
     position: fixed;

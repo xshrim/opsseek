@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Pencil, Plus, Trash2 } from 'lucide-svelte';
   import ExpandableTable from '../../src/components/ExpandableTable.svelte';
   import ReadonlyTable from '../../src/components/ReadonlyTable.svelte';
   import FormField from '../../src/components/FormField.svelte';
@@ -33,15 +34,20 @@
     </ExpandableTable>
   </section>
 {/each}
-{#each ['resource-row-actions', 'application-table-actions', 'access-row-actions', 'diagnosis-session-actions'] as skin}
+{#each ['resource-row-actions', 'application-table-actions', 'access-row-actions', 'skill-list-actions', 'diagnosis-session-actions'] as skin}
   <section
     class:diagnosis-session-item={skin === 'diagnosis-session-actions'}
     style="position: relative; min-height: 32px;"
   >
     <div class={skin} aria-label={skin}>
-      <button class="icon-button edit-action" aria-label="编辑">E</button>
-      <button class="icon-button danger-action delete-action" aria-label="删除"
-        >D</button
+      <button class="icon-button list-action" aria-label="新增"
+        ><Plus size={16} /></button
+      >
+      <button class="icon-button edit-action" aria-label="编辑"
+        ><Pencil size={15} /></button
+      >
+      <button class="icon-button delete-action" aria-label="删除"
+        ><Trash2 size={15} /></button
       >
     </div>
   </section>

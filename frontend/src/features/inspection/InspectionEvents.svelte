@@ -4,6 +4,7 @@
   import { renderDiagnosisMarkdown } from '../diagnosis/diagnosisMarkdown';
   import {
     api,
+    ApiError,
     type InspectionEvent,
     type EventNotifications
   } from '../../lib/api';
@@ -22,6 +23,7 @@
   import { pageSizePreference } from '../../lib/paginationPreferences';
   import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
   import { fieldLabels, eventKeys } from './inspectionEvent';
+  export let deliveryScopes: string[] = [];
   export let scopeId: string;
   export let onError: (message: string) => void;
   export let levelLabel: (level: string) => string;
@@ -154,7 +156,7 @@
     try {
       const result = await api.inspectionEventNotifications(
         item.id,
-        scopeId,
+        item.sid,
         targetPage,
         $pageSizePreference
       );
@@ -168,7 +170,10 @@
       );
     } catch (cause) {
       if (request === notificationRequest)
-        notificationError = describeError(cause, '通知记录加载失败');
+        notificationError =
+          cause instanceof ApiError && cause.status === 403
+            ? '查看此记录需要对应范围的巡检管理和投递记录查看权限。'
+            : describeError(cause, '通知记录加载失败');
     } finally {
       if (request === notificationRequest) notificationLoading = false;
     }
@@ -329,7 +334,7 @@
           >
         {:else if column.key === 'actions'}
           {#if item.tid}<button
-              class="icon-button locate-task"
+              class="icon-button list-action locate-task"
               aria-label={`查看任务 ${item.task}`}
               data-tooltip="查看任务"
               on:click={() => onTask(item.tid, item.task)}
@@ -338,7 +343,11 @@
         {/if}
       </svelte:fragment>
       <svelte:fragment slot="details" let:row={item}>
-        {@const activeTab = detailTabs[item.id] ?? 'report'}
+        {@const activeTab =
+          detailTabs[item.id] === 'notifications' &&
+          !deliveryScopes.includes(item.sid)
+            ? 'report'
+            : (detailTabs[item.id] ?? 'report')}
         <div class="event-report">
           <div class="event-detail-tabs" role="tablist" aria-label="事件详情">
             <button
@@ -348,15 +357,16 @@
               aria-selected={activeTab === 'report'}
               on:click={() => selectDetailTab(item, 'report')}>巡检报告</button
             >
-            <button
-              class:active={activeTab === 'notifications'}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'notifications'}
-              on:click={() => selectDetailTab(item, 'notifications')}
-              >通知记录{#if activeTab === 'notifications' && records?.total}
-                <small>{records.total}</small>{/if}</button
-            >
+            {#if deliveryScopes.includes(item.sid)}<button
+                class:active={activeTab === 'notifications'}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'notifications'}
+                on:click={() => selectDetailTab(item, 'notifications')}
+                >通知记录{#if activeTab === 'notifications' && records?.total}
+                  <small>{records.total}</small>{/if}</button
+              >
+            {/if}
             <button
               class:active={activeTab === 'fields'}
               type="button"
@@ -526,15 +536,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .locate-task {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    white-space: nowrap;
-    font-size: 12px;
-    padding: 0;
-    color: var(--theme-action);
   }
   .inspection-severity {
     font-weight: 700;

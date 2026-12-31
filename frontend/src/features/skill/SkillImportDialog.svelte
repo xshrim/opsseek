@@ -1273,7 +1273,7 @@
                               data-tooltip="删除文件"
                               disabled={previewing || importing}
                               on:click={() => removeCreateFile(item.path)}
-                              ><X size={14} /></button
+                              ><X size={15} /></button
                             >
                           </div>
                         {/each}

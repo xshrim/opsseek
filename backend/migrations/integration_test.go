@@ -177,7 +177,7 @@ func TestConcurrentApplyIsIdempotent(t *testing.T) {
 		t.Fatalf("applied migrations = %d, want %d", applied, len(items))
 	}
 	var grantedPermissions int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM role_permissions permission JOIN roles role ON role.id=permission.role_id WHERE role.name='PlatformAdmin' AND permission.permission=ANY(ARRAY['notification:read','notification:manage','notification:test','notification:retry'])`).Scan(&grantedPermissions); err != nil || grantedPermissions != 4 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM role_permissions permission JOIN roles role ON role.id=permission.role_id WHERE role.name='PlatformAdmin' AND permission.permission=ANY(ARRAY['notification:read','notification:channel:manage','notification:channel:use','notification:rule:manage','notification:delivery:read','notification:test','notification:retry'])`).Scan(&grantedPermissions); err != nil || grantedPermissions != 7 {
 		t.Fatalf("PlatformAdmin notification permissions = %d, %v", grantedPermissions, err)
 	}
 	var checksummed int

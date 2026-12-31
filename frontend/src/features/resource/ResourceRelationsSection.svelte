@@ -104,13 +104,13 @@
                 '关联资源'}</small
             ></span
           ><button
-            class="icon-button"
+            class="icon-button delete-action"
             type="button"
             data-tooltip="删除关系"
             aria-label="删除关系"
             disabled={busy || relationBusy}
             on:click={() => change(relation)}
-            ><X size={14} aria-hidden="true" /></button
+            ><X size={15} aria-hidden="true" /></button
           >
         </div>
       {/each}

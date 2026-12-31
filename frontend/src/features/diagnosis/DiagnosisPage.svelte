@@ -803,20 +803,18 @@
   }
 
   const modelCapabilityLabels: Record<string, string> = {
-      text: '文本',
-      stream: '流式',
-      tool_calling: '工具调用',
-      reasoning: '推理',
-      embedding: '向量',
-      audio: '音频',
-      vision: '视觉',
-      structured_output: '结构化输出'
+    text: '文本',
+    stream: '流式',
+    tool_calling: '工具调用',
+    reasoning: '推理',
+    embedding: '向量',
+    audio: '音频',
+    vision: '视觉',
+    structured_output: '结构化输出'
   };
 
   function modelCapabilityTooltipFor(tags: unknown) {
-    const values = Array.isArray(tags)
-      ? tags.map(String).filter(Boolean)
-      : [];
+    const values = Array.isArray(tags) ? tags.map(String).filter(Boolean) : [];
     return values.length
       ? `模型能力：${values.map((tag) => modelCapabilityLabels[tag] ?? tag).join('、')}`
       : '';
@@ -829,9 +827,10 @@
     const model = provider?.models.find(
       (item) => String(item.name ?? '') === String(llmModelName ?? '')
     );
-    const tags = [model?.capabilities, selectedDiagnosisModel?.capabilities].find(
-      (value) => Array.isArray(value) && value.length > 0
-    );
+    const tags = [
+      model?.capabilities,
+      selectedDiagnosisModel?.capabilities
+    ].find((value) => Array.isArray(value) && value.length > 0);
     return modelCapabilityTooltipFor(tags);
   }
 
@@ -1518,7 +1517,7 @@
             ? diagnosisStatusLabel(currentStatus)
             : '等待提问'}</span
         ><button
-          class="icon-button"
+          class="icon-button list-action"
           type="button"
           aria-label="新建诊断会话"
           data-tooltip="新建诊断会话"

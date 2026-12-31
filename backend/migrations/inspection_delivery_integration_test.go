@@ -167,6 +167,9 @@ func TestInspectionDeliveryAndHistoryRoundTrip(t *testing.T) {
 		must(pool.QueryRow(ctx, `WITH r AS (INSERT INTO inspection_runs(scope_id,window_start,trigger,task_snapshot) VALUES($1,now(),'schedule','{}') RETURNING id)
  INSERT INTO inspection_run_notifications(run_id,scope_id,channel_id,config_version) SELECT r.id,$1,$2,1 FROM r RETURNING id`, scope, ch).Scan(&ids[i]))
 	}
+	// Avoid starting the race on a minute boundary.
+	_, err = pool.Exec(ctx, "SELECT pg_sleep(greatest(0,60.02-extract(second FROM clock_timestamp()))) WHERE extract(second FROM clock_timestamp())>58")
+	must(err)
 	for _, id := range ids {
 		go func() {
 			j, ok, err := s.ClaimNotification(ctx, id, "worker", time.Minute)
@@ -187,11 +190,26 @@ func TestInspectionDeliveryAndHistoryRoundTrip(t *testing.T) {
 		t.Fatal("expected exactly one delivery")
 	}
 	var delayed string
-	must(pool.QueryRow(ctx, "SELECT id FROM inspection_run_notifications WHERE status='queued' AND attempt=0 AND available_at>now()").Scan(&delayed))
-	if err := s.ReserveChannelTest(ctx, ch); err != inspection.ErrChannelLimit {
+	must(pool.QueryRow(ctx, "SELECT id FROM inspection_run_notifications WHERE status='queued' AND attempt=0 AND available_at>now() AND available_at=date_trunc('minute',now())+interval '1 minute'").Scan(&delayed))
+	api := inspection.NewStore(pool)
+	if err := api.ReserveChannelTest(ctx, ch); err != inspection.ErrChannelLimit {
 		t.Fatalf("test quota: %v", err)
 	}
-	_, err = pool.Exec(ctx, "UPDATE notification_channel_limits SET window_started_at=now()-interval '2 minutes'")
+	var other string
+	must(pool.QueryRow(ctx, `INSERT INTO notification_channels(scope_id,name,kind) VALUES($1,'other','webhook') RETURNING id`, scope).Scan(&other))
+	must(api.ReserveChannelTest(ctx, other))
+	must(api.ReserveChannelTest(ctx, other))
+	must(api.ReserveChannelDraftTest(ctx, scope, "webhook"))
+	_, err = pool.Exec(ctx, "UPDATE notification_draft_test_limits SET attempts=1000 WHERE scope_id=$1", scope)
+	must(err)
+	if err := s.ReserveChannelDraftTest(ctx, scope, "webhook"); err != inspection.ErrChannelLimit {
+		t.Fatalf("draft quota: %v", err)
+	}
+	must(s.ReserveChannelDraftTest(ctx, scope, "mail"))
+	_, err = pool.Exec(ctx, "UPDATE notification_draft_test_limits SET window_started_at=window_started_at-interval '1 minute'")
+	must(err)
+	must(api.ReserveChannelDraftTest(ctx, scope, "webhook"))
+	_, err = pool.Exec(ctx, "UPDATE notification_channel_limits SET window_started_at=window_started_at-interval '1 minute' WHERE channel_id=$1", ch)
 	must(err)
 	_, err = pool.Exec(ctx, "UPDATE inspection_run_notifications SET available_at=now() WHERE id=$1", delayed)
 	must(err)

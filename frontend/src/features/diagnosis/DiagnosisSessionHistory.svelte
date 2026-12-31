@@ -39,13 +39,13 @@
     </div>
     <div class="diagnosis-heading-actions">
       <button
-        class="icon-button"
+        class="icon-button delete-action"
         aria-label="清空会话历史"
         data-tooltip="清空会话历史"
         on:click={() => void onClear()}><Trash2 size={15} /></button
       >
       <button
-        class="icon-button"
+        class="icon-button list-action"
         aria-label="新建诊断会话"
         data-tooltip="新建诊断会话"
         on:click={onNew}><Plus size={16} /></button
@@ -93,7 +93,7 @@
         <div class="diagnosis-session-actions">
           {#if currentUserId && session.actor_user_id === currentUserId}
             <button
-              class="share-action"
+              class="icon-button list-action share-action"
               aria-label={session.scope_shared
                 ? '取消按当前范围共享'
                 : '按当前范围共享'}
@@ -101,22 +101,22 @@
                 ? '取消按当前范围共享'
                 : '按当前范围共享'}
               on:click|stopPropagation={() => void onShare(session)}
-              ><Share2 size={13} /></button
+              ><Share2 size={15} /></button
             >
           {/if}
           <button
-            class="edit-action"
+            class="icon-button edit-action"
             aria-label="重命名会话"
             data-tooltip="重命名会话"
             on:click|stopPropagation={() => onRename(session)}
-            ><FilePenLine size={13} /></button
+            ><FilePenLine size={15} /></button
           >
           <button
-            class="delete-action"
+            class="icon-button delete-action"
             aria-label="删除会话"
             data-tooltip="删除会话"
             on:click|stopPropagation={() => void onDelete(session)}
-            ><Trash2 size={13} /></button
+            ><Trash2 size={15} /></button
           >
         </div>
       </div>

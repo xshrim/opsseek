@@ -708,10 +708,6 @@
   gap: 1px;
   padding-right: 5px;
 }
-.scope-tree-actions .icon-button {
-  width: 25px;
-  height: 25px;
-}
 .access-scope-project-list {
   display: grid;
   gap: 2px;
@@ -1146,8 +1142,7 @@
   justify-content: flex-end;
   gap: 7px;
 }
-.access-heading-actions button,
-.access-row-actions button {
+.access-heading-actions button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1328,19 +1323,6 @@
 .permission-list span {
   border-color: var(--theme-border);
 }
-.access-row-actions .icon-button {
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  color: var(--action-icon-fg, var(--theme-fg-muted));
-  background: var(--action-icon-bg, transparent);
-  border: 0;
-  border-radius: 6px;
-}
-.access-row-actions .icon-button:hover {
-  color: var(--action-icon-fg, var(--color-primary));
-  background: var(--action-icon-bg, var(--theme-bg-hover));
-}
 .access-state {
   display: flex;
   align-items: center;
@@ -1463,9 +1445,8 @@
 }
 .new-user-grant-fields .icon-button,
 .new-user-resource-grant-row .icon-button {
-  width: 32px;
-  height: 38px;
-  padding: 0;
+  align-self: center;
+  justify-self: center;
 }
 .new-user-no-object {
   display: flex;
@@ -1685,14 +1666,10 @@
 :root[data-theme='dark'] .access-table-header {
   border-color: var(--theme-border);
 }
-:root[data-theme='dark'] .access-search,
-:root[data-theme='dark'] .access-row-actions .icon-button {
-  color: var(--action-icon-fg, var(--theme-fg-muted));
-  background: var(--action-icon-bg, transparent);
+:root[data-theme='dark'] .access-search {
+  color: var(--theme-fg-muted);
+  background: transparent;
   border-color: transparent;
-}
-:root[data-theme='dark'] .access-row-actions .icon-button:hover {
-  background: var(--action-icon-bg, var(--theme-bg-hover));
 }
 :root[data-theme='dark'] .access-search input {
   color: var(--theme-fg-strong);
@@ -2054,10 +2031,6 @@
 .access-member-table .access-row-actions {
   justify-content: flex-start;
   gap: 2px;
-}
-.access-member-table .access-row-actions .icon-button {
-  width: 24px;
-  height: 28px;
 }
 .access-member-table .read-only-label {
   display: block;

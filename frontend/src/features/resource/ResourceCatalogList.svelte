@@ -36,6 +36,7 @@
   export let onTestConnection: (resource: Resource) => void = () => {};
   export let onEdit: (resource: Resource) => void = () => {};
   export let onDelete: (resource: Resource) => void = () => {};
+  export let pendingStatuses: ReadonlyMap<string, boolean> = new Map();
   export let onToggleStatus: (resource: Resource) => void = () => {};
 
   const columns: ReadonlyTableColumn[] = [
@@ -175,7 +176,9 @@
       >
     {:else if column.key === 'status'}
       <Switch
-        checked={resource.status === 'active'}
+        checked={pendingStatuses.get(resource.id) ??
+          resource.status === 'active'}
+        pending={pendingStatuses.has(resource.id)}
         disabled={busy || !hasResourcePermission(resource, 'resource:update')}
         ariaLabel={resource.status === 'active' ? '停用资源' : '启用资源'}
         tooltip={resource.status === 'active' ? '停用资源' : '启用资源'}
@@ -193,7 +196,7 @@
             : '无编辑权限'}
           aria-label="编辑资源"><Pencil size={15} aria-hidden="true" /></button
         ><button
-          class="icon-button danger-action delete-action"
+          class="icon-button delete-action"
           type="button"
           on:click|stopPropagation={() => onDelete(resource)}
           disabled={busy || !hasResourcePermission(resource, 'resource:delete')}

@@ -1,3 +1,4 @@
+import { notificationIcons } from './notificationIcons';
 import {
   siAnthropic,
   siApache,
@@ -72,7 +73,7 @@ export type IconifyIconDefinition =
       id: string;
       label: string;
       aliases: string[];
-      source: 'theSVG' | 'mingcute';
+      source: 'theSVG' | 'mingcute' | 'notification';
       icon: IconifyIconData;
     };
 
@@ -211,6 +212,24 @@ export const iconifyIconEntries: IconifyIconDefinition[] = [
 const entriesByID = new Map(
   iconifyIconEntries.map((entry) => [entry.id, entry])
 );
+
+for (const [kind, icon] of Object.entries(notificationIcons)) {
+  const id = `iconify:notification:${kind}`;
+  entriesByID.set(id, {
+    id,
+    label: kind,
+    aliases: [],
+    source: 'notification',
+    icon
+  });
+}
+
+export function notificationProviderIcon(kind: string) {
+  if (kind === 'mail') return 'lucide:Mail';
+  if (kind === 'webhook') return 'lucide:Webhook';
+  const id = `iconify:notification:${kind}`;
+  return entriesByID.has(id) ? id : 'lucide:Bell';
+}
 
 const namesToIDs: Record<string, string> = {
   'Artifact Hub': 'iconify:simple-icons:artifacthub',

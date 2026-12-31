@@ -193,6 +193,10 @@ export function normalizeDockerTLSValue(value: string) {
   return value.trim().replace(/\s+/g, '');
 }
 
+export function tlsPairIncomplete(cert: string, key: string) {
+  return Boolean(cert.trim()) !== Boolean(key.trim());
+}
+
 export function dockerTLSValueValid(value: string) {
   const normalized = normalizeDockerTLSValue(value);
   if (!normalized) return false;
@@ -288,8 +292,7 @@ export function dockerConnectionConfigurationValid(
     draft.skipTLSVerify
   );
   if (!tlsSupported && tlsConfigured) return false;
-  if (Boolean(draft.certBase64.trim()) !== Boolean(draft.keyBase64.trim()))
-    return false;
+  if (tlsPairIncomplete(draft.certBase64, draft.keyBase64)) return false;
   if (
     [draft.caBase64, draft.certBase64, draft.keyBase64].some(
       (value) => value.trim() && !dockerTLSValueValid(value)

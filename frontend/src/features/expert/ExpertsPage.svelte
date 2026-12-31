@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { createStatusUpdates, withStatus } from '../../lib/statusUpdates';
   import {
     Bot,
     ChevronDown,
@@ -41,6 +42,8 @@
   export let resources: Resource[] = [];
   export let skills: SkillCatalogItem[] = [];
   export let scopeId = '';
+  const expertUpdates = createStatusUpdates(() => scopeId);
+  const groupUpdates = createStatusUpdates(() => scopeId);
   export let scopeName: (id: string) => string;
   export let expertManageScopes: ScopeChoice[] = [];
   export let expertGroupManageScopes: ScopeChoice[] = [];
@@ -554,25 +557,30 @@
     }
   }
 
-  async function toggleCatalogStatus(
+  function toggleCatalogStatus(
     kind: 'expert' | 'group',
     item: ExpertCatalogItem | ExpertGroupCatalogItem
   ) {
-    const status = item.status === 'active' ? 'disabled' : 'active';
-    try {
-      const updated =
+    if (item.source === 'built-in') return;
+    const updates = kind === 'expert' ? expertUpdates : groupUpdates;
+    void updates.toggle(
+      item,
+      (status) =>
         kind === 'expert'
-          ? await api.updateExpert(item.id, { status })
-          : await api.updateExpertGroup(item.id, { status });
-      if (kind === 'expert')
-        expertSelectionProfiles = expertSelectionProfiles.map((candidate) =>
-          candidate.id === updated.id ? updated : candidate
-        );
-      await reloadExpertCards();
-      onNotice(status === 'active' ? '已启用。' : '已停用。');
-    } catch (error) {
-      onError(formatErrorMessage(error, '更新状态失败'));
-    }
+          ? api.updateExpert(item.id, { status })
+          : api.updateExpertGroup(item.id, { status }),
+      (updated, status) => {
+        if (kind === 'expert') {
+          pageProfiles = withStatus(pageProfiles, updated);
+          expertSelectionProfiles = withStatus(
+            expertSelectionProfiles,
+            updated
+          );
+        } else pageGroups = withStatus(pageGroups, updated);
+        onNotice(status === 'active' ? '已启用。' : '已停用。');
+      },
+      (error) => onError(formatErrorMessage(error, '更新状态失败'))
+    );
   }
   async function deleteSelected() {
     if (!deletion || busy) return;
@@ -674,14 +682,15 @@
     </div>
   </header>
   <div class="expert-card-grid">
-    {#each filteredProfiles as profile}
+    {#each filteredProfiles as profile (profile.id)}
       <div
         class="expert-card"
         class:selected={profile.id === selectedId}
         tabindex="0"
         role="button"
         on:click={() => selectExpert(profile)}
-        on:keydown={(event) => event.key === 'Enter' && selectExpert(profile)}
+        on:keydown|self={(event) =>
+          event.key === 'Enter' && selectExpert(profile)}
       >
         <div class="expert-card-heading">
           <Bot size={17} />
@@ -720,7 +729,9 @@
             >{scopeName(profile.scope_id)}</span
           >
           <Switch
-            checked={profile.status === 'active'}
+            checked={$expertUpdates.get(profile.id) ??
+              profile.status === 'active'}
+            pending={$expertUpdates.has(profile.id)}
             disabled={profile.source === 'built-in'}
             ariaLabel={profile.status === 'active' ? '停用专家' : '启用专家'}
             tooltip={profile.status === 'active' ? '停用专家' : '启用专家'}
@@ -729,14 +740,14 @@
         </div>
       </div>
     {/each}
-    {#each filteredGroups as group}
+    {#each filteredGroups as group (group.id)}
       <div
         class="expert-card"
         class:selected={group.id === selectedGroupId}
         tabindex="0"
         role="button"
         on:click={() => selectGroup(group)}
-        on:keydown={(event) => event.key === 'Enter' && selectGroup(group)}
+        on:keydown|self={(event) => event.key === 'Enter' && selectGroup(group)}
       >
         <div class="expert-card-heading">
           <Users size={17} />
@@ -776,7 +787,8 @@
             >{scopeName(group.scope_id)}</span
           >
           <Switch
-            checked={group.status === 'active'}
+            checked={$groupUpdates.get(group.id) ?? group.status === 'active'}
+            pending={$groupUpdates.has(group.id)}
             disabled={group.source === 'built-in'}
             ariaLabel={group.status === 'active' ? '停用专家组' : '启用专家组'}
             tooltip={group.status === 'active' ? '停用专家组' : '启用专家组'}

@@ -114,7 +114,7 @@
     {
       key: 'actions',
       label: '操作',
-      width: '60px',
+      width: '68px',
       className: 'access-member-actions-heading'
     }
   ];
@@ -400,15 +400,15 @@
                       aria-label={`编辑团队 ${team.name}`}
                       data-tooltip="编辑团队"
                       on:click={() => onEditTeam(team)}
-                      ><Pencil size={13} /></button
+                      ><Pencil size={15} /></button
                     >{/if}
                   {#if canManageTeam(team)}<button
-                      class="icon-button danger-action delete-action"
+                      class="icon-button delete-action"
                       type="button"
                       aria-label={`删除团队 ${team.name}`}
                       data-tooltip="删除团队"
                       on:click={() => onDeleteTeam(team)}
-                      ><Trash2 size={13} /></button
+                      ><Trash2 size={15} /></button
                     >{/if}
                 </div>
               </div>
@@ -571,7 +571,7 @@
                       on:click|stopPropagation={() => onEditUser(user)}
                       ><Pencil size={15} /></button
                     ><button
-                      class="icon-button danger-action delete-action"
+                      class="icon-button list-action"
                       type="button"
                       aria-label={`禁用用户 ${user.name}`}
                       data-tooltip="禁用用户"

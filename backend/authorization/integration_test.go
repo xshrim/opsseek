@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -180,8 +181,8 @@ func TestRoleSeedAndBindingScopeConstraint(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM roles WHERE builtin").Scan(&roleCount); err != nil {
 		t.Fatalf("count builtin roles: %v", err)
 	}
-	if roleCount != 9 {
-		t.Fatalf("builtin roles = %d, want 9", roleCount)
+	if roleCount != 15 {
+		t.Fatalf("builtin roles = %d, want 15", roleCount)
 	}
 	var permissionCount int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM role_permissions").Scan(&permissionCount); err != nil {
@@ -261,4 +262,42 @@ func authorizationIntegrationPool(t *testing.T) *pgxpool.Pool {
 		adminPool.Close()
 	})
 	return pool
+}
+
+func TestNotificationRoleGrants(t *testing.T) {
+	pool := authorizationIntegrationPool(t)
+	ctx := t.Context()
+	var root string
+	if err := pool.QueryRow(ctx, "SELECT scope_id FROM platforms WHERE id='default'").Scan(&root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO scopes(id,scope_type,parent_scope_id) VALUES('team','team',$1),('project','project','team'),('other','team',$1)`, root); err != nil {
+		t.Fatal(err)
+	}
+	service := authorization.NewService(authorization.NewStore(pool, nil))
+	permissions := []authorization.Permission{
+		authorization.NotificationRead, authorization.NotificationChannelManage, authorization.NotificationChannelUse,
+		authorization.NotificationRuleManage, authorization.NotificationTest, authorization.NotificationDeliveryRead, authorization.NotificationRetry,
+	}
+	cases := map[string][]authorization.Permission{
+		"TeamAdmin":                      permissions,
+		"TeamOperator":                   {authorization.NotificationRead, authorization.NotificationTest, authorization.NotificationDeliveryRead},
+		"TeamViewer":                     {authorization.NotificationRead, authorization.NotificationDeliveryRead},
+		"TeamNotificationChannelManager": {authorization.NotificationRead, authorization.NotificationChannelManage, authorization.NotificationTest},
+		"TeamNotificationRuleManager":    {authorization.NotificationRead, authorization.NotificationChannelUse, authorization.NotificationRuleManage, authorization.NotificationDeliveryRead},
+	}
+	for name, want := range cases {
+		user := insertUser(t, pool, name+"@example.test")
+		bindRole(t, pool, user, name, "team")
+		for _, permission := range permissions {
+			grant, err := service.ScopeFilter(ctx, authorization.Subject{UserID: user}, permission)
+			if err != nil {
+				t.Fatal(err)
+			}
+			expected := slices.Contains(want, permission)
+			if grant.Allows("team") != expected || grant.Allows("project") != expected || grant.Allows(root) || grant.Allows("other") {
+				t.Errorf("%s %s scopes %v", name, permission, grant.ScopeIDs)
+			}
+		}
+	}
 }

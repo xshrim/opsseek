@@ -994,7 +994,7 @@
       >{engineCapabilities(engine).length} 项能力</button
     >
     {#if canManageEngine}<button
-        class="icon-action edit-action"
+        class="icon-button edit-action"
         type="button"
         aria-label="编辑引擎"
         data-tooltip="编辑引擎"
@@ -1196,11 +1196,11 @@
                           >{/if}
                       </div>
                     </div>{:else}<button
-                      class="capability-add"
+                      class="icon-button list-action"
                       type="button"
                       aria-label="新增能力词条"
                       data-tooltip="新增能力词条"
-                      on:click={openCapabilityMenu}><Plus size={14} /></button
+                      on:click={openCapabilityMenu}><Plus size={16} /></button
                     >{/if}
                 </div>
               </div>
@@ -1237,14 +1237,14 @@
             ariaLabel="搜索渠道"
           />
           <button
-            class="icon-button"
+            class="icon-button list-action"
             type="button"
             on:click={reloadProviders}
             aria-label="刷新渠道"
             data-tooltip="刷新渠道"><RefreshCw size={15} /></button
           >
           {#if canManageProvider}<button
-              class="icon-button"
+              class="icon-button list-action"
               type="button"
               on:click={openNewProvider}
               data-tooltip="新增渠道"
@@ -1764,13 +1764,13 @@
                           >
                         </div>
                         <button
-                          class="icon-action model-remove"
+                          class="icon-button delete-action model-remove"
                           type="button"
                           data-tooltip="删除模型"
                           aria-label="删除模型"
                           on:click={() => removeModel(index)}
                           disabled={providerDraft.models.length === 1}
-                          ><X size={14} /></button
+                          ><X size={15} /></button
                         >
                       </div>{/each}
                   </div>
@@ -2032,7 +2032,6 @@
   .section-title-action,
   button.secondary,
   .quiet-button,
-  .icon-action,
   .text-button {
     display: inline-flex;
     align-items: center;
@@ -2054,9 +2053,8 @@
     background: var(--theme-bg-surface);
   }
   button.secondary:hover,
-  .quiet-button:hover,
-  .icon-action:hover {
-    color: var(--action-icon-fg, var(--theme-accent));
+  .quiet-button:hover {
+    color: var(--theme-accent);
     border-color: var(--theme-border-focus);
   }
   .engine-section {
@@ -2291,13 +2289,12 @@
     padding: 0 4px;
     white-space: nowrap;
   }
-  .icon-action,
   .quiet-button {
     width: 30px;
     height: 30px;
     padding: 0;
-    color: var(--action-icon-fg, var(--theme-fg-muted));
-    background: var(--action-icon-bg, transparent);
+    color: var(--theme-fg-muted);
+    background: transparent;
     border: 0;
   }
   .panel {
@@ -2354,17 +2351,6 @@
   .list-toolbar :global(input) {
     font-size: 11px;
   }
-  .list-toolbar .icon-button {
-    height: 29px;
-    width: 29px;
-    min-width: 29px;
-    min-height: 29px;
-    padding: 0;
-    background: transparent;
-    border: 0;
-    color: var(--theme-fg-muted);
-  }
-  .list-toolbar .icon-button:is(:hover,:active) { background:var(--action-icon-bg,var(--theme-bg-accent-soft)); }
   .provider-row:hover {
     background: var(--theme-bg-hover);
   }
@@ -2929,20 +2915,6 @@
     background: var(--theme-bg-accent-soft);
     border-color: var(--theme-border-focus);
   }
-  .capability-add {
-    display: inline-grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    padding: 0;
-    color: var(--theme-accent);
-    background: transparent;
-    border: 1px dashed var(--theme-border-focus);
-    border-radius: 4px;
-  }
-  .capability-add:hover {
-    background: var(--theme-bg-accent-soft);
-  }
   .engine-description-field {
     display: flex;
     min-width: 0;
@@ -3106,28 +3078,8 @@
   .model-remove {
     position: absolute;
     z-index: 2;
-    top: calc(50% - 16px);
+    top: calc(50% - 14.5px);
     right: 2px;
-    width: 32px;
-    height: 32px;
-    background: transparent;
-    border: 0;
-    box-shadow: none;
-  }
-  .model-remove:hover:not(:disabled),
-  .model-remove:focus,
-  .model-remove:focus-visible,
-  .model-remove:active,
-  .model-remove:hover:focus,
-  .model-remove:hover:focus-visible {
-    color: var(--theme-accent);
-    background: transparent;
-    border: 0;
-    box-shadow: none;
-  }
-  .model-remove:focus-visible {
-    outline: 2px solid var(--theme-focus);
-    outline-offset: 1px;
   }
   .mono {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
