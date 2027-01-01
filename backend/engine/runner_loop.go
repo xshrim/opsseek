@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -11,18 +12,21 @@ import (
 	"time"
 
 	"google.golang.org/adk/v2/agent"
+
 	"google.golang.org/adk/v2/platform"
 	"google.golang.org/adk/v2/runner"
 	"google.golang.org/genai"
 )
 
 type agentLoopState struct {
+	unpublished                                 turnUsage
+	estimated                                   bool
 	output                                      strings.Builder
 	lastToolEnd                                 int
 	promptTokens, completionTokens, totalTokens int64
 	iterations                                  int
 	turn                                        modelTurnState
-	holdDraft                                   bool
+	holdDraft, iterationDenied                  bool
 }
 
 func (request Request) interactiveDiagnosis() bool {
@@ -95,17 +99,15 @@ func (state *agentLoopState) partialResult(request Request, toolCalls int64, str
 
 func (state *agentLoopState) beginTurn(request Request, sharedBudget *executionBudget, sink EventSink, iteration *atomic.Int64, model ModelBuildResult) bool {
 	state.iterations++
-	if sharedBudget != nil {
-		sharedBudget.addIteration()
-	}
-	state.turn.begin()
 	iteration.Store(int64(state.iterations))
-	if state.iterations > request.Budget.MaxIterations || sharedBudget != nil && sharedBudget.exceededIterations() {
+	state.iterationDenied = state.iterations > request.Budget.MaxIterations || sharedBudget != nil && !sharedBudget.beginIteration(request.delegated())
+	if state.iterationDenied {
 		if sink != nil {
 			_ = sink(Event{ExecutionID: request.ExecutionID, Type: "phase.changed", Status: StatusFailed, Payload: map[string]any{"phase": "budget_exceeded", "detail": "模型回合预算已用尽", "iteration": state.iterations, "reason": "iteration_budget"}})
 		}
 		return false
 	}
+	state.turn.begin()
 	if sink != nil {
 		_ = sink(Event{ExecutionID: request.ExecutionID, Type: "model.started", Status: StatusRunning, Payload: map[string]any{"iteration": state.iterations, "provider_id": model.ProviderID, "provider_name": model.ProviderName, "provider_revision": model.ProviderRevision, "model_name": model.ModelName, "detail": "正在分析当前目标并评估下一步"}})
 	}
@@ -116,33 +118,69 @@ func (state *agentLoopState) commitTurn(sharedBudget *executionBudget, callbacks
 	if !state.turn.open {
 		return
 	}
+	usage := state.settleUsage(sharedBudget, callbacks.promptTokens)
+	usage.add(state.unpublished)
+	state.unpublished = turnUsage{}
 	if callbacks.sink != nil {
-		payload := map[string]any{"iteration": state.iterations, "has_tool_calls": state.turn.hasFunctionCall}
-		if usage := state.turn.usage; usage != nil {
-			payload["input_tokens"], payload["output_tokens"] = int64(usage.PromptTokenCount), int64(usage.CandidatesTokenCount)
-		}
+		payload := map[string]any{"iteration": state.iterations, "has_tool_calls": state.turn.hasFunctionCall,
+			"input_tokens": usage.input, "output_tokens": usage.output, "total_tokens": usage.total, "estimated": usage.estimated}
 		_ = callbacks.sink(Event{Type: "model.completed", Status: StatusRunning, Payload: payload})
 	}
-	state.settleUsage(sharedBudget)
 	callbacks.releaseTokenReservation()
 	state.turn.open = false
 }
 
-func (state *agentLoopState) settleUsage(sharedBudget *executionBudget) {
-	if state.turn.usage != nil {
-		state.promptTokens += int64(state.turn.usage.PromptTokenCount)
-		state.completionTokens += int64(state.turn.usage.CandidatesTokenCount)
-		turnTokens := int64(state.turn.usage.TotalTokenCount)
-		if turnTokens <= 0 {
-			turnTokens = int64(state.turn.usage.PromptTokenCount + state.turn.usage.CandidatesTokenCount)
-		}
-		state.totalTokens += turnTokens
-		if sharedBudget != nil {
-			sharedBudget.addTokens(turnTokens)
-		}
+type turnUsage struct {
+	input, output, total int64
+	estimated            bool
+}
+
+func (u *turnUsage) add(other turnUsage) {
+	u.input += other.input
+	u.output += other.output
+	u.total += other.total
+	u.estimated = u.estimated || other.estimated
+}
+
+// A supplied total is authoritative, even when the provider omits the split.
+// Only estimate missing counts for a response we actually observed.
+func (state *agentLoopState) settleUsage(shared *executionBudget, prompt int) turnUsage {
+	t := &state.turn
+	var u turnUsage
+	if m := t.usage; m != nil {
+		u.input = int64(max(0, m.PromptTokenCount))
+		u.output = int64(max(0, m.CandidatesTokenCount))
+		u.total = int64(max(0, m.TotalTokenCount))
 	}
-	state.turn.usage = nil
-	state.turn.usageFinal = false
+	bytes := max(t.partialText.Len(), t.text.Len()) + t.callBytes
+	if u.total > 0 {
+		if u.input > 0 && u.output == 0 {
+			u.output = max(0, u.total-u.input)
+		}
+		if u.output > 0 && u.input == 0 {
+			u.input = max(0, u.total-u.output)
+		}
+	} else if bytes > 0 || t.usage != nil {
+		if u.input == 0 && prompt > 0 {
+			u.input = int64(prompt)
+			u.estimated = true
+		}
+		if u.output == 0 && bytes > 0 {
+			u.output = int64((bytes + 3) / 4)
+			u.estimated = true
+		}
+		u.total = u.input + u.output
+	}
+	state.promptTokens += u.input
+	state.completionTokens += u.output
+	state.totalTokens += u.total
+	state.estimated = state.estimated || u.estimated
+	if shared != nil {
+		shared.addTokens(u.total)
+	}
+	t.usage = nil
+	t.usageFinal = false
+	return u
 }
 
 type agentExecution struct {
@@ -186,12 +224,13 @@ func (execution *agentExecution) run(prompt string) (result Result, err error) {
 	toolBudgetExceeded := execution.toolBudgetExceeded
 	callbacks := execution.callbacks
 	defer callbacks.releaseTokenReservation()
-	state := &agentLoopState{}
+	state := &callbacks.loop
 	defer func() {
 		// Include the last partial usage sample even when ADK interrupts a turn.
 		if state.turn.open {
-			state.settleUsage(sharedBudget)
+			state.settleUsage(sharedBudget, callbacks.promptTokens)
 		}
+		result.Estimated = state.estimated
 		result.PromptTokens, result.CompletionTokens, result.TotalTokens = state.promptTokens, state.completionTokens, state.totalTokens
 	}()
 	interactiveDiagnosis := request.interactiveDiagnosis()
@@ -211,7 +250,7 @@ func (execution *agentExecution) run(prompt string) (result Result, err error) {
 		}
 		for event, eventErr := range adkRunner.Run(ctx, request.ActorID, request.ExecutionID, genai.NewContentFromText(prompt, genai.RoleUser), agent.RunConfig{StreamingMode: streamingMode(request.Stream)}) {
 			if eventErr != nil {
-				if state.iterations > request.Budget.MaxIterations || sharedBudget != nil && sharedBudget.exceededIterations() {
+				if state.iterationDenied {
 					return state.partialResult(request, toolCalls.Load(), sink != nil, StatusFailed, "iteration_budget", "iteration budget exceeded"), eventErr
 				}
 				if sinkErr := sinkFailure.get(); sinkErr != nil {
@@ -250,6 +289,10 @@ func (execution *agentExecution) run(prompt string) (result Result, err error) {
 					}
 					if part.FunctionCall != nil {
 						state.turn.hasFunctionCall = true
+						if !event.Partial {
+							call, _ := json.Marshal(part.FunctionCall)
+							state.turn.callBytes += len(call)
+						}
 						if name := strings.TrimSpace(part.FunctionCall.Name); name != "" && !slices.Contains(state.turn.toolNames, name) {
 							state.turn.toolNames = append(state.turn.toolNames, name)
 						}

@@ -51,7 +51,7 @@ func TestRuntimeSharesExecutionBudgetsWithNestedRuns(t *testing.T) {
 		budget := executionBudgetFromContext(ctx)
 		if request.ExecutionID == "root-budget" {
 			rootBudget = budget
-			budget.addIteration()
+			budget.beginIteration(request.delegated())
 			budget.addToolCall()
 			_, err := runtime.Execute(ctx, Request{ExecutionID: "child-budget", ScopeID: request.ScopeID, Task: "child"})
 			return Result{}, err
@@ -59,7 +59,7 @@ func TestRuntimeSharesExecutionBudgetsWithNestedRuns(t *testing.T) {
 		if budget != rootBudget {
 			t.Fatal("nested execution did not inherit its parent's budget")
 		}
-		budget.addIteration()
+		budget.beginIteration(request.delegated())
 		budget.addToolCall()
 		budget.addTokens(17)
 		return Result{Status: StatusSucceeded}, nil
@@ -118,7 +118,10 @@ type fakePlanResolver struct {
 func (f *fakePlanResolver) ResolvePlan(_ context.Context, _ string, skillID, skillVersionID string) (ExecutionPlan, error) {
 	f.calls++
 	f.lastSkillID, f.lastSkillVersionID = skillID, skillVersionID
-	return ExecutionPlan{SourceSkillID: "skill-1", SourceVersionID: "version-1", Instruction: "plan instruction"}, nil
+	if skillVersionID == "" {
+		skillVersionID = "version-1"
+	}
+	return ExecutionPlan{SourceSkillID: skillID, SourceVersionID: skillVersionID, Instruction: "plan instruction"}, nil
 }
 
 func (f *fakePlanResolver) ResolveBuiltinPlan(_ context.Context, _ string, id string) (ExecutionPlan, error) {
@@ -166,7 +169,7 @@ type fakeRuntimeExpertResolver struct{}
 
 func (fakeRuntimeExpertResolver) Resolve(context.Context, string, string) (Expert, error) {
 	return Expert{
-		ExpertID: "expert-1", ScopeID: "scope-1", Name: "diagnosis", Version: 1,
+		ExpertID: "expert-1", ExpertVersionID: "expert-v1", ScopeID: "scope-1", Name: "diagnosis", Version: 1,
 		Description: "expert instruction", Enabled: true,
 		SkillBindings: []SkillBinding{{SkillID: "skill-1", SkillVersionID: "skill-version-2"}},
 	}, nil
@@ -192,7 +195,7 @@ func TestRuntimeActivatesPinnedExpertSkills(t *testing.T) {
 	}
 	found := false
 	for _, event := range events {
-		if event.Type == "execution.skill.activated" && event.Payload["skill_version_id"] == "version-1" {
+		if event.Type == "execution.skill.activated" && event.Payload["skill_version_id"] == "skill-version-2" {
 			found = true
 		}
 	}
@@ -305,12 +308,12 @@ func TestRuntimeRoutesDiagnosisSkillsWithoutLettingExpertReplaceContextSkills(t 
 			"repository-diagnosis-builtin":  {SourceSkillID: "repository", SourceVersionID: "repository-v1", Name: "repository-diagnosis-builtin", Instruction: "repository workflow"},
 		},
 		plans: map[string]ExecutionPlan{
-			"user:v1":       {SourceSkillID: "shared", SourceVersionID: "user-v1", Name: "user-skill", Instruction: "user workflow"},
-			"shared:v1":     {SourceSkillID: "shared", SourceVersionID: "shared-v1", Name: "shared-skill", Instruction: "duplicate workflow"},
-			"specialist:v1": {SourceSkillID: "specialist", SourceVersionID: "specialist-v1", Name: "specialist-skill", Instruction: "specialist workflow"},
+			"shared:user-v1":           {SourceSkillID: "shared", SourceVersionID: "user-v1", Name: "user-skill", Instruction: "user workflow"},
+			"shared:shared-v1":         {SourceSkillID: "shared", SourceVersionID: "shared-v1", Name: "shared-skill", Instruction: "duplicate workflow"},
+			"specialist:specialist-v1": {SourceSkillID: "specialist", SourceVersionID: "specialist-v1", Name: "specialist-skill", Instruction: "specialist workflow"},
 		},
 	}
-	expertProfile := Expert{ExpertID: "expert-1", ScopeID: "scope-1", Name: "custom", Enabled: true, Description: "expert strategy", SkillBindings: []SkillBinding{{SkillID: "shared", SkillVersionID: "v1"}, {SkillID: "specialist", SkillVersionID: "v1"}}}
+	expertProfile := Expert{ExpertID: "expert-1", ExpertVersionID: "expert-v1", ScopeID: "scope-1", Name: "custom", Enabled: true, Description: "expert strategy", SkillBindings: []SkillBinding{{SkillID: "shared", SkillVersionID: "shared-v1"}, {SkillID: "specialist", SkillVersionID: "specialist-v1"}}}
 	var received Request
 	var events []Event
 	runtime := New(fakeRunner{run: func(_ context.Context, request Request) (Result, error) {
@@ -319,7 +322,7 @@ func TestRuntimeRoutesDiagnosisSkillsWithoutLettingExpertReplaceContextSkills(t 
 	}}).WithPlanResolver(plans).WithExpertResolver(fakeExpertResolver{profile: expertProfile})
 	_, err := runtime.Execute(context.Background(), Request{
 		ScopeID: "scope-1", Purpose: PurposeDiagnosis, Task: "diagnose", Instruction: "platform contract",
-		SkillID: "user", SkillVersionID: "v1", ExpertID: "expert-1",
+		SkillID: "shared", SkillVersionID: "user-v1", ExpertID: "expert-1",
 		AutomaticSkills: []AutomaticSkill{{ID: "application-diagnosis-builtin", Reason: "application context"}, {ID: "repository-diagnosis-builtin", Reason: "repository target"}},
 		EventSink:       func(event Event) error { events = append(events, event); return nil },
 	})
@@ -768,7 +771,7 @@ func TestRuntimePreservesRequestToolGatewayWhenRuntimeHasNone(t *testing.T) {
 }
 
 func TestRuntimeResolvesExpertBeforeRunner(t *testing.T) {
-	profile := Expert{ExpertID: "profile-1", ScopeID: "scope-1", Name: "diagnostic expert", Version: 3, Description: "Use evidence.", Capabilities: []string{"tool_calling"}, Enabled: true}
+	profile := Expert{ExpertID: "profile-1", ExpertVersionID: "profile-v3", ScopeID: "scope-1", Name: "diagnostic expert", Version: 3, Description: "Use evidence.", Capabilities: []string{"tool_calling"}, Enabled: true}
 	var events []Event
 	runtime := New(fakeRunner{run: func(_ context.Context, request Request) (Result, error) {
 		if request.ResolvedExpert == nil || request.ResolvedExpert.ExpertID != profile.ExpertID || request.ResolvedExpert.Version != 3 {
@@ -788,7 +791,7 @@ func TestRuntimeResolvesExpertBeforeRunner(t *testing.T) {
 }
 
 func TestExpertKeepsRequestedResourcesWithoutDomainFiltering(t *testing.T) {
-	expert := Expert{ExpertID: "expert", ScopeID: "scope-1", Name: "Operations Expert", Enabled: true, Description: "Inspect evidence."}
+	expert := Expert{ExpertID: "expert", ExpertVersionID: "expert-v1", ScopeID: "scope-1", Name: "Operations Expert", Enabled: true, Description: "Inspect evidence."}
 	var lastContextRequest ContextRequest
 	contextResolver := fakeRuntimeContextResolver{request: &lastContextRequest, resolved: ResolvedContext{Resources: []ContextResource{
 		{ID: "db-1", ScopeID: "scope-1", Kind: "postgres", Name: "orders"},
@@ -1046,4 +1049,33 @@ func TestInterruptedInspectionDraftAccess(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAutomaticExecutionIDsDoNotCollideAtSameInstant(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started := make(chan string, 2)
+		returned := make(chan error, 2)
+		release := make(chan struct{})
+		runtime := New(fakeRunner{run: func(_ context.Context, request Request) (Result, error) {
+			started <- request.ExecutionID
+			<-release
+			return Result{Status: StatusSucceeded}, nil
+		}})
+		for range 2 {
+			go func() {
+				_, err := runtime.Execute(t.Context(), Request{ScopeID: "scope", Task: "wait"})
+				returned <- err
+			}()
+		}
+		synctest.Wait()
+		close(release)
+		for range 2 {
+			if err := <-returned; err != nil {
+				t.Fatalf("concurrent executions with generated IDs: %v", err)
+			}
+		}
+		if first, second := <-started, <-started; first == "" || second == "" || first == second {
+			t.Fatalf("execution IDs %q %q", first, second)
+		}
+	})
 }

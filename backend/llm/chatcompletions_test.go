@@ -157,6 +157,27 @@ func TestChatCompletionsModelStreaming(t *testing.T) {
 	}
 }
 
+func TestChatCompletionsMergesSplitUsage(t *testing.T) {
+	var final *model.LLMResponse
+	(&ChatCompletionsModel{}).decodeStream(strings.NewReader(`data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":9}}
+
+data: {"choices":[],"usage":{"completion_tokens":3}}
+
+data: [DONE]
+`), func() {}, func(item *model.LLMResponse, err error) bool {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !item.Partial {
+			final = item
+		}
+		return true
+	})
+	if final == nil || final.UsageMetadata == nil || final.UsageMetadata.PromptTokenCount != 9 || final.UsageMetadata.CandidatesTokenCount != 3 {
+		t.Fatalf("lost partial usage %+v", final)
+	}
+}
+
 func TestChatCompletionsStreamingKeepsSparseToolCallIndexes(t *testing.T) {
 	var final *model.LLMResponse
 	(&ChatCompletionsModel{}).decodeStream(strings.NewReader(`data: {"choices":[{"delta":{"tool_calls":[{"index":2,"id":"call-2","function":{"name":"second","arguments":"{}"}}]}}]}

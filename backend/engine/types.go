@@ -330,6 +330,7 @@ type Request struct {
 	LocatorHints           map[string]map[string]any `json:"-"`
 	ResolvedExpert         *Expert                   `json:"-"`
 	ResolvedExpertGroup    *ExpertGroup              `json:"-"`
+	Investigation          *InvestigationPolicy      `json:"-"`
 	InternalTools          []Tool                    `json:"-"`
 	ObservationSink        func(ToolObservation)     `json:"-"`
 	EvidenceSink           EvidenceSink              `json:"-"`
@@ -452,24 +453,7 @@ func (r *Request) Normalize() error {
 	if r.Task == "" && len(r.Messages) == 0 {
 		return &ValidationError{Message: "task or messages is required"}
 	}
-	if r.Budget.MaxIterations <= 0 {
-		r.Budget.MaxIterations = DefaultBudget().MaxIterations
-	}
-	if r.Budget.MaxToolCalls <= 0 {
-		r.Budget.MaxToolCalls = DefaultBudget().MaxToolCalls
-	}
-	if r.Budget.MaxTokens <= 0 {
-		r.Budget.MaxTokens = DefaultBudget().MaxTokens
-	}
-	if r.Budget.MaxOutputTokens <= 0 {
-		r.Budget.MaxOutputTokens = DefaultBudget().MaxOutputTokens
-	}
-	if r.Budget.MaxOutputBytes <= 0 {
-		r.Budget.MaxOutputBytes = DefaultBudget().MaxOutputBytes
-	}
-	if r.Budget.Timeout <= 0 {
-		r.Budget.Timeout = DefaultBudget().Timeout
-	}
+	r.Budget.setDefaults()
 	if r.Budget.Timeout > 30*time.Minute {
 		return &ValidationError{Message: "timeout must not exceed 30 minutes"}
 	}
@@ -494,11 +478,13 @@ const EventContextCompacted = "context.compacted"
 type EventSink func(Event) error
 
 type Result struct {
+	Investigations     []InvestigationUsage   `json:"-"`
 	ExecutionID        string                 `json:"execution_id"`
 	Status             Status                 `json:"status"`
 	Output             string                 `json:"output,omitempty"`
 	PromptTokens       int64                  `json:"prompt_tokens,omitempty"`
 	CompletionTokens   int64                  `json:"completion_tokens,omitempty"`
+	Estimated          bool                   `json:"estimated,omitempty"`
 	TotalTokens        int64                  `json:"total_tokens,omitempty"`
 	ToolCallCount      int                    `json:"tool_call_count,omitempty"`
 	TargetStates       []TargetExecutionState `json:"target_states,omitempty"`

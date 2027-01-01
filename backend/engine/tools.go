@@ -285,7 +285,7 @@ func toolPurpose(def ToolDefinition, args map[string]any) string {
 			return fmt.Sprintf("检索 %d 个知识库", len(ids))
 		}
 		return "检索关联知识库"
-	case "diagnosis-investigation":
+	case "engine-investigation":
 		if tasks, ok := args["tasks"].([]any); ok && len(tasks) > 0 {
 			return fmt.Sprintf("分派 %d 项调查任务", len(tasks))
 		}

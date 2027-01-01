@@ -192,9 +192,9 @@ func (r *inspectionVersionResolver) Resolve(_ context.Context, _ string, expertI
 	return engine.Expert{ExpertID: expertID, ExpertVersionID: "expert-current"}, nil
 }
 
-func (r *inspectionVersionResolver) ResolveVersion(_ context.Context, _, _, versionID string) (engine.Expert, error) {
+func (r *inspectionVersionResolver) ResolveVersion(_ context.Context, _, id, versionID string) (engine.Expert, error) {
 	r.expertVersions = append(r.expertVersions, versionID)
-	return engine.Expert{ExpertVersionID: versionID}, nil
+	return engine.Expert{ExpertID: id, ExpertVersionID: versionID}, nil
 }
 
 func (r *inspectionVersionResolver) ResolveGroup(_ context.Context, _ string, groupID string) (engine.ExpertGroup, error) {
@@ -202,9 +202,9 @@ func (r *inspectionVersionResolver) ResolveGroup(_ context.Context, _ string, gr
 	return engine.ExpertGroup{GroupID: groupID, ExpertGroupVersionID: "group-current"}, nil
 }
 
-func (r *inspectionVersionResolver) ResolveGroupVersion(_ context.Context, _, _, versionID string) (engine.ExpertGroup, error) {
+func (r *inspectionVersionResolver) ResolveGroupVersion(_ context.Context, _, id, versionID string) (engine.ExpertGroup, error) {
 	r.groupVersions = append(r.groupVersions, versionID)
-	return engine.ExpertGroup{ExpertGroupVersionID: versionID}, nil
+	return engine.ExpertGroup{GroupID: id, ExpertGroupVersionID: versionID}, nil
 }
 
 func TestUpdateTaskKeepsFrozenVersionUntilObjectChanges(t *testing.T) {

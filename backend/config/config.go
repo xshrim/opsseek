@@ -28,56 +28,58 @@ const (
 var basePathPattern = regexp.MustCompile(`^/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)(?:/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$`)
 
 type Config struct {
-	ServiceRoles                 []string
-	DiagnosisCollaboration       int
-	DiagnosisMaxSubagents        int
-	DiagnosisSubagentConcurrency int
-	EngineMaxConcurrency         int
-	BasePath                     string
-	Environment                  string
-	LogFormat                    string
-	LogHealthIgnore              bool
-	ListenPort                   int
-	TrustedProxies               []netip.Prefix
-	DatabaseURL                  string
-	RedisURL                     string
-	CacheBackend                 string
-	ShutdownTimeout              time.Duration
-	DependencyTimeout            time.Duration
-	ReadHeaderTimeout            time.Duration
-	ReadTimeout                  time.Duration
-	WriteTimeout                 time.Duration
-	IdleTimeout                  time.Duration
-	AllowedOrigins               []string
-	HTTPMaxBodyBytes             int64
-	HTTPRateLimitPerMinute       int
-	CookieSecure                 bool
-	OTLPExporterEndpoint         string
-	SessionAccessTTL             time.Duration
-	SessionRefreshTTL            time.Duration
-	ConnectorTimeout             time.Duration
-	ConnectorMaxConcurrency      int
-	ConnectorMaxResponseBytes    int64
-	InspectionScheduleInterval   time.Duration
-	InspectionLeaseDuration      time.Duration
-	MQBackend                    string
-	MQPollInterval               time.Duration
-	NATSURL                      string
-	NATSPrefix                   string
-	MCPEnhancedSecurity          bool
-	StorageBackend               string
-	RepositoryLocalRoot          string
-	StorageS3Endpoint            string
-	StorageS3Bucket              string
-	StorageS3Prefix              string
-	StorageS3AccessKey           string
-	StorageS3SecretKey           string
-	StorageS3UseSSL              bool
-	StorageS3Provider            string
-	RepositoryMaxBundleBytes     int64
-	RepositoryCacheRoot          string
-	RepositoryCacheMaxBytes      int64
-	RepositoryTimeout            time.Duration
+	HistoryMode                                                                        string
+	HistoryHour, HistoryBatch, HistoryDebugDays, HistoryCredentialDays, HistoryJobDays int
+	ServiceRoles                                                                       []string
+	DiagnosisCollaboration                                                             int
+	DiagnosisMaxSubagents                                                              int
+	DiagnosisSubagentConcurrency                                                       int
+	EngineMaxConcurrency                                                               int
+	BasePath                                                                           string
+	Environment                                                                        string
+	LogFormat                                                                          string
+	LogHealthIgnore                                                                    bool
+	ListenPort                                                                         int
+	TrustedProxies                                                                     []netip.Prefix
+	DatabaseURL                                                                        string
+	RedisURL                                                                           string
+	CacheBackend                                                                       string
+	ShutdownTimeout                                                                    time.Duration
+	DependencyTimeout                                                                  time.Duration
+	ReadHeaderTimeout                                                                  time.Duration
+	ReadTimeout                                                                        time.Duration
+	WriteTimeout                                                                       time.Duration
+	IdleTimeout                                                                        time.Duration
+	AllowedOrigins                                                                     []string
+	HTTPMaxBodyBytes                                                                   int64
+	HTTPRateLimitPerMinute                                                             int
+	CookieSecure                                                                       bool
+	OTLPExporterEndpoint                                                               string
+	SessionAccessTTL                                                                   time.Duration
+	SessionRefreshTTL                                                                  time.Duration
+	ConnectorTimeout                                                                   time.Duration
+	ConnectorMaxConcurrency                                                            int
+	ConnectorMaxResponseBytes                                                          int64
+	InspectionScheduleInterval                                                         time.Duration
+	InspectionLeaseDuration                                                            time.Duration
+	MQBackend                                                                          string
+	MQPollInterval                                                                     time.Duration
+	NATSURL                                                                            string
+	NATSPrefix                                                                         string
+	MCPEnhancedSecurity                                                                bool
+	StorageBackend                                                                     string
+	RepositoryLocalRoot                                                                string
+	StorageS3Endpoint                                                                  string
+	StorageS3Bucket                                                                    string
+	StorageS3Prefix                                                                    string
+	StorageS3AccessKey                                                                 string
+	StorageS3SecretKey                                                                 string
+	StorageS3UseSSL                                                                    bool
+	StorageS3Provider                                                                  string
+	RepositoryMaxBundleBytes                                                           int64
+	RepositoryCacheRoot                                                                string
+	RepositoryCacheMaxBytes                                                            int64
+	RepositoryTimeout                                                                  time.Duration
 }
 
 func Load() (Config, error) {
@@ -165,6 +167,27 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.ConnectorMaxResponseBytes, err = byteSizeFromEnv("OPSK_CONNECTOR_MAX_RESPONSE_SIZE", 4<<20, 1024, 64<<20); err != nil {
+		return Config{}, err
+	}
+	cfg.HistoryMode = envOrDefault("OPSK_HISTORY_MODE", "off")
+	switch cfg.HistoryMode {
+	case "off", "preview", "apply":
+	default:
+		return Config{}, errors.New("OPSK_HISTORY_MODE must be off, preview or apply")
+	}
+	if cfg.HistoryHour, err = intFromEnv("OPSK_HISTORY_HOUR_UTC", 19, 0, 23); err != nil {
+		return Config{}, err
+	}
+	if cfg.HistoryBatch, err = intFromEnv("OPSK_HISTORY_BATCH", 500, 1, 5000); err != nil {
+		return Config{}, err
+	}
+	if cfg.HistoryDebugDays, err = intFromEnv("OPSK_HISTORY_DEBUG_DAYS", 7, 1, 3650); err != nil {
+		return Config{}, err
+	}
+	if cfg.HistoryCredentialDays, err = intFromEnv("OPSK_HISTORY_CREDENTIAL_DAYS", 30, 1, 3650); err != nil {
+		return Config{}, err
+	}
+	if cfg.HistoryJobDays, err = intFromEnv("OPSK_HISTORY_JOB_DAYS", 30, 1, 3650); err != nil {
 		return Config{}, err
 	}
 	if cfg.InspectionScheduleInterval, err = durationFromEnv("OPSK_INSPECTION_SCHEDULE_INTERVAL", 15*time.Second); err != nil {

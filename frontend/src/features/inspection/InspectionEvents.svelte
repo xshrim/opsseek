@@ -25,6 +25,7 @@
   import { fieldLabels, eventKeys } from './inspectionEvent';
   export let deliveryScopes: string[] = [];
   export let scopeId: string;
+  export let onNotice: (message: string) => void = () => {};
   export let onError: (message: string) => void;
   export let levelLabel: (level: string) => string;
   export let describeError: (error: unknown, fallback: string) => string;
@@ -65,6 +66,8 @@
         return '发送中';
       case 'succeeded':
         return '已发送';
+      case 'skipped':
+        return '已跳过';
       case 'failed':
         return '已失败';
       default:
@@ -99,7 +102,27 @@
   let tableKey = 0;
   let detailTabs: Record<string, 'report' | 'notifications' | 'fields'> = {};
   let records: EventNotifications | undefined;
-  let notificationRequest = 0;
+  let notificationRequest: AbortController | undefined;
+  let redispatching = false;
+  async function redispatch(item: InspectionEvent) {
+    if (redispatching || !records?.can_redispatch) return;
+    const current = generation;
+    redispatching = true;
+    try {
+      await api.redispatchNotification(item.id, item.sid);
+      if (current !== generation) return;
+      onNotice('通知已重新加入分发队列。');
+      if (detailTabs[item.id] === 'notifications')
+        selectDetailTab(item, 'notifications');
+    } catch (error) {
+      if (current !== generation) return;
+      onError(describeError(error, '重新分发失败，请刷新通知记录后重试。'));
+      if (detailTabs[item.id] === 'notifications')
+        selectDetailTab(item, 'notifications');
+    } finally {
+      redispatching = false;
+    }
+  }
   let notificationLoading = false;
   let notificationError = '';
   let notificationPage = 1;
@@ -108,12 +131,13 @@
   onDestroy(() => {
     clearTimeout(timer);
     generation++;
-    notificationRequest++;
+    notificationRequest?.abort();
   });
   export function revisit() {
     if (!loading && (pending || error)) restart();
   }
   function restart(debounce = false) {
+    notificationRequest?.abort();
     clearTimeout(timer);
     generation++;
     loading = true;
@@ -142,25 +166,43 @@
     selectedLevels = [];
     restart();
   }
-  async function selectDetailTab(
+  export function refreshNotifications() {
+    if (
+      !active ||
+      loading ||
+      notificationRequest ||
+      !records ||
+      !['pending', 'sending'].includes(records.notification_status)
+    )
+      return;
+    const item = events.find((row) => detailTabs[row.id] === 'notifications');
+    if (item && deliveryScopes.includes(item.sid))
+      void readNotifications(item, notificationPage);
+  }
+  function selectDetailTab(
     item: InspectionEvent,
     tab: 'report' | 'notifications' | 'fields',
     targetPage = 1
   ) {
     detailTabs = { [item.id]: tab };
-    const request = ++notificationRequest;
+    notificationRequest?.abort();
     records = undefined;
     notificationError = '';
-    if (tab !== 'notifications') return;
-    notificationLoading = true;
+    if (tab === 'notifications') void readNotifications(item, targetPage);
+  }
+  async function readNotifications(item: InspectionEvent, targetPage: number) {
+    notificationRequest = new AbortController();
+    const { signal } = notificationRequest;
+    notificationLoading = !records;
     try {
       const result = await api.inspectionEventNotifications(
         item.id,
         item.sid,
         targetPage,
-        $pageSizePreference
+        $pageSizePreference,
+        signal
       );
-      if (request !== notificationRequest) return;
+      if (signal.aborted) return;
       notificationPage = targetPage;
       records = result;
       events = events.map((current) =>
@@ -169,13 +211,18 @@
           : current
       );
     } catch (cause) {
-      if (request === notificationRequest)
+      if (!signal.aborted) {
+        records = undefined;
         notificationError =
           cause instanceof ApiError && cause.status === 403
             ? '查看此记录需要对应范围的巡检管理和投递记录查看权限。'
             : describeError(cause, '通知记录加载失败');
+      }
     } finally {
-      if (request === notificationRequest) notificationLoading = false;
+      if (!signal.aborted) {
+        notificationLoading = false;
+        notificationRequest = undefined;
+      }
     }
   }
   async function loadPage(target: number) {
@@ -198,7 +245,7 @@
       });
       if (request !== generation) return;
       events = result.items;
-      notificationRequest++;
+      notificationRequest?.abort();
       detailTabs = {};
       records = undefined;
       page = target;
@@ -300,7 +347,7 @@
       onRowToggle={() => {
         detailTabs = {};
         records = undefined;
-        notificationRequest++;
+        notificationRequest?.abort();
       }}
       fillPanel
       emptyRowBorder={false}
@@ -429,6 +476,9 @@
                             record.status,
                             record.attempts.length
                           )}
+                          {#if record.error_message && !record.attempts.length}<small
+                              >{record.error_message}</small
+                            >{/if}
                           {#if record.attempts.length > 1}<small
                               >尝试 {record.attempts.length} 次</small
                             >{/if}
@@ -473,7 +523,21 @@
                     selectDetailTab(item, 'notifications', target)}
                 />
               {/if}
-            {:else}<p>{records?.skip_reason || '暂无通知记录。'}</p>{/if}
+            {:else if records?.notification_status === 'pending'}<p>
+                正在分发通知…
+              </p>
+            {:else}<p>{records?.skip_reason || '暂无通知记录。'}</p>
+              {#if records?.can_redispatch}
+                <button
+                  type="button"
+                  class="secondary"
+                  disabled={redispatching}
+                  on:click={() => redispatch(item)}
+                  ><RefreshCw size={14} />{redispatching
+                    ? '正在入队…'
+                    : '重新分发'}</button
+                >
+              {/if}{/if}
           {:else}
             <table class="event-fields">
               <thead

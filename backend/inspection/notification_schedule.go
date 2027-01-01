@@ -9,10 +9,6 @@ func (rule NotificationRule) activeSchedule() NotificationSchedule {
 	return NotificationSchedule{Days: rule.ActiveDays, Dates: rule.ActiveDates, DayNumbers: rule.ActiveDayNumbers, Ranges: rule.ActiveRanges}
 }
 
-func ruleIsActiveAtLocation(rule NotificationRule, now time.Time, location *time.Location) bool {
-	return ruleScheduleReason(rule, now, location) == ""
-}
-
 func ruleScheduleReason(rule NotificationRule, now time.Time, location *time.Location) string {
 	if location != nil {
 		now = now.In(location)
@@ -26,9 +22,6 @@ func ruleScheduleReason(rule NotificationRule, now time.Time, location *time.Loc
 		return "事件已超出通知规则的有效期限。"
 	}
 	active := rule.activeSchedule()
-	if len(active.Ranges) == 0 && rule.ActiveStart != "" {
-		active.Ranges = []NotificationTimeRange{{Start: rule.ActiveStart, End: rule.ActiveEnd}}
-	}
 	if !active.matches(now) {
 		return "命中的通知规则不在生效时段内。"
 	}

@@ -1,6 +1,6 @@
 # 技能、专家与专家组设计
 
-**状态：** 已确认的目标设计。实施与验收进度以 [I008](../iterations/I008-skills-experts/iteration.md) 为准；本文定义模型和边界，不表示所有能力已经交付。
+**状态：** 已确认的目标设计。实施与验收记录以 [I008](../iterations/archived/I008-skills-experts/iteration.md) 为准；本文定义模型和边界，不表示所有能力已经交付。
 
 ## 1. 目标边界
 

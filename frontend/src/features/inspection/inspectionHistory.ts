@@ -27,7 +27,11 @@ export function mergeDebugSteps(
       steps.some((s) => s.sequence === step.sequence)
     )
       continue;
-    if (step.type.endsWith('.completed') || step.type.endsWith('.failed')) {
+    if (
+      step.type.endsWith('.completed') ||
+      step.type.endsWith('.failed') ||
+      step.type.endsWith('.cancelled')
+    ) {
       const kind = step.type.split('.')[0];
       const index = steps.findIndex(
         (s) =>
@@ -84,6 +88,8 @@ export function mergeRuns(
   for (const run of updates) {
     const previous = byId.get(run.id);
     if (previous && !activeRun(previous) && activeRun(run)) continue;
+    // Late list responses must not replace requested details. Open runs poll in full.
+    if (run.summary && previous && !previous.summary) continue;
     byId.set(run.id, run);
   }
   return [...byId.values()].sort(
@@ -97,19 +103,27 @@ export async function readActiveRuns(
   runs: InspectionRun[],
   signal: AbortSignal
 ) {
-  const ids = runs.filter(activeRun).map((run) => run.id);
+  const active = runs.filter(activeRun);
   const updates: InspectionRun[] = [];
-  for (let i = 0; i < ids.length; i += 50) {
-    const batch = ids.slice(i, i + 50);
-    signal.throwIfAborted();
-    const page = await api.inspectionRuns(scope, {
-      runIds: batch,
-      signal
-    });
-    updates.push(...page.items);
+  for (const summary of [false, true]) {
+    const ids = active
+      .filter((run) => Boolean(run.summary) === summary)
+      .map((run) => run.id);
+    for (let i = 0; i < ids.length; i += 50) {
+      signal.throwIfAborted();
+      const page = await api.inspectionRuns(scope, {
+        summary,
+        runIds: ids.slice(i, i + 50),
+        signal
+      });
+      updates.push(...page.items);
+    }
   }
   const returned = new Set(updates.map((run) => run.id));
-  return { updates, removed: ids.filter((id) => !returned.has(id)) };
+  return {
+    updates,
+    removed: active.map((run) => run.id).filter((id) => !returned.has(id))
+  };
 }
 
 export async function readEvidenceDirectory(

@@ -69,9 +69,10 @@ func TestInspectionLastEditorAndRevisions(t *testing.T) {
 	}
 	store := inspection.NewStore(pool)
 	task, err := store.CreateTask(ctx, inspection.Task{ScopeID: scope, Name: "orders", Retries: 1, Description: "active", Cron: "* * * * *", Status: "active", ProviderID: "p", ModelName: "m", MaxTokens: 1000, MaxToolCalls: 5, TimeoutSeconds: 60, TargetResourceIDs: []string{target}}, "author")
-	if err != nil || task.UpdatedBy != "author" {
+	if err != nil || task.UpdatedBy != "author" || task.Collaboration != 2 {
 		t.Fatalf("create: %+v %v", task, err)
 	}
+	task.Collaboration = 4
 	edited, err := store.UpdateTask(ctx, task, "editor")
 	if err != nil || edited.UpdatedBy != "editor" || edited.CreatedBy != "author" {
 		t.Fatalf("edit: %+v %v", edited, err)
@@ -88,7 +89,8 @@ func TestInspectionLastEditorAndRevisions(t *testing.T) {
 		t.Fatal(err)
 	}
 	var actor string
-	if err := pool.QueryRow(ctx, "SELECT triggered_by FROM inspection_runs WHERE id=$1", id).Scan(&actor); err != nil || actor != "operator" {
+	var level int
+	if err := pool.QueryRow(ctx, "SELECT triggered_by,(task_snapshot->>'collaboration')::int FROM inspection_runs WHERE id=$1", id).Scan(&actor, &level); err != nil || actor != "operator" || level != 4 {
 		t.Fatalf("triggered by %s %v", actor, err)
 	}
 	if n, err := store.ScheduleDue(ctx, time.Now().Add(2*time.Minute)); err != nil || n != 1 {
@@ -371,9 +373,38 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	if _, err = pool.Exec(ctx, "UPDATE inspection_runs SET trigger='schedule',task_id=$2 WHERE id=$1", id, taskID); err != nil {
 		t.Fatal(err)
 	}
-	daily := inspection.ExecutionResult{ResultLevel: inspection.ResultInfo, Content: "  数据库\n  可用\n", Evidence: "负载正常", Knowledge: "手册", Reason: "低于阈值", Unchecked: []string{"日志缺失"}}
+	daily := inspection.ExecutionResult{Estimated: true, TotalTokens: 120, ResultLevel: inspection.ResultInfo, Content: "  数据库\n  可用\n", Evidence: "负载正常", Knowledge: "手册", Reason: "低于阈值", Unchecked: []string{"日志缺失"}}
 	if err = store.CompleteRun(ctx, second, daily, nil); err != nil {
 		t.Fatal(err)
+	}
+	// A broken delivery insert cannot roll back the report or repeat the model.
+	if _, err = pool.Exec(ctx, "ALTER TABLE inspection_run_notifications ADD CONSTRAINT simulate_failure CHECK(false) NOT VALID"); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, dispatchErr := store.DispatchNotification(ctx); !claimed || dispatchErr == nil {
+		t.Fatalf("expected enqueue failure: %v %v", claimed, dispatchErr)
+	}
+	var durable bool
+	if err = pool.QueryRow(ctx, `SELECT r.status='succeeded' AND j.status='succeeded' AND r.content=$2 AND o.attempts=1 AND o.available_at>now()
+ FROM inspection_runs r JOIN inspection_jobs j ON j.run_id=r.id JOIN inspection_notification_outbox o ON o.run_id=r.id WHERE r.id=$1`, id, daily.Content).Scan(&durable); err != nil || !durable {
+		t.Fatalf("lost successful report: %v", err)
+	}
+	if _, err = pool.Exec(ctx, "ALTER TABLE inspection_run_notifications DROP CONSTRAINT simulate_failure; UPDATE inspection_notification_outbox SET available_at=now()"); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := store.DispatchNotification(ctx); !claimed || err != nil {
+		t.Fatalf("dispatch recovery: %v %v", claimed, err)
+	}
+	if claimed, err := store.DispatchNotification(ctx); claimed || err != nil {
+		t.Fatalf("duplicate dispatch: %v %v", claimed, err)
+	}
+	summaries, _, err := store.ListRunsPage(ctx, scope, inspection.RunFilter{Summary: true, IDs: []string{id}}, 1, nil)
+	if err != nil || len(summaries) != 1 || !summaries[0].Summary || !summaries[0].Estimated || summaries[0].Content != "" || len(summaries[0].TargetStates)+len(summaries[0].Attempts) > 0 {
+		t.Fatalf("bad summary %+v %v", summaries, err)
+	}
+	details, _, err := store.ListRunsPage(ctx, scope, inspection.RunFilter{IDs: []string{id}}, 1, nil)
+	if err != nil || len(details) != 1 || details[0].Content != daily.Content || len(details[0].Attempts) != 2 || !details[0].Attempts[1].Estimated {
+		t.Fatalf("missing history details %+v %v", details, err)
 	}
 	var subject, body string
 	if err = pool.QueryRow(ctx, `SELECT subject,message FROM inspection_run_notifications WHERE run_id=$1 AND channel_id=$2`, id, channel).Scan(&subject, &body); err != nil || subject != "info" || body != "  数据库\n  可用\n - 日志缺失 负载正常 手册 低于阈值" {
@@ -609,5 +640,150 @@ func TestToolAndWorkflowNodeEventsDoNotCloseExecution(t *testing.T) {
 		if err := store.RequestExecutionCancel(ctx, executionID); err == nil {
 			t.Fatal("cancelled execution remained open")
 		}
+	}
+}
+
+func TestInspectionWorkerBudgetAcrossPersistedAttempts(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := t.Context()
+	must := func(t *testing.T, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(t, Apply(ctx, pool))
+	var scope, target string
+	must(t, pool.QueryRow(ctx, "SELECT id FROM scopes WHERE scope_type='platform'").Scan(&scope))
+	must(t, pool.QueryRow(ctx, "INSERT INTO resources(scope_id,kind,name) VALUES($1,'PostgreSQL','budget-db') RETURNING id", scope).Scan(&target))
+	store := inspection.NewStore(pool)
+	task := inspection.Task{Name: "预算验收", ScopeID: scope, TimeoutSeconds: 60, MaxTokens: 1000, MaxToolCalls: 4, Retries: 2, TargetResourceIDs: []string{target}}
+	for _, tc := range []struct {
+		name    string
+		partial bool
+		status  string
+		code    string
+	}{
+		{"partial", true, inspection.RunFailed, "budget_exhausted"},
+		{"complete", false, inspection.RunSucceeded, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runID, err := store.CreateManualRun(ctx, task, time.Now())
+			must(t, err)
+			var jobID string
+			must(t, pool.QueryRow(ctx, "SELECT id FROM inspection_jobs WHERE run_id=$1", runID).Scan(&jobID))
+			calls := 0
+			runner := debugRunner(func(_ context.Context, run inspection.Run, snapshot inspection.Task, targets []string) (inspection.ExecutionResult, error) {
+				calls++
+				if len(targets) != 1 || targets[0] != target || run.Attempt != calls {
+					t.Errorf("attempt %d, targets %v", run.Attempt, targets)
+				}
+				if calls == 1 {
+					return inspection.ExecutionResult{TotalTokens: 400, Estimated: true, ToolCallCount: 1}, errors.New("temporary")
+				}
+				if snapshot.MaxTokens != 600 || snapshot.MaxToolCalls != 3 {
+					t.Errorf("remaining tokens %d, tools %d", snapshot.MaxTokens, snapshot.MaxToolCalls)
+				}
+				return inspection.ExecutionResult{TotalTokens: 600, ToolCallCount: 1, Partial: tc.partial, Content: "核查结果", ResultLevel: inspection.ResultWarning}, nil
+			})
+			worker := inspection.NewWorker(store, runner, "budget-worker", time.Minute)
+			for range 2 {
+				_, err = pool.Exec(ctx, "UPDATE inspection_jobs SET available_at=now() WHERE id=$1", jobID)
+				must(t, err)
+				ok, err := worker.Process(ctx, jobID)
+				must(t, err)
+				if !ok {
+					t.Fatal("missing retry")
+				}
+			}
+			run, _, _, err := store.GetRun(ctx, runID)
+			must(t, err)
+			if run.Status != tc.status || run.ErrorCode != tc.code || run.Content != "核查结果" || run.Partial != tc.partial || run.TotalTokens != 1000 || !run.Estimated || run.ToolCallCount != 2 || calls != 2 {
+				t.Fatalf("status=%s code=%s tokens=%d estimated=%t calls=%d content=%q", run.Status, run.ErrorCode, run.TotalTokens, run.Estimated, calls, run.Content)
+			}
+		})
+	}
+}
+
+func TestInspectionReclaimRestoresOnlyUncommittedUsage(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(Apply(ctx, pool))
+	var scope, target, jobID string
+	must(pool.QueryRow(ctx, "SELECT id FROM scopes WHERE scope_type='platform'").Scan(&scope))
+	must(pool.QueryRow(ctx, "INSERT INTO resources(scope_id,kind,name) VALUES($1,'PostgreSQL','lost-db') RETURNING id", scope).Scan(&target))
+	store := inspection.NewStore(pool)
+	task := inspection.Task{Name: "失联预算", ScopeID: scope, TimeoutSeconds: 60, MaxTokens: 1000, MaxToolCalls: 6, Retries: 2, TargetResourceIDs: []string{target}}
+	runID, err := store.CreateManualRun(ctx, task, time.Now())
+	must(err)
+	must(pool.QueryRow(ctx, "SELECT id FROM inspection_jobs WHERE run_id=$1", runID).Scan(&jobID))
+	claim := func(owner string) inspection.Job {
+		job, ok, err := store.ClaimJob(ctx, jobID, owner, time.Minute)
+		must(err)
+		if !ok {
+			t.Fatal("missing claim")
+		}
+		must(store.StartRun(ctx, job))
+		return job
+	}
+	expire := func() {
+		_, err := pool.Exec(ctx, "UPDATE inspection_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=$1", jobID)
+		must(err)
+	}
+	events := engine.NewPostgresStore(pool)
+	write := func(node string, attempt int, seq int64, kind string, payload map[string]any) {
+		id := engine.AttemptExecutionID("inspection", runID, attempt, node, 1)
+		actor := ""
+		if node == "investigation_3" {
+			actor = "foreign"
+		}
+		if seq == 1 {
+			must(events.EnsureExecution(ctx, engine.Request{ExecutionID: id, ScopeID: scope, ActorID: actor, Purpose: engine.PurposeInspection}))
+		}
+		must(events.AppendEvent(ctx, engine.Event{ExecutionID: id, Sequence: seq, Timestamp: time.Now(), Type: kind, Payload: payload}))
+	}
+	claim("lost")
+	write("report", 1, 1, "model.completed", map[string]any{"iteration": 1, "total_tokens": 300})
+	write("report", 1, 2, "assistant.progress", map[string]any{"iteration": 2, "kind": "model_retry_wait", "total_tokens": 60})
+	write("report", 1, 3, "model.completed", map[string]any{"iteration": 2, "total_tokens": 100})
+	write("report", 1, 4, "model.completed", map[string]any{"iteration": 2, "total_tokens": 100})
+	write("report", 1, 5, "tool.requested", map[string]any{"call_sequence": 9, "activity": "engine-context"})
+	write("report", 1, 6, "knowledge.requested", map[string]any{"call_sequence": 2})
+	write("report", 1, 7, "investigation.progress", map[string]any{"total_tokens": 500})
+	write("investigation_1", 1, 1, "model.completed", map[string]any{"iteration": 1, "total_tokens": 120})
+	write("investigation_1", 1, 2, "execution.failed", map[string]any{"total_tokens": 150, "tool_call_count": 1, "estimated": true})
+	write("investigation_2", 1, 1, "assistant.progress", map[string]any{"iteration": 1, "kind": "model_retry_wait", "total_tokens": 50})
+	write("investigation_3", 1, 1, "execution.completed", map[string]any{"total_tokens": 1000})
+	expire()
+	second := claim("replacement")
+	run, _, _, err := store.GetRun(ctx, runID)
+	must(err)
+	if run.TotalTokens != 600 || run.ToolCallCount != 3 || !run.Estimated || run.ReportAttempt != 0 || len(run.ExecutionIDs) != 0 {
+		t.Fatalf("recovered %+v", run)
+	}
+	var tokens int64
+	var ids []string
+	must(pool.QueryRow(ctx, "SELECT total_tokens,execution_ids FROM inspection_attempts WHERE run_id=$1 AND attempt=1 AND error_code='lease_expired'", runID).Scan(&tokens, &ids))
+	if tokens != 600 || len(ids) != 3 || second.Attempt != 2 {
+		t.Fatalf("attempt %d %v", tokens, ids)
+	}
+	write("report", 2, 1, "execution.completed", map[string]any{"total_tokens": 400, "tool_call_count": 1})
+	expire()
+	worker := inspection.NewWorker(store, debugRunner(func(context.Context, inspection.Run, inspection.Task, []string) (inspection.ExecutionResult, error) {
+		t.Fatal("exhausted run must not invoke a model")
+		return inspection.ExecutionResult{}, nil
+	}), "last", time.Minute)
+	ok, err := worker.Process(ctx, jobID)
+	must(err)
+	run, _, _, err = store.GetRun(ctx, runID)
+	must(err)
+	if !ok || run.TotalTokens != 1000 || run.ToolCallCount != 4 || !run.Estimated || run.ErrorCode != "budget_exhausted" || run.Content != "" {
+		t.Fatalf("final %+v", run)
 	}
 }

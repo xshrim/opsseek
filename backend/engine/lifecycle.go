@@ -156,6 +156,7 @@ func (l *executionLifecycle) emit(event Event) error {
 	if err := l.flushDeltaLocked(); err != nil {
 		return err
 	}
+	event.normalizeProgress()
 	if event.Type == "model.started" {
 		l.lastDelta = time.Time{}
 	}
@@ -210,6 +211,7 @@ func (l *executionLifecycle) publish(event Event) error {
 	if event.Payload == nil {
 		event.Payload = make(map[string]any)
 	}
+	event.normalizeProgress()
 	if event.Type == "model.started" {
 		l.iteration, _ = event.Payload["iteration"].(int)
 	} else if l.iteration > 0 && event.Payload["iteration"] == nil && (event.Type == "assistant.completed" || event.Payload["activation"] == "on_demand") {

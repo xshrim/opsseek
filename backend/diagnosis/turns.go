@@ -12,6 +12,8 @@ import (
 	"opsseek/backend/observability"
 )
 
+const maxRunAttempts = 3
+
 type claimedRunKey struct{}
 
 func currentRun(ctx context.Context) Run { r, _ := ctx.Value(claimedRunKey{}).(Run); return r }
@@ -76,6 +78,16 @@ func (s *store) ClaimRunLease(ctx context.Context, id, token string, lease time.
 		return Session{}, false, err
 	}
 	if r.Attempt > 1 {
+		owner := engine.Request{Purpose: engine.PurposeDiagnosis, ScopeID: item.ScopeID, ActorID: dereference(item.ActorUserID)}
+		for attempt := 1; attempt <= min(r.Attempt-1, maxRunAttempts); attempt++ {
+			usage, recoverErr := engine.RecoverAttempt(ctx, tx, owner, r.ID, attempt)
+			if recoverErr != nil {
+				return Session{}, false, recoverErr
+			}
+			r.priorUsage.TotalTokens += usage.TotalTokens
+			r.priorUsage.ToolCallCount += usage.ToolCallCount
+			r.priorUsage.Estimated = r.priorUsage.Estimated || usage.Estimated
+		}
 		observability.RecordLeaseRecovery(ctx, "diagnosis")
 	}
 	item.Collaboration = r.Collaboration
@@ -374,9 +386,22 @@ func interruptTurn(ctx context.Context, tx pgx.Tx, r Run) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE diagnosis_runs SET status='cancelled',completed_at=now(),
- target_states=coalesce((SELECT jsonb_agg(state || '{"status":"cancelled"}') FROM jsonb_array_elements(target_states) state),'[]'),
- answer_message_id=nullif($2,'') WHERE id=$1`, r.ID, answerID)
+	_, err = tx.Exec(ctx, `WITH collected AS (
+ SELECT target_resource_id, jsonb_agg(id ORDER BY created_at,id) ids, count(*) calls,
+ bool_or(NOT partial AND summary->>'status'='succeeded') observed,
+ bool_or(summary->>'status'='failed') failed
+ FROM diagnosis_evidence WHERE run_id=$1 AND attempt=$3 AND target_resource_id IS NOT NULL
+ AND coalesce(summary->>'knowledge_base_id','')='' GROUP BY target_resource_id
+ )
+ UPDATE diagnosis_runs SET status='cancelled',completed_at=now(),
+ target_states=coalesce((SELECT jsonb_agg(
+ CASE WHEN state->>'status' IN ('observed','failed','forbidden') THEN state
+ WHEN c.ids IS NULL THEN state || '{"status":"cancelled"}'
+ ELSE coalesce(state,jsonb_build_object('resource_id',c.target_resource_id)) || jsonb_build_object('status',CASE WHEN c.observed THEN 'observed' WHEN c.failed THEN 'failed' ELSE 'cancelled' END,
+ 'tool_calls',c.calls,'evidence_ids',c.ids) END ORDER BY pos NULLS LAST,c.target_resource_id)
+ FROM jsonb_array_elements(target_states) WITH ORDINALITY x(state,pos)
+ FULL JOIN collected c ON c.target_resource_id=state->>'resource_id'),'[]'),
+ answer_message_id=nullif($2,'') WHERE id=$1`, r.ID, answerID, r.Attempt)
 	return err
 }
 

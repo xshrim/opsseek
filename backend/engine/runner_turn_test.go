@@ -64,3 +64,38 @@ func TestModelTurnStatePrefersFinalUsage(t *testing.T) {
 		t.Fatalf("usage = %#v, final = %v; want final usage to win", turn.usage, turn.usageFinal)
 	}
 }
+
+func TestUsageFallbackAndReservations(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		meta *genai.GenerateContentResponseUsageMetadata
+		text string
+		want turnUsage
+	}{
+		{"missing", nil, "abcdefgh", turnUsage{12, 2, 14, true}},
+		{"empty", &genai.GenerateContentResponseUsageMetadata{}, "abcd", turnUsage{12, 1, 13, true}},
+		{"output only", &genai.GenerateContentResponseUsageMetadata{CandidatesTokenCount: 5}, "abcd", turnUsage{12, 5, 17, true}},
+		{"input only", &genai.GenerateContentResponseUsageMetadata{PromptTokenCount: 5}, "abcd", turnUsage{5, 1, 6, true}},
+		{"total only", &genai.GenerateContentResponseUsageMetadata{TotalTokenCount: 7}, "abcd", turnUsage{total: 7}},
+		{"no response", nil, "", turnUsage{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var state agentLoopState
+			state.turn.begin()
+			state.turn.addText(tc.text, true, false, nil)
+			state.turn.addText(tc.text, false, false, nil)
+			state.turn.observeUsage(tc.meta, true)
+			state.turn.observeUsage(&genai.GenerateContentResponseUsageMetadata{}, false)
+			b := newExecutionBudget(Budget{MaxTokens: 20})
+			_, release, _ := b.reserveModelTokens(12, 8, 0)
+			got := state.settleUsage(b, 12)
+			release()
+			if got != tc.want || b.tokens.Load() != tc.want.total || b.reservedTokens.Load() != 0 {
+				t.Fatalf("usage %+v, budget %d", got, b.tokens.Load())
+			}
+			if _, _, ok := b.reserveModelTokens(12, 8, 0); ok != (tc.want.total < 8) {
+				t.Fatal("wrong remaining budget")
+			}
+		})
+	}
+}

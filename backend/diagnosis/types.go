@@ -3,6 +3,8 @@ package diagnosis
 import (
 	"encoding/json"
 	"time"
+
+	"opsseek/backend/engine"
 )
 
 type Status string
@@ -106,6 +108,7 @@ type PriorEvidence struct {
 
 // Run binds one question to its answer and evidence across execution attempts.
 type Run struct {
+	priorUsage        engine.ExecutionTotals
 	TargetIDs         []string        `json:"-"`
 	Attempt           int             `json:"attempt"`
 	CausalChainStatus string          `json:"causal_chain_status,omitempty"`
@@ -229,6 +232,4 @@ type CreateEvidenceInput struct {
 	Partial, Untrusted                             bool
 }
 
-type ExecutionVersions struct {
-	SkillID, SkillVersionID, ExpertID, ExpertVersionID, ExpertGroupID, ExpertGroupVersionID string
-}
+type ExecutionVersions = engine.CapabilityVersions

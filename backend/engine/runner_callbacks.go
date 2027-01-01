@@ -23,6 +23,7 @@ import (
 // accounting use the same execution state.
 type agentRunCallbacks struct {
 	beginModelTurn        func() bool
+	loop                  agentLoopState
 	request               Request
 	model                 ModelBuildResult
 	requestedOutputTokens int
@@ -111,6 +112,8 @@ func (c *agentRunCallbacks) onToolError(toolCtx agent.Context, failedTool tool.T
 	}, nil
 }
 
+var errTokenBudget = errors.New("total token budget exhausted")
+
 func (c *agentRunCallbacks) beforeModel(_ agent.Context, req *model.LLMRequest) (*model.LLMResponse, error) {
 	if req == nil {
 		return nil, nil
@@ -119,7 +122,7 @@ func (c *agentRunCallbacks) beforeModel(_ agent.Context, req *model.LLMRequest) 
 		return nil, errors.New("iteration budget exceeded")
 	}
 	if c.sharedBudget != nil && c.sharedBudget.tokens.Load() >= c.sharedBudget.maxTokens {
-		return nil, fmt.Errorf("total token budget exhausted before model request (%d / %d)", c.sharedBudget.tokens.Load(), c.sharedBudget.maxTokens)
+		return nil, fmt.Errorf("%w before model request (%d / %d)", errTokenBudget, c.sharedBudget.tokens.Load(), c.sharedBudget.maxTokens)
 	}
 	if req.Config == nil {
 		req.Config = &genai.GenerateContentConfig{}
@@ -182,15 +185,25 @@ func (c *agentRunCallbacks) beforeModel(_ agent.Context, req *model.LLMRequest) 
 	if maxOutput < 1 {
 		return nil, errors.New("model context window has no room for output after prompt and safety margin")
 	}
+	return nil, c.reserveModel(req, maxOutput)
+}
+
+func (c *agentRunCallbacks) reserveModel(req *model.LLMRequest, maxOutput int) error {
 	if c.sharedBudget != nil {
 		var ok bool
-		maxOutput, c.modelTokenReservation, ok = c.sharedBudget.reserveModelTokens(promptTokens, maxOutput)
+		var headroom int64
+		if c.request.delegated() {
+			headroom = c.sharedBudget.parentPrompt.Load() + min(c.sharedBudget.maxTokens/4, 8192)
+		} else if c.request.Investigation != nil {
+			c.sharedBudget.parentPrompt.Store(int64(c.promptTokens))
+		}
+		maxOutput, c.modelTokenReservation, ok = c.sharedBudget.reserveModelTokens(c.promptTokens, maxOutput, headroom)
 		if !ok {
-			return nil, errors.New("total token budget has no room for another model request")
+			return fmt.Errorf("%w: no room for another model request", errTokenBudget)
 		}
 	}
 	req.Config.MaxOutputTokens = int32(maxOutput)
-	return nil, nil
+	return nil
 }
 
 func (c *agentRunCallbacks) releaseTokenReservation() {
@@ -199,4 +212,14 @@ func (c *agentRunCallbacks) releaseTokenReservation() {
 	}
 	c.modelTokenReservation()
 	c.modelTokenReservation = nil
+}
+
+func (c *agentRunCallbacks) accountUnpublished(req *model.LLMRequest, metadata *genai.GenerateContentResponseUsageMetadata) error {
+	c.loop.turn.observeUsage(metadata, false)
+	c.loop.unpublished.add(c.loop.settleUsage(c.sharedBudget, c.promptTokens))
+	c.releaseTokenReservation()
+	if c.loop.totalTokens >= c.request.Budget.MaxTokens {
+		return errTokenBudget
+	}
+	return c.reserveModel(req, int(req.Config.MaxOutputTokens))
 }

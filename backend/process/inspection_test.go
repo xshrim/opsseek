@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"opsseek/backend/application"
 	"opsseek/backend/authorization"
@@ -112,6 +113,19 @@ type missingInspectionApps struct{}
 
 func (missingInspectionApps) GetMetadataMany(context.Context, []string) ([]application.Application, error) {
 	return nil, application.ErrNotFound
+}
+
+func TestInspectionTimeoutRechecksPreviousReport(t *testing.T) {
+	expired, cancel := context.WithTimeout(t.Context(), -time.Second)
+	defer cancel()
+	run := inspection.Run{ReportAttempt: 1, EvidenceIDs: []string{"e"}, ReportEvidence: []engine.EvidenceReference{{ID: "e"}}}
+	req := engine.Request{EvidenceAccess: func(check context.Context, _ []engine.EvidenceReference) map[string]bool {
+		_, bounded := check.Deadline()
+		return map[string]bool{"e": bounded && check.Err() == nil}
+	}}
+	if !canReuseInspectionReport(expired, req, run, expired.Err()) || canReuseInspectionReport(expired, req, run, authorization.ErrForbidden) {
+		t.Fatal("expected fresh access check on timeout only")
+	}
 }
 
 func TestInspectionReportRequiresCurrentEvidenceAccess(t *testing.T) {
@@ -278,5 +292,42 @@ func TestInspectionRejectsEvidenceOutsideCandidates(t *testing.T) {
 	out, err := runner.executeInspection(t.Context(), engine.Request{Context: engine.ContextRequest{ResourceIDs: []string{"other"}}})
 	if err == nil || !out.Partial || out.Content != "" || len(out.Unchecked) != 1 {
 		t.Fatal(out, err)
+	}
+}
+
+func TestInspectionInvestigationPolicy(t *testing.T) {
+	stub := &inspectionEngineStub{}
+	resources := inspectionTestResources{"resource-1": {ID: "resource-1", ScopeID: "scope-1"}}
+	runner := inspectionRunner{engine: stub, access: authorization.NewService(inspectionTestAuthorizationStore{}), resources: resources}
+	run := inspection.Run{ID: "run", Attempt: 3, Trigger: "schedule"}
+	for _, tc := range []struct {
+		group   string
+		level   int
+		enabled bool
+	}{{"", 5, false}, {"grp", 1, false}, {"grp", 2, true}, {"grp", 5, true}} {
+		task := inspection.Task{ScopeID: "scope-1", UpdatedBy: "editor", ExpertGroupID: tc.group, ExpertGroupVersionID: "v1", Collaboration: tc.level}
+		if _, err := runner.Run(t.Context(), run, task, []string{"resource-1"}); err != nil {
+			t.Fatal(err)
+		}
+		policy := stub.request.Investigation
+		if (policy != nil) != tc.enabled {
+			t.Fatal(tc)
+		}
+		if policy == nil {
+			continue
+		}
+		if !policy.MembersOnly || policy.MaxTasks != 4 || policy.Concurrency != 2 || policy.Collaboration != tc.level || policy.ExecutionID("investigation_1") != "inspection:run:3:investigation_1:1" {
+			t.Fatal(policy)
+		}
+		if _, err := policy.Authorize(t.Context(), []string{"resource-1"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := policy.Authorize(t.Context(), []string{"other"}); !errors.Is(err, authorization.ErrForbidden) {
+			t.Fatal("scope expanded", err)
+		}
+	}
+	resources["resource-1"] = resource.Resource{ID: "resource-1", ScopeID: "scope-1", Status: "disabled"}
+	if _, err := stub.request.Investigation.Authorize(t.Context(), []string{"resource-1"}); !errors.Is(err, authorization.ErrForbidden) {
+		t.Fatal("disabled target accepted", err)
 	}
 }

@@ -336,6 +336,7 @@
         });
       }
       historyTick++;
+      if (tab === 'events') eventPanel?.refreshNotifications();
     } catch (error) {
       if (!signal.aborted && generation === summaryGeneration && !background)
         onError(describeError(error, '巡检数据加载失败'));
@@ -714,6 +715,7 @@
     />
   </div>
   {#key scopeId}<InspectionEvents
+      {onNotice}
       {deliveryScopes}
       active={tab === 'events'}
       bind:pending

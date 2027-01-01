@@ -196,3 +196,7 @@ curl --fail --silent https://ops.example.com/opsseek/health/ready
 指标资源带唯一的 `service.instance.id`，多副本应按实例判断存活；队列统计是全库快照，多副本聚合不要重复求和。`last_success` 是最近一次成功轮询时间（包括空队列），不代表最近完成了一次业务巡检。Chart 保持根文件系统只读，并给 `/tmp` 提供临时卷，用于代码库解包等运行操作。
 
 收到 SIGTERM/SIGINT 时停止领取新任务并取消后台执行，HTTP 优雅关闭和后台循环等待分别受 `OPSK_SHUTDOWN_TIMEOUT` 限制，部署终止宽限期需额外留出数据收尾时间。后台循环退出后再关闭消息连接和数据库连接。执行中断使用独立的可恢复原因，不将进程退出当作用户取消，未完成任务在传输与业务租约到期后由其他副本重新领取。通知与知识索引有独立消费者，Agent 长任务不会占用其消费循环。业务状态与租约防止并行执行，但重试可能重复外部操作，工具和外部系统仍需提供幂等保障。
+
+### 历史保留配置
+
+Compose 的 scheduler 和 app 服务及 Helm 的 `historyRetention` 支持配置过期数据清理。默认关闭。升级到 0038 后按[清理手册](../runbooks/task-recovery.md#历史清理)预演并核对保留边界。

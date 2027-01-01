@@ -66,6 +66,18 @@ capabilities:
   value: {{ .Values.otelCaptureContent | default "" | quote }}
 - name: OPSK_ENGINE_MAX_CONCURRENCY
   value: {{ .Values.engine.maxConcurrency | quote }}
+- name: OPSK_HISTORY_MODE
+  value: {{ .Values.historyRetention.mode | quote }}
+- name: OPSK_HISTORY_HOUR_UTC
+  value: {{ .Values.historyRetention.hourUTC | quote }}
+- name: OPSK_HISTORY_BATCH
+  value: {{ .Values.historyRetention.batch | quote }}
+- name: OPSK_HISTORY_DEBUG_DAYS
+  value: {{ .Values.historyRetention.debugDays | quote }}
+- name: OPSK_HISTORY_CREDENTIAL_DAYS
+  value: {{ .Values.historyRetention.credentialDays | quote }}
+- name: OPSK_HISTORY_JOB_DAYS
+  value: {{ .Values.historyRetention.jobDays | quote }}
 - name: OPSK_MQ_POLL_INTERVAL
   value: {{ .Values.messageQueue.pollInterval | quote }}
 - name: OPSK_MQ_BACKEND

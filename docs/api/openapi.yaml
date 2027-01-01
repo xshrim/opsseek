@@ -54,6 +54,60 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DiagnosisSession'
+  /notification-channels/{channelID}:
+    patch:
+      operationId: updateConfiguredNotificationChannel
+      parameters:
+        - in: path
+          name: channelID
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope_id, revision]
+              properties:
+                scope_id: { type: string }
+                revision: { type: integer, format: int64, minimum: 1 }
+                name: { type: string }
+                labels: { type: object, additionalProperties: { type: string } }
+                status: { type: string, enum: [active, disabled] }
+                rate_limit_per_minute: { type: integer, minimum: 1 }
+                config: { type: object, additionalProperties: { type: string } }
+                clear_tls: { type: boolean }
+      responses:
+        '200':
+          description: Updated channel with incremented revision
+        '409':
+          description: Channel changed since the client read it
+  /inspection-events/{eventID}/redispatch:
+    post:
+      operationId: redispatchNotification
+      description: Requeue an exhausted scheduled event with no deliveries in its own scope.
+      parameters:
+        - in: path
+          name: eventID
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope_id]
+              properties:
+                scope_id: { type: string }
+      responses:
+        '202':
+          description: Dispatch queued
+        '403':
+          description: Requires inspection management, delivery read and notification retry in the event scope
+        '409':
+          description: Event is ineligible or was already requeued
   /inspection-tasks:
     get:
       operationId: listInspectionTasks

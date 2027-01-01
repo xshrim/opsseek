@@ -14,6 +14,7 @@ import (
 
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
+	"opsseek/backend/notification"
 
 	"opsseek/backend/pagination"
 )
@@ -27,14 +28,16 @@ type Store interface {
 	StartRun(context.Context, Job) error
 	CompleteRun(context.Context, Job, ExecutionResult, error) error
 
+	DispatchNotification(context.Context) (bool, error)
 	ClaimNotification(context.Context, string, string, time.Duration) (NotificationJob, bool, error)
 	StartNotificationAttempt(context.Context, NotificationJob, string, string, string, []string) error
 	FinishNotification(context.Context, NotificationJob, string, error) error
 }
 
 type store struct {
-	pool     *pgxpool.Pool
-	previews draftCache
+	pool      *pgxpool.Pool
+	previews  draftCache
+	templates notification.TemplateCache
 }
 
 func NewStore(pool *pgxpool.Pool) Store { return &store{pool: pool} }
@@ -43,7 +46,7 @@ const taskSelectFields = `id::text,scope_id::text,name,description,cron,provider
 	COALESCE(expert_id::text,''),COALESCE(expert_version_id::text,''),
 	COALESCE(expert_group_id::text,''),COALESCE(expert_group_version_id::text,''),
 	COALESCE(skill_id::text,''),COALESCE(skill_version_id::text,''),timeout_seconds,
-	retries,max_tool_calls,max_tokens,COALESCE(created_by::text,''),COALESCE(updated_by::text,''),revision,
+	retries,max_tool_calls,max_tokens,collaboration,COALESCE(created_by::text,''),COALESCE(updated_by::text,''),revision,
  ARRAY(SELECT scope_id FROM inspection_task_targets WHERE task_id=task.id AND scope_id IS NOT NULL ORDER BY scope_id),
  ARRAY(SELECT resource_id FROM inspection_task_targets WHERE task_id=task.id AND resource_id IS NOT NULL ORDER BY resource_id),
  ARRAY(SELECT application_id FROM inspection_task_targets WHERE task_id=task.id AND application_id IS NOT NULL ORDER BY application_id)`
@@ -67,6 +70,9 @@ func (s *store) UpdateTask(ctx context.Context, input Task, actorID string) (Tas
 }
 
 func (s *store) saveTask(ctx context.Context, input Task, actorID string, update bool) (Task, error) {
+	if input.Collaboration == 0 {
+		input.Collaboration = 2
+	}
 	if input.Labels == nil {
 		input.Labels = map[string]string{}
 	}
@@ -88,15 +94,15 @@ func (s *store) saveTask(ctx context.Context, input Task, actorID string, update
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var id string
-	query := `INSERT INTO inspection_tasks (scope_id,name,description,cron,status,labels,expert_id,expert_version_id,expert_group_id,expert_group_version_id,skill_id,skill_version_id,timeout_seconds,retries,max_tool_calls,max_tokens,created_by,updated_by,next_run_at,provider_id,model_name)
-		VALUES ($1::text,$2,$3,$4,$5,$6::jsonb,NULLIF($7,'')::text,NULLIF($8,'')::text,NULLIF($9,'')::text,NULLIF($10,'')::text,NULLIF($11,'')::text,NULLIF($12,'')::text,$13,$14,$15,$16,NULLIF($17,'')::text,NULLIF($17,'')::text,$18,$19,$20) RETURNING id::text,COALESCE(created_by::text,''),COALESCE(updated_by::text,''),revision`
+	query := `INSERT INTO inspection_tasks (scope_id,name,description,cron,status,labels,expert_id,expert_version_id,expert_group_id,expert_group_version_id,skill_id,skill_version_id,timeout_seconds,retries,max_tool_calls,max_tokens,created_by,updated_by,next_run_at,provider_id,model_name,collaboration)
+		VALUES ($1::text,$2,$3,$4,$5,$6::jsonb,NULLIF($7,'')::text,NULLIF($8,'')::text,NULLIF($9,'')::text,NULLIF($10,'')::text,NULLIF($11,'')::text,NULLIF($12,'')::text,$13,$14,$15,$16,NULLIF($17,'')::text,NULLIF($17,'')::text,$18,$19,$20,$21) RETURNING id::text,COALESCE(created_by::text,''),COALESCE(updated_by::text,''),revision`
 	if update {
-		query = `UPDATE inspection_tasks SET revision=revision+1,provider_id=$19,model_name=$20,name=$2,description=$3,cron=$4,status=$5,labels=$6::jsonb,expert_id=NULLIF($7,'')::text,expert_version_id=NULLIF($8,'')::text,expert_group_id=NULLIF($9,'')::text,expert_group_version_id=NULLIF($10,'')::text,skill_id=NULLIF($11,'')::text,skill_version_id=NULLIF($12,'')::text,timeout_seconds=$13,retries=$14,max_tool_calls=$15,max_tokens=$16,updated_by=NULLIF($17,'')::text,updated_at=now(),next_run_at=CASE WHEN status=$5 AND cron=$4 THEN next_run_at ELSE $18 END WHERE scope_id=$1::text AND id=$21::text AND revision=$22 AND deleted_at IS NULL RETURNING id::text,COALESCE(created_by::text,''),COALESCE(updated_by::text,''),revision`
+		query = `UPDATE inspection_tasks SET revision=revision+1,provider_id=$19,model_name=$20,collaboration=$21,name=$2,description=$3,cron=$4,status=$5,labels=$6::jsonb,expert_id=NULLIF($7,'')::text,expert_version_id=NULLIF($8,'')::text,expert_group_id=NULLIF($9,'')::text,expert_group_version_id=NULLIF($10,'')::text,skill_id=NULLIF($11,'')::text,skill_version_id=NULLIF($12,'')::text,timeout_seconds=$13,retries=$14,max_tool_calls=$15,max_tokens=$16,updated_by=NULLIF($17,'')::text,updated_at=now(),next_run_at=CASE WHEN status=$5 AND cron=$4 THEN next_run_at ELSE $18 END WHERE scope_id=$1::text AND id=$22::text AND revision=$23 AND deleted_at IS NULL RETURNING id::text,COALESCE(created_by::text,''),COALESCE(updated_by::text,''),revision`
 	}
 	args := []any{
 		input.ScopeID, input.Name, input.Description, input.Cron, input.Status, labels,
 		input.ExpertID, input.ExpertVersionID, input.ExpertGroupID, input.ExpertGroupVersionID, input.SkillID, input.SkillVersionID,
-		input.TimeoutSeconds, input.Retries, input.MaxToolCalls, input.MaxTokens, actorID, nextRunAt, input.ProviderID, input.ModelName}
+		input.TimeoutSeconds, input.Retries, input.MaxToolCalls, input.MaxTokens, actorID, nextRunAt, input.ProviderID, input.ModelName, input.Collaboration}
 	if update {
 		args = append(args, input.ID, input.Revision)
 	}
@@ -217,7 +223,7 @@ func (s *store) GetTask(ctx context.Context, scopeID, taskID string) (Task, erro
 
 func scanTask(row pgx.Row, extra ...any) (Task, error) {
 	var item Task
-	fields := []any{&item.ID, &item.ScopeID, &item.Name, &item.Description, &item.Cron, &item.ProviderID, &item.ModelName, &item.Status, &item.Labels, &item.ExpertID, &item.ExpertVersionID, &item.ExpertGroupID, &item.ExpertGroupVersionID, &item.SkillID, &item.SkillVersionID, &item.TimeoutSeconds, &item.Retries, &item.MaxToolCalls, &item.MaxTokens, &item.CreatedBy, &item.UpdatedBy, &item.Revision, &item.TargetScopeIDs, &item.TargetResourceIDs, &item.TargetApplicationIDs}
+	fields := []any{&item.ID, &item.ScopeID, &item.Name, &item.Description, &item.Cron, &item.ProviderID, &item.ModelName, &item.Status, &item.Labels, &item.ExpertID, &item.ExpertVersionID, &item.ExpertGroupID, &item.ExpertGroupVersionID, &item.SkillID, &item.SkillVersionID, &item.TimeoutSeconds, &item.Retries, &item.MaxToolCalls, &item.MaxTokens, &item.Collaboration, &item.CreatedBy, &item.UpdatedBy, &item.Revision, &item.TargetScopeIDs, &item.TargetResourceIDs, &item.TargetApplicationIDs}
 	if err := row.Scan(append(fields, extra...)...); err != nil {
 		return Task{}, err
 	}
@@ -247,6 +253,9 @@ func (s *store) SetTaskStatus(ctx context.Context, task Task, actor string) erro
 func errorCode(err error) string {
 	if err == nil {
 		return ""
+	}
+	if errors.Is(err, errBudgetExhausted) {
+		return "budget_exhausted"
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "timeout"

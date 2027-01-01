@@ -175,7 +175,7 @@ func (r *Runtime) activateSkillCandidates(ctx context.Context, request *Request,
 
 func (r *Runtime) resolveSkillCandidate(ctx context.Context, scopeID string, candidate skillCandidate) (ExecutionPlan, error) {
 	if candidate.source != "context" || candidate.skillID != "" {
-		plan, err := r.plans.ResolvePlan(ctx, scopeID, candidate.skillID, candidate.skillVersionID)
+		plan, err := r.capabilities().Skill(ctx, scopeID, candidate.skillID, candidate.skillVersionID)
 		if err != nil {
 			return ExecutionPlan{}, fmt.Errorf("resolve %s skill: %w", candidate.source, err)
 		}
@@ -197,6 +197,9 @@ func (r *Runtime) resolveSkillCandidate(ctx context.Context, scopeID string, can
 		return ExecutionPlan{}, errors.New("built-in skill version resolver is unavailable")
 	}
 	plan, err := versionResolver.ResolveBuiltinPlanVersion(ctx, scopeID, candidate.id, candidate.skillVersionID)
+	if err == nil && plan.SourceVersionID != candidate.skillVersionID {
+		return ExecutionPlan{}, ErrCapabilityVersion
+	}
 	if err != nil {
 		return ExecutionPlan{}, fmt.Errorf("resolve %s skill: %w", candidate.source, err)
 	}

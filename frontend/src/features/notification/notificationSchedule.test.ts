@@ -2,7 +2,6 @@ import { expect, it } from 'vitest';
 import {
   calendarDays,
   dateKey,
-  effectiveRanges,
   exceptionDraft,
   scheduleDraft,
   toggleDay,
@@ -15,14 +14,10 @@ import {
   toggleDate
 } from './notificationSchedule';
 
-it('uses the matcher precedence for legacy and multi-range rules', () => {
-  const legacy = {
-    active_start: '18:00',
-    active_end: '06:00',
-    active_ranges: []
-  };
-  expect(timeModeFor(effectiveRanges(legacy))).toBe('night');
-  const ranges = effectiveRanges({ ...legacy, active_ranges: presets.day });
+it('uses empty ranges for all day and recognizes a single preset', () => {
+  expect(timeModeFor([])).toBe('all');
+  expect(timeModeFor(presets.night)).toBe('night');
+  const ranges = presets.day;
   expect(timeModeFor(ranges)).toBe('day');
   expect(
     scheduleSummary(

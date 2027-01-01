@@ -102,7 +102,7 @@ func validateEvidenceOutput(ctx context.Context, request Request, result *Result
 	}
 	available := make(map[string]EvidenceReference, len(result.Evidence))
 	for _, item := range result.Evidence {
-		if item.Status != StatusSucceeded || item.Partial {
+		if !item.Complete() {
 			result.EvidenceIncomplete = true
 			continue
 		}

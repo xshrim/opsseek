@@ -19,7 +19,7 @@ import (
 	"opsseek/backend/authorization"
 	"opsseek/backend/engine"
 	"opsseek/backend/observability"
-	"opsseek/backend/resource"
+
 	"opsseek/backend/toolcatalog"
 )
 
@@ -43,7 +43,7 @@ type diagnosticScopeContextReader interface {
 }
 
 func (o *Orchestrator) WithSubagentLimits(maxTasks, concurrency int) *Orchestrator {
-	if maxTasks > 0 && maxTasks <= 128 {
+	if maxTasks > 0 && maxTasks <= engine.MaxInvestigationTasks {
 		o.maxSubagents = maxTasks
 	}
 	if concurrency > 0 && concurrency <= 16 {
@@ -179,7 +179,7 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) (runErr error)
 	}()
 	ctx = session.executionContext(ctx, owner)
 	// A lost worker can be reclaimed, but must not trigger unbounded model calls.
-	if session.activeRun.Attempt > 3 {
+	if session.activeRun.Attempt > maxRunAttempts {
 		o.fail(ctx, sessionID, "recovery_exhausted", errors.New("本轮诊断多次恢复失败，已停止重试。"))
 		return
 	}
@@ -193,7 +193,7 @@ func (o *Orchestrator) run(ctx context.Context, sessionID string) (runErr error)
 		authorized, authorizationErr := o.authorization.ExecutionContext(ctx, authorization.Subject{UserID: *session.ActorUserID}, authorization.DiagnosisStart, session.ScopeID)
 		if authorizationErr != nil {
 			if !errors.Is(authorizationErr, authorization.ErrForbidden) && !errors.Is(authorizationErr, authorization.ErrInvalidSubject) {
-				if session.activeRun.Attempt >= 3 {
+				if session.activeRun.Attempt >= maxRunAttempts {
 					o.fail(ctx, sessionID, "authorization_unavailable", errors.New("暂时无法核验执行授权，请稍后重试。"))
 					return
 				}
@@ -265,46 +265,26 @@ func (o *Orchestrator) finishDiagnosisExecutionFailure(
 	}
 	completion := events.result(result.Output, true)
 	completion.TargetStates = result.TargetStates
-	code := strings.TrimSpace(result.ErrorCode)
-	if code == "evidence_access" || code == "forbidden" || errors.Is(executeErr, authorization.ErrForbidden) {
+	stop := result.Interruption(ctx, executeErr)
+	completion.recoverPartial = stop.AllowPartial
+	if !stop.AllowPartial {
 		completion.Answer = ""
 		completion.Events = slices.DeleteFunc(completion.Events, func(event CreateEventInput) bool { return event.Type == "assistant.partial" })
-		completion.Status, completion.Code, completion.Message = StatusFailed, "evidence_access", "当前已无权读取采集结果"
-		o.commitFailure(ctx, sessionID, completion)
-		return true
 	}
-
-	completion.recoverPartial = code != "event_sink" && code != "evidence_storage" && code != "execution_queue_timeout"
-	message := strings.TrimSpace(result.ErrorMessage)
 	cause := executeErr
-	if message != "" {
+	if message := strings.TrimSpace(result.ErrorMessage); message != "" {
 		cause = errors.New(message)
 	}
-	if executeErr != nil {
-		if code == "" {
-			code = runnerErrorCode(executeErr)
+	completion.Code, completion.Status = stop.Code, StatusFailed
+	switch {
+	case stop.AccessDenied:
+		completion.Message = "当前已无权读取采集结果"
+	case stop.Timeout || stop.Cancelled:
+		if stop.Cancelled {
+			completion.Status = StatusCancelled
 		}
-	} else if result.Status == engine.StatusCancelled {
-		if code == "" {
-			code = "cancelled"
-		}
-	} else if code == "" {
-		code = "engine"
-	}
-
-	timedOut := code == "timeout" || code == "execution_queue_timeout" || errors.Is(ctx.Err(), context.DeadlineExceeded)
-	if timedOut && code != "execution_queue_timeout" {
-		code = "timeout"
-	}
-	completion.Code = code
-	if timedOut {
-		completion.Status = StatusFailed
-		completion.Message = o.cancelMessage(code, cause)
-	} else if result.Status == engine.StatusCancelled || errors.Is(ctx.Err(), context.Canceled) {
-		completion.Status = StatusCancelled
-		completion.Message = o.cancelMessage(code, cause)
-	} else {
-		completion.Status = StatusFailed
+		completion.Message = o.cancelMessage(stop.Code, cause)
+	default:
 		completion.Message = failureMessage(cause)
 	}
 	o.commitFailure(ctx, sessionID, completion)
@@ -318,6 +298,11 @@ func (o *Orchestrator) buildDiagnosisRequest(
 	targets []Target,
 	messages []Message,
 ) (request engine.Request, events *executionEventCoordinator, ready bool) {
+	remaining, ok := engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}.Remaining(run.priorUsage)
+	if !ok {
+		o.fail(ctx, session.ID, "budget_exhausted", errors.New("本轮诊断的模型或工具调用预算已用尽。"))
+		return engine.Request{}, nil, false
+	}
 	targetIDs := make([]string, 0, len(targets))
 	for _, target := range targets {
 		targetIDs = append(targetIDs, target.ResourceID)
@@ -353,11 +338,6 @@ func (o *Orchestrator) buildDiagnosisRequest(
 	effectiveExpertGroupID, effectiveExpertGroupVersionID := profile.expertGroupID, profile.expertGroupVersionID
 	resolvedExpert, resolvedExpertGroup := profile.resolvedExpert, profile.resolvedExpertGroup
 	registry := engine.NewTargetRegistry()
-	if len(targetIDs) > 0 || len(scopeTools) > 0 {
-		investigationTools, investigationInstruction := o.investigationTools(ctx, *session, run, registry, resolvedExpert, resolvedExpertGroup)
-		scopeTools = append(scopeTools, investigationTools...)
-		instruction += investigationInstruction
-	}
 	// IDs remain in Context for server-side resource resolution and authorization,
 	// but are deliberately absent from the model-facing input. Exposing them
 	// invites the model to mistake database identities for external locators.
@@ -421,9 +401,12 @@ func (o *Orchestrator) buildDiagnosisRequest(
 		}
 		return nil
 	})
-	request = engine.Request{ExecutionID: run.executionID("main"), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, Targets: registry, BindingOptions: applicationBindings(session.ApplicationContext), DynamicResources: true, TrackTargetStates: true}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: engine.Budget{MaxIterations: 100, MaxToolCalls: diagnosisMaxToolCalls, MaxTokens: 1000000, MaxOutputBytes: 64 << 10, Timeout: o.timeout, NoExecutionTimeout: o.timeout <= 0}, Stream: true, EventSink: func(event engine.Event) error { return events.Handle(ctx, event) }, EvidenceSink: func(evidenceCtx context.Context, observed engine.ToolObservation) (string, error) {
+	request = engine.Request{ExecutionID: run.executionID("main"), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, Targets: registry, BindingOptions: applicationBindings(session.ApplicationContext), DynamicResources: true, TrackTargetStates: true}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: remaining, Stream: true, EventSink: func(event engine.Event) error { return events.Handle(ctx, event) }, EvidenceSink: func(evidenceCtx context.Context, observed engine.ToolObservation) (string, error) {
 		return o.captureObservation(evidenceCtx, session.ID, run.ID, observed)
 	}, EvidenceAccess: o.canUseEvidence}
+	if o.resources != nil && (len(targetIDs) > 0 || len(scopeTools) > 0) {
+		request.Investigation = o.investigationPolicy(ctx, *session, run)
+	}
 	if hasApplicationContext {
 		request.Context.ToolCatalog = toolcatalog.ListObject
 		request.Context.InvestigateApplication = shouldInvestigateApplication(latestMessage.Content)
@@ -456,13 +439,7 @@ func (o *Orchestrator) completeDiagnosisReport(
 		evidenceIDs = []string{}
 	}
 	reportStatus := "succeeded"
-	for _, item := range result.Evidence {
-		if item.Status != engine.StatusSucceeded || item.Partial {
-			reportStatus = "warning"
-			break
-		}
-	}
-	if result.EvidenceIncomplete {
+	if result.AssessEvidence(nil).Incomplete {
 		reportStatus = "warning"
 	}
 	completion.Status = StatusSucceeded
@@ -624,37 +601,7 @@ func (o *Orchestrator) captureObservation(ctx context.Context, sessionID, runID 
 }
 
 func (o *Orchestrator) canUseEvidence(ctx context.Context, evidence []engine.EvidenceReference) map[string]bool {
-	permitted := make(map[string]bool, len(evidence))
-	ids := make([]string, 0, len(evidence))
-	idByEvidence := make(map[string]string, len(evidence))
-	for _, item := range evidence {
-		id := item.ResourceID
-		if item.KnowledgeBaseID != "" {
-			id = item.KnowledgeBaseID
-		}
-		if id == "" {
-			permitted[item.ID] = true
-			continue
-		}
-		idByEvidence[item.ID] = id
-		ids = append(ids, id)
-	}
-	if len(ids) == 0 || o.resources == nil {
-		return permitted
-	}
-	resources, err := o.resources.GetMetadataMany(ctx, ids)
-	if err != nil {
-		return permitted
-	}
-	resourcesByID := make(map[string]resource.Resource, len(resources))
-	for _, item := range resources {
-		resourcesByID[item.ID] = item
-	}
-	for evidenceID, resourceID := range idByEvidence {
-		item, exists := resourcesByID[resourceID]
-		permitted[evidenceID] = exists && item.Status != "disabled" && applicationResourceVisible(ctx, item.ScopeID, resourceID)
-	}
-	return permitted
+	return engine.EvidencePermissions(ctx, evidence, o.resources, func(scope, id string) bool { return applicationResourceVisible(ctx, scope, id) })
 }
 
 func (run Run) executionID(task string) string {
@@ -743,15 +690,6 @@ func dereference(value *string) string {
 		return ""
 	}
 	return *value
-}
-func runnerErrorCode(err error) string {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "timeout"
-	}
-	if errors.Is(err, context.Canceled) {
-		return "cancelled"
-	}
-	return "engine"
 }
 
 var sensitiveText = regexp.MustCompile(`(?i)(\b(?:bearer|token|password|secret|credential|api[_-]?key|authorization|private[_-]?key|client[_-]?secret|access[_-]?key)\b\s*(?:[:=]\s*))(?:bearer\s+)?[^\s,;]+`)

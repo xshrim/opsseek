@@ -245,29 +245,24 @@ func (s *PostgresStore) AppendEvent(ctx context.Context, event Event) error {
 	if err != nil {
 		return fmt.Errorf("encode Engine event payload: %w", err)
 	}
-	var terminal Status
-	switch event.Type {
-	case "execution.completed", "workflow.completed":
-		terminal = StatusSucceeded
-	case "execution.failed", "workflow.failed":
-		terminal = StatusFailed
-	case "execution.cancelled", "workflow.cancelled":
-		terminal = StatusCancelled
-	}
+	terminal := event.TerminalStatus()
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(context.WithoutCancel(ctx))
-	// Workflow adapters emit events directly, so register their execution before
-	// the first event as well as normal Runtime.Execute calls.
-	_, err = tx.Exec(ctx, `INSERT INTO engine_executions (execution_id, scope_id, actor_id, purpose, status)
-	VALUES ($1, $2, $3, 'event', 'running') ON CONFLICT (execution_id) DO NOTHING`, event.ExecutionID, event.ScopeID, event.ActorID)
-	if err != nil {
-		return err
-	}
+	// Normal executions already exist. Only direct workflow events may need registration.
 	var ownerScope, ownerActor string
-	if err = tx.QueryRow(ctx, `SELECT scope_id, actor_id FROM engine_executions WHERE execution_id=$1 FOR UPDATE`, event.ExecutionID).Scan(&ownerScope, &ownerActor); err != nil {
+	const ownerSQL = `SELECT scope_id, actor_id FROM engine_executions WHERE execution_id=$1 FOR UPDATE`
+	err = tx.QueryRow(ctx, ownerSQL, event.ExecutionID).Scan(&ownerScope, &ownerActor)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if _, err = tx.Exec(ctx, `INSERT INTO engine_executions (execution_id, scope_id, actor_id, purpose, status)
+   VALUES ($1,$2,$3,'event','running') ON CONFLICT (execution_id) DO NOTHING`, event.ExecutionID, event.ScopeID, event.ActorID); err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx, ownerSQL, event.ExecutionID).Scan(&ownerScope, &ownerActor)
+	}
+	if err != nil {
 		return err
 	}
 	if (event.ScopeID != "" && ownerScope != "" && event.ScopeID != ownerScope) ||

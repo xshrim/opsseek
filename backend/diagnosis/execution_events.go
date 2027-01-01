@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"time"
 
 	"opsseek/backend/engine"
 )
@@ -36,12 +37,19 @@ func (c *executionEventCoordinator) Handle(ctx context.Context, event engine.Eve
 	}
 
 	switch event.Type {
+	case "investigation.updated":
+		if event.Payload["completed_at"] != nil {
+			persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			return c.appendEvent(persist, event)
+		}
 	case "assistant.completed":
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.pendingAssistantComplete = &event
 		return nil
-	case "execution.completed", "execution.failed", "execution.cancelled":
+	}
+	if event.TerminalStatus() != "" {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.pendingTerminalEvents = append(c.pendingTerminalEvents, event)

@@ -45,6 +45,15 @@ func TestComposeRolesAndSharedEnvironment(t *testing.T) {
 			"OPSK_BASE_PATH": {}, "OPSK_LOG_FORMAT": {}, "OPSK_OTEL_ENDPOINT": {},
 		}
 		expected["OPSK_LISTEN_PORT"] = struct{}{}
+		if name == "scheduler" || name == "app" {
+			for key, defaultValue := range map[string]string{"MODE": "off", "HOUR_UTC": "19", "BATCH": "500", "DEBUG_DAYS": "7", "CREDENTIAL_DAYS": "30", "JOB_DAYS": "30"} {
+				key = "OPSK_HISTORY_" + key
+				expected[key] = struct{}{}
+				if environmentValue(svc.Environment, key) != "${"+key+":-"+defaultValue+"}" {
+					t.Errorf("%s has unexpected default for %s", name, key)
+				}
+			}
+		}
 		for key := range environmentKeys(svc.Environment) {
 			if _, ok := expected[key]; !ok {
 				t.Errorf("%s declares unexpected environment variable %s", name, key)

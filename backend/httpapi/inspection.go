@@ -57,6 +57,7 @@ type taskRequest struct {
 	Labels               map[string]string `json:"labels"`
 	TimeoutSeconds       int               `json:"timeout_seconds"`
 	Retries              int               `json:"retries"`
+	Collaboration        int               `json:"collaboration"`
 	MaxToolCalls         int               `json:"max_tool_calls"`
 	MaxTokens            int64             `json:"max_tokens"`
 }
@@ -84,11 +85,12 @@ func registerInspectionRoutes(router chi.Router, service inspectionService, audi
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-tasks", h.listTasks)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-summary", h.summary)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-events", h.listEvents)
-	router.With(guard(authorization.InspectionManage), h.notificationCapabilities(authorization.NotificationDeliveryRead)).Get("/inspection-events/{eventID}/notifications", h.eventNotifications)
+	router.With(guard(authorization.InspectionManage), h.notificationCapabilities(authorization.NotificationDeliveryRead, authorization.NotificationRetry)).Get("/inspection-events/{eventID}/notifications", h.eventNotifications)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-applications", h.listApplications)
 	router.With(guard(authorization.InspectionExecute)).Post("/inspection-tasks/{taskID}/runs", h.manualRun)
 	router.With(guard(authorization.InspectionManage)).Patch("/inspection-tasks/{taskID}/status", h.setTaskStatus)
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-runs", h.listRuns)
+	router.With(guard(authorization.InspectionManage), h.notificationCapabilities(authorization.NotificationDeliveryRead, authorization.NotificationRetry)).Post("/inspection-events/{eventID}/redispatch", h.redispatchNotification)
 	router.Get("/notification-access", h.notificationAccess)
 	router.With(guard(authorization.NotificationRetry), h.notificationCapabilities(authorization.NotificationDeliveryRead)).Post("/notification-deliveries/{deliveryID}/retry", h.retryNotification)
 	router.With(guard(authorization.NotificationRead)).Get("/notification-providers", h.listNotificationProviders)
@@ -192,7 +194,9 @@ func (h inspectionHandler) decodeTaskInput(w http.ResponseWriter, r *http.Reques
 	return h.taskInput(w, r, body)
 }
 
-func defaultTaskRequest() taskRequest { return taskRequest{TimeoutSeconds: 300, MaxToolCalls: 64} }
+func defaultTaskRequest() taskRequest {
+	return taskRequest{TimeoutSeconds: 300, MaxToolCalls: 64, Collaboration: 2}
+}
 
 func (h inspectionHandler) taskInput(w http.ResponseWriter, r *http.Request, body taskRequest) (inspection.Task, bool) {
 	if ((body.ProviderID != "" || body.ModelName != "") && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.ProviderUse)) ||
@@ -201,7 +205,11 @@ func (h inspectionHandler) taskInput(w http.ResponseWriter, r *http.Request, bod
 		(body.ExpertGroupID != "" && !requireScopedUse(w, r, h.authorization, body.ScopeID, authorization.ExpertGroupUse)) {
 		return inspection.Task{}, false
 	}
-	input := inspection.Task{ScopeID: body.ScopeID, Name: body.Name, Description: body.Description, Cron: body.Cron, Status: body.Status, TargetScopeIDs: body.TargetScopeIDs, TargetResourceIDs: body.TargetResourceIDs, TargetApplicationIDs: body.TargetApplicationIDs, Labels: body.Labels, SkillID: body.SkillID, ExpertID: body.ExpertID, ExpertGroupID: body.ExpertGroupID, TimeoutSeconds: body.TimeoutSeconds, Retries: body.Retries, MaxToolCalls: body.MaxToolCalls, MaxTokens: body.MaxTokens}
+	if body.Collaboration < 1 || body.Collaboration > 5 {
+		writeError(w, r, http.StatusBadRequest, "invalid_request", "协同倾向必须为 1 至 5 档")
+		return inspection.Task{}, false
+	}
+	input := inspection.Task{ScopeID: body.ScopeID, Name: body.Name, Description: body.Description, Cron: body.Cron, Status: body.Status, TargetScopeIDs: body.TargetScopeIDs, TargetResourceIDs: body.TargetResourceIDs, TargetApplicationIDs: body.TargetApplicationIDs, Labels: body.Labels, SkillID: body.SkillID, ExpertID: body.ExpertID, ExpertGroupID: body.ExpertGroupID, TimeoutSeconds: body.TimeoutSeconds, Retries: body.Retries, Collaboration: body.Collaboration, MaxToolCalls: body.MaxToolCalls, MaxTokens: body.MaxTokens}
 	input.ProviderID, input.ModelName = body.ProviderID, body.ModelName
 	return input, true
 }
@@ -265,7 +273,7 @@ func (h inspectionHandler) listRuns(w http.ResponseWriter, r *http.Request) {
 		cursorPtr = &cursor
 	}
 	params := r.URL.Query()
-	filter := inspection.RunFilter{TaskID: params.Get("task_id"), IDs: params["run_id"]}
+	filter := inspection.RunFilter{Summary: params.Get("view") == "summary", TaskID: params.Get("task_id"), IDs: params["run_id"]}
 	items, more, err := h.service.ListRunsPage(r.Context(), scopeID, filter, listRequest.Limit, cursorPtr)
 	if err != nil {
 		writeInspectionError(w, r, err)

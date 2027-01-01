@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"slices"
@@ -54,34 +55,10 @@ func (r *Runtime) WithExpertResolver(resolver ExpertResolver) *Runtime {
 
 // ResolveExpert lets business orchestrators select an authorized expert without executing it.
 func (r *Runtime) ResolveExpert(ctx context.Context, scopeID, expertID string) (Expert, error) {
-	if r.expertResolver == nil {
-		return Expert{}, errors.New("expert resolver is unavailable")
-	}
-	return r.expertResolver.Resolve(ctx, scopeID, expertID)
+	return r.capabilities().Expert(ctx, scopeID, expertID, "")
 }
-
-func (r *Runtime) ResolveExpertVersion(ctx context.Context, scopeID, expertID, versionID string) (Expert, error) {
-	resolver, ok := r.expertResolver.(ExpertVersionResolver)
-	if !ok {
-		return Expert{}, errors.New("expert version resolver is unavailable")
-	}
-	return resolver.ResolveVersion(ctx, scopeID, expertID, versionID)
-}
-
 func (r *Runtime) ResolveExpertGroup(ctx context.Context, scopeID, groupID string) (ExpertGroup, error) {
-	resolver, ok := r.expertResolver.(ExpertGroupResolver)
-	if !ok {
-		return ExpertGroup{}, errors.New("expert group resolver is unavailable")
-	}
-	return resolver.ResolveGroup(ctx, scopeID, groupID)
-}
-
-func (r *Runtime) ResolveExpertGroupVersion(ctx context.Context, scopeID, groupID, versionID string) (ExpertGroup, error) {
-	resolver, ok := r.expertResolver.(ExpertGroupVersionResolver)
-	if !ok {
-		return ExpertGroup{}, errors.New("expert group version resolver is unavailable")
-	}
-	return resolver.ResolveGroupVersion(ctx, scopeID, groupID, versionID)
+	return r.capabilities().Group(ctx, scopeID, groupID, "")
 }
 
 // WithPlanResolver attaches a side-effect-free source of execution plans.
@@ -136,6 +113,9 @@ func joinInstructions(parts ...string) string {
 	return strings.Join(sections, "\n\n")
 }
 
+// Clock resolution cannot distinguish simultaneous requests across workers.
+func newExecutionID() string { return "exec-" + rand.Text() }
+
 func (r *Runtime) Execute(parent context.Context, request Request) (result Result, err error) {
 	if err := request.Normalize(); err != nil {
 		return Result{}, err
@@ -147,7 +127,7 @@ func (r *Runtime) Execute(parent context.Context, request Request) (result Resul
 		parent = context.Background()
 	}
 	if request.ExecutionID == "" {
-		request.ExecutionID = fmt.Sprintf("exec-%d", time.Now().UnixNano())
+		request.ExecutionID = newExecutionID()
 	}
 	traceCtx, executionTrace := observability.StartExecution(parent, string(request.Purpose),
 		attribute.String("opsseek.execution.id", request.ExecutionID),
@@ -209,6 +189,7 @@ func (r *Runtime) Execute(parent context.Context, request Request) (result Resul
 	stopCancellationWatch := r.watchExecutionCancellation(request.ExecutionID, cancel)
 	defer stopCancellationWatch()
 
+	originalEvidenceSink := request.EvidenceSink
 	lifecycle := newExecutionLifecycle(ctx, r, &request)
 	lifecycle.trace = executionTrace
 	ctx = lifecycle.ctx
@@ -260,6 +241,11 @@ func (r *Runtime) Execute(parent context.Context, request Request) (result Resul
 	if closeContext != nil {
 		defer closeContext()
 	}
+	dispatcher := investigationDispatcher{runtime: r, parent: request, evidenceSink: originalEvidenceSink}
+	if tools, instruction := dispatcher.tools(); instruction != "" {
+		request.InternalTools = append(request.InternalTools, tools...)
+		request.Instruction = joinInstructions(request.Instruction, instruction)
+	}
 	if len(request.InternalTools) > 0 {
 		request.Requirements.Capabilities = append(request.Requirements.Capabilities, "tool_calling")
 	}
@@ -270,6 +256,9 @@ func (r *Runtime) Execute(parent context.Context, request Request) (result Resul
 	}
 	result, err = r.executeAgentAndFinalize(stageCtx, request, lifecycle, sink)
 	endStage(err)
+	dispatcher.mu.Lock()
+	result.Investigations = slices.Clone(dispatcher.usage)
+	dispatcher.mu.Unlock()
 	return result, err
 }
 
@@ -391,7 +380,7 @@ func (r *Runtime) resolveExecutionCapabilities(ctx context.Context, request *Req
 			return failedRuntimeResult(*request, sink, "plan_unavailable", "execution plan resolver is unavailable")
 		}
 		started := time.Now()
-		plan, planErr := r.plans.ResolvePlan(ctx, request.ScopeID, request.SkillID, request.SkillVersionID)
+		plan, planErr := r.capabilities().Skill(ctx, request.ScopeID, request.SkillID, request.SkillVersionID)
 		if planErr != nil {
 			return failedRuntimeError(*request, sink, "plan_resolution", planErr)
 		}
@@ -409,28 +398,18 @@ func (r *Runtime) resolveExecutionCapabilities(ctx context.Context, request *Req
 		}
 	}
 	started := time.Now()
+	if p := request.ResolvedExpert; p != nil && (request.ExpertID != "" || request.ExpertVersionID != "") && !matchesVersion(request.ExpertID, request.ExpertVersionID, p.ExpertID, p.ExpertVersionID) {
+		return failedRuntimeError(*request, sink, "expert_resolution", ErrCapabilityVersion)
+	}
 	if request.ExpertID != "" && request.ResolvedExpert == nil {
 		if r.expertResolver == nil {
 			result := Result{ExecutionID: request.ExecutionID, Status: StatusFailed, ErrorCode: "expert_unavailable", ErrorMessage: "expert resolver is unavailable"}
 			_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
 			return result, errors.New(result.ErrorMessage)
 		}
-		var profile Expert
-		var profileErr error
-		if request.ExpertVersionID != "" {
-			resolver, ok := r.expertResolver.(ExpertVersionResolver)
-			if !ok {
-				return failedRuntimeResult(*request, sink, "expert_version_unavailable", "expert version resolver is unavailable")
-			}
-			profile, profileErr = resolver.ResolveVersion(ctx, request.ScopeID, request.ExpertID, request.ExpertVersionID)
-		} else {
-			profile, profileErr = r.expertResolver.Resolve(ctx, request.ScopeID, request.ExpertID)
-		}
+		profile, profileErr := r.capabilities().Expert(ctx, request.ScopeID, request.ExpertID, request.ExpertVersionID)
 		if profileErr != nil {
-			message := publicError(profileErr)
-			result := Result{ExecutionID: request.ExecutionID, Status: StatusFailed, ErrorCode: "expert_resolution", ErrorMessage: message}
-			_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
-			return result, profileErr
+			return failedRuntimeError(*request, sink, "expert_resolution", profileErr)
 		}
 		request.ResolvedExpert = &profile
 	}
@@ -440,22 +419,11 @@ func (r *Runtime) resolveExecutionCapabilities(ctx context.Context, request *Req
 		}
 	}
 	started = time.Now()
+	if g := request.ResolvedExpertGroup; g != nil && (request.ExpertGroupID != "" || request.ExpertGroupVersionID != "") && !g.matchesVersion(request.ExpertGroupID, request.ExpertGroupVersionID) {
+		return failedRuntimeError(*request, sink, "expert_group_resolution", ErrCapabilityVersion)
+	}
 	if request.ExpertGroupID != "" && request.ResolvedExpertGroup == nil {
-		resolver, ok := r.expertResolver.(ExpertGroupResolver)
-		if !ok {
-			return failedRuntimeResult(*request, sink, "expert_group_unavailable", "expert group resolver is unavailable")
-		}
-		var group ExpertGroup
-		var groupErr error
-		if request.ExpertGroupVersionID != "" {
-			versionResolver, ok := r.expertResolver.(ExpertGroupVersionResolver)
-			if !ok {
-				return failedRuntimeResult(*request, sink, "expert_group_version_unavailable", "expert group version resolver is unavailable")
-			}
-			group, groupErr = versionResolver.ResolveGroupVersion(ctx, request.ScopeID, request.ExpertGroupID, request.ExpertGroupVersionID)
-		} else {
-			group, groupErr = resolver.ResolveGroup(ctx, request.ScopeID, request.ExpertGroupID)
-		}
+		group, groupErr := r.capabilities().Group(ctx, request.ScopeID, request.ExpertGroupID, request.ExpertGroupVersionID)
 		if groupErr != nil {
 			return failedRuntimeError(*request, sink, "expert_group_resolution", groupErr)
 		}
@@ -488,7 +456,7 @@ func (r *Runtime) resolveExecutionCapabilities(ctx context.Context, request *Req
 			}
 			for _, binding := range bindings {
 				started := time.Now()
-				skillPlan, skillErr := r.plans.ResolvePlan(ctx, request.ScopeID, binding.SkillID, binding.SkillVersionID)
+				skillPlan, skillErr := r.capabilities().Skill(ctx, request.ScopeID, binding.SkillID, binding.SkillVersionID)
 				if skillErr != nil {
 					return failedRuntimeError(*request, sink, "skill_resolution", skillErr)
 				}
@@ -509,25 +477,6 @@ func executionContext(parent context.Context, budget Budget) (context.Context, c
 		return context.WithCancel(parent)
 	}
 	return context.WithTimeout(parent, budget.Timeout)
-}
-
-func intersectResourceIDs(requested, allowed []string) []string {
-	if len(allowed) == 0 {
-		return []string{}
-	}
-	allowedSet := make(map[string]struct{}, len(allowed))
-	for _, id := range allowed {
-		if id = strings.TrimSpace(id); id != "" {
-			allowedSet[id] = struct{}{}
-		}
-	}
-	result := make([]string, 0, len(requested))
-	for _, id := range requested {
-		if _, ok := allowedSet[id]; ok {
-			result = append(result, id)
-		}
-	}
-	return result
 }
 
 func resourceKindMatches(expected, actual string) bool {

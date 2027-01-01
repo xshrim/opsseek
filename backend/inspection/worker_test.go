@@ -5,6 +5,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type timeoutStore struct {
@@ -174,5 +176,47 @@ func TestMergeExecutionAttemptPreservesAccumulatedRunState(t *testing.T) {
 	}
 	if merged.ToolCallCount != 5 || merged.TotalTokens != 200 || len(merged.ExecutionIDs) != 1 || len(merged.EvidenceIDs) != 1 {
 		t.Fatalf("merged execution totals and references = %+v", merged)
+	}
+}
+
+func TestRemainingRunBudget(t *testing.T) {
+	task := Task{MaxToolCalls: 10, MaxTokens: 5000}
+	if err := remainingBudget(&task, Run{ToolCallCount: 4, TotalTokens: 1200}); err != nil || task.MaxToolCalls != 6 || task.MaxTokens != 3800 {
+		t.Fatalf("remaining budget %+v: %v", task, err)
+	}
+	for _, run := range []Run{{ToolCallCount: 6}, {TotalTokens: 3801}} {
+		next := task
+		if remainingBudget(&next, run) != errBudgetExhausted {
+			t.Fatal("exhausted run fell back to defaults")
+		}
+	}
+}
+
+type completionRetryStore struct {
+	completedTargetsStore
+	writes int
+}
+
+func (s *completionRetryStore) CompleteRun(_ context.Context, _ Job, result ExecutionResult, runErr error) error {
+	s.writes++
+	if s.writes == 1 {
+		return &pgconn.PgError{Code: "40001"}
+	}
+	s.completed = result
+	return runErr
+}
+
+type countingRunner struct{ calls int }
+
+func (r *countingRunner) Run(context.Context, Run, Task, []string) (ExecutionResult, error) {
+	r.calls++
+	return ExecutionResult{Content: "保留本次报告"}, nil
+}
+func TestCompletionRetryDoesNotRepeatModel(t *testing.T) {
+	s := &completionRetryStore{}
+	runner := &countingRunner{}
+	ok, err := NewWorker(s, runner, "worker", time.Minute).Process(t.Context(), "job")
+	if err != nil || !ok || runner.calls != 1 || s.writes != 2 || s.completed.Content != "保留本次报告" {
+		t.Fatalf("retry repeated work: %+v %v %v", s, runner, err)
 	}
 }

@@ -34,6 +34,7 @@ import (
 	"opsseek/backend/organization"
 	repositorysvc "opsseek/backend/repository"
 	"opsseek/backend/resource"
+	"opsseek/backend/retention"
 	"opsseek/backend/secret"
 	"opsseek/backend/skill"
 	skillbuiltin "opsseek/backend/skill/builtin"
@@ -125,6 +126,19 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 	sources := taskSources()
 	loops.start(ctx, "task-publisher", time.Second, 10*time.Second, false, func(c context.Context) (bool, error) { return publishTasks(c, pool, queue, sources) })
 	if cfg.HasRole("scheduler") {
+		if cfg.HistoryMode == "preview" || cfg.HistoryMode == "apply" {
+			policy := retention.Policy{Mode: cfg.HistoryMode, Batch: cfg.HistoryBatch, DebugDays: cfg.HistoryDebugDays, CredentialDays: cfg.HistoryCredentialDays, JobDays: cfg.HistoryJobDays}
+			loops.start(ctx, "history-retention", 5*time.Minute, 35*time.Second, false, func(c context.Context) (bool, error) {
+				if time.Now().UTC().Hour() != cfg.HistoryHour {
+					return false, nil
+				}
+				summary, err := retention.Run(c, pool, policy)
+				if summary != nil {
+					logger.Info("history retention completed", "mode", policy.Mode, "summary", summary)
+				}
+				return summary != nil, err
+			})
+		}
 		loops.start(ctx, "scheduler", cfg.InspectionScheduleInterval, time.Minute, false, func(c context.Context) (bool, error) {
 			count, err := inspectionStore.ScheduleDue(c, time.Now())
 			if count > 0 {
@@ -274,6 +288,7 @@ func Run(parent context.Context, logger *slog.Logger, cfg config.Config) (runErr
 	worker := inspection.NewWorker(inspectionStore, inspectionRunner{engine: engineRuntime, resources: resourceService, applications: applicationService, access: authorizationService}, owner, cfg.InspectionLeaseDuration, engineRuntime)
 	if cfg.HasRole("worker") {
 		kinds = append(kinds, "inspection")
+		loops.start(ctx, "notification-dispatch", time.Second, 30*time.Second, true, inspectionStore.DispatchNotification)
 		notifier := inspection.NewNotificationWorker(inspectionStore, credentialEncryptor, inspection.NotifySender{}, owner+":notification", cfg.InspectionLeaseDuration)
 		loops.start(ctx, "notification", cfg.MQPollInterval, 0, true, func(c context.Context) (bool, error) {
 			return dispatchOnce(c, queue, []string{"notification"}, nil, func(c context.Context, t taskqueue.Task) error {

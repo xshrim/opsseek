@@ -13,12 +13,12 @@ const purposeArgument = "_purpose"
 
 // ADK finishes the model turn before dispatching its parallel tool calls.
 // Keep display metadata local to that turn, keyed by call ID, not tool name.
-type diagnosisToolPurposes struct {
+type toolPurposes struct {
 	declared map[string]bool
 	byCall   map[string]string
 }
 
-func (p *diagnosisToolPurposes) declare(_ agent.Context, req *model.LLMRequest) (*model.LLMResponse, error) {
+func (p *toolPurposes) declare(_ agent.Context, req *model.LLMRequest) (*model.LLMResponse, error) {
 	p.declared = make(map[string]bool)
 	p.byCall = make(map[string]string)
 	if req == nil || req.Config == nil {
@@ -51,7 +51,7 @@ func (p *diagnosisToolPurposes) declare(_ agent.Context, req *model.LLMRequest) 
 	return nil, nil
 }
 
-func (p *diagnosisToolPurposes) extract(_ agent.Context, resp *model.LLMResponse, err error) (*model.LLMResponse, error) {
+func (p *toolPurposes) extract(_ agent.Context, resp *model.LLMResponse, err error) (*model.LLMResponse, error) {
 	if err != nil || resp == nil || resp.Content == nil {
 		return nil, nil
 	}
@@ -73,7 +73,7 @@ func (p *diagnosisToolPurposes) extract(_ agent.Context, resp *model.LLMResponse
 	return nil, nil
 }
 
-func (p *diagnosisToolPurposes) withPurpose(sink EventSink) EventSink {
+func (p *toolPurposes) withPurpose(sink EventSink) EventSink {
 	return func(event Event) error {
 		switch event.Type {
 		case "tool.requested", "tool.started", "knowledge.requested", "knowledge.started":

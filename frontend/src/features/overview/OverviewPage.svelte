@@ -193,7 +193,7 @@
     activityLoading = true;
     const [sessions, runs] = await Promise.allSettled([
       api.diagnosisSessions(currentScopeId),
-      api.inspectionRuns(currentScopeId)
+      api.inspectionRuns(currentScopeId, { summary: true })
     ]);
     if (version !== requestVersion) return;
     diagnosisSessions = sessions.status === 'fulfilled' ? sessions.value : [];

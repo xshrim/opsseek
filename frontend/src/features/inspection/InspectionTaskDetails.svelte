@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { collaborationOption } from '../../lib/collaboration';
   import TagList from '../../components/TagList.svelte';
   import type { InspectionTask } from '../../lib/api';
   import { labelEntries } from './inspectionTargets';
@@ -51,6 +52,13 @@
   <div class="inspection-task-detail">
     <span>使用专家（组）</span>
     <strong>{task.expert_id || task.expert_group_id || '未配置'}</strong>
+  </div>
+  <div class="inspection-task-detail">
+    <span>协同倾向</span><strong
+      >{task.expert_group_id
+        ? collaborationOption(task.collaboration).label
+        : '未使用专家组'}</strong
+    >
   </div>
   <div class="inspection-task-detail">
     <span>执行预算</span>

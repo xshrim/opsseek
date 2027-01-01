@@ -5,6 +5,7 @@
     RefreshCw,
     CheckCircle2,
     AlertCircle,
+    UsersRound,
     Wrench,
     BookOpen,
     ChevronRight,
@@ -60,6 +61,7 @@
   function stateLabel(type: string) {
     if (type.endsWith('.completed')) return '已完成';
     if (type.endsWith('.failed')) return '失败';
+    if (type.endsWith('.cancelled')) return '已取消';
     if (type.endsWith('.interrupted')) return '未完成';
     return '执行中';
   }
@@ -224,6 +226,7 @@
           {:else}
             {@const model = step.type.startsWith('model.')}
             {@const knowledge = step.type.startsWith('knowledge.')}
+            {@const delegated = step.type.startsWith('investigation.')}
             <details
               class="debug-step"
               on:toggle={(e) => {
@@ -232,15 +235,19 @@
             >
               <summary>
                 <ChevronRight size={13} class="chevron" />
-                {#if model}<Bot size={15} />{:else if knowledge}<BookOpen
+                {#if delegated}<UsersRound size={15} />{:else if model}<Bot
+                    size={15}
+                  />{:else if knowledge}<BookOpen size={14} />{:else}<Wrench
                     size={14}
-                  />{:else}<Wrench size={14} />{/if}
+                  />{/if}
                 <span class="action"
                   >{model
                     ? '模型分析'
-                    : knowledge
-                      ? '检索知识'
-                      : '调用工具'}</span
+                    : delegated
+                      ? '专家委派'
+                      : knowledge
+                        ? '检索知识'
+                        : '调用工具'}</span
                 >
                 <span
                   class="purpose"

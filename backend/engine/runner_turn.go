@@ -16,6 +16,7 @@ type modelTurnState struct {
 	text            strings.Builder
 	partialText     strings.Builder
 	streamText      strings.Builder
+	callBytes       int
 	hasFunctionCall bool
 	toolNames       []string
 }
@@ -24,6 +25,7 @@ func (s *modelTurnState) begin() {
 	s.text.Reset()
 	s.partialText.Reset()
 	s.streamText.Reset()
+	s.callBytes = 0
 	s.hasFunctionCall = false
 	s.toolNames = s.toolNames[:0]
 	s.usage = nil
@@ -74,7 +76,7 @@ func (s *modelTurnState) addText(text string, partial, thought bool, sink EventS
 }
 
 func (s *modelTurnState) observeUsage(metadata *genai.GenerateContentResponseUsageMetadata, partial bool) {
-	if metadata == nil {
+	if metadata == nil || (metadata.TotalTokenCount <= 0 && metadata.PromptTokenCount <= 0 && metadata.CandidatesTokenCount <= 0) {
 		return
 	}
 	if !partial {

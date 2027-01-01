@@ -15,7 +15,7 @@ func TestDiagnosisPurposeIsOnlyModelMetadata(t *testing.T) {
 	search := &genai.FunctionDeclaration{Name: "search", ParametersJsonSchema: original}
 	custom := &genai.FunctionDeclaration{Name: "custom", ParametersJsonSchema: business}
 	req := &model.LLMRequest{Config: &genai.GenerateContentConfig{Tools: []*genai.Tool{{FunctionDeclarations: []*genai.FunctionDeclaration{search, custom}}}}}
-	var p diagnosisToolPurposes
+	var p toolPurposes
 	p.declare(nil, req)
 	decl := search.ParametersJsonSchema.(*jsonschema.Schema)
 	if decl.Properties["_purpose"] == nil || len(decl.Required) != 1 || decl.Required[0] != "query" || original.Properties["_purpose"] != nil || custom.ParametersJsonSchema != business {

@@ -51,7 +51,7 @@ func TestRuleActiveCalendarUsesRuntimeLocalDate(t *testing.T) {
 
 func TestRuleActiveWindowSupportsCrossMidnight(t *testing.T) {
 	location := time.FixedZone("UTC+8", 8*60*60)
-	rule := NotificationRule{ActiveDays: []string{"everyday"}, ActiveStart: "22:00", ActiveEnd: "06:00"}
+	rule := NotificationRule{ActiveDays: []string{"everyday"}, ActiveRanges: []NotificationTimeRange{{Start: "22:00", End: "06:00"}}}
 	if !ruleIsActiveAtLocation(rule, time.Date(2026, 1, 1, 15, 0, 0, 0, time.UTC), location) || !ruleIsActiveAtLocation(rule, time.Date(2026, 1, 1, 21, 0, 0, 0, time.UTC), location) || ruleIsActiveAtLocation(rule, time.Date(2026, 1, 1, 4, 0, 0, 0, time.UTC), location) {
 		t.Fatal("cross-midnight active window mismatch")
 	}
@@ -106,7 +106,7 @@ func TestEventTemplateFields(t *testing.T) {
 			t.Fatal(v)
 		}
 	}
-	subject, body, err := renderNotificationTemplate(NotificationTarget{SubjectTemplate: "{{ .task }} {{.level}} {{.uid}} {{.actor}}", BodyTemplate: "{{.content}} {{.labels}} {{.unchecked}}", BodyFormat: "html"}, templateData(event, event.fields()))
+	subject, body, err := (&store{}).renderNotificationTemplate(NotificationTarget{SubjectTemplate: "{{ .task }} {{.level}} {{.uid}} {{.actor}}", BodyTemplate: "{{.content}} {{.labels}} {{.unchecked}}", BodyFormat: "html"}, templateData(event, event.fields()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestDurationComparison(t *testing.T) {
 	}
 }
 func TestSpecificNightAndTargetResolution(t *testing.T) {
-	r := NotificationRule{ActiveDays: []string{"specific_date"}, ActiveDates: []string{"2026-12-30"}, ActiveStart: "22:00", ActiveEnd: "02:00"}
+	r := NotificationRule{ActiveDays: []string{"specific_date"}, ActiveDates: []string{"2026-12-30"}, ActiveRanges: []NotificationTimeRange{{Start: "22:00", End: "02:00"}}}
 	for _, d := range []int{30, 31} {
 		if ruleIsActiveAtLocation(r, time.Date(2026, 12, d, 1, 0, 0, 0, time.UTC), time.UTC) != (d == 31) {
 			t.Fatal(d)
@@ -143,4 +143,8 @@ func TestSpecificNightAndTargetResolution(t *testing.T) {
 	if len(v) != 2 || len(missing) != 1 {
 		t.Fatal(v, missing)
 	}
+}
+
+func ruleIsActiveAtLocation(rule NotificationRule, now time.Time, location *time.Location) bool {
+	return ruleScheduleReason(rule, now, location) == ""
 }

@@ -16,7 +16,26 @@
   ] as typeof lucideIcons.AArrowDown;
 </script>
 
-{#if value.startsWith('data:image/')}
+{#if /^signal:[1-5]$/.test(value)}
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    aria-hidden="true"
+  >
+    {#each [1, 2, 3, 4, 5] as bar}
+      <rect
+        x={1 + (bar - 1) * 4.75}
+        y={21 - bar * 3.7}
+        width="3"
+        height={bar * 3.7}
+        rx="1.25"
+        opacity={bar <= Number(value.slice(-1)) ? 1 : 0.2}
+      />
+    {/each}
+  </svg>
+{:else if value.startsWith('data:image/')}
   <img src={value} alt="" width={size} height={size} />
 {:else if iconifyIcon}
   <span class="iconify-icon" aria-hidden="true">

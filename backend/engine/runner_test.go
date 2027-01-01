@@ -391,7 +391,7 @@ func TestAgentRunnerDynamicallyAddsNativeResourceToolsBetweenSteps(t *testing.T)
 	result, err := runtime.Execute(t.Context(), Request{
 		ExecutionID: "dynamic-tools", ActorID: "actor-1", ScopeID: "scope-1", Task: "inspect",
 		Context: ContextRequest{ResourceIDs: []string{"resource-1"}, DynamicResources: true},
-		Budget:  Budget{MaxIterations: 4, MaxToolCalls: 1, MaxTokens: 2000, MaxOutputBytes: 4096},
+		Budget:  Budget{MaxIterations: 4, MaxToolCalls: 1, MaxTokens: 20000, MaxOutputBytes: 4096},
 		EventSink: func(event Event) error {
 			if event.Payload["tool"] != "load_resource_context" || (event.Type != "tool.requested" && event.Type != "tool.started") {
 				return nil
@@ -438,7 +438,7 @@ func TestAgentLoadsToolsForResourceDiscoveredByScopeQuery(t *testing.T) {
 	}
 	result, err := runtime.Execute(t.Context(), Request{ScopeID: item.ScopeID, ActorID: "operator", Task: "inspect",
 		Context: ContextRequest{DynamicResources: true}, InternalTools: []Tool{scopeTool},
-		Budget: Budget{MaxIterations: 5, MaxToolCalls: 5, MaxTokens: 3000},
+		Budget: Budget{MaxIterations: 5, MaxToolCalls: 5, MaxTokens: 20000},
 	})
 	if err != nil || result.Output != "动态工具调用完成" || modelClient.turns != 4 {
 		t.Fatalf("discovery result=%+v model calls=%d err=%v", result, modelClient.turns, err)
@@ -491,7 +491,7 @@ func TestAgentRunnerRunsInternalDelegationWithoutResourceGateway(t *testing.T) {
 			events = append(events, event)
 			return nil
 		},
-		InternalTools: []Tool{ToolFunc{Def: ToolDefinition{Name: "delegate_postgres", Source: "diagnosis-investigation", ReadOnly: true}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
+		InternalTools: []Tool{ToolFunc{Def: ToolDefinition{Name: "delegate_postgres", Source: "engine-investigation", ReadOnly: true}, Fn: func(context.Context, map[string]any) (ToolResult, error) {
 			invoked.Add(1)
 			return ToolResult{Output: map[string]any{"status": "succeeded", "report": "database healthy"}}, nil
 		}}},
@@ -510,7 +510,7 @@ func TestAgentRunnerRunsInternalDelegationWithoutResourceGateway(t *testing.T) {
 }
 
 func TestAllowedInternalToolSource(t *testing.T) {
-	for _, source := range []string{"diagnosis-investigation", "diagnosis-scope"} {
+	for _, source := range []string{"engine-investigation", "diagnosis-scope"} {
 		if !allowedInternalToolSource(source) {
 			t.Fatalf("internal source %q should be allowed", source)
 		}
@@ -880,7 +880,7 @@ func TestAgentRunnerExecutesIndependentToolCallsInParallel(t *testing.T) {
 	var events []Event
 	result, err := runner.RunStream(context.Background(), Request{
 		ExecutionID: "exec-parallel", ActorID: "actor-1", ScopeID: "scope-1", Task: "collect independent facts", Purpose: PurposeDiagnosis,
-		Budget:          Budget{MaxIterations: 3, MaxToolCalls: 4, MaxTokens: 1000, MaxOutputBytes: 4096, Timeout: 2 * time.Second},
+		Budget:          Budget{MaxIterations: 3, MaxToolCalls: 4, MaxTokens: 20000, MaxOutputBytes: 4096, Timeout: 2 * time.Second},
 		ResolvedContext: &ResolvedContext{implementations: bindings, Tools: []ToolDefinition{{Name: "lookup_one", Source: "test", ResourceID: "resource-1"}, {Name: "lookup_two", Source: "test", ResourceID: "resource-1"}}},
 		ToolGateway:     NewPolicyGateway(nil, time.Second, 4096, 4),
 	}, func(event Event) error {
@@ -1161,7 +1161,7 @@ func TestAgentRunnerContinuesAfterToolFailure(t *testing.T) {
 	})
 	result, err := runner.RunStream(context.Background(), Request{
 		ExecutionID: "exec-correction", ActorID: "actor-1", ScopeID: "scope-1", Task: "diagnose", Stream: true,
-		Budget:          Budget{MaxIterations: 5, MaxToolCalls: 5, MaxTokens: 1000, MaxOutputBytes: 4096},
+		Budget:          Budget{MaxIterations: 5, MaxToolCalls: 5, MaxTokens: 20000, MaxOutputBytes: 4096},
 		ResolvedContext: &ResolvedContext{implementations: bindings, Tools: []ToolDefinition{{Name: "failing_lookup", Source: "test", ResourceID: "resource-1"}, {Name: "fallback_lookup", Source: "test", ResourceID: "resource-1"}}},
 		ToolGateway:     gateway,
 	}, func(event Event) error { events = append(events, event); return nil })
@@ -1470,8 +1470,9 @@ func TestRetryingModelStopsWaitingWhenExecutionIsCancelled(t *testing.T) {
 }
 
 type retryAnswerModel struct {
-	mu    sync.Mutex
-	calls int
+	finalUsage *genai.GenerateContentResponseUsageMetadata
+	mu         sync.Mutex
+	calls      int
 }
 
 func (m *retryAnswerModel) Name() string { return "retry-answer-model" }
@@ -1482,22 +1483,35 @@ func (m *retryAnswerModel) GenerateContent(context.Context, *model.LLMRequest, b
 		call := m.calls
 		m.mu.Unlock()
 		if call == 1 {
-			yield(&model.LLMResponse{Content: &genai.Content{Role: genai.RoleModel}}, nil)
+			yield(&model.LLMResponse{Partial: true, UsageMetadata: &genai.GenerateContentResponseUsageMetadata{TotalTokenCount: 3}}, nil)
+			yield(&model.LLMResponse{UsageMetadata: &genai.GenerateContentResponseUsageMetadata{TotalTokenCount: 7}, Content: &genai.Content{Role: genai.RoleModel}}, nil)
 			return
 		}
-		yield(&model.LLMResponse{Content: genai.NewContentFromText("重试成功", genai.RoleModel)}, nil)
+		yield(&model.LLMResponse{Content: genai.NewContentFromText("重试成功", genai.RoleModel), UsageMetadata: m.finalUsage}, nil)
+	}
+}
+
+func TestBilledEmptyResponseStopsRetryAtBudget(t *testing.T) {
+	client := &retryAnswerModel{}
+	runner := NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
+		return ModelBuildResult{Client: client, Capabilities: []string{"text"}}, nil
+	})
+	result, err := runner.Run(t.Context(), Request{ActorID: "actor", ScopeID: "scope", Task: "answer", Budget: Budget{MaxTokens: 7}})
+	if err == nil || result.ErrorCode != "token_budget" || result.TotalTokens != 7 || client.calls != 1 {
+		t.Fatalf("retry exceeded budget: %+v calls=%d err=%v", result, client.calls, err)
 	}
 }
 
 func TestAgentRunnerRetriesEmptyModelTurn(t *testing.T) {
-	client := &retryAnswerModel{}
+	client := &retryAnswerModel{finalUsage: &genai.GenerateContentResponseUsageMetadata{TotalTokenCount: 11}}
 	var events []Event
 	runner := NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
 		return ModelBuildResult{Client: client, Capabilities: []string{"text", "stream"}}, nil
 	})
-	result, err := runner.RunStream(context.Background(), Request{
+	ctx := WithExecutionBudget(t.Context(), Budget{MaxTokens: 20000})
+	result, err := runner.RunStream(ctx, Request{
 		ExecutionID: "exec-empty-retry", ActorID: "actor-1", ScopeID: "scope-1", Task: "answer",
-		Budget: Budget{MaxIterations: 1, MaxTokens: 100, MaxOutputBytes: 4096},
+		Budget: Budget{MaxIterations: 1, MaxTokens: 20000, MaxOutputBytes: 4096},
 	}, func(event Event) error {
 		events = append(events, event)
 		return nil
@@ -1508,8 +1522,14 @@ func TestAgentRunnerRetriesEmptyModelTurn(t *testing.T) {
 	if client.calls != 2 {
 		t.Fatalf("model calls = %d, want 2", client.calls)
 	}
+	if result.TotalTokens != 18 || executionBudgetFromContext(ctx).tokens.Load() != 18 || executionBudgetFromContext(ctx).reservedTokens.Load() != 0 {
+		t.Fatalf("billed empty response: %d", result.TotalTokens)
+	}
 	var retried bool
 	for _, event := range events {
+		if event.Type == "model.completed" && event.Payload["total_tokens"] != int64(18) {
+			t.Fatalf("completed usage: %v", event)
+		}
 		if event.Type == "assistant.progress" && event.Payload["kind"] == "model_retry" {
 			retried = true
 		}
@@ -1657,7 +1677,7 @@ func TestAgentRunnerRedactsReturnedAnswer(t *testing.T) {
 	runner := NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
 		return ModelBuildResult{Client: secretAnswerModel{}, Capabilities: []string{"text"}}, nil
 	})
-	result, err := runner.Run(context.Background(), Request{ExecutionID: "exec-secret-answer", ActorID: "actor-1", ScopeID: "scope-1", Task: "answer", Budget: Budget{MaxIterations: 1, MaxTokens: 100, MaxOutputBytes: 4096}})
+	result, err := runner.Run(context.Background(), Request{ExecutionID: "exec-secret-answer", ActorID: "actor-1", ScopeID: "scope-1", Task: "answer", Budget: Budget{MaxIterations: 1, MaxTokens: 20000, MaxOutputBytes: 4096}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1760,5 +1780,28 @@ func TestUsageOnlyFinalFrame(t *testing.T) {
 	result, err := runner.RunStream(t.Context(), Request{ExecutionID: "tail", ActorID: "actor", ScopeID: "scope", Task: "answer", Budget: Budget{MaxIterations: 1, MaxTokens: 100, MaxOutputBytes: 4096}}, nil)
 	if err != nil || result.TotalTokens != 10 || result.Output != "第一行\n第二行" {
 		t.Fatalf("result=%+v err=%v", result, err)
+	}
+}
+
+func TestMissingUsageDebitsSharedBudgetAcrossRequests(t *testing.T) {
+	client := &retryAnswerModel{calls: 1}
+	runner := NewAgentRunner(func(context.Context, string, string, string, Purpose) (ModelBuildResult, error) {
+		return ModelBuildResult{Client: client, Capabilities: []string{"text"}}, nil
+	})
+	req := Request{ExecutionID: "missing-usage", ActorID: "actor", ScopeID: "scope", Task: "answer", Budget: Budget{MaxTokens: 10000}}
+	ctx := WithExecutionBudget(t.Context(), req.Budget)
+	first, err := runner.Run(ctx, req)
+	if err != nil || !first.Estimated || first.PromptTokens == 0 || first.CompletionTokens == 0 || first.TotalTokens != first.PromptTokens+first.CompletionTokens {
+		t.Fatalf("missing estimate: %+v %v", first, err)
+	}
+	shared := executionBudgetFromContext(ctx)
+	if shared.tokens.Load() != first.TotalTokens || shared.reservedTokens.Load() != 0 {
+		t.Fatal("request was not settled")
+	}
+	shared.maxTokens = first.TotalTokens + 1
+	req.ExecutionID = "out-of-budget"
+	next, err := runner.Run(ctx, req)
+	if err == nil || next.ErrorCode != "token_budget" || next.TotalTokens != 0 || client.calls != 2 {
+		t.Fatalf("expected preflight refusal with no extra usage: %+v calls=%d %v", next, client.calls, err)
 	}
 }

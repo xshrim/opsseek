@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strconv"
+
 	"strings"
 	"sync"
 	"time"
@@ -72,22 +72,7 @@ type DebugProgress struct {
 	Steps        []DebugStep `json:"steps"`
 }
 
-type DebugStep struct {
-	Sequence     int64      `json:"sequence,omitempty"`
-	At           *time.Time `json:"at,omitempty"`
-	CallID       string     `json:"call_id,omitempty"`
-	Iteration    int        `json:"iteration,omitempty"`
-	Duration     *int64     `json:"duration_ms,omitempty"`
-	Input        string     `json:"input,omitempty"`
-	Output       string     `json:"output,omitempty"`
-	Provider     string     `json:"provider,omitempty"`
-	InputTokens  *int       `json:"input_tokens,omitempty"`
-	OutputTokens *int       `json:"output_tokens,omitempty"`
-	HasTools     *bool      `json:"has_tool_calls,omitempty"`
-	Type         string     `json:"type"`
-	Text         string     `json:"text"`
-	Tool         string     `json:"tool,omitempty"`
-}
+type DebugStep = engine.ProgressStep
 
 func (s *Service) DebugProgress(ctx context.Context, scope, id, actor, cursor string) (DebugProgress, error) {
 	if actor == "" || scope == "" || !allowsScope(ctx, scope) {
@@ -151,7 +136,7 @@ func (s *store) DebugProgress(ctx context.Context, scope, id, actor, cursor stri
  SELECT sequence,sequence>$5,type,occurred_at,payload
  FROM draft CROSS JOIN engine_execution_events WHERE execution_id=$1 AND scope_id=$2 AND actor_id=$3
  AND (sequence>$5 OR (type IN ('model.started','assistant.delta') AND sequence>=start))
- AND (type IN ('model.started','model.completed','model.failed','tool.requested','tool.completed','tool.failed','knowledge.requested','knowledge.completed','knowledge.failed')
+ AND (type IN ('investigation.updated','investigation.progress','model.started','model.completed','model.failed','tool.requested','tool.completed','tool.failed','knowledge.requested','knowledge.completed','knowledge.failed')
  OR (type='assistant.progress' AND payload->>'kind'='tool_decision')
  OR (type='assistant.delta' AND $4))
  ORDER BY sequence`, executionID, scope, actor, running, after, !hit && after > 0)
@@ -165,61 +150,26 @@ func (s *store) DebugProgress(ctx context.Context, scope, id, actor, cursor stri
 	for rows.Next() {
 		var step DebugStep
 		var fresh bool
-		var p struct {
-			Tool                 string
-			Model                string `json:"model_name"`
-			Provider             string `json:"provider_name"`
-			CallID               string `json:"call_id"`
-			CallSequence         int    `json:"call_sequence"`
-			Iteration            int
-			Duration             *int64 `json:"duration_ms"`
-			InputTokens          *int   `json:"input_tokens"`
-			OutputTokens         *int   `json:"output_tokens"`
-			HasTools             *bool  `json:"has_tool_calls"`
-			Purpose, Text, Error string
-			Arguments, Output    any
-		}
+		var p engine.ProgressPayload
 		if err := rows.Scan(&step.Sequence, &fresh, &step.Type, &step.At, &p); err != nil {
 			return DebugProgress{}, err
 		}
 		after = max(after, step.Sequence)
-		text := p.Text
 		switch step.Type {
 		case "model.started":
 			draft.Reset()
 			changed = true
-			text = p.Model
-			step.Provider = engine.SafeDisplayText(p.Provider)
-		case "model.completed", "model.failed":
-			step.InputTokens, step.OutputTokens, step.HasTools = p.InputTokens, p.OutputTokens, p.HasTools
-			text = p.Error
 		case "assistant.delta":
 			if draft.Len() < 256<<10 {
-				draft.WriteString(text[:min(len(text), (256<<10)-draft.Len())])
+				draft.WriteString(p.Text[:min(len(p.Text), (256<<10)-draft.Len())])
 				changed = true
 			}
 			continue
-		case "assistant.progress":
-			if text == "" || text == "正在继续排查。" || strings.HasPrefix(strings.TrimSpace(text), "{") {
-				continue
-			}
-		default:
-			step.Tool = engine.SafeDisplayText(p.Tool)
-			step.CallID = p.CallID
-			if step.CallID == "" && p.CallSequence > 0 {
-				step.CallID = strconv.Itoa(p.CallSequence)
-			}
-			text = p.Purpose
-			step.Input = engine.SafeToolDetail(p.Arguments)
-			step.Output = engine.SafeToolDetail(p.Output)
-			if step.Output == "" {
-				step.Output = engine.SafeDisplayText(p.Error)
-			}
 		}
-		if !fresh {
+		if !fresh || !p.Project(&step) {
 			continue
 		}
-		step.Iteration, step.Duration, step.Text = p.Iteration, p.Duration, engine.SafeDisplayText(text)
+
 		progress.Steps = append(progress.Steps, step)
 	}
 	if err := rows.Err(); err != nil {

@@ -77,11 +77,12 @@ type EventDelivery struct {
 	Attempts    []DeliveryAttempt `json:"attempts"`
 }
 type EventNotifications struct {
-	Status     string          `json:"notification_status"`
-	SkipReason string          `json:"skip_reason"`
-	Total      int             `json:"total"`
-	Failed     int             `json:"failed"`
-	Items      []EventDelivery `json:"items"`
+	CanRedispatch bool            `json:"can_redispatch,omitempty"`
+	Status        string          `json:"notification_status"`
+	SkipReason    string          `json:"skip_reason"`
+	Total         int             `json:"total"`
+	Failed        int             `json:"failed"`
+	Items         []EventDelivery `json:"items"`
 }
 
 func (s *Service) EventNotifications(ctx context.Context, scope, id string, page, size int) (EventNotifications, error) {
@@ -105,17 +106,19 @@ func (s *Service) EventNotifications(ctx context.Context, scope, id string, page
 func (s *store) EventNotifications(ctx context.Context, scope, id string, page, size int) (EventNotifications, error) {
 	var result EventNotifications
 	cte, allowed := visibleInspectionScopes(ctx, 2)
-	err := s.pool.QueryRow(ctx, cte+`SELECT e.notification_status,CASE WHEN r.trigger='manual' THEN '手动巡检不执行通知投递。' ELSE r.notification_skip_reason END,
+	var eventScope string
+	err := s.pool.QueryRow(ctx, cte+`SELECT e.notification_status,r.notification_dispatch_failed,r.scope_id,CASE WHEN r.trigger='manual' THEN '手动巡检不执行通知投递。' ELSE r.notification_skip_reason END,
  (SELECT count(*) FROM inspection_run_notifications WHERE run_id=r.id),
- (SELECT count(*) FROM inspection_run_notifications WHERE run_id=r.id AND status='failed')
+ (SELECT count(*) FROM inspection_run_notifications WHERE run_id=r.id AND status IN ('failed','skipped'))
  FROM inspection_runs r JOIN inspection_events e ON e.id=r.id WHERE r.id=$3 AND r.scope_id IN (SELECT id FROM visible_scopes)
- AND r.status='succeeded' AND r.trigger IN ('manual','schedule')`, scope, allowed, id).Scan(&result.Status, &result.SkipReason, &result.Total, &result.Failed)
+ AND r.status='succeeded' AND r.trigger IN ('manual','schedule')`, scope, allowed, id).Scan(&result.Status, &result.CanRedispatch, &eventScope, &result.SkipReason, &result.Total, &result.Failed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, ErrNotFound
 	}
 	if err != nil {
 		return result, mapError(err)
 	}
+	result.CanRedispatch = result.CanRedispatch && result.Total == 0 && hasNotificationGrant(ctx, authorization.NotificationRetry, eventScope)
 	result.Items = []EventDelivery{}
 	if result.Total == 0 {
 		return result, nil
@@ -135,4 +138,16 @@ func (s *store) EventNotifications(ctx context.Context, scope, id string, page, 
 		result.Items = append(result.Items, d)
 	}
 	return result, rows.Err()
+}
+
+func (s *notificationService) RedispatchNotification(ctx context.Context, scope, id string) error {
+	if validateNotificationScope(ctx, scope, authorization.InspectionManage) != nil ||
+		!hasNotificationGrant(ctx, authorization.NotificationDeliveryRead, scope) ||
+		!hasNotificationGrant(ctx, authorization.NotificationRetry, scope) {
+		return authorization.ErrForbidden
+	}
+	if id == "" {
+		return invalid("无效的巡检事件")
+	}
+	return s.store.RedispatchNotification(ctx, scope, id)
 }

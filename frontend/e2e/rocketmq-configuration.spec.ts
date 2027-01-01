@@ -10,7 +10,7 @@ test('RocketMQ connection fields form two rows on desktop and stack on narrow sc
     })
   );
   await page.goto('rocketmq-configuration.html');
-  const nameServer = page.getByPlaceholder('多个 NameServer 之间以逗号分隔');
+  const nameServer = page.getByRole('textbox', { name: 'NameServer 地址' });
   await nameServer.fill('ns1:9876, ns2:9876');
   await expect(nameServer).toHaveValue('ns1:9876, ns2:9876');
   const fields = page.locator('.docker-form-grid > label');

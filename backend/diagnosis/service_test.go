@@ -138,7 +138,7 @@ func (composerResolver) ResolvePlan(_ context.Context, scope, id, version string
 	return engine.ExecutionPlan{SourceSkillID: id, SourceVersionID: "skill-version-2"}, nil
 }
 func (composerResolver) Resolve(context.Context, string, string) (engine.Expert, error) {
-	return engine.Expert{ExpertVersionID: "current"}, nil
+	return engine.Expert{ExpertID: "expert-1", ExpertVersionID: "current"}, nil
 }
 
 func TestServiceAskMessagePersistsComposerMetadata(t *testing.T) {

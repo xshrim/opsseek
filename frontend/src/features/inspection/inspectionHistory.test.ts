@@ -272,3 +272,66 @@ it('defers evidence and Markdown until a report is opened and reuses its directo
     target.remove();
   }
 });
+
+it('keeps opened details when an older summary poll returns and refreshes only requested details', async () => {
+  const detail = { ...run('opened'), content: 'partial' };
+  const summary = { ...run('other'), summary: true };
+  const merged = mergeRuns(
+    [detail, summary],
+    [{ ...run('opened'), summary: true }]
+  );
+  expect(merged[0]).toEqual(detail);
+  const fetch = vi
+    .spyOn(api, 'inspectionRuns')
+    .mockImplementation(async (_, opts) => ({
+      items: (opts?.runIds ?? []).map((id) => ({
+        ...run(id, 'succeeded'),
+        ...(opts?.summary ? { summary: true } : { content: 'report' })
+      })),
+      next: null,
+      total: null,
+      has_more: false
+    }));
+  const { updates, removed } = await readActiveRuns(
+    'scope',
+    merged,
+    new AbortController().signal
+  );
+  expect(fetch.mock.calls.map(([, opts]) => opts)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ runIds: ['opened'] }),
+      expect.objectContaining({ runIds: ['other'], summary: true })
+    ])
+  );
+  expect(mergeRuns(merged, updates, removed)).toMatchObject([
+    { id: 'opened', status: 'succeeded', content: 'report' },
+    { id: 'other', status: 'succeeded', summary: true }
+  ]);
+});
+
+it('merges parallel expert steps by task reference independently from the report', () => {
+  const steps = mergeDebugSteps(
+    [
+      { type: 'investigation.requested', text: '锁', call_id: 'i1' },
+      { type: 'investigation.requested', text: '日志', call_id: 'i2' },
+      { type: 'report', text: '草稿' }
+    ],
+    {
+      status: 'running',
+      steps: [
+        {
+          type: 'investigation.completed',
+          text: '',
+          call_id: 'i2',
+          output: '无异常'
+        },
+        { type: 'investigation.cancelled', text: '', call_id: 'i1' }
+      ]
+    }
+  );
+  expect(steps.map((s) => [s.type, s.text])).toEqual([
+    ['investigation.cancelled', '锁'],
+    ['investigation.completed', '日志'],
+    ['report', '草稿']
+  ]);
+});

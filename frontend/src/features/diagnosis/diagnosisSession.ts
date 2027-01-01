@@ -112,7 +112,6 @@ export function openDiagnosisEventStream(
   onError: (error: Error) => void = () => {}
 ): DiagnosisEventStream {
   const stream = new EventSource(eventsURL(sessionID, after));
-  let reportedError = false;
   let closed = false;
   let terminalSeen = false;
   const stop = () => {
@@ -139,11 +138,10 @@ export function openDiagnosisEventStream(
     stream.addEventListener(type, (event) => dispatch(event as MessageEvent));
   }
   stream.onerror = () => {
-    // Native EventSource reconnects with the last received event id.
-    if (!closed && !terminalSeen && !reportedError) {
-      reportedError = true;
-      onError(new Error('诊断实时连接暂时不可用，正在重试。'));
-    }
+    if (closed || terminalSeen) return;
+    // The controller owns backoff and snapshot recovery.
+    stop();
+    onError(new Error('诊断实时连接暂时不可用，正在重试。'));
   };
   return () => {
     stop();

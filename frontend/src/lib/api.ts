@@ -639,6 +639,7 @@ export interface InspectionTask {
   skill_version_id?: string;
   timeout_seconds: number;
   retries: number;
+  collaboration?: number;
   max_tool_calls: number;
   max_tokens: number;
   created_by?: string;
@@ -674,6 +675,8 @@ export interface InspectionDebugProgress {
 }
 
 export interface InspectionRun {
+  collaboration?: number;
+  summary?: boolean;
   executor_name?: string;
   triggered_by?: string;
   id: string;
@@ -692,6 +695,7 @@ export interface InspectionRun {
     execution_ids?: string[];
     evidence_ids?: string[];
     tool_call_count: number;
+    estimated?: boolean;
     total_tokens: number;
     unchecked?: string[];
     result_level?: string;
@@ -706,6 +710,7 @@ export interface InspectionRun {
   target_states?: CheckTarget[];
   result_level: 'info' | 'notice' | 'warning' | 'critical';
   tool_call_count?: number;
+  estimated?: boolean;
   total_tokens?: number;
   partial?: boolean;
   error_code?: string;
@@ -844,8 +849,7 @@ export interface InspectionNotificationRule {
   exception_schedule?: Partial<NotificationSchedule>;
   active_dates: string[];
   active_ranges: NotificationSchedule['ranges'];
-  active_start?: string;
-  active_end?: string;
+  revision: number;
   targets: {
     enabled: boolean;
     recipients: string[];
@@ -881,6 +885,7 @@ export interface EventNotificationRecord extends Omit<
   attempts: DeliveryAttempt[];
 }
 export interface EventNotifications {
+  can_redispatch?: boolean;
   notification_status: InspectionEvent['notification_status'];
   skip_reason: string;
   total: number;
@@ -927,6 +932,7 @@ export type NotificationAccess = Partial<
   >
 >;
 export interface NotificationChannel {
+  revision: number;
   rate_limit_per_minute: number;
   id: string;
   scope_id: string;
@@ -2653,12 +2659,14 @@ export const api = {
       cursor,
       limit = 50,
       taskId,
+      summary = false,
       runIds = [],
       signal
     }: {
       cursor?: string;
       limit?: number;
       taskId?: string;
+      summary?: boolean;
       runIds?: string[];
       signal?: AbortSignal;
     } = {}
@@ -2667,6 +2675,7 @@ export const api = {
       scope_id: scopeId,
       limit: String(limit)
     });
+    if (summary) params.set('view', 'summary');
     if (taskId) params.set('task_id', taskId);
     for (const id of runIds) params.append('run_id', id);
     if (cursor) params.set('cursor', cursor);
@@ -2793,6 +2802,11 @@ export const api = {
     ),
   notificationAccess: () =>
     request<NotificationAccess>('api/v1/notification-access'),
+  redispatchNotification: (id: string, scopeId: string) =>
+    request<{ status: 'queued' }>(
+      `api/v1/inspection-events/${encodeURIComponent(id)}/redispatch`,
+      json({ scope_id: scopeId })
+    ),
   retryNotification: (id: string, scopeId: string, attempt: number) =>
     request<{ status: 'queued' }>(
       `api/v1/notification-deliveries/${encodeURIComponent(id)}/retry`,
@@ -2810,7 +2824,13 @@ export const api = {
     request<NotificationChannel>('api/v1/notification-channels', json(body)),
   updateConfiguredNotificationChannel: (
     id: string,
-    body: Record<string, unknown>
+    body: Pick<NotificationChannel, 'scope_id' | 'revision'> &
+      Partial<
+        Pick<
+          NotificationChannel,
+          'name' | 'labels' | 'status' | 'rate_limit_per_minute' | 'config'
+        >
+      > & { clear_tls?: boolean }
   ) =>
     request<NotificationChannel>(
       `api/v1/notification-channels/${encodeURIComponent(id)}`,

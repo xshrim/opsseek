@@ -43,7 +43,7 @@ export function activeSchedule(rule: Rule) {
     days: rule.active_days,
     dates: rule.active_dates,
     day_numbers: rule.active_day_numbers,
-    ranges: effectiveRanges(rule)
+    ranges: rule.active_ranges
   });
 }
 
@@ -100,15 +100,6 @@ export function timeModeFor(ranges: TimeRange[]): TimeMode {
 }
 
 // The matcher falls back to the original single interval on pre-0023 rules.
-export function effectiveRanges(
-  rule: Pick<Rule, 'active_ranges' | 'active_start' | 'active_end'>
-): TimeRange[] {
-  if (rule.active_ranges?.length) return rule.active_ranges;
-  return rule.active_start && rule.active_end
-    ? [{ start: rule.active_start, end: rule.active_end }]
-    : [];
-}
-
 export function rangeError({ start, end }: TimeRange) {
   if (!start || !end || start.includes('_') || end.includes('_'))
     return '请补全开始和结束时间';

@@ -33,8 +33,9 @@ func TestInterruptedDiagnosisAnswer(t *testing.T) {
 		{name: "engine answer takes precedence", code: "provider", output: "修正后的内容", want: "修正后的内容"},
 		{name: "no public text", code: "provider", noText: true},
 		{name: "access revoked at timeout", code: "evidence_access", deadline: true, output: "未核实"},
-		{name: "event failure", code: "event_sink"},
-		{name: "evidence failure", code: "evidence_storage"},
+		{name: "event failure", code: "event_sink", output: "未落库"},
+		{name: "evidence failure", code: "evidence_storage", output: "未核实"},
+		{name: "queue timeout", code: "execution_queue_timeout", output: "不应保留"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -373,6 +374,16 @@ func TestRecoveryFencesExpiredWorkerAndCancellationClosesQueue(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(err)
 	}
+	engineStore := engine.NewPostgresStore(pool)
+	for _, node := range []string{"main", "investigation_1", "chain"} {
+		executionID := first.activeRun.executionID(node)
+		if err := engineStore.EnsureExecution(ctx, engine.Request{ExecutionID: executionID, ScopeID: scope, Purpose: engine.PurposeDiagnosis}); err != nil {
+			t.Fatal(err)
+		}
+		if err := engineStore.AppendEvent(ctx, engine.Event{ExecutionID: executionID, Sequence: 1, Type: "model.completed", Timestamp: time.Now(), Payload: map[string]any{"iteration": 1, "total_tokens": 41}}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	old := first.executionContext(ctx, "first")
 	expired, err := s.AppendEvent(old, id, CreateEventInput{Type: "assistant.delta", Payload: map[string]any{"text": "expired"}})
 	if err != nil {
@@ -391,6 +402,9 @@ func TestRecoveryFencesExpiredWorkerAndCancellationClosesQueue(t *testing.T) {
 	next, ok, err := s.ClaimRunLease(ctx, id, "next", time.Minute)
 	if err != nil || !ok || first.activeRun.ID != next.activeRun.ID || next.activeRun.Attempt != 2 {
 		t.Fatalf("reclaim: %+v %v", next.activeRun, err)
+	}
+	if u := next.activeRun.priorUsage; u.TotalTokens != 82 {
+		t.Fatalf("prior usage %+v", u)
 	}
 	if err = s.Finish(first.executionContext(ctx, "first"), id, successfulTurn("late")); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expired finish: %v", err)

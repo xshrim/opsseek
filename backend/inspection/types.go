@@ -45,8 +45,9 @@ type EventFilter struct {
 }
 
 type RunFilter struct {
-	TaskID string
-	IDs    []string
+	Summary bool
+	TaskID  string
+	IDs     []string
 }
 
 // Task defines a scheduled AI inspection. Description is optional, but when
@@ -72,8 +73,9 @@ type TaskPatch struct {
 	TimeoutSeconds       *int               `json:"timeout_seconds"`
 	Retries              *int               `json:"retries"`
 
-	MaxToolCalls *int   `json:"max_tool_calls"`
-	MaxTokens    *int64 `json:"max_tokens"`
+	Collaboration *int   `json:"collaboration"`
+	MaxToolCalls  *int   `json:"max_tool_calls"`
+	MaxTokens     *int64 `json:"max_tokens"`
 }
 
 func (p TaskPatch) apply(v Task) Task {
@@ -119,6 +121,9 @@ func (p TaskPatch) apply(v Task) Task {
 	if p.Retries != nil {
 		v.Retries = *p.Retries
 	}
+	if p.Collaboration != nil {
+		v.Collaboration = *p.Collaboration
+	}
 	if p.MaxToolCalls != nil {
 		v.MaxToolCalls = *p.MaxToolCalls
 	}
@@ -162,10 +167,11 @@ type Task struct {
 	TimeoutSeconds       int               `json:"timeout_seconds"`
 	Retries              int               `json:"retries"`
 
-	MaxToolCalls int    `json:"max_tool_calls"`
-	MaxTokens    int64  `json:"max_tokens"`
-	CreatedBy    string `json:"created_by,omitempty"`
-	UpdatedBy    string `json:"updated_by,omitempty"`
+	Collaboration int    `json:"collaboration"`
+	MaxToolCalls  int    `json:"max_tool_calls"`
+	MaxTokens     int64  `json:"max_tokens"`
+	CreatedBy     string `json:"created_by,omitempty"`
+	UpdatedBy     string `json:"updated_by,omitempty"`
 }
 
 func (t Task) Timeout() time.Duration { return time.Duration(t.TimeoutSeconds) * time.Second }
@@ -186,6 +192,7 @@ type RunBinding struct {
 }
 
 type AttemptSummary struct {
+	Estimated     bool          `json:"estimated,omitempty"`
 	TargetStates  []TargetState `json:"target_states,omitempty"`
 	ExecutionIDs  []string      `json:"execution_ids,omitempty"`
 	EvidenceIDs   []string      `json:"evidence_ids,omitempty"`
@@ -198,6 +205,9 @@ type AttemptSummary struct {
 	CompletedAt   time.Time     `json:"completed_at"`
 }
 type Run struct {
+	Collaboration  int                        `json:"collaboration,omitempty"`
+	Estimated      bool                       `json:"estimated,omitempty"`
+	Summary        bool                       `json:"summary,omitempty"`
 	ReportEvidence []engine.EvidenceReference `json:"-"`
 	ExecutorName   string                     `json:"executor_name,omitempty"`
 	TriggeredBy    string                     `json:"triggered_by,omitempty"`
@@ -247,6 +257,8 @@ type Job struct {
 }
 
 type ExecutionResult struct {
+	Estimated                   bool `json:"estimated,omitempty"`
+	BudgetExhausted             bool
 	Evidence, Knowledge, Reason string
 	ReportAttempt               int
 	AllowPreviousReport         bool
@@ -312,6 +324,7 @@ type Summary struct {
 const DefaultChannelRateLimit = 1000
 
 type NotificationChannelPatch struct {
+	Revision           int64              `json:"revision"`
 	RateLimitPerMinute *int               `json:"rate_limit_per_minute"`
 	ClearTLS           bool               `json:"clear_tls"`
 	ScopeID            string             `json:"scope_id"`
@@ -321,6 +334,7 @@ type NotificationChannelPatch struct {
 	Config             map[string]string  `json:"config"`
 }
 type NotificationChannel struct {
+	Revision           int64             `json:"revision"`
 	RateLimitPerMinute int               `json:"rate_limit_per_minute"`
 	ID                 string            `json:"id"`
 	ScopeID            string            `json:"scope_id"`
@@ -346,6 +360,7 @@ type NotificationSchedule struct {
 }
 
 type NotificationRulePatch struct {
+	Revision          *int64                   `json:"revision"`
 	ValidFrom         *string                  `json:"valid_from"`
 	ValidUntil        *string                  `json:"valid_until"`
 	Labels            *map[string]string       `json:"labels"`
@@ -358,8 +373,6 @@ type NotificationRulePatch struct {
 	ActiveDays        *[]string                `json:"active_days"`
 	ActiveDates       *[]string                `json:"active_dates"`
 	ActiveRanges      *[]NotificationTimeRange `json:"active_ranges"`
-	ActiveStart       *string                  `json:"active_start"`
-	ActiveEnd         *string                  `json:"active_end"`
 	Targets           *[]NotificationTarget    `json:"targets"`
 }
 
@@ -397,12 +410,6 @@ func (p NotificationRulePatch) apply(v NotificationRule) NotificationRule {
 	if p.ActiveRanges != nil {
 		v.ActiveRanges = *p.ActiveRanges
 	}
-	if p.ActiveStart != nil {
-		v.ActiveStart = *p.ActiveStart
-	}
-	if p.ActiveEnd != nil {
-		v.ActiveEnd = *p.ActiveEnd
-	}
 	if p.Targets != nil {
 		v.Targets = *p.Targets
 	}
@@ -410,6 +417,7 @@ func (p NotificationRulePatch) apply(v NotificationRule) NotificationRule {
 }
 
 type NotificationRule struct {
+	Revision          int64                   `json:"revision"`
 	ValidFrom         string                  `json:"valid_from,omitempty"`
 	ValidUntil        string                  `json:"valid_until,omitempty"`
 	Labels            map[string]string       `json:"labels"`
@@ -424,8 +432,6 @@ type NotificationRule struct {
 	ActiveDays        []string                `json:"active_days"`
 	ActiveDates       []string                `json:"active_dates"`
 	ActiveRanges      []NotificationTimeRange `json:"active_ranges"`
-	ActiveStart       string                  `json:"active_start,omitempty"`
-	ActiveEnd         string                  `json:"active_end,omitempty"`
 	Targets           []NotificationTarget    `json:"targets"`
 	Inherited         bool                    `json:"inherited,omitempty"`
 	CreatedBy         string                  `json:"created_by,omitempty"`

@@ -53,6 +53,7 @@
   } from 'lucide-svelte';
   import {
     api,
+    ApiError,
     type InspectionNotificationRule,
     type InspectionRuleCondition,
     type NotificationAccess,
@@ -164,7 +165,8 @@
   let channelScopeId = '';
   let rules: InspectionNotificationRule[] = [];
   let ruleQuery = '';
-  let editingRuleId = '';
+  let editingRule: InspectionNotificationRule | undefined;
+  $: editingRuleId = editingRule?.id ?? '';
   let ruleScopeId = '';
   let ruleName = '';
   let ruleValidFrom = '';
@@ -344,9 +346,11 @@
   }
 
   let editingChannelId = '';
+  let editingRevision = 0;
   function openChannel(channel?: NotificationChannel) {
     testingChannel = false;
     editingChannelId = channel?.id ?? '';
+    editingRevision = channel?.revision ?? 0;
     channelScopeId =
       channel?.scope_id ??
       (canManageChannels ? scopeId : (channelOwnerOptions[0]?.value ?? ''));
@@ -390,6 +394,7 @@
       if (editingChannelId) {
         await api.updateConfiguredNotificationChannel(editingChannelId, {
           ...body,
+          revision: editingRevision,
           clear_tls: tls.clear
         });
       } else {
@@ -411,7 +416,10 @@
             : '通知通道已创建。'
       );
     } catch (error) {
-      onError(describeError(error, '保存通道失败', '管理通知通道'));
+      if (error instanceof ApiError && error.status === 409) {
+        void loadChannels();
+        onError('通道已被其他操作修改，请重新打开通道后保存。');
+      } else onError(describeError(error, '保存通道失败', '管理通知通道'));
     } finally {
       busyAction = '';
     }
@@ -423,6 +431,7 @@
       (status) =>
         api.updateConfiguredNotificationChannel(channel.id, {
           scope_id: channel.scope_id,
+          revision: channel.revision,
           status
         }),
       (updated, status) => {
@@ -432,8 +441,13 @@
         if (loading) void loadChannels();
         onNotice(status === 'active' ? '通知通道已启用。' : '通知通道已停用。');
       },
-      (error) =>
-        onError(describeError(error, '更新通知通道状态失败', '管理通知通道'))
+      (error) => {
+        if (error instanceof ApiError && error.status === 409) {
+          void loadChannels();
+          onError('通道已变更，请核对最新状态后重试。');
+        } else
+          onError(describeError(error, '更新通知通道状态失败', '管理通知通道'));
+      }
     );
   }
 
@@ -527,7 +541,7 @@
     });
   }
   function resetRule() {
-    editingRuleId = '';
+    editingRule = undefined;
     ruleScopeId = canEditRules ? scopeId : (ruleOwnerOptions[0]?.value ?? '');
     ruleName = '';
     ruleValidFrom = '';
@@ -541,7 +555,7 @@
     ruleTargets = [];
   }
   function editRule(rule: InspectionNotificationRule) {
-    editingRuleId = rule.id;
+    editingRule = rule;
     ruleScopeId = rule.scope_id;
     ruleName = rule.name;
     ruleValidFrom = rule.valid_from ?? '';
@@ -564,7 +578,7 @@
 
   function copyRule(rule: InspectionNotificationRule) {
     editRule(rule);
-    editingRuleId = '';
+    editingRule = undefined;
     ruleScopeId = scopeId;
     ruleName = `${rule.name}（副本）`;
   }
@@ -741,17 +755,11 @@
       if (generation === rulePageGeneration) rulePageLoading = false;
     }
   }
-  async function saveRule(
-    status = rules.find((r) => r.id === editingRuleId)?.status ?? 'active'
-  ) {
+  async function saveRule(status = editingRule?.status ?? 'active') {
     if (busyAction || ruleIncomplete) return;
-    const previous = rules.find((rule) => rule.id === editingRuleId);
+    const previous = editingRule;
     busyAction = 'rule';
     try {
-      // Editing metadata must preserve the single interval on pre-0023 rules.
-      const keepLegacyRange =
-        previous?.active_start &&
-        !changedFields(activeSchedule(previous), active).ranges;
       const body = {
         scope_id: ruleScopeId,
         name: ruleName.trim(),
@@ -766,14 +774,7 @@
         conditions: ruleConditions,
         active_days: active.days,
         active_dates: active.dates,
-        ...(keepLegacyRange
-          ? {}
-          : {
-              active_ranges: active.ranges,
-              ...(previous?.active_start
-                ? { active_start: '', active_end: '' }
-                : {})
-            }),
+        active_ranges: active.ranges,
         ...(active.day_numbers.length || previous?.active_day_numbers?.length
           ? { active_day_numbers: active.day_numbers }
           : {}),
@@ -786,8 +787,9 @@
           : {}),
         targets: ruleTargets
       };
-      if (editingRuleId)
-        await api.updateInspectionNotificationRule(editingRuleId, {
+      if (previous)
+        await api.updateInspectionNotificationRule(previous.id, {
+          revision: previous.revision,
           ...changedFields({ labels: {}, ...previous }, body),
           scope_id: ruleScopeId
         });
@@ -810,11 +812,16 @@
       rule,
       (status) =>
         api.updateInspectionNotificationRule(rule.id, {
+          revision: rule.revision,
           scope_id: rule.scope_id,
           status
         }),
       (updated, status) => {
-        rules = withStatus(rules, updated);
+        rules = rules.map((rule) =>
+          rule.id === updated.id
+            ? { ...rule, status: updated.status, revision: updated.revision }
+            : rule
+        );
         // Server-side searches can match the status as well as rule metadata.
         if (rulePageLoading || ruleQuery.trim())
           void loadRulePage(!rulePageLoading);

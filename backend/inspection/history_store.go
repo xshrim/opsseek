@@ -21,10 +21,14 @@ func (s *store) ListRunsPage(ctx context.Context, scopeID string, filter RunFilt
 	}
 	cte, allowed := visibleInspectionScopes(ctx, 7)
 	query := cte + `SELECT r.id,coalesce(task_id,''),coalesce(task_snapshot->>'name','巡检任务'),r.scope_id,trigger,coalesce(triggered_by,''),
-		coalesce(r.task_snapshot->>'actor',''),r.status,window_start,content,evidence,knowledge,reason,coalesce(report_attempt,0),result_level,
-		unchecked,tool_call_count,total_tokens,
-		partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids,
- (SELECT jsonb_agg((to_jsonb(a)-'run_id') ORDER BY a.attempt) FROM inspection_attempts a WHERE a.run_id=r.id)
+		coalesce(r.task_snapshot->>'actor',''),CASE WHEN coalesce(r.task_snapshot->>'expert_group_id','')<>'' THEN coalesce((r.task_snapshot->>'collaboration')::int,0) ELSE 0 END,r.status,window_start,
+  CASE WHEN NOT $8 THEN content ELSE '' END,CASE WHEN NOT $8 THEN evidence ELSE '' END,
+  CASE WHEN NOT $8 THEN knowledge ELSE '' END,CASE WHEN NOT $8 THEN reason ELSE '' END,coalesce(report_attempt,0),result_level,
+		CASE WHEN NOT $8 THEN unchecked ELSE '{}' END,tool_call_count,total_tokens,estimated,
+		partial,error_code,error_message,started_at,completed_at,
+ CASE WHEN NOT $8 THEN execution_ids END,CASE WHEN NOT $8 THEN evidence_ids END,
+ CASE WHEN NOT $8 THEN
+ (SELECT jsonb_agg((to_jsonb(a)-'run_id') ORDER BY a.attempt) FROM inspection_attempts a WHERE a.run_id=r.id) END
 	FROM (
 		SELECT *
 		FROM inspection_runs WHERE trigger<>'debug' AND scope_id IN (SELECT id FROM visible_scopes)
@@ -32,7 +36,7 @@ func (s *store) ListRunsPage(ctx context.Context, scopeID string, filter RunFilt
 		AND ($3::timestamptz IS NULL OR (window_start,id)<($3::timestamptz,$4::text))
 		ORDER BY window_start DESC,id DESC LIMIT $5
 	) r ORDER BY window_start DESC,r.id DESC`
-	args := []any{scopeID, filter.TaskID, beforeCreatedAt, beforeID, limit + 1, filter.IDs, allowed}
+	args := []any{scopeID, filter.TaskID, beforeCreatedAt, beforeID, limit + 1, filter.IDs, allowed, filter.Summary}
 	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, false, mapError(err)
@@ -41,9 +45,10 @@ func (s *store) ListRunsPage(ctx context.Context, scopeID string, filter RunFilt
 	items := []Run{}
 	for rows.Next() {
 		var item Run
-		if err := rows.Scan(&item.ID, &item.TaskID, &item.TaskName, &item.ScopeID, &item.Trigger, &item.TriggeredBy, &item.ExecutorName, &item.Status, &item.WindowStart, &item.Content, &item.Evidence, &item.Knowledge, &item.Reason, &item.ReportAttempt, &item.ResultLevel, &item.Unchecked, &item.ToolCallCount, &item.TotalTokens, &item.Partial, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.ExecutionIDs, &item.EvidenceIDs, &item.Attempts); err != nil {
+		if err := rows.Scan(&item.ID, &item.TaskID, &item.TaskName, &item.ScopeID, &item.Trigger, &item.TriggeredBy, &item.ExecutorName, &item.Collaboration, &item.Status, &item.WindowStart, &item.Content, &item.Evidence, &item.Knowledge, &item.Reason, &item.ReportAttempt, &item.ResultLevel, &item.Unchecked, &item.ToolCallCount, &item.TotalTokens, &item.Estimated, &item.Partial, &item.ErrorCode, &item.ErrorMessage, &item.StartedAt, &item.CompletedAt, &item.ExecutionIDs, &item.EvidenceIDs, &item.Attempts); err != nil {
 			return nil, false, err
 		}
+		item.Summary = filter.Summary
 		item.Content = engine.InspectionText(item.Content)
 		items = append(items, item)
 	}
@@ -53,6 +58,9 @@ func (s *store) ListRunsPage(ctx context.Context, scopeID string, filter RunFilt
 	hasMore := len(items) > limit
 	if hasMore {
 		items = items[:limit]
+	}
+	if filter.Summary || len(items) == 0 {
+		return items, hasMore, nil
 	}
 	ids := make([]string, len(items))
 	for i := range items {

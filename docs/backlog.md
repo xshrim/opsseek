@@ -22,7 +22,13 @@
 | OI-004 | 中 | 部署配置 | 受外部条件约束 | 每个测试、预发布和生产环境部署前 | 确认 Ingress/反向代理的直接来源 IP/CIDR 及其转发头策略，设置 `OPSK_TRUSTED_PROXIES` 并验证伪造头测试后按环境关闭。 |
 | OI-005 | 中 | 产品与身份 | 已关闭 | 2026-08-15，T03 | 首版采用本地身份与会话；OIDC/LDAP 不属于 T03，已在 [ADR-0005](adr/0005-identity-session-baseline.md) 和 T03 任务范围中记录，后续如需企业 SSO 另立任务。 |
 | OI-006 | 高 | Skill 产品与运行时 | 已关闭 | 2026-11-26，I008 | 已完成标准 `SKILL.md` 导入、多文件包管理、Markdown 编辑与预览、数据库不可变版本、内置包哈希发布、统一 Tool Catalog 和运行时版本固定。设计见 [技能、专家与专家组](design/skills-and-experts.md)，实施与验收见 I008。 |
+| OI-007 | 中 | 外部联调 | 受外部条件约束 | I008、I009、I0013 至 I0018 上线验收 | 在授权测试环境用真实模型、不同权限账号和代表性目标复核版本固定、诊断进展、取证、巡检正文和通知送达。按部署实际使用的外部数据库、Kafka 与 Agent 记录兼容性和失败恢复证据后关闭。 |
+| OI-008 | 中 | 实测性能 | 受外部条件约束 | I0011、I0012 在代表性部署复测时 | 用标注语料和实际向量服务测量 Recall@K、MRR、索引吞吐、成本和 P50/P95 延迟。分别记录实际 Bundle 上传、创建路由及 S3 读写耗时，附样本规模和测量条件后关闭。 |
 
 ## 已关闭事项
 
 OI-005 已于 2026-08-15 关闭。后续关闭事项时继续记录关闭日期、关联任务/ADR/PR 和最终结论。
+
+### OI-006：Markdown Skill 文档编辑体验与受控工具目录
+
+技能编写与发布的验收证据见 [I008-R007](iterations/archived/I008-skills-experts/R007-requirement-acceptance.md)，共用编辑器的模式切换回归见 [I009-R006](iterations/archived/I009-intelligent-inspection-v2/R006-requirement-acceptance.md)。

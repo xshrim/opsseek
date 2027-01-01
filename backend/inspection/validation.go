@@ -59,6 +59,12 @@ func normalizeTask(input Task) (Task, error) {
 	if input.TimeoutSeconds < 1 || input.TimeoutSeconds > 3600 {
 		return Task{}, invalid("task timeout must be between 1 second and 1 hour")
 	}
+	if input.Collaboration == 0 {
+		input.Collaboration = 2
+	}
+	if input.Collaboration < 1 || input.Collaboration > 5 {
+		return Task{}, invalid("协同倾向必须为 1 至 5 档")
+	}
 	if input.Retries < 0 || input.Retries > 10 || input.MaxToolCalls < 1 || input.MaxToolCalls > 100 || input.MaxTokens < 1000 || input.MaxTokens > 1000000 {
 		return Task{}, invalid("task retries or budget is out of range; token budget must be between 1000 and 1000000")
 	}
@@ -92,7 +98,6 @@ func normalizeLabels(values map[string]string, allowKeyOnly bool) (map[string]st
 func normalizeNotificationRule(input NotificationRule) (NotificationRule, error) {
 	input.ID, input.ScopeID, input.Name = strings.TrimSpace(input.ID), strings.TrimSpace(input.ScopeID), strings.TrimSpace(input.Name)
 	input.Status = strings.TrimSpace(input.Status)
-	input.ActiveStart, input.ActiveEnd = strings.TrimSpace(input.ActiveStart), strings.TrimSpace(input.ActiveEnd)
 	input.ValidFrom = strings.TrimSpace(input.ValidFrom)
 	input.ValidUntil = strings.TrimSpace(input.ValidUntil)
 	for _, value := range []string{input.ValidFrom, input.ValidUntil} {
@@ -135,20 +140,6 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 	input.ActiveDayNumbers, input.ActiveRanges = active.DayNumbers, active.Ranges
 	if err := input.ExceptionSchedule.normalize(true); err != nil {
 		return NotificationRule{}, err
-	}
-	if (input.ActiveStart == "") != (input.ActiveEnd == "") {
-		return NotificationRule{}, invalid("rule active_start and active_end must be set together")
-	}
-	if input.ActiveStart != "" {
-		if _, err := time.Parse("15:04", input.ActiveStart); err != nil || len(input.ActiveStart) != 5 {
-			return NotificationRule{}, invalid("rule active_start is invalid")
-		}
-		if _, err := time.Parse("15:04", input.ActiveEnd); err != nil || len(input.ActiveEnd) != 5 {
-			return NotificationRule{}, invalid("rule active_end is invalid")
-		}
-		if input.ActiveStart == input.ActiveEnd {
-			return NotificationRule{}, invalid("rule active_start and active_end must differ")
-		}
 	}
 	if len(input.Conditions) > 16 {
 		return NotificationRule{}, invalid("rule must not exceed 16 conditions")

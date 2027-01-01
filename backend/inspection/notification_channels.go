@@ -29,15 +29,16 @@ func (s *store) CreateConfiguredChannel(ctx context.Context, item NotificationCh
 	}
 	item.ID = id
 	item.ConfigVersion = 1
+	item.Revision = 1
 	item.CreatedBy = authorization.ActorID(ctx)
 	item.UpdatedBy = item.CreatedBy
 	return item, nil
 }
 
-const configuredChannelSelect = `SELECT channel.id::text,channel.scope_id::text,channel.name,channel.kind,channel.status,channel.labels,channel.rate_limit_per_minute,channel.config_version,version.provider_config_ciphertext,version.key_version,COALESCE(channel.created_by,''),COALESCE(channel.updated_by,'') FROM notification_channels channel JOIN notification_channel_versions version ON version.channel_id=channel.id AND version.scope_id=channel.scope_id AND version.version=channel.config_version`
+const configuredChannelSelect = `SELECT channel.id::text,channel.scope_id::text,channel.name,channel.kind,channel.status,channel.labels,channel.rate_limit_per_minute,channel.config_version,channel.revision,version.provider_config_ciphertext,version.key_version,COALESCE(channel.created_by,''),COALESCE(channel.updated_by,'') FROM notification_channels channel JOIN notification_channel_versions version ON version.channel_id=channel.id AND version.scope_id=channel.scope_id AND version.version=channel.credential_version`
 
 func scanChannel(row pgx.Row, item *encryptedChannel) error {
-	return row.Scan(&item.Channel.ID, &item.Channel.ScopeID, &item.Channel.Name, &item.Channel.Kind, &item.Channel.Status, &item.Channel.Labels, &item.Channel.RateLimitPerMinute, &item.Channel.ConfigVersion, &item.Ciphertext, &item.KeyVersion, &item.Channel.CreatedBy, &item.Channel.UpdatedBy)
+	return row.Scan(&item.Channel.ID, &item.Channel.ScopeID, &item.Channel.Name, &item.Channel.Kind, &item.Channel.Status, &item.Channel.Labels, &item.Channel.RateLimitPerMinute, &item.Channel.ConfigVersion, &item.Channel.Revision, &item.Ciphertext, &item.KeyVersion, &item.Channel.CreatedBy, &item.Channel.UpdatedBy)
 }
 
 func (s *store) ListConfiguredChannelsPage(ctx context.Context, scopeID, query string, page, pageSize int) (Page[encryptedChannel], error) {
@@ -108,14 +109,15 @@ func (s *store) GetAccessibleConfiguredChannel(ctx context.Context, id, scopeID 
 // A metadata edit must not invalidate queued sends or create a credential version.
 func (s *store) UpdateChannelMetadata(ctx context.Context, item NotificationChannel) (NotificationChannel, error) {
 	item.UpdatedBy = authorization.ActorID(ctx)
-	tag, err := s.pool.Exec(ctx, `UPDATE notification_channels SET name=$3, labels=$4, rate_limit_per_minute=$5, updated_by=NULLIF($6,''),updated_at=now()
- WHERE id=$1 AND scope_id=$2 AND deleted_at IS NULL AND config_version=$7`, item.ID, item.ScopeID, item.Name, item.Labels, item.RateLimitPerMinute, item.UpdatedBy, item.ConfigVersion)
+	tag, err := s.pool.Exec(ctx, `UPDATE notification_channels SET revision=revision+1,name=$3, labels=$4, rate_limit_per_minute=$5, updated_by=NULLIF($6,''),updated_at=now()
+ WHERE id=$1 AND scope_id=$2 AND deleted_at IS NULL AND revision=$7`, item.ID, item.ScopeID, item.Name, item.Labels, item.RateLimitPerMinute, item.UpdatedBy, item.Revision)
 	if err != nil {
 		return NotificationChannel{}, mapError(err)
 	}
 	if tag.RowsAffected() != 1 {
 		return NotificationChannel{}, ErrConflict
 	}
+	item.Revision++
 	return item, nil
 }
 
@@ -126,20 +128,23 @@ func (s *store) UpdateConfiguredChannel(ctx context.Context, item NotificationCh
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var version int
-	err = tx.QueryRow(ctx, `UPDATE notification_channels SET name=$3,status=$4,labels=$5,rate_limit_per_minute=$8,config_version=config_version+1,updated_by=NULLIF($6,'')::text,updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL AND config_version=$7 RETURNING config_version`, item.ID, item.ScopeID, item.Name, item.Status, item.Labels, authorization.ActorID(ctx), item.ConfigVersion, item.RateLimitPerMinute).Scan(&version)
+	err = tx.QueryRow(ctx, `UPDATE notification_channels SET revision=revision+1,name=$3,status=$4,labels=$5,rate_limit_per_minute=$8,delivery_updated_at=clock_timestamp(),credential_version=CASE WHEN $9 THEN config_version+1 ELSE credential_version END,config_version=config_version+1,updated_by=NULLIF($6,'')::text,updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL AND revision=$7 RETURNING config_version`, item.ID, item.ScopeID, item.Name, item.Status, item.Labels, authorization.ActorID(ctx), item.Revision, item.RateLimitPerMinute, ciphertext != nil).Scan(&version)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return NotificationChannel{}, ErrNotFound
+		return NotificationChannel{}, ErrConflict
 	}
 	if err != nil {
 		return NotificationChannel{}, mapError(err)
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO notification_channel_versions(scope_id,channel_id,version,provider_config_ciphertext,provider_config_hash,key_version) VALUES($1::text,$2::text,$3,$4,$5,$6)`, item.ScopeID, item.ID, version, ciphertext, configHash, keyVersion); err != nil {
-		return NotificationChannel{}, mapError(err)
+	if ciphertext != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO notification_channel_versions(scope_id,channel_id,version,provider_config_ciphertext,provider_config_hash,key_version) VALUES($1::text,$2::text,$3,$4,$5,$6)`, item.ScopeID, item.ID, version, ciphertext, configHash, keyVersion); err != nil {
+			return NotificationChannel{}, mapError(err)
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return NotificationChannel{}, err
 	}
 	item.ConfigVersion = version
+	item.Revision++
 	item.UpdatedBy = authorization.ActorID(ctx)
 	return item, nil
 }

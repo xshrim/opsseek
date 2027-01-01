@@ -93,11 +93,11 @@ func TestRoleCombinationsStartAndStop(t *testing.T) {
 				t.Fatalf("never ready: %+v", report)
 			}
 			details := report.Checks["background"].Details.(map[string]any)
-			if queues, ok := details["queues"].([]any); !ok || len(queues) != 2 {
+			if queues, ok := details["queues"].([]any); !ok || len(queues) != 3 {
 				t.Fatalf("readiness missing queue snapshots: %+v", details)
 			}
 			modules := details["modules"].(map[string]any)
-			for module, expected := range map[string]bool{"scheduler": cfg.HasRole("scheduler"), "execution-01": cfg.HasRole("worker") || cfg.HasRole("server"), "notification": cfg.HasRole("worker"), "queue-monitor": true} {
+			for module, expected := range map[string]bool{"scheduler": cfg.HasRole("scheduler"), "execution-01": cfg.HasRole("worker") || cfg.HasRole("server"), "notification": cfg.HasRole("worker"), "notification-dispatch": cfg.HasRole("worker"), "queue-monitor": true} {
 				_, ok := modules[module]
 				if ok != expected {
 					t.Fatalf("module %s: present=%v expected=%v", module, ok, expected)

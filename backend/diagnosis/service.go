@@ -56,42 +56,11 @@ func (s *Service) validateSelection(ctx context.Context, scope, skill, expert, g
 	if expert != "" && group != "" {
 		return invalid("expert_id and expert_group_id are mutually exclusive")
 	}
-	if skill != "" {
-		if s.plans == nil {
-			return invalid("skill resolver is unavailable")
-		}
-		plan, err := s.plans.ResolvePlan(ctx, scope, skill, "")
-		if errors.Is(err, authorization.ErrForbidden) {
-			return err
-		}
-		if err != nil || plan.SourceSkillID != skill || plan.SourceVersionID == "" {
-			return invalid("skill version is unavailable")
-		}
+	_, err := (engine.CapabilityResolver{Plans: s.plans, Experts: s.experts}).Pin(ctx, scope, engine.CapabilityVersions{SkillID: skill, ExpertID: expert, ExpertGroupID: group})
+	if err != nil && !errors.Is(err, authorization.ErrForbidden) {
+		return invalid("selected skill or expert version is unavailable")
 	}
-	if expert == "" && group == "" {
-		return nil
-	}
-	if s.experts == nil {
-		return invalid("expert resolver is unavailable")
-	}
-	if expert != "" {
-		profile, err := s.experts.Resolve(ctx, scope, expert)
-		if errors.Is(err, authorization.ErrForbidden) {
-			return err
-		}
-		if err != nil || profile.ExpertVersionID == "" {
-			return invalid("expert version is unavailable")
-		}
-	} else {
-		profile, err := s.experts.ResolveGroup(ctx, scope, group)
-		if errors.Is(err, authorization.ErrForbidden) {
-			return err
-		}
-		if err != nil || profile.ExpertGroupVersionID == "" {
-			return invalid("expert group version is unavailable")
-		}
-	}
-	return nil
+	return err
 }
 
 func (s *Service) WithModelValidation(validate func(context.Context, string, string, string) error) *Service {

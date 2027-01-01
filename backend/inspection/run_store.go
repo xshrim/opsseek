@@ -23,10 +23,12 @@ func (s *store) ClaimJob(ctx context.Context, id, owner string, lease time.Durat
 	defer func() { _ = tx.Rollback(ctx) }()
 	var job Job
 	var expired, deleted bool
-	err = tx.QueryRow(ctx, `SELECT j.id,j.run_id,j.attempt,j.max_attempts,j.status='leased',t.deleted_at IS NOT NULL
+	ownerRequest := engine.Request{Purpose: engine.PurposeInspection}
+	err = tx.QueryRow(ctx, `SELECT j.id,j.run_id,j.attempt,j.max_attempts,j.status='leased',t.deleted_at IS NOT NULL,r.scope_id,
+ coalesce(CASE WHEN r.trigger='schedule' THEN r.task_snapshot->>'updated_by' ELSE r.triggered_by END,'')
  FROM inspection_jobs j JOIN inspection_runs r ON r.id=j.run_id LEFT JOIN inspection_tasks t ON t.id=r.task_id
  WHERE j.id=$1 AND ((j.status='queued' AND j.available_at<=now()) OR (j.status='leased' AND j.lease_expires_at<=now()))
- FOR UPDATE OF j SKIP LOCKED`, id).Scan(&job.ID, &job.RunID, &job.Attempt, &job.MaxAttempts, &expired, &deleted)
+ FOR UPDATE OF j SKIP LOCKED`, id).Scan(&job.ID, &job.RunID, &job.Attempt, &job.MaxAttempts, &expired, &deleted, &ownerRequest.ScopeID, &ownerRequest.ActorID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Job{}, false, tx.Commit(ctx)
 	}
@@ -40,7 +42,15 @@ func (s *store) ClaimJob(ctx context.Context, id, owner string, lease time.Durat
 		}
 	}
 	if expired {
-		if err = saveAttempt(ctx, tx, job, ExecutionResult{}, "lease_expired"); err != nil {
+		usage, recoverErr := engine.RecoverAttempt(ctx, tx, ownerRequest, job.RunID, job.Attempt)
+		if recoverErr != nil {
+			return Job{}, false, recoverErr
+		}
+		result := ExecutionResult{ExecutionIDs: usage.ExecutionIDs, TotalTokens: usage.TotalTokens, ToolCallCount: usage.ToolCallCount, Estimated: usage.Estimated}
+		if err = saveAttempt(ctx, tx, job, result, "lease_expired"); err != nil {
+			return Job{}, false, err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE inspection_runs SET total_tokens=total_tokens+$2,tool_call_count=tool_call_count+$3,estimated=estimated OR $4 WHERE id=$1`, job.RunID, usage.TotalTokens, usage.ToolCallCount, usage.Estimated); err != nil {
 			return Job{}, false, err
 		}
 	}
@@ -99,7 +109,7 @@ func lockJob(ctx context.Context, tx pgx.Tx, job Job) (int, int, error) {
 func (s *store) GetRun(ctx context.Context, id string) (Run, Task, []string, error) {
 	var run Run
 	var taskRaw []byte
-	err := s.pool.QueryRow(ctx, `SELECT id::text,COALESCE(task_id::text,''),scope_id::text,trigger,COALESCE(triggered_by,''),status,window_start,content,evidence,knowledge,reason,result_level,unchecked,tool_call_count,total_tokens,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids,coalesce(report_attempt,0),task_snapshot FROM inspection_runs WHERE id=$1::text`, id).Scan(&run.ID, &run.TaskID, &run.ScopeID, &run.Trigger, &run.TriggeredBy, &run.Status, &run.WindowStart, &run.Content, &run.Evidence, &run.Knowledge, &run.Reason, &run.ResultLevel, &run.Unchecked, &run.ToolCallCount, &run.TotalTokens, &run.Partial, &run.ErrorCode, &run.ErrorMessage, &run.StartedAt, &run.CompletedAt, &run.ExecutionIDs, &run.EvidenceIDs, &run.ReportAttempt, &taskRaw)
+	err := s.pool.QueryRow(ctx, `SELECT id::text,COALESCE(task_id::text,''),scope_id::text,trigger,COALESCE(triggered_by,''),status,window_start,content,evidence,knowledge,reason,result_level,unchecked,tool_call_count,total_tokens,estimated,partial,error_code,error_message,started_at,completed_at,execution_ids,evidence_ids,coalesce(report_attempt,0),task_snapshot FROM inspection_runs WHERE id=$1::text`, id).Scan(&run.ID, &run.TaskID, &run.ScopeID, &run.Trigger, &run.TriggeredBy, &run.Status, &run.WindowStart, &run.Content, &run.Evidence, &run.Knowledge, &run.Reason, &run.ResultLevel, &run.Unchecked, &run.ToolCallCount, &run.TotalTokens, &run.Estimated, &run.Partial, &run.ErrorCode, &run.ErrorMessage, &run.StartedAt, &run.CompletedAt, &run.ExecutionIDs, &run.EvidenceIDs, &run.ReportAttempt, &taskRaw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Run{}, Task{}, nil, ErrNotFound
 	}
@@ -112,6 +122,9 @@ func (s *store) GetRun(ctx context.Context, id string) (Run, Task, []string, err
 		return Run{}, Task{}, nil, err
 	}
 	task := snapshot.Task
+	if task.ExpertGroupID != "" {
+		run.Collaboration = task.Collaboration
+	}
 	run.Applications = snapshot.Applications
 	if run.ReportAttempt > 0 && len(run.EvidenceIDs) > 0 && (run.Status == RunQueued || run.Status == RunRunning) {
 		err = s.pool.QueryRow(ctx, `SELECT jsonb_agg(jsonb_build_object('id',id,'resource_id',resource_id,'knowledge_base_id',knowledge_base_id))
@@ -196,7 +209,10 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 		status = RunCancelled
 	}
 	partial := result.Partial || runErr != nil && (strings.TrimSpace(result.Content) != "" || len(result.EvidenceIDs) > 0)
-	retrying := runErr != nil && !errors.Is(runErr, authorization.ErrForbidden) && !IsInvalid(runErr) && attempt < maxAttempts && !taskDeleted && !errors.Is(runErr, context.Canceled)
+	if result.BudgetExhausted && runErr != nil && !errors.Is(runErr, authorization.ErrForbidden) && !errors.Is(runErr, context.Canceled) {
+		runErr = errors.Join(errBudgetExhausted, runErr)
+	}
+	retrying := runErr != nil && !errors.Is(runErr, errBudgetExhausted) && !errors.Is(runErr, authorization.ErrForbidden) && !IsInvalid(runErr) && attempt < maxAttempts && !taskDeleted && !errors.Is(runErr, context.Canceled)
 	if retrying {
 		status = RunQueued
 	}
@@ -224,8 +240,8 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 	if retrying {
 		completedAtSQL = "NULL"
 	}
-	updateRunSQL := `UPDATE inspection_runs SET status=$2,report_attempt=NULLIF($13::integer,0),content=$3,evidence=$14,knowledge=$15,reason=$16,result_level=$4,unchecked=COALESCE($12::text[],'{}'),tool_call_count=$5,total_tokens=$6,partial=$7,error_code=$8,error_message=$9,execution_ids=COALESCE($10::text[], '{}'),evidence_ids=COALESCE($11::text[], '{}'),completed_at=` + completedAtSQL + `,updated_at=now() WHERE id=$1::text`
-	tag, err := tx.Exec(ctx, updateRunSQL, runID, status, result.Content, result.ResultLevel, result.ToolCallCount, result.TotalTokens, partial, errorCode(runErr), errorText(runErr), result.ExecutionIDs, result.EvidenceIDs, result.Unchecked, result.ReportAttempt, result.Evidence, result.Knowledge, result.Reason)
+	updateRunSQL := `UPDATE inspection_runs SET status=$2,report_attempt=NULLIF($13::integer,0),content=$3,evidence=$14,knowledge=$15,reason=$16,result_level=$4,unchecked=COALESCE($12::text[],'{}'),tool_call_count=$5,total_tokens=$6,estimated=$17,partial=$7,error_code=$8,error_message=$9,execution_ids=COALESCE($10::text[], '{}'),evidence_ids=COALESCE($11::text[], '{}'),completed_at=` + completedAtSQL + `,updated_at=now() WHERE id=$1::text`
+	tag, err := tx.Exec(ctx, updateRunSQL, runID, status, result.Content, result.ResultLevel, result.ToolCallCount, result.TotalTokens, partial, errorCode(runErr), errorText(runErr), result.ExecutionIDs, result.EvidenceIDs, result.Unchecked, result.ReportAttempt, result.Evidence, result.Knowledge, result.Reason, result.Estimated)
 	if err != nil {
 		return mapError(err)
 	}
@@ -249,7 +265,7 @@ func (s *store) CompleteRun(ctx context.Context, job Job, result ExecutionResult
 	if trigger != "schedule" || status != RunSucceeded {
 		return tx.Commit(ctx)
 	}
-	if err := s.createRunNotifications(ctx, tx, runID); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO inspection_notification_outbox(run_id) VALUES($1) ON CONFLICT DO NOTHING`, runID); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -280,23 +296,24 @@ func closeUnfinishedTargets(ctx context.Context, tx pgx.Tx, runID string, cancel
 
 func saveAttempt(ctx context.Context, tx pgx.Tx, job Job, result ExecutionResult, code string) error {
 	// Snapshot the normalized rows, including missing evidence and unchecked targets.
-	_, err := tx.Exec(ctx, `INSERT INTO inspection_attempts(run_id,attempt,error_code,target_states,execution_ids,evidence_ids,tool_call_count,total_tokens,result_level,unchecked)
+	_, err := tx.Exec(ctx, `INSERT INTO inspection_attempts(run_id,attempt,error_code,target_states,execution_ids,evidence_ids,tool_call_count,total_tokens,result_level,unchecked,estimated)
  SELECT $1,$2,$3,coalesce(jsonb_agg(jsonb_build_object('resource_id',resource_id,'status',status,'tool_calls',tool_calls,'error_code',error_code,'execution_id',execution_id,'evidence_ids',evidence_ids) ORDER BY resource_id),'[]'),
- coalesce($4::text[],'{}'),coalesce($5::text[],'{}'),$6,$7,$8,coalesce($9::text[],'{}') FROM inspection_run_targets WHERE run_id=$1`,
-		job.RunID, job.Attempt, code, result.ExecutionIDs, result.EvidenceIDs, result.ToolCallCount, result.TotalTokens, result.ResultLevel, result.Unchecked)
+ coalesce($4::text[],'{}'),coalesce($5::text[],'{}'),$6,$7,$8,coalesce($9::text[],'{}'),$10 FROM inspection_run_targets WHERE run_id=$1`,
+		job.RunID, job.Attempt, code, result.ExecutionIDs, result.EvidenceIDs, result.ToolCallCount, result.TotalTokens, result.ResultLevel, result.Unchecked, result.Estimated)
 	return mapError(err)
 }
 
 func loadPreviousExecutionResult(ctx context.Context, tx pgx.Tx, runID string) (ExecutionResult, error) {
 	var result ExecutionResult
-	err := tx.QueryRow(ctx, `SELECT coalesce(report_attempt,0),unchecked,content,evidence,knowledge,reason,result_level,tool_call_count,total_tokens,execution_ids,evidence_ids FROM inspection_runs WHERE id=$1`, runID).
-		Scan(&result.ReportAttempt, &result.Unchecked, &result.Content, &result.Evidence, &result.Knowledge, &result.Reason, &result.ResultLevel, &result.ToolCallCount, &result.TotalTokens, &result.ExecutionIDs, &result.EvidenceIDs)
+	err := tx.QueryRow(ctx, `SELECT coalesce(report_attempt,0),unchecked,content,evidence,knowledge,reason,result_level,tool_call_count,total_tokens,estimated,execution_ids,evidence_ids FROM inspection_runs WHERE id=$1`, runID).
+		Scan(&result.ReportAttempt, &result.Unchecked, &result.Content, &result.Evidence, &result.Knowledge, &result.Reason, &result.ResultLevel, &result.ToolCallCount, &result.TotalTokens, &result.Estimated, &result.ExecutionIDs, &result.EvidenceIDs)
 	return result, err
 }
 
 func mergeExecutionAttempt(previous, current ExecutionResult, successful bool) ExecutionResult {
 	current.ToolCallCount += previous.ToolCallCount
 	current.TotalTokens += previous.TotalTokens
+	current.Estimated = current.Estimated || previous.Estimated
 	if successful {
 		return current
 	}

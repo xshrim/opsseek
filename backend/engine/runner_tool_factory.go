@@ -430,7 +430,7 @@ func (factory *agentToolFactory) internalTools() ([]tool.Tool, error) {
 			if def.Source == builtinSkillSource {
 				output = toolResult.Output
 			}
-			if def.Source == "diagnosis-investigation" {
+			if def.Source == "engine-investigation" {
 				id, stored := state.save(scrubObservationText(redactValue(toolResult.Output)))
 				if stored {
 					state.observe(def.Name, id, "", StatusSucceeded, toolResult.Output)

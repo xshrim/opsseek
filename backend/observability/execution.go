@@ -104,14 +104,17 @@ func (t *ExecutionTrace) Event(ctx context.Context, name string, payload map[str
 		if result == "failed" || result == "cancelled" {
 			t.root.SetStatus(codes.Error, result)
 		}
-		RecordLLMTokens(ctx, 0, payloadInt(payload, "completion_tokens"))
+		RecordLLMTokens(ctx, payloadInt(payload, "prompt_tokens"), payloadInt(payload, "completion_tokens"))
+		if estimated, ok := payload["estimated"].(bool); ok {
+			t.root.SetAttributes(attribute.Bool("opsseek.tokens.estimated", estimated))
+		}
 	case name == "model.input":
 		if model, ok := t.active["model"]; ok {
 			content := firstPayloadString(payload, "content", "summary")
 			tokens := payloadInt(payload, "prompt_tokens")
 			model.span.SetAttributes(ContentAttributes("model.input", content)...)
 			model.span.SetAttributes(attribute.Int64("opsseek.model.prompt_tokens", tokens))
-			RecordLLMTokens(ctx, tokens, 0)
+
 		}
 	case name == "assistant.completed":
 		if output, ok := payload["text"]; ok {
@@ -176,6 +179,12 @@ func (t *ExecutionTrace) finish(ctx context.Context, key, result string, payload
 	}
 	delete(t.active, key)
 	duration := time.Since(item.start)
+	if item.kind == "model" && payload != nil {
+		if estimated, ok := payload["estimated"].(bool); ok {
+			item.span.SetAttributes(attribute.Bool("opsseek.tokens.estimated", estimated))
+		}
+		item.span.SetAttributes(attribute.Int64("opsseek.model.total_tokens", payloadInt(payload, "total_tokens")))
+	}
 	if output, ok := payload["output"]; ok {
 		item.span.SetAttributes(ContentAttributes(item.kind+".output", fmt.Sprint(output))...)
 	}

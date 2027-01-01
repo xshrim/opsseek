@@ -89,7 +89,8 @@ func (c *executionCoverage) observe(observation ToolObservation) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	target := c.byKey[observation.Target]
-	if target == nil || target.ResourceID != observation.ResourceID {
+	ref := EvidenceReference{ID: observation.EvidenceID, Status: observation.Status, Partial: observation.Result.Truncated, Type: observation.Type, KnowledgeBaseID: observation.KnowledgeBaseID}
+	if target == nil || target.ResourceID != observation.ResourceID || ref.isKnowledge() {
 		return
 	}
 	target.Status, target.ErrorCode, target.EvidenceIDs = "running", "", nil
@@ -97,8 +98,7 @@ func (c *executionCoverage) observe(observation ToolObservation) {
 		target.Status, target.ErrorCode = observation.ErrorCode, observation.ErrorCode
 	}
 	target.ToolCalls++
-	eligible := observation.EvidenceID != "" && observation.Status == StatusSucceeded && !observation.Result.Truncated
-	target.observations[observation.EvidenceID] = eligible
+	target.observations[observation.EvidenceID] = ref.Complete()
 }
 
 func (c *executionCoverage) snapshot(cancelled bool) []TargetExecutionState {

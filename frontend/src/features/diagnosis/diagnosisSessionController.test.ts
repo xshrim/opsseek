@@ -107,7 +107,10 @@ function createHarness(
     replaceDiagnosisTargets: vi.fn(),
     deleteDiagnosis: vi.fn()
   };
+  const onError = vi.fn();
+  const onConnectionChange = vi.fn();
   const controller = createDiagnosisSessionController({
+    onConnectionChange,
     api,
     getSelectedDiagnosisId,
     getSnapshot: () => current,
@@ -120,9 +123,11 @@ function createHarness(
     getStreamState: () => streamState,
     setStreamState: (value) => (streamState = value),
     updateSession: (value) => updatedSessions.push(value),
-    onError: vi.fn()
+    onError
   });
   return {
+    onError,
+    onConnectionChange,
     controller,
     api,
     getSnapshot: () => current,
@@ -420,6 +425,116 @@ describe('diagnosis session controller lifecycle', () => {
     expect(harness.getSnapshot().session.status).toBe('succeeded');
     expect(harness.updatedSessions.at(-1)?.status).toBe('succeeded');
     expect(ControllerEventSource.current?.close).toHaveBeenCalled();
+  });
+
+  it('backs off consecutive SSE failures even when snapshots succeed and cancels on close', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('EventSource', ControllerEventSource);
+    const h = createHarness(snapshot());
+    h.controller.open('session-1');
+    ControllerEventSource.current?.emitError();
+    await vi.advanceTimersByTimeAsync(0);
+    ControllerEventSource.current?.emitError();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(h.api.diagnosisSession).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.api.diagnosisSession).toHaveBeenCalledTimes(2);
+    ControllerEventSource.current?.emitError();
+    h.controller.close();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.api.diagnosisSession).toHaveBeenCalledTimes(2);
+  });
+
+  it('recovers after a longer outage without duplicating the draft or repeating errors', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('EventSource', ControllerEventSource);
+    const remote = snapshot({
+      runs: [
+        {
+          id: 'a',
+          session_id: 'session-1',
+          status: 'running',
+          attempt: 1,
+          sequence: 1
+        }
+      ],
+      events: [
+        {
+          id: 1,
+          session_id: 'session-1',
+          type: 'assistant.delta',
+          payload: { run_id: 'a', attempt: 1, text: '已检查' },
+          created_at: ''
+        }
+      ]
+    });
+    const h = createHarness(remote);
+    for (let i = 0; i < 5; i++)
+      h.api.diagnosisSession.mockRejectedValueOnce(new Error('offline'));
+    h.controller.resume(remote);
+    const first = ControllerEventSource.current;
+    first?.emitError();
+    await vi.advanceTimersByTimeAsync(15500);
+    expect(ControllerEventSource.current).not.toBe(first);
+    expect(h.api.diagnosisEventsURL).toHaveBeenLastCalledWith('session-1', 1);
+    ControllerEventSource.current?.emit('assistant.delta', 1, {
+      run_id: 'a',
+      attempt: 1,
+      text: '已检查'
+    });
+    ControllerEventSource.current?.emit('assistant.delta', 2, {
+      run_id: 'a',
+      attempt: 1,
+      text: '服务'
+    });
+    expect(h.getStreamState().text).toBe('已检查服务');
+    expect(h.onError).toHaveBeenCalledTimes(1);
+    h.controller.close();
+  });
+
+  it('recovers after exhausting snapshot retries without stopping the remote run', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('EventSource', ControllerEventSource);
+    const remote = snapshot({
+      runs: [
+        {
+          id: 'a',
+          session_id: 'session-1',
+          status: 'running',
+          attempt: 1,
+          sequence: 1
+        }
+      ]
+    });
+    const h = createHarness(remote);
+    h.controller.resume(remote);
+    for (let i = 0; i < 9; i++)
+      h.api.diagnosisSession.mockRejectedValueOnce(new Error('offline'));
+    ControllerEventSource.current?.emitError();
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(h.onConnectionChange).toHaveBeenLastCalledWith('disconnected');
+    expect(h.getStreamState().generating).toBe(false);
+    expect(h.api.cancelDiagnosis).not.toHaveBeenCalled();
+    h.controller.retryConnection();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.getStreamState().generating).toBe(true);
+    expect(h.onConnectionChange).toHaveBeenLastCalledWith('connected');
+    h.controller.close();
+    h.controller.retryConnection();
+    expect(h.api.diagnosisSession).toHaveBeenCalledTimes(10);
+  });
+
+  it('stops recovery immediately if session access is revoked', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('EventSource', ControllerEventSource);
+    const h = createHarness(snapshot());
+    h.api.diagnosisSession.mockRejectedValueOnce({ status: 403 });
+    h.controller.open('session-1');
+    ControllerEventSource.current?.emitError();
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(h.api.diagnosisSession).toHaveBeenCalledTimes(1);
+    expect(h.getStreamState().generating).toBe(false);
+    expect(h.getStreamState().interruptedReason).toContain('无权访问');
   });
 
   it('refreshes before reopening a failed event stream', async () => {

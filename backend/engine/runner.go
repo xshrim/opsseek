@@ -240,24 +240,7 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 	// Keep the caller's value separate from the runtime default. A default
 	// budget must never override the selected provider model's hard output cap.
 	requestedMaxOutputTokens := request.Budget.MaxOutputTokens
-	if request.Budget.Timeout <= 0 {
-		request.Budget.Timeout = DefaultBudget().Timeout
-	}
-	if request.Budget.MaxIterations <= 0 {
-		request.Budget.MaxIterations = DefaultBudget().MaxIterations
-	}
-	if request.Budget.MaxToolCalls <= 0 {
-		request.Budget.MaxToolCalls = DefaultBudget().MaxToolCalls
-	}
-	if request.Budget.MaxTokens <= 0 {
-		request.Budget.MaxTokens = DefaultBudget().MaxTokens
-	}
-	if request.Budget.MaxOutputTokens <= 0 {
-		request.Budget.MaxOutputTokens = DefaultBudget().MaxOutputTokens
-	}
-	if request.Budget.MaxOutputBytes <= 0 {
-		request.Budget.MaxOutputBytes = DefaultBudget().MaxOutputBytes
-	}
+	request.Budget.setDefaults()
 	timeoutCtx, timeoutCancel := executionContext(parent, request.Budget)
 	defer timeoutCancel()
 	ctx, loopCancel := context.WithCancel(timeoutCtx)
@@ -266,12 +249,12 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 		sink = request.EventSink
 	}
 	if request.ExecutionID == "" {
-		request.ExecutionID = fmt.Sprintf("exec-%d", time.Now().UnixNano())
+		request.ExecutionID = newExecutionID()
 	}
 	var sinkFailure *runnerSinkFailure
-	var purposes *diagnosisToolPurposes
-	if request.Purpose == PurposeDiagnosis && sink != nil {
-		purposes = &diagnosisToolPurposes{}
+	var purposes *toolPurposes
+	if (request.Purpose == PurposeDiagnosis || request.Purpose == PurposeInspection) && sink != nil {
+		purposes = &toolPurposes{}
 		sink = purposes.withPurpose(sink)
 	}
 	sink, sinkFailure = instrumentRunnerEventSink(request, sink, loopCancel)
@@ -318,9 +301,16 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 	if purposes != nil && len(tools) > 0 {
 		instruction += "\n\n工具声明含有用于展示调用目的的 _purpose 时，用 10～30 个字说明本次要核实的具体问题，例如“核对订单服务重启前的内存峰值”。并行调用分别填写。不要复述工具说明、预判结果或包含敏感信息及内部推理。"
 	}
-	modelClient := modelResult.Client
-	modelClient = &retryingModel{
-		delegate: modelClient,
+	callbacks := &agentRunCallbacks{
+		request: request, model: modelResult,
+		requestedOutputTokens: requestedMaxOutputTokens,
+		sink:                  sink, loopCancel: loopCancel, sharedBudget: sharedBudget,
+		state: state, toolCalls: &toolCalls, modelIteration: &modelIteration,
+		toolBudgetExceeded: &toolBudgetExceeded, startedToolCalls: &startedToolCalls,
+	}
+	modelClient := &retryingModel{
+		delegate:      modelResult.Client,
+		onUnpublished: callbacks.accountUnpublished,
 		onRetry: func(retry ModelRetry) error {
 			if sink == nil {
 				return nil
@@ -338,6 +328,8 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 						"text":          fmt.Sprintf("模型连接异常：%s。%s 后重试（第 %d 次）", message, retry.Delay.Round(time.Second), retry.Attempt),
 						"iteration":     modelIteration.Load(),
 						"kind":          "model_retry_wait",
+						"total_tokens":  callbacks.loop.unpublished.total,
+						"estimated":     callbacks.loop.unpublished.estimated,
 						"model_attempt": retry.Attempt,
 						"error":         message,
 					},
@@ -355,13 +347,6 @@ func (r *AgentRunner) execute(parent context.Context, request Request, sink Even
 				},
 			})
 		},
-	}
-	callbacks := &agentRunCallbacks{
-		request: request, model: modelResult,
-		requestedOutputTokens: requestedMaxOutputTokens,
-		sink:                  sink, loopCancel: loopCancel, sharedBudget: sharedBudget,
-		state: state, toolCalls: &toolCalls, modelIteration: &modelIteration,
-		toolBudgetExceeded: &toolBudgetExceeded, startedToolCalls: &startedToolCalls,
 	}
 	toolErrorCallback := callbacks.onToolError
 	beforeModel := callbacks.beforeModel
@@ -466,7 +451,7 @@ func observationReference(value any) string {
 
 func allowedInternalToolSource(source string) bool {
 	switch strings.TrimSpace(source) {
-	case "diagnosis-investigation", "diagnosis-scope", "engine-context", "expert-knowledge", builtinSkillSource:
+	case "engine-investigation", "diagnosis-scope", "engine-context", "expert-knowledge", builtinSkillSource:
 		return true
 	default:
 		return false
@@ -663,6 +648,8 @@ func failedResult(executionID string, calls int64, ctx context.Context, err erro
 		code, status = "cancelled", StatusCancelled
 	} else if errors.Is(err, context.DeadlineExceeded) {
 		code = "provider_timeout"
+	} else if errors.Is(err, errTokenBudget) {
+		code = "token_budget"
 	} else if errors.Is(err, context.Canceled) {
 		code = "provider_interrupted"
 	}
@@ -678,7 +665,7 @@ func toolDecisionProgressText(names []string) string {
 		"diagnosis_scope_applications":  "查看应用列表",
 		"diagnosis_application_context": "核对应用配置和依赖",
 		"diagnosis_scope_topology":      "查看项目拓扑",
-		"diagnosis_investigate":         "分头排查相关问题",
+		"investigate":                   "分头排查相关问题",
 		"list_resource_targets":         "确认涉及的资源",
 		"load_resource_context":         "查看资源详情",
 		"read_observation":              "查看之前的完整记录",

@@ -21,7 +21,7 @@ func TestQueueAndExecutionContext(t *testing.T) {
 		}
 	}
 	check(pool.QueryRow(ctx, "SELECT scope_id FROM platforms LIMIT 1").Scan(&scope))
-	_, err := pool.Exec(ctx, "INSERT INTO resources(id,scope_id,name,kind) VALUES('repo',$1,'opsseek','Repository')", scope)
+	_, err := pool.Exec(ctx, "INSERT INTO resources(id,scope_id,name,kind) VALUES('repo',$1,'opsseek','Repository'),('discovered',$1,'logs','Repository')", scope)
 	check(err)
 	_, err = pool.Exec(ctx, "INSERT INTO providers(id,scope_id,name,config) VALUES('channel',$1,'test','{}')", scope)
 	check(err)
@@ -59,7 +59,21 @@ func TestQueueAndExecutionContext(t *testing.T) {
 	}
 	_, err = s.AppendEvent(two, x.ID, CreateEventInput{Type: "assistant.delta", Payload: map[string]any{"text": "已开始分析A。"}})
 	check(err)
+	_, err = s.SaveEvidence(two, x.ID, CreateEvidenceInput{RunID: retry.activeRun.ID, TargetResourceID: "repo", SourceResourceID: "repo", Capability: "repository_read", CollectedAt: time.Now(), Summary: []byte(`{"status":"succeeded"}`)})
+	check(err)
+	_, err = s.SaveEvidence(two, x.ID, CreateEvidenceInput{RunID: retry.activeRun.ID, TargetResourceID: "discovered", SourceResourceID: "discovered", Capability: "repository_read", CollectedAt: time.Now(), Summary: []byte(`{"status":"succeeded"}`)})
+	check(err)
 	guide := ask("先看它的日志", true)
+	var observed string
+	check(pool.QueryRow(ctx, "SELECT target_states->0->>'status' FROM diagnosis_runs WHERE id=$1", retry.activeRun.ID).Scan(&observed))
+	if observed != "observed" {
+		t.Fatalf("interruption lost evidence: %s", observed)
+	}
+	var dynamic bool
+	check(pool.QueryRow(ctx, `SELECT target_states->1->>'resource_id'='discovered' AND target_states->1->>'status'='observed' AND jsonb_array_length(target_states->1->'evidence_ids')=1 FROM diagnosis_runs WHERE id=$1`, retry.activeRun.ID).Scan(&dynamic))
+	if !dynamic {
+		t.Fatal("interruption lost discovered resource")
+	}
 	check(s.ReleaseRunLease(ctx, x.ID, "two"))
 	next, three := claim("three")
 	if *next.activeRun.QuestionMessageID != guide.ID || next.ModelName != "second" || next.Collaboration != 5 || len(next.activeRun.TargetIDs) != 0 {
@@ -128,5 +142,14 @@ func TestQueueAndExecutionContext(t *testing.T) {
 	check(err)
 	if len(snap.QueuedMessages) != 0 || len(snap.Runs) != 1 {
 		t.Fatalf("unexpected runs: %+v", snap.Runs)
+	}
+	check(s.Finish(four, x.ID, Completion{Status: StatusFailed, Answer: "已确认B的状态", Code: "timeout"}))
+	check(s.ReleaseRunLease(ctx, x.ID, "four"))
+	ask("继续", false)
+	_, five := claim("five")
+	msgs, err = s.Messages(five, x.ID, 0)
+	check(err)
+	if len(msgs) != 3 || !msgs[1].Partial || msgs[1].Content != "已确认B的状态" || msgs[2].Content != "继续" {
+		t.Fatalf("missing public partial: %+v", msgs)
 	}
 }

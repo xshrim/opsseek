@@ -577,3 +577,19 @@ func TestMQBackendHasSameDefaultsAndSelectionInEveryEnvironment(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryRetentionConfig(t *testing.T) {
+	t.Setenv("OPSK_HISTORY_MODE", "preview")
+	cfg, err := Load()
+	if err != nil || cfg.HistoryMode != "preview" || cfg.HistoryDebugDays != 7 || cfg.HistoryBatch != 500 {
+		t.Fatalf("invalid retention defaults %v", err)
+	}
+	for key, value := range map[string]string{"OPSK_HISTORY_MODE": "remove", "OPSK_HISTORY_HOUR_UTC": "24", "OPSK_HISTORY_BATCH": "5001", "OPSK_HISTORY_CREDENTIAL_DAYS": "0"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, value)
+			if _, err := Load(); err == nil {
+				t.Fatal("invalid value accepted")
+			}
+		})
+	}
+}

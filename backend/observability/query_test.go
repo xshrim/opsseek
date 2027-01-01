@@ -49,6 +49,9 @@ func TestInvestigationGroup(t *testing.T) {
 	if got := investigationGroup("diagnosis:run-1:2:investigation_3:1"); got != "diagnosis:run-1:2:investigations" {
 		t.Fatalf("group = %q", got)
 	}
+	if got := investigationGroup("inspection:run-1:2:investigation_1:1"); got != "inspection:run-1:2:investigations" {
+		t.Fatal(got)
+	}
 	if got := investigationGroup("diagnosis:run-1:2:main:1"); got != "" {
 		t.Fatalf("main execution was grouped: %q", got)
 	}

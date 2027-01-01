@@ -887,13 +887,10 @@ func TestSafeTextRedactsBearerAndPreservesUTF8Boundaries(t *testing.T) {
 
 func TestDiagnosisInvestigationRecoveryUsesNewExecution(t *testing.T) {
 	var ids []string
-	o := &Orchestrator{engine: fakeEngine{execute: func(ctx context.Context, input engine.Request) (engine.Result, error) {
-		ids = append(ids, input.ExecutionID)
-		return engine.Result{}, nil
-	}}}
+	o := &Orchestrator{}
 	for n := 1; n <= 2; n++ {
 		run := Run{ID: "r", Attempt: n}
-		o.executeInvestigation(t.Context(), Session{ID: "s"}, run, &InvestigationTask{Ref: "investigation_1", registry: engine.NewTargetRegistry()}, engine.Expert{})
+		ids = append(ids, o.investigationPolicy(t.Context(), Session{ID: "s"}, run).ExecutionID("investigation_1"))
 		ids = append(ids, run.executionID("main"), run.executionID("chain"))
 	}
 	seen := map[string]bool{}
@@ -1212,5 +1209,20 @@ func TestCompletionRetriesOnlyTransientFailure(t *testing.T) {
 		if err := o.saveCompletion(t.Context(), "session", Completion{}); !errors.Is(err, tc.want) || s.calls != tc.calls {
 			t.Fatalf("first=%v got %v after %d calls", tc.first, err, s.calls)
 		}
+	}
+}
+
+func TestDiagnosisBuildUsesOnlyRemainingRunBudget(t *testing.T) {
+	store := newRecordingStore()
+	o := NewOrchestrator(&Service{store: store}, fakeEngine{}, time.Minute)
+	run := Run{ID: "retry", Attempt: 2, priorUsage: engine.ExecutionTotals{TotalTokens: 900000, ToolCallCount: 4}}
+	req, _, ok := o.buildDiagnosisRequest(t.Context(), &store.session, run, nil, store.messages)
+	if !ok || req.Budget.MaxTokens != 100000 || req.Budget.MaxToolCalls != diagnosisMaxToolCalls-4 {
+		t.Fatalf("budget %+v", req.Budget)
+	}
+	run.priorUsage.TotalTokens = 1000000
+	_, _, ok = o.buildDiagnosisRequest(t.Context(), &store.session, run, nil, store.messages)
+	if ok || store.session.ErrorCode != "budget_exhausted" {
+		t.Fatalf("exhausted %+v", store.session)
 	}
 }

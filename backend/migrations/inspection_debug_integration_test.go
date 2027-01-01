@@ -100,10 +100,10 @@ func TestInspectionDebugLiveProgress(t *testing.T) {
 		execution := engine.AttemptExecutionID("inspection", run.ID, run.Attempt, "report", 1)
 		events := engine.NewPostgresStore(pool)
 		for i, event := range []engine.Event{
-			{Type: "model.started", Payload: map[string]any{"model_name": "test"}},
+			{Type: "model.started", Payload: map[string]any{"model_name": "test", "detail": "正在分析当前目标"}},
 			{Type: "tool.requested", Payload: map[string]any{"tool": "db_status", "purpose": "检查数据库", "call_id": "db1", "arguments": map[string]any{"password": "private", "name": "db"}}},
 			{Type: "tool.completed", Payload: map[string]any{"tool": "db_status", "call_id": "db1", "duration_ms": 23, "output": map[string]any{"token": "private", "state": "ready"}}},
-			{Type: "model.started", Payload: map[string]any{"model_name": "test"}},
+			{Type: "model.started", Payload: map[string]any{"model_name": "test", "detail": "正在分析当前目标"}},
 			{Type: "assistant.delta", Payload: map[string]any{"text": `{"level":"info","content":"数据库\n`}},
 			{Type: "assistant.delta", Payload: map[string]any{"text": `正常\u4e`}},
 		} {
@@ -130,6 +130,21 @@ func TestInspectionDebugLiveProgress(t *testing.T) {
 		if replayErr != nil || len(replayed.Steps) != 1 || replayed.Steps[0].Text != next.Steps[0].Text || replayed.Cursor != next.Cursor {
 			t.Fatalf("draft on a different replica: %+v %v", replayed, replayErr)
 		}
+		for i, event := range []engine.Event{
+			{Type: "investigation.updated", Payload: map[string]any{"status": "running", "expert": "数据库", "objective": "排查锁", "task_ref": "investigation_1"}},
+			{Type: "investigation.progress", Payload: map[string]any{"event_type": "tool.requested", "expert": "数据库", "detail": map[string]any{"purpose": "查锁"}}},
+			{Type: "investigation.updated", Payload: map[string]any{"status": "succeeded", "expert": "数据库", "task_ref": "investigation_1", "result": map[string]any{"facts": []string{"没有阻塞"}}}},
+		} {
+			event.ExecutionID, event.ActorID, event.ScopeID = execution, task.CreatedBy, scope
+			event.Timestamp, event.Sequence = time.Now(), int64(8+i)
+			if err := events.AppendEvent(ctx, event); err != nil {
+				t.Fatal(err)
+			}
+		}
+		updated, updateErr := service.DebugProgress(user, scope, id, "actor", next.Cursor)
+		if updateErr != nil || len(updated.Steps) != 3 || updated.Steps[0].Type != "investigation.requested" || updated.Steps[1].Text != "数据库 · 查锁" || updated.Steps[2].Type != "investigation.completed" || updated.Steps[2].CallID != updated.Steps[0].CallID || !strings.Contains(updated.Steps[2].Output, "没有阻塞") {
+			t.Fatalf("delegated trace: %+v %v", updated, updateErr)
+		}
 		body, _ := json.Marshal(p)
 		if err != nil || p.Status != "running" || len(p.Steps) != 5 || p.Steps[4].Text != "数据库\n正常" || strings.Contains(string(body), "private") || p.Steps[1].CallID != "db1" || !strings.Contains(p.Steps[1].Input, "db") || !strings.Contains(p.Steps[2].Output, "ready") || p.Steps[2].Duration == nil || *p.Steps[2].Duration != 23 {
 			t.Errorf("live progress: %s %v", body, err)
@@ -140,7 +155,7 @@ func TestInspectionDebugLiveProgress(t *testing.T) {
 		t.Fatalf("worker: %v %v", claimed, err)
 	}
 	p, err := service.DebugProgress(user, scope, id, "actor", "")
-	if err != nil || p.Status != "succeeded" || p.Event == nil || p.Event.Content != "报告完成" || p.Event.Trigger != "debug" || p.Event.ActorID != "actor" || p.Event.ID != id || p.Event.NotificationStatus != "" || len(p.Steps) != 4 {
+	if err != nil || p.Status != "succeeded" || p.Event == nil || p.Event.Content != "报告完成" || p.Event.Trigger != "debug" || p.Event.ActorID != "actor" || p.Event.ID != id || p.Event.NotificationStatus != "" || len(p.Steps) != 7 {
 		t.Fatalf("final: %+v %v", p, err)
 	}
 	var count int

@@ -2,20 +2,12 @@ package inspection
 
 import (
 	"fmt"
-	html "html/template"
 	"strings"
-	"text/template"
+
 	"text/template/parse"
+
+	"opsseek/backend/notification"
 )
-
-type templateOutput struct{ strings.Builder }
-
-func (o *templateOutput) Write(p []byte) (int, error) {
-	if o.Len()+len(p) > 512<<10 {
-		return 0, fmt.Errorf("通知内容超过 512 KiB")
-	}
-	return o.Builder.Write(p)
-}
 
 // Bound work for user-authored templates. Only event data is exposed.
 func checkTemplateNode(node parse.Node, fields map[string]string, depth int) error {
@@ -94,45 +86,18 @@ func templateData(event Event, fields map[string]string) map[string]any {
 	data["duration"] = event.Duration
 	return data
 }
-func renderPart(value string, escape bool, data map[string]any) (string, error) {
-	var out templateOutput
-	if escape {
-		t, err := html.New("body").Option("missingkey=error").Parse(value)
-		if err != nil {
-			return "", err
-		}
-		err = t.Execute(&out, data)
-		return out.String(), err
-	}
-	t, err := template.New("text").Option("missingkey=error").Parse(value)
-	if err != nil {
-		return "", err
-	}
-	err = t.Execute(&out, data)
-	return out.String(), err
-}
 func validateNotificationTemplate(format, value string) error {
-	t, err := template.New("notification").Parse(value)
-	if err != nil {
-		return err
-	}
-	if len(t.Templates()) != 1 {
-		return fmt.Errorf("不支持子模板")
-	}
 	fields := Event{}.fields()
-	if err = checkTemplateNode(t.Tree.Root, fields, 0); err != nil {
-		return err
-	}
-	_, err = renderPart(value, format == "html", templateData(Event{}, fields))
-	return err
+	return notification.ValidateTemplate(value, format == "html", templateData(Event{}, fields), func(root parse.Node) error { return checkTemplateNode(root, fields, 0) })
 }
-func renderNotificationTemplate(target NotificationTarget, data map[string]any) (string, string, error) {
-	subject, err := renderPart(target.SubjectTemplate, false, data)
+
+func (s *store) renderNotificationTemplate(target NotificationTarget, data map[string]any) (string, string, error) {
+	subject, err := s.templates.Render(target.SubjectTemplate, false, data)
 	if err != nil {
 		return "", "", err
 	}
 	subject = strings.Join(strings.Fields(subject), " ")
-	body, err := renderPart(target.BodyTemplate, target.BodyFormat == "html", data)
+	body, err := s.templates.Render(target.BodyTemplate, target.BodyFormat == "html", data)
 	if err != nil {
 		return "", "", err
 	}

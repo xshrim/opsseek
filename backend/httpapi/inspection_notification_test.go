@@ -35,8 +35,25 @@ func (s *notificationRetryStub) RetryNotification(ctx context.Context, scope, id
 	return nil
 }
 
+func (s *notificationRetryStub) RedispatchNotification(ctx context.Context, scope, id string) error {
+	primary, _ := authorization.ScopeFilterFromContext(ctx)
+	read, _ := authorization.CapabilityFilterFromContext(ctx, authorization.NotificationDeliveryRead)
+	retry, _ := authorization.CapabilityFilterFromContext(ctx, authorization.NotificationRetry)
+	if primary.Permission != authorization.InspectionManage || !primary.Allows(scope) || !read.Allows(scope) || !retry.Allows(scope) || id != "run" {
+		return authorization.ErrForbidden
+	}
+	return nil
+}
+
+type eventGrants struct{ selectiveUseAuthorization }
+
+func (g eventGrants) ResourceFilter(ctx context.Context, s authorization.Subject, p authorization.Permission) (authorization.ResourceFilter, error) {
+	f, err := g.ScopeFilter(ctx, s, p)
+	return authorization.ResourceFilter(f), err
+}
+
 func TestNotificationAccessAndRetryAudit(t *testing.T) {
-	grants := selectiveUseAuthorization{allowed: map[authorization.Permission]bool{authorization.NotificationDeliveryRead: true}}
+	grants := eventGrants{selectiveUseAuthorization{allowed: map[authorization.Permission]bool{authorization.NotificationDeliveryRead: true}}}
 	svc := &notificationRetryStub{}
 	router := chi.NewRouter()
 	registerInspectionRoutes(router, svc, svc, authorizationHandler{service: grants}.requirePermission, grants)
@@ -65,6 +82,14 @@ func TestNotificationAccessAndRetryAudit(t *testing.T) {
 	event := svc.events[0]
 	if event.ActorUserID != testDiagnosisHTTPUser.ID || event.ScopeID != "scope-1" || event.TargetID != "delivery" || event.Action != "notification.delivery.retry" {
 		t.Fatal(event)
+	}
+	dispatch := func() int { return send("POST", "/inspection-events/run/redispatch", `{"scope_id":"scope-1"}`).Code }
+	if dispatch() != http.StatusForbidden {
+		t.Fatal("missing inspection permission")
+	}
+	grants.allowed[authorization.InspectionManage] = true
+	if dispatch() != http.StatusAccepted || len(svc.events) != 2 || svc.events[1].Action != "notification.dispatch.retry" || svc.events[1].TargetID != "run" {
+		t.Fatal("missing dispatch audit")
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 
 type notificationAdminService interface {
 	RetryNotification(context.Context, string, string, int) error
+	RedispatchNotification(context.Context, string, string) error
 	ListNotificationProviders(context.Context, string) ([]inspection.NotificationProvider, error)
 	CreateConfiguredChannel(context.Context, inspection.NotificationChannel, map[string]string) (inspection.NotificationChannel, error)
 	UpdateConfiguredChannel(context.Context, string, inspection.NotificationChannelPatch) (inspection.NotificationChannel, error)
@@ -50,9 +51,8 @@ type notificationRuleRequest struct {
 	ActiveDays        []string                           `json:"active_days"`
 	ActiveDates       []string                           `json:"active_dates"`
 	ActiveRanges      []inspection.NotificationTimeRange `json:"active_ranges"`
-	ActiveStart       string                             `json:"active_start"`
-	ActiveEnd         string                             `json:"active_end"`
-	Targets           []inspection.NotificationTarget    `json:"targets"`
+
+	Targets []inspection.NotificationTarget `json:"targets"`
 }
 
 func (h inspectionHandler) listChannels(w http.ResponseWriter, r *http.Request) {
@@ -192,7 +192,7 @@ func (h inspectionHandler) createNotificationRule(w http.ResponseWriter, r *http
 		ScopeID: body.ScopeID, Name: body.Name, Labels: body.Labels, Status: body.Status, Conditions: body.Conditions,
 		ValidFrom: body.ValidFrom, ValidUntil: body.ValidUntil,
 		ActiveDays: body.ActiveDays, ActiveDates: body.ActiveDates, ActiveDayNumbers: body.ActiveDayNumbers,
-		ActiveRanges: body.ActiveRanges, ActiveStart: body.ActiveStart, ActiveEnd: body.ActiveEnd,
+		ActiveRanges:      body.ActiveRanges,
 		ExceptionSchedule: body.ExceptionSchedule, Targets: body.Targets,
 	})
 	if err != nil {
@@ -282,5 +282,21 @@ func (h inspectionHandler) retryNotification(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	h.recordNotificationAudit(r, "notification.delivery.retry", "inspection_run_notification", id, input.ScopeID)
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
+}
+
+func (h inspectionHandler) redispatchNotification(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		ScopeID string `json:"scope_id"`
+	}
+	if !decodeRequest(w, r, &input) {
+		return
+	}
+	id := chi.URLParam(r, "eventID")
+	if err := h.service.RedispatchNotification(r.Context(), input.ScopeID, id); err != nil {
+		writeInspectionError(w, r, err)
+		return
+	}
+	h.recordNotificationAudit(r, "notification.dispatch.retry", "inspection_run", id, input.ScopeID)
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
 }

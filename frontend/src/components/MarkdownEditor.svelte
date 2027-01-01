@@ -244,7 +244,7 @@
   }
 
   function renderCodeBlocks() {
-    if (!visualEditor || !visualReady) return;
+    if (!visual || !visualEditor || !visualReady) return;
     const nextRanges = new Map<string, Range[]>();
     visualHost
       ?.querySelectorAll<HTMLElement>(
@@ -438,6 +438,7 @@
     visual = true;
     await tick();
     mountVisual();
+    renderCodeBlocks();
   }
 
   function showSource() {
@@ -448,6 +449,9 @@
       lastVisualBody = markdown;
     }
     visual = false;
+    clearCodeHighlights();
+    activeCodeBlock = undefined;
+    codeLanguagePickerStyle = '';
   }
 
   // Preserve constructs that are not safe to round-trip through a visual editor.

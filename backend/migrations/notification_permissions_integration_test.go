@@ -102,21 +102,24 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 	if len(tagged.Items) != 1 || tagged.Items[0].ID != teamChannel.ID || tagged.Items[0].Config != nil || tagged.Items[0].Labels["env"] != "prod" {
 		t.Fatal("expected searchable labels without credentials")
 	}
-	withTLS, err := svc.UpdateConfiguredChannel(admin, teamChannel.ID, inspection.NotificationChannelPatch{ScopeID: "team", Config: map[string]string{"url": "https://example.invalid/notify", "tls_insecure": "true"}})
+	withTLS, err := svc.UpdateConfiguredChannel(admin, teamChannel.ID, inspection.NotificationChannelPatch{ScopeID: "team", Revision: teamChannel.Revision, Config: map[string]string{"url": "https://example.invalid/notify", "tls_insecure": "true"}})
 	must(err)
 	if withTLS.ConfigVersion == teamChannel.ConfigVersion || withTLS.Config["tls_insecure"] != "true" || withTLS.Config["url"] != "configured" || withTLS.RateLimitPerMinute != 1000 {
 		t.Fatal("unexpected public settings after TLS update")
 	}
 	newRate := 2345
-	unchanged, err := svc.UpdateConfiguredChannel(admin, teamChannel.ID, inspection.NotificationChannelPatch{ScopeID: "team", RateLimitPerMinute: &newRate})
+	unchanged, err := svc.UpdateConfiguredChannel(admin, teamChannel.ID, inspection.NotificationChannelPatch{ScopeID: "team", Revision: withTLS.Revision, RateLimitPerMinute: &newRate})
 	must(err)
-	if unchanged.RateLimitPerMinute != newRate || len(unchanged.Labels) != 2 || unchanged.Config["tls_insecure"] != "true" {
+	if _, err := svc.UpdateConfiguredChannel(admin, teamChannel.ID, inspection.NotificationChannelPatch{ScopeID: "team", Revision: withTLS.Revision, Config: config, ClearTLS: true}); !errors.Is(err, inspection.ErrConflict) {
+		t.Fatal("stale channel edit", err)
+	}
+	if unchanged.Revision != withTLS.Revision+1 || unchanged.RateLimitPerMinute != newRate || len(unchanged.Labels) != 2 || unchanged.Config["tls_insecure"] != "true" {
 		t.Fatal("quota update must preserve labels and TLS settings")
 	}
-	if _, err := svc.UpdateConfiguredChannel(admin, teamChannel.ID, inspection.NotificationChannelPatch{ScopeID: "team", Config: config}); !inspection.IsInvalid(err) {
+	if _, err := svc.UpdateConfiguredChannel(admin, teamChannel.ID, inspection.NotificationChannelPatch{ScopeID: "team", Revision: unchanged.Revision, Config: config}); !inspection.IsInvalid(err) {
 		t.Fatal("HTTP must reject previously configured TLS settings", err)
 	}
-	cleared, err := svc.UpdateConfiguredChannel(admin, teamChannel.ID, inspection.NotificationChannelPatch{ScopeID: "team", Config: config, ClearTLS: true, Labels: &map[string]string{}})
+	cleared, err := svc.UpdateConfiguredChannel(admin, teamChannel.ID, inspection.NotificationChannelPatch{ScopeID: "team", Revision: unchanged.Revision, Config: config, ClearTLS: true, Labels: &map[string]string{}})
 	must(err)
 	if cleared.Config["tls_https"] != "false" || cleared.Config["tls_insecure"] != "" || cleared.RateLimitPerMinute != newRate {
 		t.Fatal("clearing TLS changed the quota or left the override enabled")
@@ -125,6 +128,23 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 	must(err)
 	if len(tagged.Items) != 0 {
 		t.Fatal("cleared labels still visible")
+	}
+	// An unreferenced channel can change status without duplicating provider config.
+	before := cleared.ConfigVersion
+	revision := cleared.Revision
+	for _, status := range []string{"disabled", "active"} {
+		changed, err := svc.UpdateConfiguredChannel(admin, teamChannel.ID, inspection.NotificationChannelPatch{ScopeID: "team", Revision: revision, Status: &status})
+		must(err)
+		if changed.ConfigVersion != before+1 {
+			t.Fatal("status did not invalidate queued sends")
+		}
+		before = changed.ConfigVersion
+		revision = changed.Revision
+	}
+	var versions int
+	must(pool.QueryRow(ctx, "SELECT count(*) FROM notification_channel_versions WHERE channel_id=$1", teamChannel.ID).Scan(&versions))
+	if versions != cleared.ConfigVersion {
+		t.Fatalf("status created redundant configs: %d", versions)
 	}
 	checkVisible("team", 2)
 	checkVisible("project", 2)
@@ -163,6 +183,11 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 		}
 		must(store.StartRun(ctx, work))
 		must(store.CompleteRun(ctx, work, inspection.ExecutionResult{Content: "report", ResultLevel: inspection.ResultInfo}, nil))
+		dispatched, err := store.DispatchNotification(ctx)
+		must(err)
+		if !dispatched {
+			t.Fatal("scheduled report was not dispatched")
+		}
 		return run
 	}
 	week := []int{1, 2, 3, 4, 5, 6, 7}
@@ -172,6 +197,9 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 	}
 	_, err = svc.UpdateNotificationRule(manager, rule.ID, inspection.NotificationRulePatch{ScopeID: "team", ActiveDays: &[]string{"weekly"}, ActiveDayNumbers: &week, ExceptionSchedule: &except})
 	must(err)
+	if _, err = svc.UpdateNotificationRule(manager, rule.ID, inspection.NotificationRulePatch{ScopeID: "team", Revision: &rule.Revision, Name: &input.Name}); !errors.Is(err, inspection.ErrConflict) {
+		t.Fatalf("stale edit: %v", err)
+	}
 	saved, err := store.GetNotificationRule(ctx, "team", rule.ID)
 	must(err)
 	if saved.ValidFrom != input.ValidFrom || saved.ValidUntil != input.ValidUntil || len(saved.ActiveDayNumbers) != 7 || len(saved.ExceptionSchedule.DayNumbers) != 31 {
@@ -201,14 +229,14 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 	must(err)
 	run := finishRun()
 	var id string
-	must(pool.QueryRow(ctx, `UPDATE inspection_run_notifications SET max_attempts=1 WHERE run_id=$1 RETURNING id`, run).Scan(&id))
+	must(pool.QueryRow(ctx, `UPDATE inspection_run_notifications SET max_attempts=1,interruptions=2 WHERE run_id=$1 RETURNING id`, run).Scan(&id))
 	job, ok, err := store.ClaimNotification(ctx, id, "worker", time.Minute)
 	must(err)
 	if !ok {
 		t.Fatal("not claimed")
 	}
 	name := "renamed"
-	renamed, err := svc.UpdateConfiguredChannel(admin, ch.ID, inspection.NotificationChannelPatch{ScopeID: root, Name: &name, Labels: &map[string]string{"env": "prod"}, Config: map[string]string{"url": ""}})
+	renamed, err := svc.UpdateConfiguredChannel(admin, ch.ID, inspection.NotificationChannelPatch{ScopeID: root, Revision: ch.Revision, Name: &name, Labels: &map[string]string{"env": "prod"}, Config: map[string]string{"url": ""}})
 	must(err)
 	if renamed.ConfigVersion != ch.ConfigVersion || renamed.Labels["env"] != "prod" {
 		t.Fatal("metadata invalidated the queued delivery")
@@ -264,7 +292,7 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 	}
 	job, ok, err = store.ClaimNotification(ctx, id, "worker", time.Minute)
 	must(err)
-	if !ok || job.Attempt != 2 || job.MaxAttempts != 2 {
+	if !ok || job.Attempt != 2 || job.MaxAttempts != 2 || job.Interruptions != 2 {
 		t.Fatalf("unexpected retry budget %+v", job)
 	}
 	must(store.StartNotificationAttempt(ctx, job, "worker", "channel", "webhook", nil))
@@ -275,7 +303,7 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 		t.Fatal("missing retry history")
 	}
 	// A template change, unlike a label edit, invalidates a prior failed delivery.
-	must(pool.QueryRow(ctx, `UPDATE inspection_run_notifications SET max_attempts=1 WHERE run_id=$1 RETURNING id`, finishRun()).Scan(&id))
+	must(pool.QueryRow(ctx, `UPDATE inspection_run_notifications SET max_attempts=1,interruptions=2 WHERE run_id=$1 RETURNING id`, finishRun()).Scan(&id))
 	job, ok, err = store.ClaimNotification(ctx, id, "worker", time.Minute)
 	must(err)
 	if !ok {
@@ -290,7 +318,7 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 		t.Fatalf("delivery remained retryable after a template change: %v", err)
 	}
 	disabled := "disabled"
-	_, err = svc.UpdateConfiguredChannel(admin, ch.ID, inspection.NotificationChannelPatch{ScopeID: root, Status: &disabled})
+	_, err = svc.UpdateConfiguredChannel(admin, ch.ID, inspection.NotificationChannelPatch{ScopeID: root, Revision: renamed.Revision, Status: &disabled})
 	if !errors.Is(err, inspection.ErrConflict) {
 		t.Fatalf("expected a reference conflict for the inherited channel, got %v", err)
 	}

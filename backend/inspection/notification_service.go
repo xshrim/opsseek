@@ -41,7 +41,8 @@ type notificationChannelStore interface {
 
 type notificationRuleStore interface {
 	RetryNotification(context.Context, string, string, int) error
-	DisableNotificationRule(context.Context, string, string) error
+	RedispatchNotification(context.Context, string, string) error
+	DisableNotificationRule(context.Context, string, string, int64) error
 	GetNotificationRule(context.Context, string, string) (NotificationRule, error)
 	CreateNotificationRule(context.Context, NotificationRule) (NotificationRule, error)
 	UpdateNotificationRuleMetadata(context.Context, NotificationRule) (NotificationRule, error)
@@ -127,12 +128,16 @@ func (s *notificationService) UpdateNotificationRule(ctx context.Context, id str
 	if err != nil {
 		return NotificationRule{}, err
 	}
+	if patch.Revision != nil && *patch.Revision != current.Revision {
+		return NotificationRule{}, ErrConflict
+	}
 	// Revoking channel use must never prevent stopping an existing rule.
-	if patch.Status != nil && *patch.Status == "disabled" && patch == (NotificationRulePatch{ScopeID: patch.ScopeID, Status: patch.Status}) {
-		if err := store.DisableNotificationRule(ctx, patch.ScopeID, id); err != nil {
+	if patch.Status != nil && *patch.Status == "disabled" && patch == (NotificationRulePatch{ScopeID: patch.ScopeID, Status: patch.Status, Revision: patch.Revision}) {
+		if err := store.DisableNotificationRule(ctx, patch.ScopeID, id, current.Revision); err != nil {
 			return NotificationRule{}, err
 		}
 		current.Status = "disabled"
+		current.Revision++
 		current.UpdatedBy = authorization.ActorID(ctx)
 		current.TargetCount = len(current.Targets)
 		return current, nil
@@ -154,7 +159,7 @@ func sameDeliverySettings(a, b NotificationRule) bool {
 		return slices.Equal(x.Days, y.Days) && slices.Equal(x.Dates, y.Dates) &&
 			slices.Equal(x.DayNumbers, y.DayNumbers) && slices.Equal(x.Ranges, y.Ranges)
 	}
-	return a.Status == b.Status && a.ValidFrom == b.ValidFrom && a.ValidUntil == b.ValidUntil && a.ActiveStart == b.ActiveStart && a.ActiveEnd == b.ActiveEnd &&
+	return a.Status == b.Status && a.ValidFrom == b.ValidFrom && a.ValidUntil == b.ValidUntil &&
 		sameSchedule(a.activeSchedule(), b.activeSchedule()) && sameSchedule(a.ExceptionSchedule, b.ExceptionSchedule) &&
 		slices.EqualFunc(a.Conditions, b.Conditions, func(x, y RuleCondition) bool {
 			return x.JoinWithPrevious == y.JoinWithPrevious && x.Field == y.Field && x.LabelKey == y.LabelKey &&
@@ -300,6 +305,9 @@ func (s *notificationService) UpdateConfiguredChannel(ctx context.Context, id st
 	if current.Channel.ScopeID != scopeID {
 		return NotificationChannel{}, authorization.ErrForbidden
 	}
+	if patch.Revision != current.Channel.Revision {
+		return NotificationChannel{}, ErrConflict
+	}
 	currentConfig, err := decryptNotificationConfig(s.cipher, current)
 	if err != nil {
 		return NotificationChannel{}, fmt.Errorf("decrypt notification channel configuration")
@@ -339,7 +347,15 @@ func (s *notificationService) UpdateConfiguredChannel(ctx context.Context, id st
 			return NotificationChannel{}, err
 		}
 	}
-	if current.Channel.Status == previousStatus && maps.Equal(currentConfig, merged) {
+	if maps.Equal(currentConfig, merged) {
+		if current.Channel.Status != previousStatus {
+			updated, err := store.UpdateConfiguredChannel(ctx, current.Channel, nil, "", "")
+			if err != nil {
+				return NotificationChannel{}, err
+			}
+			updated.Config = s.providers.PublicConfig(updated.Kind, merged)
+			return updated, nil
+		}
 		current.Channel.Config = s.providers.PublicConfig(current.Channel.Kind, merged)
 		return store.UpdateChannelMetadata(ctx, current.Channel)
 	}

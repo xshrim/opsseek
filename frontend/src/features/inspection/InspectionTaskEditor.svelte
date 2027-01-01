@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { collaborationOptions } from '../../lib/collaboration';
   import { changedFields } from '../../lib/changes';
   import { scopeContains, type ScopeChoice } from '../../lib/scope';
   import { tick } from 'svelte';
@@ -93,6 +94,11 @@
   $: invalidLabels = Boolean(parsedTask.error);
   let timeoutSeconds = editingTask?.timeout_seconds ?? 300;
   let retries = editingTask?.retries ?? 1;
+  const levels = collaborationOptions.map((option) => ({
+    ...option,
+    value: String(option.value)
+  }));
+  let collaboration = String(editingTask?.collaboration ?? 2);
   let maxToolCalls = editingTask?.max_tool_calls ?? 64;
   let maxTokens = editingTask?.max_tokens ?? 1000000;
   let providers: ReturnType<typeof providerModelGroups> = [];
@@ -353,6 +359,7 @@
       skill_id: skillId || undefined,
       timeout_seconds: timeoutSeconds,
       retries,
+      collaboration: Number(collaboration),
       max_tool_calls: maxToolCalls,
       max_tokens: maxTokens
     };
@@ -520,6 +527,17 @@
           on:change={(event) => updateExpertChoice(String(event.detail))}
         /></FormField
       >
+      <FormField label="协同倾向">
+        <DropdownSelect
+          value={expertGroupId ? collaboration : ''}
+          options={levels}
+          showIcons
+          disabled={!expertGroupId || busy || debugging}
+          ariaLabel="协同倾向"
+          placeholder="选择专家组后可用"
+          on:change={(event) => (collaboration = String(event.detail))}
+        />
+      </FormField>
     </div>
     {#if editingId && (skillId || expertChoice)}<label class="version-option"
         ><input
@@ -667,7 +685,7 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .inspection-assignment-fields {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .inspection-advanced-heading {
     display: flex;

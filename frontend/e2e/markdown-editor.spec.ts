@@ -114,11 +114,18 @@ for (const theme of ['light', 'dark']) {
     }
     await page.getByRole('button', { name: '切换至 Markdown 源码' }).click();
     expect(await page.evaluate(() => CSS.highlights.size)).toBe(0);
-    const source = await page.locator('textarea').inputValue();
+    const source = await page
+      .locator('.markdown-editor-source textarea')
+      .inputValue();
     expect(source).toContain('```go\nimport "fmt"\nfmt.Println("hello")');
     expect(source).toContain('```python\nprint("keep")');
     expect(source).not.toMatch(/<\/?(?:br|span|div)\b/i);
     await page.getByRole('button', { name: '切换至所见即所得' }).click();
     await expect(codes.first()).toContainText('fmt.Println("hello")');
+    await expect
+      .poll(() =>
+        page.evaluate(() => CSS.highlights.get('opsk-code-string')?.size ?? 0)
+      )
+      .toBeGreaterThan(0);
   });
 }

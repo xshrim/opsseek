@@ -378,9 +378,8 @@ async function pageData(
         {
           user: {
             ...user,
-            id: 'user-created',
-            username: body.username,
-            display_name: body.display_name || body.username,
+            id: body.id,
+            name: body.name || body.id,
             email: body.email,
             phone: body.phone,
             can_manage: true
@@ -1955,11 +1954,12 @@ test.describe('T07 console', () => {
     await retry.click();
     await expect(page.getByText('已显示 30', { exact: true })).toBeVisible();
     expect(requests).toEqual([1, 2, 3, 3]);
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.reload();
     await page.getByLabel('打开用户菜单').click();
     await page.getByRole('menuitem', { name: '个人中心' }).click();
     const profileToggle = page.getByRole('switch', {
-      name: '自动滚动加载更多条目'
+      name: '触底自动加载'
     });
     await expect(profileToggle).toBeChecked();
     await profileToggle.click();
@@ -1970,6 +1970,7 @@ test.describe('T07 console', () => {
     await profileToggle.click();
     await page.getByRole('button', { name: '保存配置' }).click();
     await expect(profileToggle).toHaveCount(0);
+    await page.setViewportSize({ width: 1100, height: 560 });
     await experts.click();
     await toggle.scrollIntoViewIfNeeded();
     await expect(toggle).not.toBeChecked();
@@ -2072,17 +2073,17 @@ test.describe('T07 console', () => {
   test('creates a team with a searchable icon picker', async ({ page }) => {
     await pageData(page, false, true);
     await page.goto('/');
-    await page.getByRole('button', { name: '展开权限菜单' }).click();
-    await page.getByRole('button', { name: '团队管理' }).click();
-    await page.getByRole('button', { name: '添加团队' }).click();
+    await page.getByRole('button', { name: '权限', exact: true }).click();
+    await page.getByRole('button', { name: '新增团队' }).click();
 
     const dialog = page.getByRole('dialog', { name: '新增团队' });
-    await expect(dialog.getByLabel('名称')).toBeVisible();
-    await expect(dialog.getByLabel('团队名称')).toHaveCount(0);
+    await expect(dialog.getByLabel('团队名称')).toBeVisible();
     await dialog.getByLabel('选择团队图标').click();
     const picker = page.getByRole('dialog', { name: '选择图标' });
     await picker.getByLabel('搜索图标').fill('Activity');
-    await picker.getByRole('button', { name: '选择图标 Activity' }).click();
+    await picker
+      .getByRole('button', { name: '选择图标 Activity', exact: true })
+      .click();
     await dialog.getByLabel('选择团队图标').click();
     await picker.getByLabel('搜索图标').fill('Bot');
     await expect(
@@ -2091,9 +2092,9 @@ test.describe('T07 console', () => {
     await picker
       .getByRole('button', { name: '选择图标 Bot', exact: true })
       .click();
-    await dialog.getByLabel('名称').fill('数据库平台');
+    await dialog.getByLabel('团队名称').fill('数据库平台');
     await dialog.getByLabel('描述').fill('数据库平台团队');
-    await dialog.getByRole('button', { name: '创建团队' }).click();
+    await dialog.getByRole('button', { name: '创建', exact: true }).click();
     await expect(page.getByText('团队“数据库平台”已创建')).toBeVisible();
   });
 
@@ -2102,13 +2103,14 @@ test.describe('T07 console', () => {
   }) => {
     await pageData(page, false, true);
     await page.goto('/');
-    await page.getByRole('button', { name: '展开权限菜单' }).click();
-    await page.getByRole('button', { name: '用户管理' }).click();
-    await page.getByRole('button', { name: '添加用户' }).click();
+    await page.getByRole('button', { name: '权限', exact: true }).click();
+    await page.getByRole('button', { name: '新增用户' }).click();
 
     const dialog = page.getByRole('dialog', { name: '新增用户' });
-    await dialog.getByLabel('用户名').fill('database-operator');
-    await expect(dialog.getByLabel('显示名')).toHaveValue('database-operator');
+    await dialog.getByLabel('用户 ID').fill('database-operator');
+    await expect(dialog.getByLabel('名称', { exact: true })).toHaveValue(
+      'database-operator'
+    );
     await expect(dialog.locator('.new-user-grant-header')).toContainText(
       '级别'
     );
@@ -2118,10 +2120,24 @@ test.describe('T07 console', () => {
     await expect(dialog.locator('.new-user-grant-header')).toContainText(
       '角色'
     );
-    await dialog.getByLabel('授权级别').selectOption('team');
-    await dialog.getByLabel('授权对象').selectOption(ids.team);
-    await dialog.getByLabel('角色').selectOption('role-team-owner');
-    await dialog.getByRole('button', { name: '创建用户并授权' }).click();
+    await dialog.getByRole('button', { name: '授权级别', exact: true }).click();
+    await page.getByRole('option', { name: '团队', exact: true }).click();
+    await expect(
+      dialog.getByRole('button', { name: '授权对象', exact: true })
+    ).toContainText('平台工程');
+    await dialog.getByRole('button', { name: '角色', exact: true }).click();
+    await page.getByRole('option', { name: 'TeamOwner', exact: true }).click();
+    const created = page.waitForRequest(
+      (request) =>
+        request.method() === 'POST' &&
+        new URL(request.url()).pathname.endsWith('/users/')
+    );
+    await dialog.getByRole('button', { name: '创建', exact: true }).click();
+    expect((await created).postDataJSON()).toMatchObject({
+      id: 'database-operator',
+      name: 'database-operator',
+      grants: [{ scope_id: ids.team, role_id: 'role-team-owner' }]
+    });
     await expect(dialog.locator('.created-credentials-inline')).toContainText(
       'GeneratedPassword123!'
     );
@@ -2136,15 +2152,18 @@ test.describe('T07 console', () => {
   }) => {
     await pageData(page, false, true);
     await page.goto('/');
-    await page.getByRole('button', { name: '展开权限菜单' }).click();
-    await page.getByRole('button', { name: '用户管理' }).click();
-    await page.getByRole('button', { name: '添加用户' }).click();
+    await page.getByRole('button', { name: '权限', exact: true }).click();
+    await page.getByRole('button', { name: '新增用户' }).click();
 
     const dialog = page.getByRole('dialog', { name: '新增用户' });
-    await dialog.getByLabel('用户名').fill('project-viewer');
-    await dialog.getByLabel('授权级别').selectOption('project');
-    await dialog.getByLabel('授权对象').selectOption(ids.project);
-    await dialog.getByLabel('角色').selectOption('role-project-viewer');
+    await dialog.getByLabel('用户 ID').fill('project-viewer');
+    await dialog.getByRole('button', { name: '授权级别', exact: true }).click();
+    await page.getByRole('option', { name: '项目', exact: true }).click();
+    await expect(
+      dialog.getByRole('button', { name: '授权对象', exact: true })
+    ).toContainText('支付服务');
+    await dialog.getByRole('button', { name: '角色', exact: true }).click();
+    await page.getByRole('option', { name: '观察员', exact: true }).click();
     await expect(
       dialog.getByText('项目观察员默认可读取该范围资源')
     ).toBeVisible();
@@ -2156,13 +2175,12 @@ test.describe('T07 console', () => {
   }) => {
     await pageData(page, false, true);
     await page.goto('/');
-    await page.getByRole('button', { name: '展开权限菜单' }).click();
-    await page.getByRole('button', { name: '用户管理' }).click();
+    await page.getByRole('button', { name: '权限', exact: true }).click();
     await page.getByLabel('编辑用户 支付负责人').click();
 
-    const dialog = page.getByRole('dialog', { name: '编辑用户与授权' });
-    await expect(dialog.getByLabel('用户名不可修改')).toBeDisabled();
-    await expect(dialog.getByLabel('显示名')).toBeEditable();
+    const dialog = page.getByRole('dialog', { name: '编辑用户' });
+    await expect(dialog.getByLabel('用户 ID')).toBeDisabled();
+    await expect(dialog.getByLabel('名称', { exact: true })).toBeEditable();
   });
 
   test('keeps the orange primary color in light mode', async ({ page }) => {
@@ -2645,7 +2663,7 @@ test.describe('T10 and T11 workbenches', () => {
     const composer = page.getByRole('textbox', { name: '输入诊断问题' });
     await composer.fill('/');
     await page.getByRole('option', { name: /数据库核查/ }).click();
-    await expect(composer).toHaveValue(/\/db\(数据库核查\)/);
+    await expect(composer).toContainText('/db(数据库核查)');
   });
   test('uses compact conversation scrollbars and highlights session sharing controls', async ({
     page
@@ -4032,6 +4050,24 @@ test('inspection discovers new runs, separates attempt evidence and releases col
   });
   await page.route('**/inspection-runs?**', (route) => {
     historyReads++;
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get('view') === 'summary') {
+      return route.fulfill({
+        json: collection([
+          {
+            ...last,
+            task_id: task.id,
+            scope_id: ids.team,
+            trigger: 'schedule',
+            summary: true,
+            result_level: 'info',
+            estimated: true,
+            total_tokens: 101
+          }
+        ])
+      });
+    }
+    expect(query.get('run_id')).toBe(last.id);
     const done = last.status === 'succeeded';
     const attempts = [1, 2].slice(0, done ? 2 : 1).map((n) => ({
       attempt: n,
@@ -4069,6 +4105,8 @@ test('inspection discovers new runs, separates attempt evidence and releases col
   expect(historyReads).toBe(0);
   await row.getByRole('button', { name: /展开/ }).click();
   const article = page.locator('.history-run');
+  await expect(article).toContainText('约 101 Tokens');
+  await article.getByRole('button', { name: '查看执行详情' }).click();
   await expect(article).toContainText('报告来自第 1 次尝试');
   await article.getByText('巡检报告', { exact: true }).click();
   await expect(article).toContainText('首次正文');
@@ -4280,10 +4318,24 @@ test('inspection debug tracks one run across close and reopen and shows early fa
   );
   let posts = 0;
   let finished = false;
+  await page.route('**/expert-groups?**', (route) =>
+    route.fulfill({
+      json: collection([
+        {
+          id: 'ops-team',
+          scope_id: ids.platform,
+          name: '巡检专家组',
+          status: 'active'
+        }
+      ])
+    })
+  );
   await page.route('**/inspection-tasks/debug', (route) => {
     expect(route.request().postDataJSON()).toMatchObject({
       timeout_seconds: 300,
-      max_tool_calls: 64
+      max_tool_calls: 64,
+      expert_group_id: 'ops-team',
+      collaboration: 4
     });
     expect(route.request().postDataJSON()).toMatchObject({
       provider_id: '乙',
@@ -4384,6 +4436,22 @@ test('inspection debug tracks one run across close and reopen and shows early fa
   await page.getByRole('button', { name: '新增巡检', exact: true }).click();
   const form = page.locator('#inspection-task-form');
   await form.getByLabel('任务名称').fill('调试巡检');
+  const level = form.getByRole('button', { name: '协同倾向', exact: true });
+  await expect(level).toBeDisabled();
+  await form
+    .getByRole('button', { name: '使用专家或专家组', exact: true })
+    .click();
+  await page.getByText('巡检专家组', { exact: true }).click();
+  await expect(level).toHaveText('谨慎协同');
+  await level.click();
+  await expect(
+    page
+      .getByRole('option')
+      .filter({ hasText: /严格串行|谨慎协同|适度协同|积极协同|并行优先/ })
+  ).toHaveCount(5);
+  await page.getByText('积极协同', { exact: true }).click();
+  await expect(level.locator('svg rect[opacity="1"]')).toHaveCount(4);
+
   const model = form.getByRole('button', { name: '巡检模型', exact: true });
   await expect(model).toHaveText('渠道甲 · 同名模型');
   await model.click();
@@ -5221,7 +5289,7 @@ test('notification schedule edits weekly and monthly selections and clears an ex
   expect(patch.valid_until).toBe('');
 });
 
-test('notification schedule clears the legacy time window when switching to all day', async ({
+test('notification schedule clears ranges when switching to all day', async ({
   page
 }) => {
   await pageData(page, false, true);
@@ -5233,9 +5301,8 @@ test('notification schedule clears the legacy time window when switching to all 
     status: 'active',
     active_days: ['workday'],
     active_dates: [],
-    active_ranges: [],
-    active_start: '22:00',
-    active_end: '02:00',
+    revision: 3,
+    active_ranges: [{ start: '22:00', end: '02:00' }],
     conditions: [],
     targets: [
       {
@@ -5276,6 +5343,7 @@ test('notification schedule clears the legacy time window when switching to all 
   await button('保存').click();
   expect((await metadata).postDataJSON()).toEqual({
     scope_id: ids.platform,
+    revision: 3,
     labels: { night: '' }
   });
   await button('编辑 夜班').click();
@@ -5296,8 +5364,8 @@ test('notification schedule clears the legacy time window when switching to all 
   await button('保存').click();
   expect((await update).postDataJSON()).toEqual({
     scope_id: ids.platform,
-    active_start: '',
-    active_end: '',
+    revision: 3,
+    active_ranges: [],
     valid_from: '2098-12-29',
     valid_until: '2098-12-29'
   });
@@ -5650,6 +5718,7 @@ test('notification editing retains masked HTTPS credentials and supports explici
   await pageData(page, false, true);
   const channel = {
     id: 'tls-channel',
+    revision: 7,
     name: '生产监控',
     scope_id: ids.platform,
     kind: 'webhook',
@@ -5723,6 +5792,7 @@ test('notification editing retains masked HTTPS credentials and supports explici
   await button('保存').click();
   await expect(dialog).toHaveCount(0);
   expect(changes[0]).toMatchObject({
+    revision: 7,
     clear_tls: false,
     rate_limit_per_minute: 42
   });

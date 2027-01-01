@@ -84,7 +84,9 @@ type DiagnosisSessionAPI = {
   deleteDiagnosis: (id: string) => Promise<void>;
 };
 
+export type DiagnosisConnection = 'connected' | 'reconnecting' | 'disconnected';
 export type DiagnosisSessionControllerOptions = {
+  onConnectionChange?: (state: DiagnosisConnection) => void;
   api: DiagnosisSessionAPI;
   getSelectedDiagnosisId: () => string;
   getSnapshot: () => DiagnosisSnapshot | null;
@@ -118,10 +120,28 @@ export function createDiagnosisSessionController(
   let historySession = '';
   let stopping = false;
   let generation = 0;
+  let streamFailures = 0;
+  let retrySession = '';
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let chainTimer: ReturnType<typeof setTimeout> | undefined;
 
+  let connection: DiagnosisConnection = 'connected';
+  function setConnection(next: DiagnosisConnection) {
+    if (connection === next) return;
+    connection = next;
+    options.onConnectionChange?.(next);
+  }
+
+  function retryConnection() {
+    const id = options.getSelectedDiagnosisId();
+    if (!id || connection === 'connected') return;
+    clearTimeout(retryTimer);
+    streamFailures = 0;
+    void reconnect(id, ++generation);
+  }
+
   function close() {
+    setConnection('connected');
     snapshotLoadToken++;
     refreshToken++;
     generation++;
@@ -281,6 +301,10 @@ export function createDiagnosisSessionController(
       void refresh(sessionID);
   }
 
+  function retryDelay(attempt: number) {
+    return Math.min(30_000, 500 * 2 ** Math.min(6, attempt));
+  }
+
   async function reconnect(sessionID: string, current: number, attempt = 0) {
     if (
       current !== generation ||
@@ -291,24 +315,27 @@ export function createDiagnosisSessionController(
     eventStream?.();
     eventStream = null;
     clearTimeout(chainTimer);
-    const ok = await refreshState(sessionID);
+    if (connection !== 'connected') setConnection('reconnecting');
+    const ok = await refreshState(sessionID, true);
     if (
       current !== generation ||
       sessionID !== options.getSelectedDiagnosisId()
     )
       return;
     if (!ok) {
-      if (attempt < 4) {
+      setConnection('reconnecting');
+      if (attempt < 8) {
         clearTimeout(retryTimer);
         retryTimer = setTimeout(
           () => void reconnect(sessionID, current, attempt + 1),
-          500 * 2 ** attempt
+          retryDelay(attempt)
         );
       } else {
-        options.onError(
-          new Error('请重新打开会话以同步最新结果。'),
-          '诊断状态同步失败'
-        );
+        setConnection('disconnected');
+        options.setStreamState({
+          ...options.getStreamState(),
+          generating: false
+        });
       }
       return;
     }
@@ -318,6 +345,10 @@ export function createDiagnosisSessionController(
 
   function open(sessionID: string) {
     close();
+    if (retrySession !== sessionID) {
+      streamFailures = 0;
+      retrySession = sessionID;
+    }
     const current = generation;
     const snapshot = options.getSnapshot();
     if (snapshot && chainPending(snapshot)) watchChain(sessionID);
@@ -326,7 +357,9 @@ export function createDiagnosisSessionController(
       eventCursor,
       (id, after) => options.api.diagnosisEventsURL(id, after),
       (event) => {
-        if (current === generation) handleEvent(sessionID, event);
+        if (current !== generation) return;
+        streamFailures = 0;
+        handleEvent(sessionID, event);
       },
       (error) => {
         if (
@@ -334,8 +367,22 @@ export function createDiagnosisSessionController(
           sessionID !== options.getSelectedDiagnosisId()
         )
           return;
-        options.onError(error, '诊断实时连接失败，请检查 API 服务和网络配置。');
-        void reconnect(sessionID, current);
+        eventStream = null;
+        clearTimeout(chainTimer);
+        setConnection('reconnecting');
+        if (++streamFailures === 1) {
+          options.onError(
+            error,
+            '诊断实时连接失败，请检查 API 服务和网络配置。'
+          );
+          void reconnect(sessionID, current);
+          return;
+        }
+        const delay = retryDelay(streamFailures - 2);
+        retryTimer = setTimeout(
+          () => void reconnect(sessionID, current),
+          delay
+        );
       }
     );
   }
@@ -359,7 +406,10 @@ export function createDiagnosisSessionController(
     }
   }
 
-  async function refreshState(sessionID = options.getSelectedDiagnosisId()) {
+  async function refreshState(
+    sessionID = options.getSelectedDiagnosisId(),
+    recovering = false
+  ) {
     if (!sessionID || sessionID !== options.getSelectedDiagnosisId())
       return false;
     const currentRefreshToken = ++refreshToken;
@@ -417,9 +467,10 @@ export function createDiagnosisSessionController(
         sessionID !== options.getSelectedDiagnosisId()
       )
         return false;
-      options.onError(error, '诊断状态刷新失败');
       const status = Number((error as { status?: number })?.status);
-      if ([401, 403, 404].includes(status)) {
+      const terminal = [401, 403, 404].includes(status);
+      if (!recovering || terminal) options.onError(error, '诊断状态刷新失败');
+      if (terminal) {
         close();
         options.setStreamState({
           ...options.getStreamState(),
@@ -632,6 +683,7 @@ export function createDiagnosisSessionController(
     loadSnapshot,
     open,
     followQuestion,
+    retryConnection,
     resume,
     refresh,
     stop,

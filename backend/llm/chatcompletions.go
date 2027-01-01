@@ -499,8 +499,15 @@ func (m *ChatCompletionsModel) decodeStream(reader io.Reader, progress func(), y
 			yield(nil, errors.New("Chat Completions stream returned an error"))
 			return
 		}
-		if chunk.Usage.TotalTokens > 0 || chunk.Usage.PromptTokens > 0 {
-			usage.Usage = chunk.Usage
+		// Providers may split cumulative usage across separate SSE frames.
+		if chunk.Usage.PromptTokens > 0 {
+			usage.Usage.PromptTokens = chunk.Usage.PromptTokens
+		}
+		if chunk.Usage.CompletionTokens > 0 {
+			usage.Usage.CompletionTokens = chunk.Usage.CompletionTokens
+		}
+		if chunk.Usage.TotalTokens > 0 {
+			usage.Usage.TotalTokens = chunk.Usage.TotalTokens
 		}
 		if len(chunk.Choices) == 0 {
 			continue

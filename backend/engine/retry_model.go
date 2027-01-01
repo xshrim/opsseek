@@ -31,9 +31,10 @@ type ModelRetry struct {
 
 // After the first meaningful response the attempt is committed and cannot be replayed.
 type retryingModel struct {
-	delegate   model.LLM
-	onRetry    func(ModelRetry) error
-	retryDelay time.Duration
+	delegate      model.LLM
+	onUnpublished func(*model.LLMRequest, *genai.GenerateContentResponseUsageMetadata) error
+	onRetry       func(ModelRetry) error
+	retryDelay    time.Duration
 }
 
 func (m *retryingModel) Name() string { return m.delegate.Name() }
@@ -49,7 +50,11 @@ func (m *retryingModel) GenerateContent(ctx context.Context, request *model.LLMR
 			var streamed strings.Builder
 			textOnly := true
 			var requestErr error
+			var sample modelTurnState
 			for response, err := range m.delegate.GenerateContent(ctx, request, stream) {
+				if !visible && response != nil {
+					sample.observeUsage(response.UsageMetadata, response.Partial)
+				}
 				if err != nil {
 					requestErr = err
 					break
@@ -107,6 +112,14 @@ func (m *retryingModel) GenerateContent(ctx context.Context, request *model.LLMR
 				visible = true
 				final = !response.Partial
 				if !yield(response, nil) {
+					return
+				}
+			}
+			// A provider can bill a request even if no visible answer was
+			// produced. Frames forwarded to ADK are settled by the loop instead.
+			if !visible && sample.usage != nil && m.onUnpublished != nil {
+				if err := m.onUnpublished(request, sample.usage); err != nil {
+					yield(nil, err)
 					return
 				}
 			}

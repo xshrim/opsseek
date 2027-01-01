@@ -15,15 +15,10 @@
     Plus,
     Send,
     Share2,
-    GitBranch,
-    Network,
     Sparkles,
     Square,
     Stethoscope,
     Trash2,
-    UserRound,
-    UsersRound,
-    Workflow,
     Wrench
   } from 'lucide-svelte';
   import type {
@@ -47,7 +42,10 @@
   } from '../../lib/workspace';
   import DiagnosisComposer from './DiagnosisComposer.svelte';
   import { renderDiagnosisMarkdown } from './diagnosisMarkdown';
-  import { createDiagnosisSessionController } from './diagnosisSessionController';
+  import {
+    createDiagnosisSessionController,
+    type DiagnosisConnection
+  } from './diagnosisSessionController';
   import {
     diagnosisInterruptionReason,
     isDiagnosisRunning,
@@ -194,19 +192,12 @@
   export let canManageProvider = false;
   export let onOpenModels: () => void = () => {};
 
-  const diagnosisCollaborationOptions = [
-    { value: 1, label: '严格串行', icon: UserRound },
-    { value: 2, label: '谨慎协同', icon: UsersRound },
-    { value: 3, label: '适度协同', icon: GitBranch },
-    { value: 4, label: '积极协同', icon: Network },
-    { value: 5, label: '并行优先', icon: Workflow }
-  ];
-
-  $: selectedCollaboration =
-    diagnosisCollaborationOptions.find(
-      (option) => option.value === diagnosisCollaboration
-    ) ?? diagnosisCollaborationOptions[1];
-
+  import {
+    collaborationOptions as diagnosisCollaborationOptions,
+    collaborationOption
+  } from '../../lib/collaboration';
+  import IconValue from '../../components/IconValue.svelte';
+  $: selectedCollaboration = collaborationOption(diagnosisCollaboration);
   $: modelPickerWidth = `${Math.min(
     480,
     Math.max(
@@ -274,7 +265,9 @@
     diagnosisStreamingStartedAt = 0;
   }
 
+  let connection: DiagnosisConnection = 'connected';
   const diagnosisSessionController = createDiagnosisSessionController({
+    onConnectionChange: (state) => (connection = state),
     api,
     getSelectedDiagnosisId: () => selectedDiagnosisId,
     getSnapshot: () => diagnosisSnapshot,
@@ -605,6 +598,10 @@
   }
 
   async function submitDiagnosisMessage(forceGuide = false) {
+    if (connection === 'disconnected') {
+      onError('会话尚未同步，请重新连接后发送。');
+      return;
+    }
     if (modelSaving) {
       onError('正在保存模型，请稍后发送。');
       return;
@@ -1215,6 +1212,10 @@
   });
 
   onMount(() => {
+    window.addEventListener(
+      'online',
+      diagnosisSessionController.retryConnection
+    );
     const cleanupDocumentListeners = installDiagnosisDocumentListeners({
       copyCode: copyDiagnosisCode
     });
@@ -1239,6 +1240,10 @@
     };
     document.addEventListener('pointerdown', closeComposerMenuOnOutsideClick);
     return () => {
+      window.removeEventListener(
+        'online',
+        diagnosisSessionController.retryConnection
+      );
       cleanupDocumentListeners();
       document.removeEventListener(
         'pointerdown',
@@ -1509,14 +1514,25 @@
           </div>
         </div>{/if}
       <div class="diagnosis-head-actions">
-        <span
-          class="diagnosis-head-status"
-          style:color={executionStatusColor(currentStatus)}
-          data-tooltip={currentInterruption || undefined}
-          ><i class:running={diagnosisGenerating}></i>{currentStatus
-            ? diagnosisStatusLabel(currentStatus)
-            : '等待提问'}</span
-        ><button
+        {#if connection === 'disconnected'}
+          <button
+            type="button"
+            class="secondary"
+            on:click={diagnosisSessionController.retryConnection}
+            >连接中断，重新同步</button
+          >
+        {:else if connection === 'reconnecting'}
+          <span class="diagnosis-head-status" role="status">正在重新同步…</span>
+        {:else}
+          <span
+            class="diagnosis-head-status"
+            style:color={executionStatusColor(currentStatus)}
+            data-tooltip={currentInterruption || undefined}
+            ><i class:running={diagnosisGenerating}></i>{currentStatus
+              ? diagnosisStatusLabel(currentStatus)
+              : '等待提问'}</span
+          >
+        {/if}<button
           class="icon-button list-action"
           type="button"
           aria-label="新建诊断会话"
@@ -1729,8 +1745,8 @@
                       180
                     );
                 }}
-                ><svelte:component
-                  this={selectedCollaboration.icon}
+                ><IconValue
+                  value={selectedCollaboration.icon}
                   size={15}
                 />{selectedCollaboration.label}</button
               >
@@ -1749,8 +1765,8 @@
                         diagnosisCollaborationMenuOpen = false;
                         void diagnosisCommands.setCollaboration(option.value);
                       }}
-                      ><svelte:component
-                        this={option.icon}
+                      ><IconValue
+                        value={option.icon}
                         size={15}
                       />{option.label}</button
                     >
@@ -1827,7 +1843,8 @@
               aria-label={diagnosisGenerating ? '停止回答' : '发送'}
               data-tooltip={diagnosisGenerating ? '停止回答' : undefined}
               disabled={!diagnosisGenerating &&
-                (busy ||
+                (connection === 'disconnected' ||
+                  busy ||
                   modelSaving ||
                   diagnosisSubmissionPending ||
                   !diagnosisModelValid ||

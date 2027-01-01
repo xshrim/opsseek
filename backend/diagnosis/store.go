@@ -358,7 +358,7 @@ func (s *store) Messages(ctx context.Context, sessionID string, limit int) ([]Me
 	run := currentRun(ctx)
 	rows, err := s.pool.Query(ctx, `SELECT m.id,m.session_id,m.role,m.content,m.metadata,m.created_at
  FROM (SELECT * FROM diagnosis_runs WHERE session_id=$1 AND NOT superseded AND ($4::text[] IS NULL OR id=ANY($4)) AND (NOT $5 OR status<>'queued') AND
-  ($3::int=0 OR sequence=$3 OR (sequence<$3 AND status IN ('succeeded','cancelled')))
+  ($3::int=0 OR sequence=$3 OR (sequence<$3 AND (status IN ('succeeded','cancelled') OR (status='failed' AND answer_message_id IS NOT NULL))))
   ORDER BY sequence DESC LIMIT CASE WHEN $2::int>0 THEN greatest(1,$2::int/2) END) r
  JOIN diagnosis_messages m ON m.id IN (r.question_message_id,r.answer_message_id)
  ORDER BY r.sequence DESC,(m.role='assistant') DESC LIMIT NULLIF($2,0)`, sessionID, limit, run.Sequence, s.window, s.history)

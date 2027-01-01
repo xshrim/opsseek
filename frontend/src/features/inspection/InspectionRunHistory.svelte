@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { collaborationOption } from '../../lib/collaboration';
   import LoadMore from '../../components/LoadMore.svelte';
   import InspectionAttemptDetails from './InspectionAttemptDetails.svelte';
 
@@ -37,6 +38,7 @@
       const page = await api.inspectionRuns(task.scope_id, {
         cursor,
         taskId: task.id,
+        summary: true,
         signal
       });
       if (signal.aborted) return;
@@ -53,6 +55,30 @@
       loading = false;
     }
   }
+  let detailsLoading = new Set<string>();
+  async function loadDetails(id: string) {
+    if (detailsLoading.has(id)) return;
+    detailsLoading = new Set(detailsLoading).add(id);
+    errorMessage = '';
+    try {
+      const { items } = await api.inspectionRuns(task.scope_id, {
+        runIds: [id],
+        limit: 1,
+        signal
+      });
+      if (signal.aborted || !history.some((item) => item.id === id)) return;
+      const detail = items.find((item) => item.id === id);
+      if (!detail) throw new Error('执行记录已不可用');
+      history = mergeRuns(history, [detail]);
+    } catch (error) {
+      if (!signal.aborted)
+        errorMessage = describeError(error, '读取执行详情失败，请重试');
+    } finally {
+      detailsLoading.delete(id);
+      detailsLoading = new Set(detailsLoading);
+    }
+  }
+
   let seenTick = historyTick;
   $: if (loaded && !loading && historyTick !== seenTick) {
     seenTick = historyTick;
@@ -68,6 +94,7 @@
       if (unseen) {
         const page = await api.inspectionRuns(task.scope_id, {
           taskId: task.id,
+          summary: true,
           signal
         });
         if (signal.aborted) return;
@@ -124,13 +151,24 @@
           {run.trigger === 'schedule' ? '自动巡检' : '手动触发'} · 执行人 {run.executor_name ||
             run.triggered_by ||
             '未知'}
+          {#if run.collaboration}
+            · {collaborationOption(run.collaboration).label}{/if}
         </p>
         <p>
           {new Date(run.window_start).toLocaleString()} · 工具调用 {run.tool_call_count ??
-            0} 次 · {run.total_tokens ?? 0} Tokens
+            0} 次 · {run.estimated ? '约 ' : ''}{run.total_tokens ?? 0} Tokens
           {#if run.status === 'succeeded'}
             · {levelLabel(run.result_level)}{/if}
         </p>
+        {#if run.summary}
+          <button
+            class="quiet-button"
+            type="button"
+            disabled={detailsLoading.has(run.id)}
+            on:click={() => void loadDetails(run.id)}
+            >{detailsLoading.has(run.id) ? '正在读取…' : '查看执行详情'}</button
+          >
+        {/if}
         {#if run.attempts?.length}<details>
             <summary>执行尝试 · {run.attempts.length}</summary>
             <ul>
@@ -140,7 +178,7 @@
                   ).toLocaleString()} · {attempt.error_code === 'lease_expired'
                     ? '租约过期'
                     : attempt.error_code || '成功'} · 工具调用 {attempt.tool_call_count}
-                  次 · {attempt.total_tokens} Tokens
+                  次 · {attempt.estimated ? '约 ' : ''}{attempt.total_tokens} Tokens
                   {#if attempt.attempt === run.report_attempt}
                     · 报告来源
                   {:else}

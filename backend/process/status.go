@@ -24,7 +24,11 @@ func recordBackground(ctx context.Context, pool *pgxpool.Pool, loops *background
 		}
 		observability.RecordBackground(ctx, name, state.Running, state.Failed, last)
 	}
-	rows, err := pool.Query(ctx, `SELECT 'inspection', count(*) FILTER (WHERE status='queued'), count(*) FILTER (WHERE status='leased'), count(*) FILTER (WHERE status='failed'), COALESCE(EXTRACT(EPOCH FROM now()-min(available_at) FILTER (WHERE status='queued' AND available_at<=now())),0)::float8 FROM inspection_jobs WHERE status IN ('queued','leased','failed') UNION ALL SELECT 'notification', count(*) FILTER (WHERE status='queued'), count(*) FILTER (WHERE status='leased'), count(*) FILTER (WHERE status='failed'), COALESCE(EXTRACT(EPOCH FROM now()-min(available_at) FILTER (WHERE status='queued' AND available_at<=now())),0)::float8 FROM inspection_run_notifications WHERE status IN ('queued','leased','failed')`)
+	rows, err := pool.Query(ctx, `SELECT 'inspection', count(*) FILTER (WHERE status='queued'), count(*) FILTER (WHERE status='leased'), count(*) FILTER (WHERE status='failed'), COALESCE(EXTRACT(EPOCH FROM now()-min(available_at) FILTER (WHERE status='queued' AND available_at<=now())),0)::float8 FROM inspection_jobs WHERE status IN ('queued','leased','failed') UNION ALL SELECT 'notification', count(*) FILTER (WHERE status='queued'), count(*) FILTER (WHERE status='leased'), count(*) FILTER (WHERE status='failed'), COALESCE(EXTRACT(EPOCH FROM now()-min(available_at) FILTER (WHERE status='queued' AND available_at<=now())),0)::float8 FROM inspection_run_notifications WHERE status IN ('queued','leased','failed')
+ UNION ALL SELECT 'notification-dispatch',count(*),0::bigint,
+ (SELECT count(*) FROM inspection_runs WHERE notification_dispatch_failed),
+ COALESCE(EXTRACT(EPOCH FROM now()-min(available_at) FILTER (WHERE available_at<=now())),0)::float8
+ FROM inspection_notification_outbox`)
 	if err != nil {
 		return err
 	}

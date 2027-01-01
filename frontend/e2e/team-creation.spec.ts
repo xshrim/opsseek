@@ -8,7 +8,7 @@ test('successive team creation preserves the workspace scope and existing teams 
   const user = {
     id: 'admin',
     username: 'admin',
-    display_name: '管理员',
+    name: '管理员',
     status: 'active',
     created_at: timestamp,
     updated_at: timestamp
@@ -41,6 +41,7 @@ test('successive team creation preserves the workspace scope and existing teams 
     const path = new URL(request.url()).pathname;
     const json = (body: unknown, status = 200) =>
       route.fulfill({ status, json: body });
+    if (path.endsWith('/notification-access')) return json({});
     if (path.endsWith('/auth/bootstrap')) return json({ required: false });
     if (path.endsWith('/auth/me/context'))
       return json({ platform_admin: true, platform_role: true });

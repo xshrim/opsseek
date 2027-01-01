@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"opsseek/backend/authorization"
 )
 
 func (r *Runtime) executeAgentAndFinalize(ctx context.Context, request Request, lifecycle *executionLifecycle, sink EventSink) (Result, error) {
@@ -21,125 +23,119 @@ func (r *Runtime) executeAgentAndFinalize(ctx context.Context, request Request, 
 	if request.Context.coverage != nil {
 		result.TargetStates = request.Context.coverage.snapshot(ctx.Err() != nil || result.Status == StatusCancelled)
 	}
-	interrupted := runErr != nil || result.Status == StatusCancelled || result.Status == StatusFailed || ctx.Err() != nil
-	if interrupted && request.Purpose == PurposeDiagnosis && request.Stream {
-		// The provider may have timed out. Recheck authorization before publishing partial text.
-		accessCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-		defer cancel()
-		if _, accessErr := validateEvidenceOutput(accessCtx, request, &result); accessErr != nil {
-			result.Output, result.ErrorCode, result.ErrorMessage = "", "evidence_access", "当前已无权读取采集结果"
-			result.Status = StatusFailed
-			_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
-			return result, accessErr
-		}
+	result.ExecutionID = request.ExecutionID
+	eventErr := lifecycle.firstSinkError()
+	switch {
+	case persistErr != nil:
+		result.ErrorCode, result.ErrorMessage, runErr = "evidence_storage", "evidence could not be persisted", persistErr
+	case eventErr != nil:
+		runErr = eventErr
+		result.ErrorCode, result.ErrorMessage = "event_sink", publicError(runErr)
+	case runErr == nil && ctx.Err() != nil:
+		runErr = ctx.Err()
 	}
-	if interrupted && request.RequireEvidenceStorage {
-		draft := result.Output
-		result.Output = ""
-		if request.Purpose == PurposeInspection && draft != "" && len(result.Evidence) > 0 && request.EvidenceAccess != nil && persistErr == nil && lifecycle.firstSinkError() == nil {
+	interrupted := runErr != nil || result.Status == StatusCancelled || result.Status == StatusFailed
+	if interrupted {
+		stop := result.Interruption(ctx, runErr)
+		result.Status, result.ErrorCode = StatusFailed, stop.Code
+		if stop.Cancelled {
+			result.Status = StatusCancelled
+		}
+		if stop.AccessDenied {
+			result.ErrorMessage = "当前已无权读取采集结果"
+		} else if strings.TrimSpace(result.ErrorMessage) != "" {
+			result.ErrorMessage = publicError(errors.New(result.ErrorMessage))
+		} else if runErr != nil {
+			result.ErrorMessage = publicError(runErr)
+		}
+		// A cancelled provider context must not bypass the final access check.
+		diagnosis := request.Purpose == PurposeDiagnosis && request.Stream
+		draft := request.Purpose == PurposeInspection && result.Output != "" && len(result.Evidence) > 0 && request.EvidenceAccess != nil
+		if !stop.AllowPartial || request.RequireEvidenceStorage && !draft {
+			result.Output = ""
+		} else if diagnosis || draft {
 			check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 			defer cancel()
-			if err := checkEvidenceAccess(check, request, &result); err != nil {
-				runErr, result.ErrorCode, result.ErrorMessage = err, "evidence_access", "当前已无权读取采集结果"
-			} else {
-				result.Output = draft
+			if _, err := validateEvidenceOutput(check, request, &result); err != nil {
+				return result.fail(sink, "evidence_access", err)
 			}
 		}
-	}
-	if runErr != nil {
-		return finishAgentFailure(ctx, request, lifecycle, sink, result, runErr)
-	}
-	return finishAgentResult(ctx, request, lifecycle, sink, result, persistErr)
-}
-
-func finishAgentFailure(ctx context.Context, request Request, lifecycle *executionLifecycle, sink EventSink, result Result, runErr error) (Result, error) {
-	if eventErr := lifecycle.firstSinkError(); eventErr != nil {
-		result.Output = ""
-		result.ExecutionID, result.Status, result.ErrorCode = request.ExecutionID, StatusFailed, "event_sink"
-		result.ErrorMessage = publicError(eventErr)
-		_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
-		return result, eventErr
-	}
-	status, code := result.Status, result.ErrorCode
-	if status != StatusCancelled && status != StatusFailed {
-		status = StatusFailed
-	}
-	if code == "" {
-		code = "runtime"
-	}
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		status, code = StatusFailed, "timeout"
-	} else if errors.Is(ctx.Err(), context.Canceled) {
-		status, code = StatusCancelled, "cancelled"
-	}
-	result.ExecutionID, result.Status, result.ErrorCode = request.ExecutionID, status, code
-	if strings.TrimSpace(result.ErrorMessage) == "" {
-		result.ErrorMessage = publicError(runErr)
-	} else {
-		result.ErrorMessage = publicError(errors.New(result.ErrorMessage))
-	}
-	eventType := "execution.failed"
-	if status == StatusCancelled {
-		eventType = "execution.cancelled"
-	}
-	_ = sink(Event{Type: eventType, Status: status, Payload: map[string]any{"error_code": code, "error": result.ErrorMessage}})
-	return result, runErr
-}
-
-func finishAgentResult(ctx context.Context, request Request, lifecycle *executionLifecycle, sink EventSink, result Result, persistErr error) (Result, error) {
-	if persistErr != nil {
-		result.ExecutionID, result.Status, result.ErrorCode = request.ExecutionID, StatusFailed, "evidence_storage"
-		result.Output, result.ErrorMessage = "", "evidence could not be persisted"
-		_ = sink(Event{Type: "execution.failed", Status: result.Status, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
-		return result, persistErr
-	}
-	eventErr := lifecycle.firstSinkError()
-	if eventErr != nil {
-		result.ExecutionID, result.Status, result.ErrorCode = request.ExecutionID, StatusFailed, "event_sink"
-		result.ErrorMessage = publicError(eventErr)
-		_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
-		return result, eventErr
-	}
-	if err := ctx.Err(); err != nil {
-		return finishAgentFailure(ctx, request, lifecycle, sink, result, err)
-	}
-	result.ExecutionID = request.ExecutionID
-	if result.Status == "" || result.Status == StatusSucceeded {
-		ids, evidenceErr := validateEvidenceOutput(ctx, request, &result)
-		if evidenceErr != nil {
-			result.Output = ""
-			result.Status, result.ErrorCode, result.ErrorMessage = StatusFailed, "evidence_access", "当前已无权读取采集结果"
-			_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
-			return result, evidenceErr
-		}
-		result.CitedEvidenceIDs = ids
-	}
-	if result.Status == "" {
-		result.Status = StatusSucceeded
-	}
-	if result.Status == StatusFailed {
-		_ = sink(Event{Type: "execution.failed", Status: result.Status, Payload: map[string]any{
-			"error_code": result.ErrorCode, "error": result.ErrorMessage,
-			"tool_call_count": result.ToolCallCount, "total_tokens": result.TotalTokens,
-		}})
-	} else if result.Status == StatusCancelled {
-		_ = sink(Event{Type: "execution.cancelled", Status: result.Status, Payload: map[string]any{
-			"error_code": result.ErrorCode, "error": result.ErrorMessage,
-			"tool_call_count": result.ToolCallCount, "total_tokens": result.TotalTokens,
-		}})
-	} else {
-		if request.deferCompletion && request.Stream {
-			payload := map[string]any{"text": result.Output, "evidence_validated": len(result.CitedEvidenceIDs) > 0 && !result.EvidenceIncomplete, "evidence_incomplete": result.EvidenceIncomplete}
-			if err := sink(Event{Type: "assistant.completed", Status: StatusRunning, Payload: payload}); err != nil {
-				result.Status, result.ErrorCode, result.ErrorMessage = StatusFailed, "event_sink", publicError(err)
-				_ = sink(Event{Type: "execution.failed", Status: StatusFailed, Payload: map[string]any{"error_code": result.ErrorCode, "error": result.ErrorMessage}})
-				return result, err
-			}
-		}
-		if err := sink(Event{Type: "execution.completed", Status: result.Status, Payload: map[string]any{"tool_call_count": result.ToolCallCount, "prompt_tokens": result.PromptTokens, "completion_tokens": result.CompletionTokens, "total_tokens": result.TotalTokens}}); err != nil {
-			result.Status, result.ErrorCode, result.ErrorMessage = StatusFailed, "event_sink", publicError(err)
+		if err := sink(result.terminalEvent()); err != nil && stop.AllowPartial {
+			result.Output, result.Status, result.ErrorCode, result.ErrorMessage = "", StatusFailed, "event_sink", publicError(err)
 			return result, err
 		}
+		return result, runErr
+	}
+	if result.Status == "" || result.Status == StatusSucceeded {
+		ids, err := validateEvidenceOutput(ctx, request, &result)
+		if err != nil {
+			return result.fail(sink, "evidence_access", err)
+		}
+		result.CitedEvidenceIDs = ids
+		result.Status = StatusSucceeded
+	}
+	if request.deferCompletion && request.Stream {
+		payload := map[string]any{"text": result.Output, "evidence_validated": len(result.CitedEvidenceIDs) > 0 && !result.EvidenceIncomplete, "evidence_incomplete": result.EvidenceIncomplete}
+		if err := sink(Event{Type: "assistant.completed", Status: StatusRunning, Payload: payload}); err != nil {
+			return result.fail(sink, "event_sink", err)
+		}
+	}
+	if err := sink(result.terminalEvent()); err != nil {
+		result.Output, result.Status, result.ErrorCode, result.ErrorMessage = "", StatusFailed, "event_sink", publicError(err)
+		return result, err
 	}
 	return result, nil
+}
+
+func (r Result) fail(sink EventSink, code string, err error) (Result, error) {
+	r.Output, r.Status, r.ErrorCode, r.ErrorMessage = "", StatusFailed, code, publicError(err)
+	if code == "evidence_access" {
+		r.ErrorMessage = "当前已无权读取采集结果"
+	}
+	_ = sink(r.terminalEvent())
+	return r, err
+}
+
+func (r Result) terminalEvent() Event {
+	payload := map[string]any{"tool_call_count": r.ToolCallCount, "prompt_tokens": r.PromptTokens, "completion_tokens": r.CompletionTokens, "total_tokens": r.TotalTokens, "estimated": r.Estimated}
+	kind := "execution.completed"
+	if r.Status == StatusFailed || r.Status == StatusCancelled {
+		payload["error_code"], payload["error"] = r.ErrorCode, r.ErrorMessage
+		kind = "execution.failed"
+		if r.Status == StatusCancelled {
+			kind = "execution.cancelled"
+		}
+	}
+	return Event{Type: kind, Status: r.Status, Payload: payload}
+}
+
+type Interruption struct {
+	Code                                                            string
+	Cancelled, Timeout, AccessDenied, BudgetExhausted, AllowPartial bool
+}
+
+// Interruption classifies a failed execution or report decode. Persistence
+// and permission failures take precedence over a concurrent cancellation.
+func (r Result) Interruption(ctx context.Context, err error) Interruption {
+	code := strings.TrimSpace(r.ErrorCode)
+	switch {
+	case code == "forbidden" || code == "evidence_access" || errors.Is(err, authorization.ErrForbidden):
+		return Interruption{Code: "evidence_access", AccessDenied: true}
+	case code == "event_sink" || code == "evidence_storage":
+		return Interruption{Code: code}
+	case code == "execution_queue_timeout":
+		return Interruption{Code: code, Timeout: true}
+	case code == "timeout" || errors.Is(ctx.Err(), context.DeadlineExceeded) || code == "" && errors.Is(err, context.DeadlineExceeded):
+		return Interruption{Code: "timeout", Timeout: true, AllowPartial: true}
+	case code == "cancelled" || r.Status == StatusCancelled || errors.Is(ctx.Err(), context.Canceled) || code == "" && errors.Is(err, context.Canceled):
+		return Interruption{Code: "cancelled", Cancelled: true, AllowPartial: true}
+	case code == "":
+		code = "engine"
+	}
+	stop := Interruption{Code: code, AllowPartial: true}
+	switch code {
+	case "token_budget", "tool_budget", "iteration_budget", "output_budget":
+		stop.BudgetExhausted = true
+	}
+	return stop
 }

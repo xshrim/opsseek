@@ -2,6 +2,7 @@ package inspection
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -162,61 +163,18 @@ func (s *Service) prepareTask(ctx context.Context, input Task) (Task, error) {
 			return Task{}, authorization.ErrForbidden
 		}
 	}
-	if task.SkillID != "" {
-		if s.plans == nil {
-			return Task{}, invalid("skill plan resolver is unavailable")
-		}
-		plan, resolveErr := s.plans.ResolvePlan(ctx, task.ScopeID, task.SkillID, task.SkillVersionID)
-		if resolveErr != nil {
-			return Task{}, resolveErr
-		}
-		if strings.TrimSpace(plan.SourceSkillID) == "" || strings.TrimSpace(plan.SourceVersionID) == "" {
-			return Task{}, invalid("skill plan did not resolve an exact version")
-		}
-		task.SkillID, task.SkillVersionID = plan.SourceSkillID, plan.SourceVersionID
+	v, err := (engine.CapabilityResolver{Plans: s.plans, Experts: s.execution}).Pin(ctx, task.ScopeID, engine.CapabilityVersions{
+		SkillID: task.SkillID, SkillVersionID: task.SkillVersionID,
+		ExpertID: task.ExpertID, ExpertVersionID: task.ExpertVersionID,
+		ExpertGroupID: task.ExpertGroupID, ExpertGroupVersionID: task.ExpertGroupVersionID,
+	})
+	if errors.Is(err, engine.ErrCapabilityVersion) {
+		return Task{}, invalid("selected skill or expert version is unavailable")
 	}
-	if task.ExpertID != "" {
-		if s.execution == nil {
-			return Task{}, invalid("expert resolver is unavailable")
-		}
-		var (
-			profile    engine.Expert
-			resolveErr error
-		)
-		if task.ExpertVersionID != "" {
-			profile, resolveErr = s.execution.ResolveVersion(ctx, task.ScopeID, task.ExpertID, task.ExpertVersionID)
-		} else {
-			profile, resolveErr = s.execution.Resolve(ctx, task.ScopeID, task.ExpertID)
-		}
-		if resolveErr != nil {
-			return Task{}, resolveErr
-		}
-		if strings.TrimSpace(profile.ExpertVersionID) == "" {
-			return Task{}, invalid("expert did not resolve an exact version")
-		}
-		task.ExpertVersionID = profile.ExpertVersionID
+	if err != nil {
+		return Task{}, err
 	}
-	if task.ExpertGroupID != "" {
-		if s.execution == nil {
-			return Task{}, invalid("expert group resolver is unavailable")
-		}
-		var (
-			group      engine.ExpertGroup
-			resolveErr error
-		)
-		if task.ExpertGroupVersionID != "" {
-			group, resolveErr = s.execution.ResolveGroupVersion(ctx, task.ScopeID, task.ExpertGroupID, task.ExpertGroupVersionID)
-		} else {
-			group, resolveErr = s.execution.ResolveGroup(ctx, task.ScopeID, task.ExpertGroupID)
-		}
-		if resolveErr != nil {
-			return Task{}, resolveErr
-		}
-		if strings.TrimSpace(group.ExpertGroupVersionID) == "" {
-			return Task{}, invalid("expert group did not resolve an exact version")
-		}
-		task.ExpertGroupVersionID = group.ExpertGroupVersionID
-	}
+	task.SkillVersionID, task.ExpertVersionID, task.ExpertGroupVersionID = v.SkillVersionID, v.ExpertVersionID, v.ExpertGroupVersionID
 	return task, nil
 }
 
@@ -242,6 +200,9 @@ func (s *Service) UpdateTask(ctx context.Context, id string, patch TaskPatch, ac
 		if patch.ExpertGroupID != nil {
 			existing.ExpertGroupVersionID = ""
 		}
+	}
+	if patch.Collaboration != nil && *patch.Collaboration == 0 {
+		return Task{}, invalid("协同倾向必须为 1 至 5 档")
 	}
 	task, err := s.prepareTask(ctx, bindTaskVersions(patch.apply(existing), existing))
 	if err != nil {

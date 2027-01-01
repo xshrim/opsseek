@@ -50,7 +50,7 @@ export function diagnosisActionLabel(item: {
 }) {
   const label =
     item.label ||
-    (item.tool === 'diagnosis_investigate'
+    (item.tool === 'investigate' || item.tool === 'diagnosis_investigate'
       ? '并行调查任务'
       : item.tool
         ? `调用工具 ${item.tool}`
@@ -58,37 +58,6 @@ export function diagnosisActionLabel(item: {
   return item.purpose ? `${label} · ${item.purpose}` : label;
 }
 
-export function diagnosisProcessActionCount(
-  snapshot: DiagnosisSnapshot | null
-) {
-  if (!snapshot) return 0;
-  return currentDiagnosisEvents(snapshot).filter(
-    (event) =>
-      event.type === 'tool.completed' ||
-      event.type === 'tool.failed' ||
-      event.type === 'knowledge.completed' ||
-      event.type === 'knowledge.failed'
-  ).length;
-}
-
-export function diagnosisProcessDuration(snapshot: DiagnosisSnapshot | null) {
-  if (!snapshot) return '—';
-  const events = [...currentDiagnosisEvents(snapshot)].sort(
-    (a, b) => a.id - b.id
-  );
-  const started = events.find((event) => event.type === 'execution.started');
-  if (!started) return '—';
-  const finished = [...events]
-    .reverse()
-    .find(
-      (event) =>
-        event.type === 'execution.completed' ||
-        event.type === 'execution.failed' ||
-        event.type === 'execution.cancelled' ||
-        event.type === 'report.ready'
-    );
-  return diagnosisDuration(started.created_at, finished?.created_at);
-}
 import type { DiagnosisCausalChain, DiagnosisSnapshot } from '../../lib/api';
 
 export function diagnosisCausalNodes(chain: DiagnosisCausalChain) {

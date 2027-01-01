@@ -2,7 +2,7 @@
 
 ## 文档状态
 
-技能、专家和专家组的新目标边界见 [专项设计](skills-and-experts.md)，交付由 [I008](../iterations/I008-skills-experts/iteration.md) 跟踪。本文下方的已有实现描述在对应任务交付时同步更新，不将目标设计视为已实现。
+技能、专家和专家组的新目标边界见 [专项设计](skills-and-experts.md)，交付记录由 [I008](../iterations/archived/I008-skills-experts/iteration.md) 跟踪。本文下方的已有实现描述在对应任务交付时同步更新，不将目标设计视为已实现。
 
 本文同时维护已经验收的架构事实和已经确定的目标边界，但二者必须明确区分：
 

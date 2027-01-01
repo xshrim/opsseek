@@ -1653,20 +1653,20 @@
             : variant === 2
               ? `<div class="mode-radio-group compact-radio">${radioOptions('date-mode', dateModes, '每日', id)}</div><button type="button" class="picker-trigger" data-date-picker-toggle="${id}">选择指定日期</button>`
               : variant === 3
-              ? `<div class="control-line"><strong>日期模式</strong><select aria-label="日期模式" data-date-mode-select="${id}">${dateModes.map((value) => `<option ${value === '每日' ? 'selected' : ''}>${value}</option>`).join('')}</select></div><button type="button" class="picker-trigger" data-date-picker-toggle="${id}">添加指定日期</button>`
+                ? `<div class="control-line"><strong>日期模式</strong><select aria-label="日期模式" data-date-mode-select="${id}">${dateModes.map((value) => `<option ${value === '每日' ? 'selected' : ''}>${value}</option>`).join('')}</select></div><button type="button" class="picker-trigger" data-date-picker-toggle="${id}">添加指定日期</button>`
                 : variant === 4
                   ? `<div class="control-line"><span class="control-caption">日期</span><div class="mode-radio-group compact-radio">${radioOptions('date-mode', dateModes, '每日', id)}</div></div><button type="button" class="picker-trigger" data-date-picker-toggle="${id}">打开日期选择</button>`
                   : variant === 5
-                  ? `<div class="mode-radio-group pill-radio">${radioOptions('date-mode', dateModes, '每日', id)}</div><button type="button" class="picker-trigger" data-date-picker-toggle="${id}">选择日期</button>`
+                    ? `<div class="mode-radio-group pill-radio">${radioOptions('date-mode', dateModes, '每日', id)}</div><button type="button" class="picker-trigger" data-date-picker-toggle="${id}">选择日期</button>`
                     : variant === 6
-                    ? `<div class="control-line"><span class="control-caption">当前</span><strong>每日</strong><select aria-label="日期模式" data-date-mode-select="${id}">${dateModes.map((value) => `<option ${value === '每日' ? 'selected' : ''}>${value}</option>`).join('')}</select></div><button type="button" class="picker-trigger" data-date-picker-toggle="${id}">自定义日期</button>`
+                      ? `<div class="control-line"><span class="control-caption">当前</span><strong>每日</strong><select aria-label="日期模式" data-date-mode-select="${id}">${dateModes.map((value) => `<option ${value === '每日' ? 'selected' : ''}>${value}</option>`).join('')}</select></div><button type="button" class="picker-trigger" data-date-picker-toggle="${id}">自定义日期</button>`
                       : variant === 7
-                      ? `<div class="sentence-control"><span>日期为</span><select aria-label="日期模式" data-date-mode-select="${id}">${dateModes.map((value) => `<option ${value === '每日' ? 'selected' : ''}>${value}</option>`).join('')}</select></div><button type="button" class="picker-trigger" data-date-picker-toggle="${id}">编辑日期</button>`
+                        ? `<div class="sentence-control"><span>日期为</span><select aria-label="日期模式" data-date-mode-select="${id}">${dateModes.map((value) => `<option ${value === '每日' ? 'selected' : ''}>${value}</option>`).join('')}</select></div><button type="button" class="picker-trigger" data-date-picker-toggle="${id}">编辑日期</button>`
                         : variant === 8
                           ? `<div class="field-line"><label>日期模式</label><select aria-label="日期模式" data-date-mode-select="${id}">${dateModes.map((value) => `<option ${value === '每日' ? 'selected' : ''}>${value}</option>`).join('')}</select></div><div class="field-line custom-date-action"><label>指定日期</label><button type="button" class="picker-trigger" data-date-picker-toggle="${id}">选择</button></div>`
                           : variant === 9
-                          ? `<div class="mode-radio-group two-line-radio">${radioOptions('date-mode', dateModes, '每日', id)}</div><button type="button" class="picker-trigger" data-date-picker-toggle="${id}">指定日期选择器</button>`
-                          : `<div class="minimal-control"><span>日期</span><select aria-label="日期模式" data-date-mode-select="${id}">${dateModes.map((value) => `<option ${value === '每日' ? 'selected' : ''}>${value}</option>`).join('')}</select></div><button type="button" class="picker-trigger" data-date-picker-toggle="${id}">指定日期</button>`;
+                            ? `<div class="mode-radio-group two-line-radio">${radioOptions('date-mode', dateModes, '每日', id)}</div><button type="button" class="picker-trigger" data-date-picker-toggle="${id}">指定日期选择器</button>`
+                            : `<div class="minimal-control"><span>日期</span><select aria-label="日期模式" data-date-mode-select="${id}">${dateModes.map((value) => `<option ${value === '每日' ? 'selected' : ''}>${value}</option>`).join('')}</select></div><button type="button" class="picker-trigger" data-date-picker-toggle="${id}">指定日期</button>`;
         return `<section class="schedule-component integrated date-component date-v${variant}" data-date-component="${id}"><h4>日期 <span class="component-note">单选模式</span></h4>${body}<div class="custom-date-fields" data-custom-date="${id}" hidden><button type="button" class="date-value" data-date-picker-toggle="${id}">未选择日期</button></div>${dateCalendar(id)}</section>`;
       }
       function timeComponent(variant) {
@@ -1716,7 +1716,7 @@
                   : variant === 5
                     ? `<div class="preset-list">${dateModes.map((value) => `<label class="preset-item"><input type="radio" name="date-mode-${id}" value="${value}" ${value === '每日' ? 'checked' : ''} /><span>${value}</span></label>`).join('')}</div>${custom}`
                     : variant === 6
-                    ? `<div class="mode-radio-group pill-radio">${radioOptions('date-mode', dateModes, '每日', id)}</div>${custom}`
+                      ? `<div class="mode-radio-group pill-radio">${radioOptions('date-mode', dateModes, '每日', id)}</div>${custom}`
                       : variant === 7
                         ? `<div class="sentence-builder"><span>日期按</span><select aria-label="日期模式" data-date-mode-select="${id}">${options}</select><span>生效</span></div>${custom}`
                         : variant === 8

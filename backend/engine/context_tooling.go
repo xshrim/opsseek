@@ -116,3 +116,46 @@ func (r ResourceServiceReader) Get(ctx context.Context, id string) (ContextResou
 	}
 	return ContextResource{ID: item.ID, ScopeID: item.ScopeID, Kind: item.Kind, Name: item.Name, Status: item.Status, Form: item.Form, AgentRef: item.AgentRef, Config: item.Config}, nil
 }
+
+// EvidenceResourceReader fetches source metadata without reading resource secrets.
+type EvidenceResourceReader interface {
+	GetMetadataMany(context.Context, []string) ([]resource.Resource, error)
+}
+
+// EvidencePermissions checks each distinct source once. Knowledge references
+// use the knowledge base as their source. Scope policy stays with the caller.
+func EvidencePermissions(ctx context.Context, items []EvidenceReference, reader EvidenceResourceReader, visible func(scopeID, resourceID string) bool) map[string]bool {
+	permitted := make(map[string]bool, len(items))
+	bySource := make(map[string][]string)
+	var ids []string
+	for _, e := range items {
+		id := e.ResourceID
+		if e.KnowledgeBaseID != "" {
+			id = e.KnowledgeBaseID
+		}
+		if id == "" {
+			permitted[e.ID] = true
+			continue
+		}
+		if _, seen := bySource[id]; !seen {
+			ids = append(ids, id)
+		}
+		bySource[id] = append(bySource[id], e.ID)
+	}
+	if len(ids) == 0 || reader == nil || visible == nil {
+		return permitted
+	}
+	resources, err := reader.GetMetadataMany(ctx, ids)
+	if err != nil {
+		return permitted
+	}
+	for _, r := range resources {
+		if r.Status == "disabled" || !visible(r.ScopeID, r.ID) {
+			continue
+		}
+		for _, id := range bySource[r.ID] {
+			permitted[id] = true
+		}
+	}
+	return permitted
+}
