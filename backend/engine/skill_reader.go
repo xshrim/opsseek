@@ -27,6 +27,7 @@ func (r *Runtime) attachSkillReader(authCtx context.Context, request *Request, c
 	byID := map[string]BuiltinSkillSummary{}
 	versions := map[string]string{}
 	loaded := map[string]string{}
+	recommended := map[string]bool{}
 	for _, active := range activated {
 		loaded[active.plan.SourceSkillID] = active.plan.SourceVersionID
 	}
@@ -49,9 +50,51 @@ func (r *Runtime) attachSkillReader(authCtx context.Context, request *Request, c
 	selection.Versions = versions
 	selection.Catalog = slices.Clone(catalog)
 	var mu sync.Mutex
+	request.RecommendSkills = func(observation ToolObservation) []SkillRecommendation {
+		mu.Lock()
+		defer mu.Unlock()
+		if observation.ResourceID != "" && !slices.Contains(selection.ResourceIDs, observation.ResourceID) {
+			selection.ResourceIDs = append(selection.ResourceIDs, observation.ResourceID)
+		}
+		input := selection
+		// Re-resolve the catalog after a new observation. The initial catalog is
+		// intentionally bounded to the starting objects, while a discovered
+		// resource may make another built-in skill applicable.
+		input.Catalog = nil
+		input.Question = strings.TrimSpace(selection.Question + " " + observation.ToolName + " " + compactObservationText(observation.Result.Output))
+		resolvedCatalog, candidates, err := selector.ResolveBuiltinSkills(authCtx, scopeID, input)
+		if err != nil {
+			return nil
+		}
+		candidateIDs := make(map[string]bool, len(candidates))
+		for _, candidate := range candidates {
+			candidateIDs[candidate.ID] = true
+		}
+		available := make([]SkillRoutingCandidate, 0, len(resolvedCatalog))
+		for _, item := range resolvedCatalog {
+			if item.Source == "built-in" && candidateIDs[item.ID] {
+				available = append(available, SkillRoutingCandidate{Summary: item, Score: 100, Reason: "已授权技能候选"})
+			}
+		}
+		loadedIDs := make(map[string]bool, len(loaded))
+		for id := range loaded {
+			loadedIDs[id] = true
+		}
+		items := RecommendBuiltinSkills(selection.Question, []string{observation.ToolName, compactObservationText(observation.Result.Output)}, available, loadedIDs)
+		result := make([]SkillRecommendation, 0, len(items))
+		for _, item := range items {
+			if recommended[item.ID] {
+				continue
+			}
+			recommended[item.ID] = true
+			result = append(result, item)
+			_ = sink(Event{ExecutionID: request.ExecutionID, Type: "execution.skill.recommended", Status: StatusRunning, Payload: map[string]any{"id": item.ID, "skill_id": item.ID, "skill_version_id": item.VersionID, "reason": item.Reason, "score": item.Score, "source": "context"}})
+		}
+		return result
+	}
 	observedIDs := []string{}
 	for index, original := range request.InternalTools {
-		if original.Definition().Source != "diagnosis-scope" {
+		if original.Definition().Source != "diagnosis-scope" && original.Definition().Source != "engine-context" {
 			continue
 		}
 		request.InternalTools[index] = ToolFunc{Def: original.Definition(), Fn: func(ctx context.Context, args map[string]any) (ToolResult, error) {

@@ -812,8 +812,10 @@
               ><strong>{row.name}</strong><small>{row.id}</small></span
             ></button
           >
-        {:else if column.key === 'objects'}<small class="skill-object-cell"
-            >{row.objects || '未指定'}</small
+        {:else if column.key === 'objects'}<span
+            class="skill-object-cell"
+            class:table-placeholder={!row.objects}
+            >{row.objects || '未指定'}</span
           >
         {:else if column.key === 'tags'}<span class="skill-tag-list"
             >{#each row.tags as tag, index}<Tag
@@ -822,7 +824,8 @@
                 distinguishKeyOnly={false}
                 textMode="full"
                 className={`skill-tag-color-${index % 4}`}
-              />{:else}<small>未设置</small>{/each}</span
+              />{:else}<span class="table-placeholder">未设置</span
+              >{/each}</span
           >
         {:else if column.key === 'description'}<span class="skill-description"
             >{row.description}</span

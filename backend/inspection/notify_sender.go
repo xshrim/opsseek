@@ -265,13 +265,18 @@ func (s NotifySender) sendWebhook(ctx context.Context, c map[string]string, subj
 	}
 	service := notifyhttp.New()
 	service.AddReceivers(&notifyhttp.Webhook{URL: target, Method: http.MethodPost, ContentType: "application/json", Header: http.Header{}, BuildPayload: func(title, msg string) any {
-		if recipient := c["__recipient"]; recipient != "" {
-			return map[string]any{"title": title, "message": msg, "format": c["__body_format"], "recipients": []string{recipient}}
-		}
-		if json.Valid([]byte(msg)) {
+		recipient, tags := c["__recipient"], c["__tags"]
+		if recipient == "" && tags == "" && json.Valid([]byte(msg)) {
 			return json.RawMessage(msg)
 		}
-		return map[string]string{"title": title, "message": msg, "format": c["__body_format"]}
+		payload := map[string]any{"title": title, "message": msg, "format": c["__body_format"]}
+		if recipient != "" {
+			payload["recipients"] = []string{recipient}
+		}
+		if tags != "" {
+			payload["tags"] = json.RawMessage(tags)
+		}
+		return payload
 	}})
 	service.PreSend(func(req *http.Request) error {
 		raw, err := io.ReadAll(req.Body)

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>通知通道列表样式预览</title>
+<style>
+:root{color-scheme:light;--bg:#f4f6f8;--panel:#fff;--raised:#fbfcfd;--ink:#18212b;--muted:#697586;--subtle:#8993a1;--line:#e2e7ed;--accent:#3478c8;--green:#16855b;--green-bg:#e8f6ef;--red:#c44242;font:14px/1.45 Inter,"Microsoft YaHei",sans-serif}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink)}button{font:inherit;cursor:pointer}.shell{max-width:1320px;margin:0 auto;padding:28px 32px 36px}.top{display:flex;align-items:end;justify-content:space-between;margin-bottom:20px}.top h1{font-size:23px;margin:0}.top p{margin:5px 0 0;color:var(--muted)}.picker{display:flex;align-items:center;gap:8px}.picker label{font-size:12px;color:var(--muted)}select{min-width:300px;border:1px solid var(--line);border-radius:7px;padding:9px 12px;background:white;color:var(--ink)}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}.stat,.panel{background:var(--panel);border:1px solid var(--line);border-radius:9px}.stat{padding:13px 16px}.stat span,.stat small{display:block;color:var(--muted);font-size:12px}.stat strong{display:block;font-size:22px;margin:2px 0}.workspace{display:grid;grid-template-columns:minmax(0,3fr) minmax(300px,1fr);gap:12px;min-height:570px}.panel{overflow:hidden}.heading{height:60px;padding:10px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}.heading h2{font-size:16px;margin:0;white-space:nowrap}.heading h2 small{font-size:10px;color:var(--subtle);margin-left:5px}.count{font-size:12px;color:var(--muted);margin-left:auto}.search{width:150px;border:1px solid var(--line);padding:7px 9px;border-radius:6px;color:var(--subtle);font-size:12px}.icon-btn{width:29px;height:29px;display:grid;place-items:center;border:1px solid var(--line);border-radius:6px;color:var(--muted);background:white}.rule-table{width:100%;border-collapse:collapse}.rule-table th,.rule-table td{text-align:left;border-bottom:1px solid #edf0f3;padding:12px 13px;font-size:12px}.rule-table th{color:var(--muted);font-weight:600;background:#fafbfc}.rule-pill{display:inline-block;border-radius:20px;background:#eef4fb;color:#4679b3;padding:3px 8px}.channel-list{padding:10px;display:grid;gap:9px}.channel{position:relative;min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--raised);padding:12px;display:grid;grid-template-columns:28px minmax(0,1fr) auto;align-items:start;gap:9px;transition:.15s}.channel:hover{border-color:#c7d6e5;box-shadow:0 2px 8px #2030400d}.bell{width:27px;height:27px;border-radius:7px;background:#edf3f9;color:#557b9e;display:grid;place-items:center;font-size:14px}.main{min-width:0}.name-line{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.name{font-weight:650;font-size:13px}.meta,.scope{display:block;color:var(--muted);font-size:11px;margin-top:3px}.scope{color:var(--subtle)}.tags{display:flex;gap:4px;margin-top:6px}.tag{border:1px solid var(--line);border-radius:4px;padding:1px 5px;color:#687586;font-size:10px;background:white}.status{display:flex;align-items:center;gap:5px;font-size:10px;color:var(--green);white-space:nowrap}.dot{height:7px;width:7px;border-radius:50%;background:#2cac75}.switch{position:relative;width:27px;height:16px;border:0;border-radius:9px;background:#39a979;padding:0}.switch:after{content:"";position:absolute;width:12px;height:12px;border-radius:50%;background:white;right:2px;top:2px;box-shadow:0 1px 2px #0002}.actions{display:flex;gap:3px;grid-column:1/-1;border-top:1px solid var(--line);padding-top:7px;justify-content:flex-end}.act{width:25px;height:24px;border:1px solid transparent;border-radius:5px;background:transparent;color:#687586;font-size:13px}.act:hover{background:#eef3f8;color:#2866a1}.act.del{color:var(--red)}
+/* 01 current */
+.style-current .channel{grid-template-columns:28px minmax(0,1fr) auto}.style-current .status{display:none}
+/* 02 clean inline */
+.style-inline .channel{grid-template-columns:28px minmax(0,1fr) auto;align-items:center;padding:10px 12px}.style-inline .scope,.style-inline .tags{display:none}.style-inline .actions{grid-column:3;grid-row:1;border:0;padding:0;align-self:center}.style-inline .switch{grid-column:3;margin-right:0}
+/* 03 left rail */
+.style-rail .channel{border-radius:5px;border-left:3px solid #49a67b}.style-rail .bell{background:transparent;font-size:18px}.style-rail .actions{border:0;padding:0;grid-column:3;grid-row:1;align-self:end}.style-rail .switch{grid-column:3;grid-row:1;align-self:start}
+/* 04 status card */
+.style-status .channel{grid-template-columns:28px minmax(0,1fr) auto;box-shadow:0 1px 2px #18212b08}.style-status .status{display:flex}.style-status .name-line{justify-content:space-between}.style-status .actions{grid-column:2/-1}
+/* 05 compact row */
+.style-compact .channel{padding:8px 9px;gap:7px;border-radius:6px}.style-compact .bell{width:23px;height:23px}.style-compact .scope,.style-compact .tags{display:none}.style-compact .actions{grid-column:3;grid-row:1;border:0;padding:0}.style-compact .act{width:22px}.style-compact .switch{grid-column:3;grid-row:1;margin-right:82px}
+/* 06 split footer */
+.style-footer .channel{grid-template-columns:30px minmax(0,1fr) auto;padding:0;overflow:hidden}.style-footer .bell{margin:12px 0 0 11px}.style-footer .main{padding:11px 0 10px}.style-footer .switch{margin:12px 11px 0 0}.style-footer .actions{grid-column:1/-1;padding:5px 10px;border-top:1px solid var(--line);background:#f7f9fb}
+/* 07 subtle tinted */
+.style-tinted .channel{background:#f7fafc;border-color:#dce6ee}.style-tinted .bell{background:#e3edf5;color:#3d6b8c}.style-tinted .tag{background:#f1f6fa;border-color:#dbe7ef}.style-tinted .actions{border-color:#e5edf3}
+/* 08 type badge */
+.style-badge .channel{grid-template-columns:28px minmax(0,1fr) auto}.style-badge .name-line:after{content:"WEBHOOK";font-size:9px;letter-spacing:.04em;color:#547a9b;background:#eaf1f7;border-radius:4px;padding:2px 5px}.style-badge .meta{display:none}.style-badge .actions{grid-column:3;grid-row:1;border:0;padding:0;align-self:end}
+/* 09 prominent switch */
+.style-switch .channel{grid-template-columns:28px minmax(0,1fr) 48px}.style-switch .switch{width:34px;height:19px}.style-switch .switch:after{width:15px;height:15px}.style-switch .actions{grid-column:2/-1;justify-content:flex-start}.style-switch .status{display:none}
+/* 10 two-line */
+.style-two .channel{grid-template-columns:30px minmax(0,1fr) auto;align-items:center}.style-two .main{display:grid;grid-template-columns:1fr;gap:0}.style-two .meta{margin-top:2px}.style-two .scope{display:inline;margin-top:4px}.style-two .tags{margin-top:4px}.style-two .actions{grid-column:2/-1;padding-top:5px}
+/* 11 separated surface */
+.style-surface .channel{background:white;border-color:transparent;box-shadow:0 1px 4px #1e344812;border-radius:9px}.style-surface .bell{border-radius:50%;background:#eff5fa}.style-surface .actions{border-color:#edf0f3}
+.description{min-height:38px;margin:12px 2px 0;color:var(--muted);font-size:12px}.note{font-size:11px;color:var(--subtle);margin-top:2px}
+@media(max-width:850px){.shell{padding:18px 14px}.workspace{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}.top{align-items:start;gap:12px;flex-direction:column}.picker{width:100%}select{flex:1;min-width:0}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="top"><div><h1>通知</h1><p>通知通道样式预览 · 保留正式页面的布局与信息</p></div><div class="picker"><label for="style">通道 item 样式</label><select id="style"></select></div></header>
+  <section class="stats"><article class="stat"><span>通知规则</span><strong>12</strong><small>当前范围</small></article><article class="stat"><span>启用规则</span><strong>9</strong><small>当前范围</small></article><article class="stat"><span>通知通道</span><strong>4</strong><small>当前范围</small></article><article class="stat"><span>生效规则</span><strong>7</strong><small>当前页生效</small></article></section>
+  <main class="workspace">
+    <section class="panel"><div class="heading"><h2>规则 <small>RULES</small></h2><span class="count">12 条规则</span><span class="search">⌕　搜索规则</span><button class="icon-btn">↻</button><button class="icon-btn">＋</button></div><table class="rule-table"><thead><tr><th>规则名称</th><th>范围</th><th>级别</th><th>状态</th></tr></thead><tbody><tr><td><strong>生产应用异常通知</strong><br><span class="meta">应用状态异常时发送至值班群</span></td><td>平台 · 生产</td><td><span class="rule-pill">warning 及以上</span></td><td>启用</td></tr><tr><td><strong>数据库连接告警</strong><br><span class="meta">连接池使用率达到阈值</span></td><td>平台 · 数据平台</td><td><span class="rule-pill">critical</span></td><td>启用</td></tr><tr><td><strong>巡检结果摘要</strong><br><span class="meta">每次巡检完成后通知</span></td><td>团队 · SRE</td><td><span class="rule-pill">全部级别</span></td><td>启用</td></tr><tr><td><strong>测试环境静默规则</strong><br><span class="meta">维护窗口内抑制低级别事件</span></td><td>项目 · 测试环境</td><td><span class="rule-pill">notice</span></td><td>停用</td></tr><tr><td><strong>服务延迟通知</strong><br><span class="meta">持续高延迟时通知负责人</span></td><td>平台 · 生产</td><td><span class="rule-pill">warning</span></td><td>启用</td></tr></tbody></table></section>
+    <section class="panel channel-panel"><div class="heading"><h2>通道 <small>CHANNELS</small></h2><span class="count">4 个通道</span><span class="search">⌕ 搜索</span><button class="icon-btn">↻</button><button class="icon-btn">＋</button></div><div class="channel-list" id="list"></div></section>
+  </main><div class="description" id="description"></div><div class="note">预览数据为静态示例。所有方案保留通道名称、类型/限速、继承范围、标签、启停开关和操作入口。</div>
+</div>
+<script>
+const designs=[
+ ['当前样式','style-current','沿用正式页面：图标与信息并排，操作按钮在卡片底部单独一行。'],
+ ['紧凑行内','style-inline','将编辑、测试、删除收进右侧，降低每个通道占用高度，适合通道数量较多的范围。'],
+ ['状态色边','style-rail','用左侧细色条表达启用状态，操作入口靠右，整体更利于快速扫读。'],
+ ['状态徽标','style-status','在名称行明确呈现启用状态，信息区与操作区保持分离。'],
+ ['紧凑列表','style-compact','减少卡片内边距和次要信息，仅保留必要范围信息，适合窄面板。'],
+ ['操作底栏','style-footer','通道信息和开关在上方，操作按钮放入浅色底栏，按钮区域更清楚。'],
+ ['轻色分组','style-tinted','使用低对比冷色背景统一卡片和标签，增强条目边界但不增加视觉重量。'],
+ ['类型徽标','style-badge','把通道类型提为名称旁的徽标，收起重复类型文本，方便混合通道快速识别。'],
+ ['开关优先','style-switch','加大状态开关并让操作入口左对齐，适合启停管理频繁的场景。'],
+ ['信息分层','style-two','范围和标签集中放在信息区，名称、类型限速、归属按固定层级排列。'],
+ ['悬浮卡片','style-surface','使用干净白色卡片和轻阴影区分条目，减少边框存在感。']
+];
+const channels=[
+ {name:'生产告警 Webhook',kind:'webhook · 1000 次/分钟 · 本级通道',scope:'平台',tags:['env:prod','team:platform']},
+ {name:'SRE 值班群',kind:'lark · 300 次/分钟 · 继承通道',scope:'团队 · SRE',tags:['oncall','critical']},
+ {name:'数据库通知',kind:'webhook · 600 次/分钟 · 本级通道',scope:'项目 · 数据平台',tags:['env:prod','service:database']},
+ {name:'测试环境通知',kind:'slack · 120 次/分钟 · 本级通道',scope:'项目 · 测试环境',tags:['env:test']}
+];
+const list=document.querySelector('#list'), picker=document.querySelector('#style'), desc=document.querySelector('#description');
+for(const [name,cls,text] of designs){const o=document.createElement('option');o.value=cls;o.textContent=name;picker.append(o)}
+list.innerHTML=channels.map(c=>`<article class="channel"><span class="bell">♧</span><div class="main"><div class="name-line"><span class="name">${c.name}</span></div><span class="meta">${c.kind}</span><span class="scope">${c.scope}</span><div class="tags">${c.tags.map(t=>`<span class="tag">${t}</span>`).join('')}</div></div><button class="switch" aria-label="启用"></button><div class="actions"><button class="act" title="编辑">✎</button><button class="act" title="测试">➤</button><button class="act" title="复制">⧉</button><button class="act del" title="删除">⌫</button></div></article>`).join('');
+function apply(){document.body.className=picker.value;desc.textContent=designs.find(x=>x[1]===picker.value)?.[2]||''}picker.addEventListener('change',apply);apply();
+</script>
+</body></html>

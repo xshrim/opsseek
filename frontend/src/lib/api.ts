@@ -853,6 +853,7 @@ export interface InspectionNotificationRule {
   targets: {
     enabled: boolean;
     recipients: string[];
+    tags?: Record<string, string>;
     channel_id: string;
     subject_template: string;
     body_template: string;
@@ -918,7 +919,18 @@ export interface InspectionSummary {
   today_succeeded_runs: number;
   today_failed_runs: number;
   today_event_count: number;
+  event_count_24h: number;
 }
+export interface NotificationSummary {
+  channels: number;
+  active_channels: number;
+  tested_channels: number;
+  healthy_channels: number;
+  rules: number;
+  active_rules: number;
+  deliveries: { completed: number; succeeded: number } | null;
+}
+
 export type NotificationAccess = Partial<
   Record<
     | 'notification:read'
@@ -932,6 +944,12 @@ export type NotificationAccess = Partial<
   >
 >;
 export interface NotificationChannel {
+  last_connection_test?: {
+    status: 'succeeded' | 'failed';
+    message: string;
+    latency_ms: number;
+    checked_at: string;
+  };
   revision: number;
   rate_limit_per_minute: number;
   id: string;
@@ -2800,6 +2818,11 @@ export const api = {
       `api/v1/inspection-tasks/${taskId}/status`,
       patch({ scope_id: scopeId, status })
     ),
+  notificationSummary: (scopeId: string, signal?: AbortSignal) =>
+    request<NotificationSummary>(
+      `api/v1/notification-summary?scope_id=${encodeURIComponent(scopeId)}`,
+      { signal }
+    ),
   notificationAccess: () =>
     request<NotificationAccess>('api/v1/notification-access'),
   redispatchNotification: (id: string, scopeId: string) =>
@@ -2844,11 +2867,12 @@ export const api = {
   testNotificationChannelDraft: (
     scopeId: string,
     kind: string,
-    config: Record<string, string>
+    config: Record<string, string>,
+    existing?: { channel_id: string; revision: number; clear_tls: boolean }
   ) =>
     request<{ status: 'sent' }>(
       'api/v1/notification-channels/test',
-      json({ scope_id: scopeId, kind, config })
+      json({ scope_id: scopeId, kind, config, ...existing })
     ),
   testConfiguredNotificationChannel: (id: string, scopeId: string) =>
     request<{ status: string }>(

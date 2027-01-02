@@ -75,10 +75,13 @@ func (s *store) saveNotificationRule(ctx context.Context, input NotificationRule
 		}
 	}
 	for i, channel := range input.Targets {
-		tag, err := tx.Exec(ctx, `INSERT INTO inspection_notification_rule_channels(rule_id,channel_id,subject_template,body_template,body_format,position,enabled,recipients)
- SELECT $1,id,$3,$4,$5,$6,$7,coalesce($8::text[],'{}') FROM notification_channels ch
+		if channel.Tags == nil {
+			channel.Tags = map[string]string{}
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO inspection_notification_rule_channels(rule_id,channel_id,subject_template,body_template,body_format,position,enabled,recipients,tags)
+ SELECT $1,id,$3,$4,$5,$6,$7,coalesce($8::text[],'{}'),$10 FROM notification_channels ch
  WHERE id=$2 AND status='active' AND deleted_at IS NULL AND notification_channel_allows(ch,$9) FOR SHARE`,
-			id, channel.ChannelID, channel.SubjectTemplate, channel.BodyTemplate, channel.BodyFormat, i+1, channel.Enabled, channel.Recipients, input.ScopeID)
+			id, channel.ChannelID, channel.SubjectTemplate, channel.BodyTemplate, channel.BodyFormat, i+1, channel.Enabled, channel.Recipients, input.ScopeID, channel.Tags)
 		if err != nil {
 			return NotificationRule{}, mapError(err)
 		}
@@ -107,7 +110,7 @@ func (s *store) GetNotificationRule(ctx context.Context, scopeID, id string) (No
 		return NotificationRule{}, mapError(err)
 	}
 	defer rows.Close()
-	items, err := scanNotificationRules(rows, scopeID)
+	items, err := scanNotificationRules(rows)
 	if err != nil {
 		return NotificationRule{}, err
 	}
@@ -117,42 +120,48 @@ func (s *store) GetNotificationRule(ctx context.Context, scopeID, id string) (No
 	return items[0], nil
 }
 
-const ruleSelect = `SELECT rule.id::text,rule.scope_id::text,rule.name,rule.status,rule.labels,rule.conditions,rule.revision,rule.active_days,rule.active_dates,rule.active_ranges,rule.active_day_numbers,rule.exception_schedule,COALESCE(to_char(rule.valid_from,'YYYY-MM-DD'),''),COALESCE(to_char(rule.valid_until,'YYYY-MM-DD'),''),COALESCE(rule.created_by,''),COALESCE(rule.updated_by,''),route.channel_id::text,route.subject_template,route.body_template,route.body_format,route.enabled,route.recipients,ch.kind FROM inspection_notification_rules rule LEFT JOIN inspection_notification_rule_channels route ON route.rule_id=rule.id LEFT JOIN notification_channels ch ON ch.id=route.channel_id`
+const ruleSelect = "SELECT false, " + ruleFields
+const ruleFields = `rule.id::text,rule.scope_id::text,rule.name,rule.status,rule.labels,rule.conditions,rule.revision,rule.active_days,rule.active_dates,rule.active_ranges,rule.active_day_numbers,rule.exception_schedule,COALESCE(to_char(rule.valid_from,'YYYY-MM-DD'),''),COALESCE(to_char(rule.valid_until,'YYYY-MM-DD'),''),COALESCE(rule.created_by,''),COALESCE(rule.updated_by,''),route.channel_id::text,route.subject_template,route.body_template,route.body_format,route.enabled,route.recipients,route.tags,ch.kind FROM inspection_notification_rules rule LEFT JOIN inspection_notification_rule_channels route ON route.rule_id=rule.id LEFT JOIN notification_channels ch ON ch.id=route.channel_id`
 
 func (s *store) ListNotificationRulesPage(ctx context.Context, scopeID, query string, page, pageSize int) (Page[NotificationRule], error) {
 	paged := page != 0 || pageSize != 0
 	if paged && (page < 1 || pageSize < 1 || pageSize > 200) {
 		return Page[NotificationRule]{}, invalid("page must be positive and page_size must be between 1 and 200")
 	}
-	where := `resource_scope_contains(rule.scope_id,$1::text) AND rule.deleted_at IS NULL`
-	args := []any{scopeID}
-	for _, term := range strings.Fields(query) {
+	cte, allowed := visibleNotificationScopes(ctx)
+	where := ` FROM inspection_notification_rules rule JOIN notification_scopes ns ON ns.id=rule.scope_id WHERE rule.deleted_at IS NULL`
+	args := []any{scopeID, allowed}
+	terms := strings.Fields(query)
+	if len(terms) > 0 {
+		manage, _ := authorization.CapabilityFilterFromContext(ctx, authorization.NotificationRuleManage)
+		args = append(args, manage.ScopeIDs)
+	}
+	for _, term := range terms {
 		args = append(args, "%"+term+"%")
 		position := fmt.Sprint(len(args))
 		where += fmt.Sprintf(` AND (rule.name ILIKE $%[1]s OR rule.status ILIKE $%[1]s OR rule.conditions::text ILIKE $%[1]s
  OR EXISTS (SELECT 1 FROM jsonb_each_text(rule.labels) AS label WHERE concat_ws('=',label.key,NULLIF(label.value,'')) ILIKE $%[1]s)`, position)
-		if _, restricted := authorization.ScopeFilterFromContext(ctx); !restricted || hasNotificationGrant(ctx, authorization.NotificationRuleManage, scopeID) {
-			where += fmt.Sprintf(` OR (rule.scope_id=$1 AND EXISTS (SELECT 1 FROM inspection_notification_rule_channels c WHERE c.rule_id=rule.id AND (c.subject_template ILIKE $%[1]s OR c.body_template ILIKE $%[1]s)))`, position)
-		}
-		where += ")"
+		// Template matches must not disclose hidden targets through search.
+		where += fmt.Sprintf(` OR (NOT ns.inherited AND ($2::text[] IS NULL OR rule.scope_id=ANY($3::text[]))
+ AND EXISTS (SELECT 1 FROM inspection_notification_rule_channels c WHERE c.rule_id=rule.id AND (c.subject_template ILIKE $%[1]s OR c.body_template ILIKE $%[1]s))))`, position)
 	}
 	var total int64
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM inspection_notification_rules rule WHERE `+where, args...).Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx, cte+`SELECT count(*)`+where, args...).Scan(&total); err != nil {
 		return Page[NotificationRule]{}, mapError(err)
 	}
 	// Limit rules before joining routes so a page never splits a rule.
-	selected := "SELECT rule.id FROM inspection_notification_rules rule WHERE " + where + " ORDER BY rule.created_at,rule.id"
+	selected := "SELECT rule.id,ns.inherited" + where + " ORDER BY rule.created_at,rule.id"
 	if paged {
 		selected += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
 		args = append(args, pageSize, (page-1)*pageSize)
 	}
-	queryText := ruleSelect + " WHERE rule.id IN (" + selected + ") ORDER BY rule.created_at,rule.id,route.position"
+	queryText := cte + "SELECT selected.inherited, " + ruleFields + " JOIN (" + selected + ") selected ON selected.id=rule.id ORDER BY rule.created_at,rule.id,route.position"
 	rows, err := s.pool.Query(ctx, queryText, args...)
 	if err != nil {
 		return Page[NotificationRule]{}, mapError(err)
 	}
 	defer rows.Close()
-	items, err := scanNotificationRules(rows, scopeID)
+	items, err := scanNotificationRules(rows)
 	if err != nil {
 		return Page[NotificationRule]{}, err
 	}
@@ -162,7 +171,7 @@ func (s *store) ListNotificationRulesPage(ctx context.Context, scopeID, query st
 	return Page[NotificationRule]{Items: items, Page: page, PageSize: pageSize, Total: total}, nil
 }
 
-func scanNotificationRules(rows pgx.Rows, requestedScopeID string) ([]NotificationRule, error) {
+func scanNotificationRules(rows pgx.Rows) ([]NotificationRule, error) {
 	items := []NotificationRule{}
 	byID := make(map[string]int)
 	for rows.Next() {
@@ -172,7 +181,8 @@ func scanNotificationRules(rows pgx.Rows, requestedScopeID string) ([]Notificati
 		var subject, body, format, kind *string
 		var enabled *bool
 		var recipients []string
-		if err := rows.Scan(&item.ID, &item.ScopeID, &item.Name, &item.Status, &item.Labels, &conditions, &item.Revision, &activeDays, &activeDates, &activeRanges, &item.ActiveDayNumbers, &item.ExceptionSchedule, &item.ValidFrom, &item.ValidUntil, &item.CreatedBy, &item.UpdatedBy, &channelID, &subject, &body, &format, &enabled, &recipients, &kind); err != nil {
+		var tags map[string]string
+		if err := rows.Scan(&item.Inherited, &item.ID, &item.ScopeID, &item.Name, &item.Status, &item.Labels, &conditions, &item.Revision, &activeDays, &activeDates, &activeRanges, &item.ActiveDayNumbers, &item.ExceptionSchedule, &item.ValidFrom, &item.ValidUntil, &item.CreatedBy, &item.UpdatedBy, &channelID, &subject, &body, &format, &enabled, &recipients, &tags, &kind); err != nil {
 			return nil, err
 		}
 		index, exists := byID[item.ID]
@@ -192,10 +202,9 @@ func scanNotificationRules(rows pgx.Rows, requestedScopeID string) ([]Notificati
 			items = append(items, item)
 			index = len(items) - 1
 			byID[item.ID] = index
-			items[index].Inherited = item.ScopeID != requestedScopeID
 		}
 		if channelID != nil {
-			channel := NotificationTarget{Enabled: *enabled, Recipients: recipients, ChannelKind: *kind}
+			channel := NotificationTarget{Enabled: *enabled, Recipients: recipients, Tags: tags, ChannelKind: *kind}
 			channel.ChannelID, channel.SubjectTemplate, channel.BodyTemplate, channel.BodyFormat = *channelID, *subject, *body, *format
 
 			items[index].Targets = append(items[index].Targets, channel)
@@ -209,18 +218,18 @@ func (s *store) ListNotificationRecordsPage(ctx context.Context, scopeID, ruleID
 		limit = 50
 	}
 	beforeCreatedAt, beforeID := cursor.Values()
-	cte, allowed := visibleInspectionScopes(ctx, 2)
+	cte, allowed := visibleNotificationScopes(ctx)
 	report, _ := authorization.CapabilityFilterFromContext(ctx, authorization.InspectionManage)
 	retry, _ := authorization.CapabilityFilterFromContext(ctx, authorization.NotificationRetry)
 	query := cte + `SELECT n.id,n.run_id,n.scope_id,n.channel_id,coalesce(nullif(n.channel_name,''),ch.name),n.status,
  CASE WHEN n.scope_id=ANY($7::text[]) THEN n.subject ELSE '' END,
  CASE WHEN n.scope_id=ANY($7::text[]) THEN n.message ELSE '' END,
- NULLIF(n.error_message,''),n.created_at,n.completed_at,
+ n.error_message,n.created_at,n.completed_at,
  CASE WHEN n.scope_id=ANY($8::text[]) AND ` + retryEligible + ` THEN n.attempt ELSE 0 END
  FROM inspection_run_notifications n JOIN notification_channels ch ON ch.id=n.channel_id
  JOIN inspection_notification_rules r ON r.id=n.rule_id
  WHERE n.rule_id=$3 AND n.scope_id IN (SELECT id FROM visible_scopes)
- AND resource_scope_contains(r.scope_id,$1)
+ AND r.scope_id IN (SELECT id FROM notification_scopes)
  AND ($4::timestamptz IS NULL OR (n.created_at,n.id)<($4::timestamptz,$5::text))
  ORDER BY n.created_at DESC,n.id DESC LIMIT $6`
 	args := []any{scopeID, allowed, ruleID, beforeCreatedAt, beforeID, limit + 1, report.ScopeIDs, retry.ScopeIDs}

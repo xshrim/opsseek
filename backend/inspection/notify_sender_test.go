@@ -1,10 +1,12 @@
 package inspection
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -57,5 +59,48 @@ func TestWebhookSendsSignedHTTP(t *testing.T) {
 	config := map[string]string{"url": srv.URL, "signing_secret": "test", "__delivery_id": "delivery"}
 	if err := sender.Send(t.Context(), "webhook", config, "test", "message"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWebhookTagsAndLegacyJSON(t *testing.T) {
+	bodies := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		bodies <- string(body)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	sender := NotifySender{Client: srv.Client()}
+	config := map[string]string{"url": srv.URL, "__body_format": "plain"}
+	send := func(message string) string {
+		t.Helper()
+		if err := sender.Send(t.Context(), "webhook", config, "title", message); err != nil {
+			t.Fatal(err)
+		}
+		return <-bodies
+	}
+	raw := `{"event":"ok"}`
+	if got := send(raw); got != raw {
+		t.Fatal(got)
+	}
+	if got := send("text"); strings.Contains(got, `"tags"`) {
+		t.Fatal(got)
+	}
+	config["__tags"] = `{"env":"prod"}`
+	for _, recipient := range []string{"", "oncall"} {
+		config["__recipient"] = recipient
+		for _, message := range []string{"text", raw} {
+			var payload struct {
+				Tags       map[string]string
+				Message    string
+				Recipients []string
+			}
+			if err := json.Unmarshal([]byte(send(message)), &payload); err != nil || payload.Tags["env"] != "prod" || payload.Message != message || strings.Join(payload.Recipients, ",") != recipient {
+				t.Fatal(payload, err)
+			}
+		}
 	}
 }

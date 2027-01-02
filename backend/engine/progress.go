@@ -85,6 +85,9 @@ type ProgressPayload struct {
 	Arguments, Output                   any
 	TaskRef                             string `json:"task_ref"`
 	Expert, Status, Objective, Expected string
+	SkillID                             string `json:"skill_id"`
+	SkillVersionID                      string `json:"skill_version_id"`
+	Reason                              string `json:"reason"`
 	Result                              any
 	EventType                           string `json:"event_type"`
 	Detail                              json.RawMessage
@@ -134,6 +137,17 @@ func (p ProgressPayload) Project(step *ProgressStep) bool {
 			return false
 		}
 		text = p.Expert + " · " + text
+		step.Type = "assistant.progress"
+	case "execution.skill.recommended":
+		name := p.SkillID
+		if name == "" {
+			name = p.Text
+		}
+		text = "建议加载技能"
+		if name != "" {
+			text += " · " + name
+		}
+		step.Input = SafeToolDetail(map[string]any{"skill_id": p.SkillID, "skill_version_id": p.SkillVersionID, "reason": p.Reason})
 		step.Type = "assistant.progress"
 	case "model.started":
 		text = p.Model

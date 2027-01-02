@@ -108,10 +108,7 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 			return NotificationRule{}, invalid("有效期限应为有效的 YYYY-MM-DD 日期")
 		}
 	}
-	if input.ValidFrom != "" && input.ValidUntil == "" {
-		return NotificationRule{}, invalid("请选择有效期限的结束日期")
-	}
-	if input.ValidFrom > input.ValidUntil {
+	if input.ValidUntil != "" && input.ValidFrom > input.ValidUntil {
 		return NotificationRule{}, invalid("有效期限的结束日期不能早于开始日期")
 	}
 
@@ -164,6 +161,10 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 		if channel.SubjectTemplate == "" || channel.BodyTemplate == "" {
 			return NotificationRule{}, invalid("标题和正文不能为空")
 		}
+		channel.Tags, err = normalizeNotificationTags(channel.Tags)
+		if err != nil {
+			return NotificationRule{}, err
+		}
 		channel.Recipients = distinctIDs(channel.Recipients)
 		if len(channel.Recipients) > 64 {
 			return NotificationRule{}, invalid("每个通知目标最多配置 64 个通知对象")
@@ -186,6 +187,34 @@ func normalizeNotificationRule(input NotificationRule) (NotificationRule, error)
 	}
 
 	return input, nil
+}
+
+func normalizeNotificationTags(tags map[string]string) (map[string]string, error) {
+	if len(tags) > 32 {
+		return nil, invalid("每个通知目标最多配置 32 个通知标签")
+	}
+	normalized := make(map[string]string, len(tags))
+	for key, value := range tags {
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if key == "" || value == "" || strings.ContainsAny(key+value, "\r\n\x00") ||
+			(!strings.Contains(key, "{{") && strings.ContainsAny(key, ":：")) {
+			return nil, invalid("通知标签必须为单行 key:value，键和值不能为空")
+		}
+		if len([]rune(key)) > 200 || len([]rune(value)) > 2000 {
+			return nil, invalid("通知标签键最多 200 字符，值最多 2000 字符")
+		}
+		if _, exists := normalized[key]; exists {
+			return nil, invalid("通知标签键重复")
+		}
+		if err := validateNotificationTemplate("tag", key); err != nil {
+			return nil, invalid("通知标签键模板无效，请检查字段与 Go 模板语法")
+		}
+		if err := validateNotificationTemplate("tag", value); err != nil {
+			return nil, invalid("通知标签值模板无效，请检查字段与 Go 模板语法")
+		}
+		normalized[key] = value
+	}
+	return normalized, nil
 }
 
 func normalizeRuleCondition(input RuleCondition) (RuleCondition, error) {

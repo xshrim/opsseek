@@ -106,7 +106,7 @@ func TestEventTemplateFields(t *testing.T) {
 			t.Fatal(v)
 		}
 	}
-	subject, body, err := (&store{}).renderNotificationTemplate(NotificationTarget{SubjectTemplate: "{{ .task }} {{.level}} {{.uid}} {{.actor}}", BodyTemplate: "{{.content}} {{.labels}} {{.unchecked}}", BodyFormat: "html"}, templateData(event, event.fields()))
+	subject, body, _, err := (&store{}).renderNotificationTemplate(NotificationTarget{SubjectTemplate: "{{ .task }} {{.level}} {{.uid}} {{.actor}}", BodyTemplate: "{{.content}} {{.labels}} {{.unchecked}}", BodyFormat: "html"}, templateData(event, event.fields()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,4 +147,54 @@ func TestSpecificNightAndTargetResolution(t *testing.T) {
 
 func ruleIsActiveAtLocation(rule NotificationRule, now time.Time, location *time.Location) bool {
 	return ruleScheduleReason(rule, now, location) == ""
+}
+
+func TestNotificationTargetTags(t *testing.T) {
+	event := Event{TaskName: "api", Level: "warning", TaskLabels: map[string]string{"env": "prod"}}
+	tags, err := normalizeNotificationTags(map[string]string{
+		" region ": " east ",
+		`{{ $env := .labels.env }}{{printf "%s-%s" $env .task}}`: `{{if eq .level "warning"}}warn:{{.level}}{{else}}ok{{end}}`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := NotificationTarget{SubjectTemplate: "title", BodyTemplate: "body", Tags: tags}
+	store := &store{}
+	_, body, rendered, err := store.renderNotificationTemplate(target, templateData(event, event.fields()))
+	if err != nil || body != "body" || rendered["prod-api"] != "warn:warning" || rendered["region"] != "east" {
+		t.Fatal(body, rendered, err)
+	}
+	original := NotificationRule{Targets: []NotificationTarget{target}}
+	target.Tags = map[string]string{"region": "west"}
+	if sameDeliverySettings(original, NotificationRule{Targets: []NotificationTarget{target}}) {
+		t.Fatal("tag change must update the delivery settings")
+	}
+	for _, tags := range []map[string]string{
+		{"key": ""}, {" ": "v"}, {"foo:bar": "v"}, {"key": "v", " key ": "v2"},
+		{"{{.unknown}}": "v"}, {"key": "{{.unknown}}"}, {"key": "{{if}}"},
+	} {
+		if _, err := normalizeNotificationTags(tags); !IsInvalid(err) {
+			t.Fatal("accepted invalid tag", tags)
+		}
+	}
+	for _, tags := range []map[string]string{
+		{"{{.project}}": "v"}, {"{{.task}}": "v", "api": "other"}, {"{{.task}}": "{{.labels.missing}}"},
+		{"{{.task}}": "{{.project}}"}, {"{{printf \"a\\nb\"}}": "v"},
+	} {
+		target.Tags = tags
+		if _, _, _, err := store.renderNotificationTemplate(target, templateData(event, event.fields())); err == nil {
+			t.Fatal("accepted invalid rendered tags", tags)
+		}
+	}
+}
+
+func TestTextNotificationTags(t *testing.T) {
+	job := NotificationJob{Tags: map[string]string{"b": "<tag>", "a": "prod"}, Message: "body"}
+	if got := taggedMessage(job); got != "a: prod\nb: <tag>\n\nbody" {
+		t.Fatal(got)
+	}
+	job.BodyFormat = "html"
+	if got := taggedMessage(job); got != "<pre>a: prod\nb: &lt;tag&gt;</pre>body" {
+		t.Fatal(got)
+	}
 }

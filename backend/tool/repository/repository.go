@@ -815,12 +815,19 @@ func Status(ctx context.Context, in ConnectionInput) (map[string]any, error) {
 	return result, nil
 }
 
+const (
+	DefaultTreePageSize = 200
+	MaxTreePageSize     = 1000
+)
+
 func TreePageAt(ctx context.Context, in ConnectionInput, path string, offset, limit int, revision string) (TreePage, error) {
 	if offset < 0 {
 		offset = 0
 	}
-	if limit <= 0 || limit > 1000 {
-		limit = 1000
+	if limit <= 0 {
+		limit = DefaultTreePageSize
+	} else if limit > MaxTreePageSize {
+		limit = MaxTreePageSize
 	}
 	entries, err := treeAt(ctx, in, path, 0, revision)
 	if err != nil {
@@ -956,8 +963,8 @@ func Tree(ctx context.Context, in ConnectionInput, path string, limit int) ([]Tr
 }
 
 func TreeAt(ctx context.Context, in ConnectionInput, path string, limit int, revision string) ([]TreeEntry, error) {
-	if limit <= 0 || limit > 1000 {
-		limit = 200
+	if limit <= 0 || limit > MaxTreePageSize {
+		limit = DefaultTreePageSize
 	}
 	return treeAt(ctx, in, path, limit, revision)
 }

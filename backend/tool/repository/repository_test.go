@@ -127,8 +127,12 @@ func TestRepositoryTreeAllReturnsMoreThanPreviewToolLimit(t *testing.T) {
 		t.Fatalf("TreeAll returned %d files, err=%v; want 205", len(entries), err)
 	}
 	defaultPage, err := TreePageAt(context.Background(), ConnectionInput{Path: d}, "", 0, 0, "")
-	if err != nil || len(defaultPage.Items) != 205 || defaultPage.Total != 205 || !defaultPage.Done {
-		t.Fatalf("default tree page=%+v err=%v; want all 205 entries in one page", defaultPage, err)
+	if err != nil || len(defaultPage.Items) != 200 || defaultPage.Total != 205 || defaultPage.Done || defaultPage.NextOffset != 200 {
+		t.Fatalf("default tree page=%+v err=%v; want default 200-entry page", defaultPage, err)
+	}
+	defaultTail, err := TreePageAt(context.Background(), ConnectionInput{Path: d}, "", defaultPage.NextOffset, 0, "")
+	if err != nil || len(defaultTail.Items) != 5 || defaultTail.Total != 205 || !defaultTail.Done {
+		t.Fatalf("default tree tail=%+v err=%v; want complete final page", defaultTail, err)
 	}
 	page, err := TreePageAt(context.Background(), ConnectionInput{Path: d}, "", 0, 100, "")
 	if err != nil || len(page.Items) != 100 || page.Total != 205 || page.Done || page.NextOffset != 100 {

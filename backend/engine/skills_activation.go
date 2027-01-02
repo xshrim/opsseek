@@ -22,6 +22,7 @@ func (event Event) SkillActivation() (SkillActivation, bool) {
 type skillCandidate struct {
 	started        time.Time
 	onDemand       bool
+	carryover      bool
 	source         string
 	reason         string
 	id             string
@@ -83,7 +84,7 @@ func (r *Runtime) skillCandidates(ctx context.Context, request *Request, sink Ev
 		seenAutomatic[identity] = struct{}{}
 		candidates = append(candidates, skillCandidate{
 			source: "context", skillID: item.SkillID, id: id,
-			skillVersionID: versionID, reason: item.Reason,
+			skillVersionID: versionID, reason: item.Reason, carryover: item.Carryover,
 		})
 	}
 	if request.SkillID != "" || request.SkillVersionID != "" {
@@ -166,8 +167,10 @@ func (r *Runtime) activateSkillCandidates(ctx context.Context, request *Request,
 			}
 			request.Requirements.Capabilities = append(request.Requirements.Capabilities, plan.Capabilities...)
 		}
-		if err := emitSkillActivated(sink, candidate, plan); err != nil {
-			return nil, 0, err
+		if !candidate.carryover {
+			if err := emitSkillActivated(sink, candidate, plan); err != nil {
+				return nil, 0, err
+			}
 		}
 	}
 	return activated, instructionBytes, nil
@@ -215,6 +218,9 @@ func emitSkillActivated(sink EventSink, candidate skillCandidate, plan Execution
 	payload["duration_us"] = time.Since(candidate.started).Microseconds()
 	if candidate.onDemand {
 		payload["activation"] = "on_demand"
+	}
+	if candidate.carryover {
+		payload["activation"] = "carryover"
 	}
 	if candidate.id != "" {
 		payload["id"] = candidate.id

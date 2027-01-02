@@ -434,7 +434,7 @@ func (r *Runtime) setupDynamicContext(ctx context.Context, request *Request) (fu
 		}
 		item := resolved.Resources[0]
 		registry.rememberLabel(key, item)
-		return ToolResult{Output: map[string]any{"targets": []string{key}, "resource": map[string]string{"name": item.Name, "kind": item.Kind}, "tool_count": len(resolved.Tools), "facts": summarizeObservation(resolved.Facts)}}, nil
+		return ToolResult{Output: map[string]any{"targets": []string{key}, "resource": map[string]string{"name": item.Name, "kind": item.Kind}, "tool_count": len(resolved.Tools), "facts": summarizeObservation(resolved.Facts)}, SkillContext: &SkillSelectionContext{ResourceIDs: []string{item.ID}, ObjectKinds: []string{item.Kind}}}, nil
 	}})
 	return active.close, nil
 }

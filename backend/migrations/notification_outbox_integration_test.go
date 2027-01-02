@@ -29,6 +29,8 @@ func TestNotificationUpgradeAndPartialRouting(t *testing.T) {
 		_, err = pool.Exec(ctx, string(sql))
 		must(err)
 	}
+	migrate("0040_notification_channel_connection_test.down")
+	migrate("0039_notification_target_tags.down")
 	migrate("0038_history_retention.down")
 	migrate("0037_inspection_collaboration.down")
 	migrate("0036_notification_recovery.down")
@@ -44,6 +46,8 @@ func TestNotificationUpgradeAndPartialRouting(t *testing.T) {
 	migrate("0036_notification_recovery")
 	migrate("0037_inspection_collaboration")
 	migrate("0038_history_retention")
+	migrate("0039_notification_target_tags")
+	migrate("0040_notification_channel_connection_test")
 	store := inspection.NewStore(pool)
 	saved, err := store.GetNotificationRule(ctx, scope, rule)
 	must(err)
@@ -51,10 +55,14 @@ func TestNotificationUpgradeAndPartialRouting(t *testing.T) {
 		t.Fatalf("lost schedule %+v", saved)
 	}
 	saved.ActiveRanges = nil
-	for _, name := range []string{"valid", "moved"} {
+	for _, name := range []string{"valid", "moved", "collision"} {
 		var channel string
 		must(pool.QueryRow(ctx, "INSERT INTO notification_channels(scope_id,name,kind) VALUES($1,$2,'webhook') RETURNING id", scope, name).Scan(&channel))
-		saved.Targets = append(saved.Targets, inspection.NotificationTarget{Enabled: true, ChannelID: channel, BodyFormat: "plain", SubjectTemplate: "test", BodyTemplate: "{{.content}}"})
+		tags := map[string]string{"task": "{{.task}}"}
+		if name == "collision" {
+			tags = map[string]string{"scheduled": "a", "{{.task}}": "b"}
+		}
+		saved.Targets = append(saved.Targets, inspection.NotificationTarget{Enabled: true, ChannelID: channel, BodyFormat: "plain", SubjectTemplate: "test", BodyTemplate: "{{.content}}", Tags: tags})
 	}
 	_, err = store.UpdateNotificationRule(ctx, saved)
 	must(err)
@@ -75,12 +83,20 @@ func TestNotificationUpgradeAndPartialRouting(t *testing.T) {
 	if !claimed {
 		t.Fatal("missing event")
 	}
+	var queued, failed int
+	must(pool.QueryRow(ctx, `SELECT
+ count(*) FILTER (WHERE channel_name='valid' AND status='queued' AND tags='{"task":"scheduled"}'),
+ count(*) FILTER (WHERE channel_name='collision' AND status='failed' AND error_message LIKE '通知标签%' AND tags='{}')
+ FROM inspection_run_notifications WHERE run_id=$1`, run).Scan(&queued, &failed))
+	if queued != 1 || failed != 1 {
+		t.Fatalf("tag rendering should fail only the affected target, queued=%d failed=%d", queued, failed)
+	}
 	_, err = pool.Exec(ctx, "UPDATE inspection_run_notifications SET status='succeeded' WHERE run_id=$1 AND status='queued'", run)
 	must(err)
 	var status string
 	var skipped int
 	must(pool.QueryRow(ctx, `SELECT notification_status,(SELECT count(*) FROM inspection_run_notifications
- WHERE run_id=$1 AND status='skipped' AND attempt=0 AND error_message<>'' AND message='') FROM inspection_events WHERE id=$1`, run).Scan(&status, &skipped))
+ WHERE run_id=$1 AND status='skipped' AND attempt=0 AND error_message<>'' AND message='' AND tags='{}') FROM inspection_events WHERE id=$1`, run).Scan(&status, &skipped))
 	if skipped != 1 || status != "partial_failed" {
 		t.Fatalf("skipped=%d status=%s", skipped, status)
 	}
@@ -149,7 +165,7 @@ func TestNotificationUpgradeAndPartialRouting(t *testing.T) {
 	}
 	history, err = svc.EventNotifications(operator, scope, run, 1, 10)
 	must(err)
-	if history.CanRedispatch || history.Total != 2 || history.SkipReason != "" {
+	if history.CanRedispatch || history.Total != 3 || history.SkipReason != "" {
 		t.Fatalf("recovered notification: %+v", history)
 	}
 	if err = svc.RedispatchNotification(operator, scope, run); !errors.Is(err, inspection.ErrConflict) {

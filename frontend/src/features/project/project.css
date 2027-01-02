@@ -2125,7 +2125,6 @@
 .application-table-name strong {
   overflow: hidden;
   color: var(--theme-fg-strong);
-  font-size: 13px;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2133,7 +2132,6 @@
 
 .application-table-name small {
   color: var(--theme-fg-muted);
-  font-size: 10px;
 }
 
 .application-table-value {
@@ -2145,7 +2143,6 @@
 .application-table-value strong {
   overflow: hidden;
   color: var(--theme-fg);
-  font-size: 12px;
   font-weight: 550;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2153,7 +2150,6 @@
 
 .application-table-value small {
   color: var(--theme-fg-muted);
-  font-size: 10px;
 }
 
 .application-table-count {

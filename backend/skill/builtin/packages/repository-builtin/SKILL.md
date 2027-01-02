@@ -23,9 +23,9 @@ allowed-tools: ""
 
 ## 调查路径
 
-先用 `repository_metadata`、`repository_status` 或 `repository_branches` 确定本轮固定 revision 与快照背景。范围不清时用 `repository_tree` 从仓库根目录或明确相对目录逐层定位；已知关键字时用 `repository_search` 缩小候选文件；仅对已定位文件调用 `repository_file` 阅读必要片段。
+先用 `repository_metadata`、`repository_status` 或 `repository_branches` 确定本轮固定 revision 与快照背景。范围不清时用 `repository_tree` 从仓库根目录或明确相对目录逐层定位；已知关键字时用 `repository_search` 缩小候选文件；仅对已定位文件调用 `repository_file` 阅读必要片段。`repository_tree` 默认每页返回 200 项，必须使用 `next_offset` 继续。
 
-目录树与搜索均可分页。应使用上一页的 `next_offset` 继续，只有树读取完成且搜索结果 `complete` 为真时，才能声称范围已完整遍历。不要用第一次的默认页代替全仓结论。
+目录树与搜索均可分页。应使用上一页的 `next_offset` 继续，只有树读取完成且搜索结果 `complete` 为真时，才能声称范围已完整遍历。不要用第一次的默认页代替全仓结论。涉及整个仓库结构、依赖关系或源码风险时，未到 `done=true` 不得下全仓结论。
 
 ## 工具协同
 

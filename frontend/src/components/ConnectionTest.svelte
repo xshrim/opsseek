@@ -106,6 +106,7 @@
     box-sizing: border-box;
     overflow: hidden;
     color: var(--theme-fg-muted);
+    font-size: 11px;
     text-align: center;
     cursor: pointer;
   }
@@ -116,7 +117,6 @@
     padding: 2px 4px;
     overflow: hidden;
     color: inherit;
-    font-size: 10px;
     line-height: 1.25;
     text-align: center;
     text-overflow: clip;

@@ -35,6 +35,16 @@ it('loads all visible channels once and selects only manageable rules in the tab
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = new URL(String(input), document.baseURI);
     const list = url.pathname.split('/').pop();
+    if (list === 'notification-summary')
+      return Response.json({
+        channels: channels.length,
+        active_channels: channels.length,
+        tested_channels: 0,
+        healthy_channels: 0,
+        rules: rules.length,
+        active_rules: rules.length,
+        deliveries: { completed: 1, succeeded: 0 }
+      });
     if (list === 'notification-channels') queries.push(url.search);
     const items =
       list === 'notification-channels'
@@ -77,12 +87,20 @@ it('loads all visible channels once and selects only manageable rules in the tab
     search.dispatchEvent(new Event('input'));
     await tick();
     expect(target.querySelectorAll('.channel-row')).toHaveLength(1);
+    expect(
+      Array.from(
+        target.querySelectorAll('[aria-label="通知统计"] strong'),
+        (item) => item.textContent
+      )
+    ).toEqual(['51', '2', '0%', '0.04 次/小时']);
     expect(queries).toEqual(['?scope_id=test']);
 
     const panel = target.querySelector('.notification-rule-panel')!;
     expect(panel.lastElementChild?.classList.contains('pagination')).toBe(true);
     panel
-      .querySelector<HTMLInputElement>('thead th:first-child input')!
+      .querySelector<HTMLInputElement>(
+        'thead .expandable-table-toggle-cell + .expandable-table-select-cell input'
+      )!
       .click();
     await tick();
     const boxes = panel.querySelectorAll<HTMLInputElement>('tbody input');

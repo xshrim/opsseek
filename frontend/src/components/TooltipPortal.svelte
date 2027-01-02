@@ -60,6 +60,11 @@
   async function show(node: HTMLElement, pointer?: { x: number; y: number }) {
     const value = node.dataset.tooltip?.trim();
     if (!value || node.matches(':disabled')) return hide();
+    if (
+      node.hasAttribute('data-tooltip-overflow') &&
+      node.scrollWidth <= node.clientWidth
+    )
+      return hide();
     target = node;
     text = value;
     position(pointer);
@@ -145,6 +150,7 @@
     bind:this={tooltipElement}
     popover="manual"
     class="tooltip-portal"
+    class:wrap={target?.hasAttribute('data-tooltip-overflow')}
     role="tooltip"
     style={`left:${left}px;top:${top}px`}
   >
@@ -174,6 +180,9 @@
     white-space: pre-wrap;
     overflow-wrap: normal;
     word-break: normal;
+  }
+  .tooltip-portal.wrap {
+    overflow-wrap: anywhere;
   }
   :global(:root[data-theme='dark']) .tooltip-portal {
     color: var(--theme-icon-fg);

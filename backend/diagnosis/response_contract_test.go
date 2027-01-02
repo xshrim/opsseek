@@ -12,8 +12,8 @@ func TestResponseContractKeepsPlatformDiagnosisRulesFocused(t *testing.T) {
 			t.Fatalf("default diagnosis contract missing %q", term)
 		}
 	}
-	if len(instruction) > 1450 {
-		t.Fatalf("built-in diagnosis instruction should remain focused, got %d bytes", len(instruction))
+	if len(instruction) > 4000 {
+		t.Fatalf("built-in diagnosis instruction unexpectedly grew, got %d bytes", len(instruction))
 	}
 	if strings.Contains(instruction, "scope_context") {
 		t.Fatal("diagnosis prompt references the legacy scope_context field, which is not sent to the model")
@@ -29,6 +29,12 @@ func TestApplicationDiagnosisInvestigatesRelatedResourcesWithoutSelectedSkill(t 
 		"交叉核实",
 		"提供现场式源码级诊断",
 		"关联关系及相关数据不直接推定实时调用链或故障原因，但可作为重要的参考线索",
+		"建立跨来源证据链",
+		"至少核对两类最相关的来源",
+		"涉及实现、配置、依赖、版本、错误行为或修复建议时，应主动搜索并读取代码仓库",
+		"知识库和源码都不能替代运行时证据",
+		"先判断对象、时间窗口和问题是否相同",
+		"如果某类关键来源未接入、无权限、查询失败或尚未读取完整，明确说明影响",
 	} {
 		if !strings.Contains(instruction, rule) {
 			t.Errorf("application diagnosis rule missing %q", rule)

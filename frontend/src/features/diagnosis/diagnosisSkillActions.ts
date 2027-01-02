@@ -25,9 +25,10 @@ export function createSkillActions() {
   ): DiagnosisLiveTimelineItem | undefined {
     const activated = type === 'execution.skill.activated';
     const skipped = type === 'execution.skill.skipped';
+    const recommended = type === 'execution.skill.recommended';
     const reader =
       type.startsWith('tool.') && detail.tool === 'read_builtin_skill';
-    if (!activated && !skipped && !reader) return;
+    if (!activated && !skipped && !recommended && !reader) return;
 
     const args = detail.arguments as
       { id?: string; reason?: string } | undefined;
@@ -49,13 +50,29 @@ export function createSkillActions() {
       id: event.id,
       kind: 'action',
       activity: 'skill',
-      label: id ? `加载技能 ${id}` : '加载技能',
-      status: '等待执行',
+      label: id
+        ? `${recommended ? '建议加载技能' : '加载技能'} ${id}`
+        : recommended
+          ? '建议加载技能'
+          : '加载技能',
+      status: recommended ? '待确认' : '等待执行',
       duration: '—',
       createdAt: event.created_at
     };
     action.updatedAt = event.created_at;
-    if (activated || skipped) {
+    if (recommended) {
+      action.purpose = String(detail.reason ?? '').trim() || action.purpose;
+      action.status = '待确认';
+      action.input = diagnosisJSONText({
+        id: id || undefined,
+        skill_version_id: detail.skill_version_id,
+        score: detail.score
+      });
+      action.output = diagnosisJSONText({
+        reason: action.purpose,
+        status: '等待模型确认'
+      });
+    } else if (activated || skipped) {
       if (detail.activation !== 'on_demand')
         action.preloadDurationUs = Number(detail.duration_us ?? 0);
       const name = String(detail.name || id || detail.skill_id || '').trim();

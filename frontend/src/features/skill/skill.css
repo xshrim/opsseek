@@ -97,7 +97,6 @@
 }
 .skill-name-cell small {
   color: var(--theme-fg-muted);
-  font-size: 10px;
 }
 .skill-row-icon {
   flex-shrink: 0;

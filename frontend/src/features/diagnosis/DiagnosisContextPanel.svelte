@@ -19,9 +19,12 @@
     ArrowDown,
     ArrowUp,
     ArrowUpDown,
+    BookMarked,
     ChevronLeft,
     ChevronRight,
-    ListFilter
+    ListFilter,
+    Minimize2,
+    Wrench
   } from 'lucide-svelte';
   import {
     resourceDomainFor,
@@ -57,6 +60,7 @@
       | 'knowledge-group'
       | 'tool'
       | 'status';
+    activity?: 'knowledge' | 'context' | 'tool';
     title: string;
     detail?: string;
     status?: string;
@@ -1328,7 +1332,9 @@
                             'knowledge-group'
                               ? 'knowledge'
                               : 'tool'}"
-                          ></span>
+                          >{#if group.kind === 'knowledge-group'}<BookMarked
+                              size={11}
+                            />{:else}<Wrench size={11} />{/if}</span>
                           <span class="diagnosis-evidence-event-main"
                             ><strong>{group.title}</strong><small
                               >{group.status}{#if group.detail}
@@ -1351,7 +1357,9 @@
                                   'knowledge-group'
                                     ? 'knowledge'
                                     : 'tool'}"
-                                ></span>
+                                >{#if group.kind === 'knowledge-group'}<BookMarked
+                                    size={10}
+                                  />{:else}<Wrench size={10} />{/if}</span>
                                 <span class="diagnosis-evidence-event-main"
                                   ><strong>{tool.tool ?? tool.title}</strong
                                   ><small
@@ -1386,7 +1394,7 @@
                     {:else if child.kind === 'tool'}
                       <details class="diagnosis-evidence-event tool-event">
                         <summary>
-                          <span class="diagnosis-evidence-marker tool"></span>
+                          <span class="diagnosis-evidence-marker tool"><Wrench size={10} /></span>
                           <span class="diagnosis-evidence-event-main"
                             ><strong>{child.tool}</strong><small
                               >{child.status}{#if child.duration}
@@ -1433,8 +1441,7 @@
                       </details>
                     {:else}
                       <div class="diagnosis-evidence-event">
-                        <span class="diagnosis-evidence-marker {child.kind}"
-                        ></span>
+                        <span class="diagnosis-evidence-marker {child.kind}">{#if child.title === '压缩上下文'}<Minimize2 size={10} />{:else}<span aria-hidden="true"></span>{/if}</span>
                         <div class="diagnosis-evidence-event-main">
                           <strong>{child.title}</strong>{#if child.detail}<p>
                               {child.detail}

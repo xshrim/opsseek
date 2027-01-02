@@ -18,3 +18,7 @@ export function formatFileSize(size: number) {
   }
   return `${new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(value)} ${units[unit]}`;
 }
+
+export function formatHourlyAverage(count24h: number) {
+  return `${Number((count24h / 24).toFixed(2))} 次/小时`;
+}

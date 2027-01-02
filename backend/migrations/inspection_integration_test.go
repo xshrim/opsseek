@@ -423,6 +423,33 @@ func TestInspectionDraftDebugAndRetryPersistence(t *testing.T) {
 	}
 }
 
+func TestInspectionSummaryRollingEventCount(t *testing.T) {
+	ctx, pool := t.Context(), integrationPool(t)
+	if err := Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	var root string
+	if err := pool.QueryRow(ctx, "SELECT id FROM scopes WHERE scope_type='platform'").Scan(&root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+        INSERT INTO inspection_runs(scope_id,window_start,trigger,status,task_snapshot,content,completed_at)
+        SELECT $1,now()-age,source,state,'{}','report',now()-age
+        FROM (VALUES
+            ('manual','succeeded',interval '23 hours'),
+            ('schedule','succeeded',interval '1 hour'),
+            ('schedule','succeeded',interval '25 hours'),
+            ('manual','failed',interval '2 hours'),
+            ('debug','succeeded',interval '3 hours')
+        ) AS sample(source,state,age)`, root); err != nil {
+		t.Fatal(err)
+	}
+	counts, err := inspection.NewStore(pool).Summary(ctx, root, nil)
+	if err != nil || counts.EventCount24h != 2 {
+		t.Fatalf("expected only successful non-debug events within 24 hours: %+v %v", counts, err)
+	}
+}
+
 func TestInspectionHistoryExcludesInactiveDescendantScopes(t *testing.T) {
 	pool := integrationPool(t)
 	ctx := context.Background()
@@ -496,7 +523,7 @@ func TestInspectionHistoryExcludesInactiveDescendantScopes(t *testing.T) {
 			t.Fatalf("tasks=%+v err=%v", page, err)
 		}
 		counts, err := store.Summary(limited, root, nil)
-		if err != nil || int(counts.TaskCount) != tc.count {
+		if err != nil || counts.TaskCount != tc.count || counts.EventCount24h != tc.history {
 			t.Fatalf("counts=%+v err=%v", counts, err)
 		}
 		items, _, err := store.ListRunsPage(limited, root, inspection.RunFilter{}, 200, nil)

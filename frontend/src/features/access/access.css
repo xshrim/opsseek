@@ -1054,9 +1054,8 @@
   text-overflow: ellipsis;
 }
 .access-user-main small {
-  margin-top: 4px;
-  color: var(--theme-fg-muted);
-  font-size: 11px;
+  margin-top: 3px;
+  color: var(--theme-fg-subtle);
 }
 .access-avatar {
   flex: 0 0 auto;
@@ -1271,8 +1270,7 @@
   display: block;
 }
 .access-team-trigger small,
-.access-metric small,
-.access-user-main small {
+.access-metric small {
   margin-top: 3px;
   color: var(--theme-fg-subtle);
   font-size: 11px;
@@ -2033,6 +2031,7 @@
   gap: 2px;
 }
 .access-member-table .read-only-label {
+  font-size: inherit;
   display: block;
   width: 100%;
   text-align: left;
@@ -2042,9 +2041,8 @@
   gap: 4px;
   min-width: 0;
   color: var(--theme-fg-muted);
-  font-size: 10px;
 }
-.access-user-contact span {
+.access-user-contact > * {
   overflow-wrap: anywhere;
   word-break: break-word;
   white-space: normal;
@@ -2109,7 +2107,7 @@
   background: var(--theme-bg-subtle);
   border: 1px solid var(--theme-border);
   border-radius: 4px;
-  font-size: 10px;
+  font-size: inherit;
   font-weight: 700;
 }
 .permission-card {
@@ -2127,7 +2125,6 @@
   background: var(--theme-bg-surface);
   border: 0;
   border-radius: 5px;
-  font-size: 10px;
 }
 .permission-card.permission-platform {
   color: var(--theme-scope-platform-fg);
@@ -2144,7 +2141,8 @@
   background: var(--theme-scope-project-bg);
   border-color: var(--theme-scope-project-border);
 }
-.permission-card-object {
+.access-user-permissions .permission-card-object {
+  font-size: inherit;
   display: inline-flex;
   align-items: baseline;
   gap: 5px;
@@ -2152,7 +2150,6 @@
 }
 .permission-card-object small {
   flex: 0 0 auto;
-  font-size: 9px;
   font-weight: 700;
   opacity: 0.78;
 }
@@ -2161,14 +2158,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10px;
   font-weight: 600;
 }
 .permission-card-role {
   flex: 0 0 auto;
   padding-left: 7px;
   border-left: 1px solid currentColor;
-  font-size: 10px;
   font-weight: 700;
   white-space: nowrap;
 }

@@ -5,6 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"opsseek/backend/secret"
@@ -76,7 +80,29 @@ func (w *NotificationWorker) deliver(ctx context.Context, job NotificationJob) e
 	}
 	config["__body_format"] = job.BodyFormat
 	config["__delivery_id"] = job.ID
+	if len(job.Tags) > 0 && channel.Channel.Kind == "webhook" {
+		encoded, marshalErr := json.Marshal(job.Tags)
+		if marshalErr != nil {
+			return fmt.Errorf("encode notification tags: %w", marshalErr)
+		}
+		config["__tags"] = string(encoded)
+	} else if len(job.Tags) > 0 {
+		job.Message = taggedMessage(job)
+	}
 	return w.sender.Send(ctx, channel.Channel.Kind, config, job.Subject, job.Message)
+}
+
+// Text-only providers have no separate metadata field.
+func taggedMessage(job NotificationJob) string {
+	lines := make([]string, 0, len(job.Tags))
+	for _, key := range slices.Sorted(maps.Keys(job.Tags)) {
+		lines = append(lines, key+": "+job.Tags[key])
+	}
+	prefix := strings.Join(lines, "\n")
+	if job.BodyFormat == "html" {
+		return "<pre>" + html.EscapeString(prefix) + "</pre>" + job.Message
+	}
+	return prefix + "\n\n" + job.Message
 }
 
 func decryptNotificationConfig(cipher secret.Cipher, item encryptedChannel) (map[string]string, error) {

@@ -13,6 +13,10 @@
     type Resource,
     type Team
   } from '../../lib/api';
+  import {
+    createNotificationSummary,
+    deliveryMetrics
+  } from '../notification/notificationSummary';
   import { resourceHasConnector } from '../../lib/resources';
   import { resourceCategoryIcon } from '../resource/resourceCatalog';
 
@@ -84,6 +88,7 @@
     (resource) => resourceConnectionChecks[resource.id]?.status === 'succeeded'
   ).length;
   $: failedConnections = testedResources.length - successfulConnections;
+  $: untestedConnections = connectorResources.length - testedResources.length;
   $: activeModelProviders = providers.filter(
     (provider) => provider.status === 'active'
   );
@@ -94,16 +99,81 @@
     (provider) => provider.last_connection_test?.status === 'succeeded'
   ).length;
   $: failedModelProviders = testedModelProviders.length - healthyModelProviders;
-  $: untestedModelProviders = Math.max(
-    0,
-    activeModelProviders.length - testedModelProviders.length
-  );
+  const notifications = createNotificationSummary();
+  $: void notifications.load(canReadNotifications ? scopeId : '');
+  $: delivery = deliveryMetrics($notifications);
+  $: testedChannels = $notifications?.tested_channels ?? 0;
+  $: healthyChannels = $notifications?.healthy_channels ?? 0;
   $: unhealthyObjectCount =
-    unhealthyApplicationCount + failedConnections + failedModelProviders;
-  $: untestedConnections = Math.max(
-    0,
-    connectorResources.length - testedResources.length
-  );
+    unhealthyApplicationCount +
+    failedConnections +
+    failedModelProviders +
+    (testedChannels - healthyChannels);
+  $: healthRates = [
+    {
+      label: '应用健康率',
+      healthy: healthyApplicationCount,
+      total: applicationCount,
+      note: `${healthyApplicationCount} / ${applicationCount} 个应用正常`
+    },
+    {
+      label: '资源健康率',
+      healthy: successfulConnections,
+      total: testedResources.length,
+      note: connectionNote(
+        '连接器',
+        successfulConnections,
+        testedResources.length,
+        connectorResources.length,
+        '当前范围无可测试资源'
+      )
+    },
+    {
+      label: '模型健康率',
+      healthy: healthyModelProviders,
+      total: testedModelProviders.length,
+      note: connectionNote(
+        '模型渠道',
+        healthyModelProviders,
+        testedModelProviders.length,
+        activeModelProviders.length,
+        '当前范围无启用模型渠道'
+      )
+    },
+    {
+      label: '通知通道健康率',
+      healthy: healthyChannels,
+      total: testedChannels,
+      note: !canReadNotifications
+        ? '无通知查看权限'
+        : !$notifications
+          ? $notifications === null
+            ? '统计暂不可用'
+            : '正在读取…'
+          : connectionNote(
+              '通知通道',
+              healthyChannels,
+              testedChannels,
+              $notifications.active_channels,
+              '当前范围无启用通知通道'
+            )
+    }
+  ];
+  function connectionNote(
+    kind: string,
+    healthy: number,
+    tested: number,
+    total: number,
+    empty: string
+  ) {
+    if (!total) return empty;
+    if (!tested) return `${total} 个${kind}尚未测试`;
+    const pending = total - tested;
+    return (
+      `${healthy} / ${tested} 个已测${kind}正常` +
+      (pending ? ` · ${pending} 个待测` : '')
+    );
+  }
   $: resourceKinds = Object.entries(
     visibleResources.reduce<Record<string, number>>((counts, resource) => {
       counts[resource.kind] = (counts[resource.kind] ?? 0) + 1;
@@ -136,18 +206,6 @@
     successfulInspectionRuns,
     inspectionRuns.length
   );
-  $: applicationHealthRate = percentage(
-    healthyApplicationCount,
-    applicationCount
-  );
-  $: resourceHealthRate = percentage(
-    successfulConnections,
-    testedResources.length
-  );
-  $: modelHealthRate = percentage(
-    healthyModelProviders,
-    testedModelProviders.length
-  );
   $: applicationHealthStatus =
     applicationCount === 0
       ? '暂无数据'
@@ -173,12 +231,6 @@
   );
   $: projectHealthStatus =
     projects.length === 0 ? '暂无数据' : projectsWithEvents ? '关注' : '稳定';
-  $: pendingInspectionStatus =
-    inspectionRuns.length === 0
-      ? '暂无数据'
-      : pendingInspectionRuns > 0
-        ? '待处理'
-        : '正常';
   $: diagnosisActivityStatus =
     diagnosisSessions.length === 0
       ? '暂无数据'
@@ -446,6 +498,17 @@
               ></tr
             >
             <tr
+              ><td>项目健康率</td><td
+                >{projects.length ? `${projectHealthRate}%` : '—'}</td
+              ><td class="no-trend">—</td><td
+                ><span
+                  class:attention={projectHealthStatus === '关注'}
+                  class:neutral={projectHealthStatus === '暂无数据'}
+                  class="metric-status">{projectHealthStatus}</span
+                ></td
+              ></tr
+            >
+            <tr
               ><td>巡检执行成功率</td><td
                 >{percentageLabel(
                   successfulInspectionRuns,
@@ -460,33 +523,28 @@
               ></tr
             >
             <tr
+              data-tooltip={canReadNotifications
+                ? delivery.successNote
+                : '无通知查看权限'}
+            >
+              <td>通知成功率</td><td>{delivery.success}</td><td class="no-trend"
+                >—</td
+              >
+              <td
+                ><span
+                  class="metric-status"
+                  class:attention={delivery.status === '关注'}
+                  class:neutral={delivery.success === '—'}
+                  >{canReadNotifications ? delivery.status : '无权限'}</span
+                ></td
+              >
+            </tr>
+            <tr
               ><td>未处理事件</td><td>{eventCount}</td><td class="no-trend"
                 >—</td
               ><td
                 ><span class:attention={eventCount > 0} class="metric-status"
                   >{eventStatus}</span
-                ></td
-              ></tr
-            >
-            <tr
-              ><td>项目健康率</td><td
-                >{projects.length ? `${projectHealthRate}%` : '—'}</td
-              ><td class="no-trend">—</td><td
-                ><span
-                  class:attention={projectHealthStatus === '关注'}
-                  class:neutral={projectHealthStatus === '暂无数据'}
-                  class="metric-status">{projectHealthStatus}</span
-                ></td
-              ></tr
-            >
-            <tr
-              ><td>待执行巡检</td><td>{pendingInspectionRuns}</td><td
-                class="no-trend">—</td
-              ><td
-                ><span
-                  class:attention={pendingInspectionStatus === '待处理'}
-                  class:neutral={pendingInspectionStatus === '暂无数据'}
-                  class="metric-status">{pendingInspectionStatus}</span
                 ></td
               ></tr
             >
@@ -564,87 +622,27 @@
         >
       </header>
       <div class="health-rate-list compact-scrollbar">
-        <div class="health-rate">
-          <div class="health-rate-heading">
-            <span>应用健康率</span><strong
-              >{percentageLabel(
-                healthyApplicationCount,
-                applicationCount
-              )}</strong
+        {#each healthRates as rate (rate.label)}
+          {@const percent = percentage(rate.healthy, rate.total)}
+          <div class="health-rate" data-tooltip={rate.note}>
+            <div class="health-rate-heading">
+              <span>{rate.label}</span>
+              <strong>{percentageLabel(rate.healthy, rate.total)}</strong>
+            </div>
+            <div
+              class="health-rate-bar"
+              role="progressbar"
+              aria-label={rate.label}
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow={rate.total ? percent : undefined}
+              aria-valuetext={rate.note}
             >
+              <span style:width={`${percent}%`}></span>
+            </div>
+            <small>{rate.note}</small>
           </div>
-          <div
-            class="health-rate-bar"
-            role="progressbar"
-            aria-label="应用健康率"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            aria-valuenow={applicationCount ? applicationHealthRate : 0}
-          >
-            <span
-              style={`width:${applicationCount ? applicationHealthRate : 0}%`}
-            ></span>
-          </div>
-          <small
-            >{healthyApplicationCount} / {applicationCount} 个应用正常</small
-          >
-        </div>
-        <div class="health-rate">
-          <div class="health-rate-heading">
-            <span>资源健康率</span><strong
-              >{percentageLabel(
-                successfulConnections,
-                testedResources.length
-              )}</strong
-            >
-          </div>
-          <div
-            class="health-rate-bar"
-            role="progressbar"
-            aria-label="资源健康率"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            aria-valuenow={testedResources.length ? resourceHealthRate : 0}
-          >
-            <span
-              style={`width:${testedResources.length ? resourceHealthRate : 0}%`}
-            ></span>
-          </div>
-          <small
-            >{#if connectorResources.length === 0}当前范围无可测试资源{:else if testedResources.length === 0}{connectorResources.length}
-              个连接器尚未测试{:else}{successfulConnections} / {testedResources.length}
-              个已测连接器正常{#if untestedConnections > 0}
-                · {untestedConnections} 个待测{/if}{/if}</small
-          >
-        </div>
-        <div class="health-rate">
-          <div class="health-rate-heading">
-            <span>模型健康率</span><strong
-              >{percentageLabel(
-                healthyModelProviders,
-                testedModelProviders.length
-              )}</strong
-            >
-          </div>
-          <div
-            class="health-rate-bar"
-            role="progressbar"
-            aria-label="模型健康率"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            aria-valuenow={testedModelProviders.length ? modelHealthRate : 0}
-          >
-            <span
-              style={`width:${testedModelProviders.length ? modelHealthRate : 0}%`}
-            ></span>
-          </div>
-          <small
-            >{#if activeModelProviders.length === 0}当前范围无启用模型渠道{:else if testedModelProviders.length === 0}{activeModelProviders.length}
-              个模型渠道尚未测试{:else}{healthyModelProviders} / {testedModelProviders.length}
-              个已测模型渠道正常{#if untestedModelProviders > 0}
-                · {untestedModelProviders} 个待测{/if}{/if}</small
-          >
-        </div>
+        {/each}
       </div>
     </section>
   </div>
@@ -1196,8 +1194,8 @@
     display: grid;
     align-content: space-evenly;
     overflow-y: auto;
-    gap: 16px;
-    padding: 14px;
+    gap: 8px;
+    padding: 8px 14px;
   }
   .health-rate-heading {
     display: flex;
@@ -1330,13 +1328,35 @@
       grid-column: auto;
     }
   }
+  @media (width > 1080px) {
+    .runtime-health-card {
+      container: health / size;
+    }
+  }
+  @container health (height < 315px) {
+    .health-rate-bar {
+      margin-top: 3px;
+      height: 4px;
+    }
+    .health-rate > small {
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .health-rate-list {
+      gap: 4px;
+      padding: 6px 10px;
+    }
+  }
+  @container health (height < 230px) {
+    .health-rate > small {
+      display: none;
+    }
+  }
   @media (width > 1080px) and (height < 800px) {
     .resource-kind-row {
       padding-block: 5px;
-    }
-    .health-rate-list {
-      padding-block: 6px;
-      gap: 6px;
     }
   }
   @media (max-width: 720px) {

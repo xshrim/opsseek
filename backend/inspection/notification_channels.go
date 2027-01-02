@@ -35,10 +35,11 @@ func (s *store) CreateConfiguredChannel(ctx context.Context, item NotificationCh
 	return item, nil
 }
 
-const configuredChannelSelect = `SELECT channel.id::text,channel.scope_id::text,channel.name,channel.kind,channel.status,channel.labels,channel.rate_limit_per_minute,channel.config_version,channel.revision,version.provider_config_ciphertext,version.key_version,COALESCE(channel.created_by,''),COALESCE(channel.updated_by,'') FROM notification_channels channel JOIN notification_channel_versions version ON version.channel_id=channel.id AND version.scope_id=channel.scope_id AND version.version=channel.credential_version`
+const configuredChannelSelect = "SELECT false, " + configuredChannelFields
+const configuredChannelFields = `channel.id::text,channel.scope_id::text,channel.name,channel.kind,channel.status,channel.labels,channel.rate_limit_per_minute,channel.config_version,channel.revision,version.provider_config_ciphertext,version.key_version,COALESCE(channel.created_by,''),COALESCE(channel.updated_by,''),channel.last_connection_test FROM notification_channels channel JOIN notification_channel_versions version ON version.channel_id=channel.id AND version.scope_id=channel.scope_id AND version.version=channel.credential_version`
 
 func scanChannel(row pgx.Row, item *encryptedChannel) error {
-	return row.Scan(&item.Channel.ID, &item.Channel.ScopeID, &item.Channel.Name, &item.Channel.Kind, &item.Channel.Status, &item.Channel.Labels, &item.Channel.RateLimitPerMinute, &item.Channel.ConfigVersion, &item.Channel.Revision, &item.Ciphertext, &item.KeyVersion, &item.Channel.CreatedBy, &item.Channel.UpdatedBy)
+	return row.Scan(&item.Channel.Inherited, &item.Channel.ID, &item.Channel.ScopeID, &item.Channel.Name, &item.Channel.Kind, &item.Channel.Status, &item.Channel.Labels, &item.Channel.RateLimitPerMinute, &item.Channel.ConfigVersion, &item.Channel.Revision, &item.Ciphertext, &item.KeyVersion, &item.Channel.CreatedBy, &item.Channel.UpdatedBy, &item.Channel.LastConnectionTest)
 }
 
 func (s *store) ListConfiguredChannelsPage(ctx context.Context, scopeID, query string, page, pageSize int) (Page[encryptedChannel], error) {
@@ -46,8 +47,10 @@ func (s *store) ListConfiguredChannelsPage(ctx context.Context, scopeID, query s
 	if paged && (page < 1 || pageSize < 1 || pageSize > 200) {
 		return Page[encryptedChannel]{}, invalid("page must be positive and page_size must be between 1 and 200")
 	}
-	where := `channel.deleted_at IS NULL AND notification_channel_allows(channel,$1::text)`
-	args := []any{scopeID}
+	cte, allowed := visibleNotificationScopes(ctx)
+	where := ` JOIN notification_scopes ns ON ns.id=channel.scope_id
+ WHERE channel.deleted_at IS NULL`
+	args := []any{scopeID, allowed}
 	for _, term := range strings.Fields(query) {
 		args = append(args, "%"+term+"%")
 		position := fmt.Sprint(len(args))
@@ -56,11 +59,11 @@ func (s *store) ListConfiguredChannelsPage(ctx context.Context, scopeID, query s
 	}
 	var total int64
 	if paged {
-		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM notification_channels channel WHERE `+where, args...).Scan(&total); err != nil {
+		if err := s.pool.QueryRow(ctx, cte+`SELECT count(*) FROM notification_channels channel`+where, args...).Scan(&total); err != nil {
 			return Page[encryptedChannel]{}, mapError(err)
 		}
 	}
-	queryText := configuredChannelSelect + ` WHERE ` + where + ` ORDER BY lower(channel.name),channel.id`
+	queryText := cte + "SELECT ns.inherited, " + configuredChannelFields + where + ` ORDER BY lower(channel.name),channel.id`
 	queryArgs := append([]any{}, args...)
 	if paged {
 		queryText += ` LIMIT $` + fmt.Sprint(len(args)+1) + ` OFFSET $` + fmt.Sprint(len(args)+2)
@@ -77,7 +80,6 @@ func (s *store) ListConfiguredChannelsPage(ctx context.Context, scopeID, query s
 		if err := scanChannel(rows, &item); err != nil {
 			return Page[encryptedChannel]{}, err
 		}
-		item.Channel.Inherited = item.Channel.ScopeID != scopeID
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -128,7 +130,7 @@ func (s *store) UpdateConfiguredChannel(ctx context.Context, item NotificationCh
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var version int
-	err = tx.QueryRow(ctx, `UPDATE notification_channels SET revision=revision+1,name=$3,status=$4,labels=$5,rate_limit_per_minute=$8,delivery_updated_at=clock_timestamp(),credential_version=CASE WHEN $9 THEN config_version+1 ELSE credential_version END,config_version=config_version+1,updated_by=NULLIF($6,'')::text,updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL AND revision=$7 RETURNING config_version`, item.ID, item.ScopeID, item.Name, item.Status, item.Labels, authorization.ActorID(ctx), item.Revision, item.RateLimitPerMinute, ciphertext != nil).Scan(&version)
+	err = tx.QueryRow(ctx, `UPDATE notification_channels SET revision=revision+1,last_connection_test=NULL,name=$3,status=$4,labels=$5,rate_limit_per_minute=$8,delivery_updated_at=clock_timestamp(),credential_version=CASE WHEN $9 THEN config_version+1 ELSE credential_version END,config_version=config_version+1,updated_by=NULLIF($6,'')::text,updated_at=now() WHERE id=$1::text AND scope_id=$2::text AND deleted_at IS NULL AND revision=$7 RETURNING config_version`, item.ID, item.ScopeID, item.Name, item.Status, item.Labels, authorization.ActorID(ctx), item.Revision, item.RateLimitPerMinute, ciphertext != nil).Scan(&version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return NotificationChannel{}, ErrConflict
 	}
@@ -143,6 +145,7 @@ func (s *store) UpdateConfiguredChannel(ctx context.Context, item NotificationCh
 	if err = tx.Commit(ctx); err != nil {
 		return NotificationChannel{}, err
 	}
+	item.LastConnectionTest = nil
 	item.ConfigVersion = version
 	item.Revision++
 	item.UpdatedBy = authorization.ActorID(ctx)
@@ -184,6 +187,16 @@ func (s *store) ReserveChannelTest(ctx context.Context, id string) error {
 		return ErrChannelLimit
 	}
 	return err
+}
+
+// Tests never change the edit revision or invalidate queued deliveries.
+// A slow test must not overwrite a newer result or follow a configuration change.
+func (s *store) RecordChannelTest(ctx context.Context, channel NotificationChannel, result ChannelConnectionTest) error {
+	_, err := s.pool.Exec(ctx, `UPDATE notification_channels SET last_connection_test=$4
+ WHERE id=$1 AND scope_id=$2 AND config_version=$3 AND deleted_at IS NULL AND status='active'
+ AND (last_connection_test IS NULL OR (last_connection_test->>'checked_at')::timestamptz <= $5)`,
+		channel.ID, channel.ScopeID, channel.ConfigVersion, result, result.CheckedAt)
+	return mapError(err)
 }
 
 // Drafts of the same provider in a scope share a quota across replicas.

@@ -3,7 +3,6 @@ package skill
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 
 	"opsseek/backend/authorization"
@@ -47,14 +46,10 @@ func (s *Service) ResolveBuiltinSkills(ctx context.Context, scopeID string, inpu
 }
 
 func (s *Service) selectBuiltinSkills(input engine.SkillSelectionContext, items []engine.BuiltinSkillSummary, kinds map[string]bool) []engine.AutomaticSkill {
-	if len(kinds) == 0 {
+	if len(kinds) == 0 && len(input.PreviousSkills) == 0 && strings.TrimSpace(input.Question) == "" {
 		return []engine.AutomaticSkill{}
 	}
-	type candidate struct {
-		skill engine.AutomaticSkill
-		score int
-	}
-	candidates := []candidate{}
+	candidates := []engine.SkillRoutingCandidate{}
 	for _, item := range items {
 		if item.Source == "built-in" && !matchesPurpose(item.Tags, input.Purpose) {
 			continue
@@ -63,26 +58,9 @@ func (s *Service) selectBuiltinSkills(input engine.SkillSelectionContext, items 
 		if score == 0 {
 			continue
 		}
-		preload := item.SkillID != "" || len(kinds) == 1 || strings.EqualFold(item.ApplicableObjects, "application")
-		for _, tag := range strings.FieldsFunc(item.Tags, func(r rune) bool { return r == ',' || r == '，' }) {
-			tag = strings.TrimSpace(tag)
-			if tag != "" && tag != "诊断" && tag != "巡检" && tag != "监控" && tag != "报告" && tag != "优化" && tag != "维护" && strings.Contains(strings.ToLower(input.Question), strings.ToLower(tag)) {
-				preload = true
-			}
-		}
-		candidates = append(candidates, candidate{engine.AutomaticSkill{SkillID: item.SkillID, ID: item.ID, VersionID: item.VersionID, Reason: reason, Preload: preload}, score})
+		candidates = append(candidates, engine.SkillRoutingCandidate{Summary: item, Score: score, Reason: reason})
 	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].score != candidates[j].score {
-			return candidates[i].score > candidates[j].score
-		}
-		return candidates[i].skill.ID < candidates[j].skill.ID
-	})
-	result := make([]engine.AutomaticSkill, 0, len(candidates))
-	for _, item := range candidates {
-		result = append(result, item.skill)
-	}
-	return result
+	return engine.RouteBuiltinSkills(input.Question, len(kinds), candidates, input.PreviousSkills)
 }
 
 func (s *Service) ListBuiltinSkills(ctx context.Context, scopeID string, input engine.SkillSelectionContext) ([]engine.BuiltinSkillSummary, error) {
@@ -153,7 +131,7 @@ func (s *Service) selectionObjects(ctx context.Context, input engine.SkillSelect
 	objects := map[string]bool{}
 	for _, kind := range input.ObjectKinds {
 		if kind = strings.TrimSpace(kind); kind != "" {
-			objects[strings.ToLower(kind)] = true
+			objects[canonicalObjectKind(kind)] = true
 		}
 	}
 	if len(input.ResourceIDs) == 0 {
@@ -179,7 +157,7 @@ func (s *Service) selectionObjects(ctx context.Context, input engine.SkillSelect
 		if err := engine.AuthorizeResourceUse(ctx, engine.ContextResource{ID: item.ID, ScopeID: item.ScopeID}); err != nil {
 			return nil, err
 		}
-		objects[strings.ToLower(item.Kind)] = true
+		objects[canonicalObjectKind(item.Kind)] = true
 		if strings.EqualFold(item.Kind, "MCP") {
 			objects[mcpApplicableObjectPrefix+strings.ToLower(item.ID)] = true
 		}
@@ -238,9 +216,31 @@ func hasExactMCPObject(objects string, available map[string]bool) bool {
 }
 
 func splitApplicableObjects(value string) []string {
-	return strings.FieldsFunc(strings.ToLower(value), func(r rune) bool {
+	parts := strings.FieldsFunc(strings.ToLower(value), func(r rune) bool {
 		return r == ',' || r == '，' || r == ';' || r == '；' || r == ' '
 	})
+	for index, part := range parts {
+		parts[index] = canonicalObjectKind(part)
+	}
+	return parts
+}
+
+func canonicalObjectKind(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	switch value {
+	case "代码库", "代码仓库", "代码仓", "git", "git仓库", "repository":
+		return "repository"
+	case "知识库", "知识", "knowledgebase", "knowledge-base":
+		return "knowledgebase"
+	case "日志", "日志系统", "logging":
+		return "loki"
+	case "监控", "指标系统", "metrics":
+		return "prometheus"
+	case "数据库", "database", "db":
+		return "database"
+	default:
+		return value
+	}
 }
 
 func matchBuiltinSkill(objects, usage, description string, input engine.SkillSelectionContext, kinds map[string]bool) (int, string) {

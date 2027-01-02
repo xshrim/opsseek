@@ -234,15 +234,6 @@
         onError(describeError(error, '连接状态加载失败'));
     }
   }
-  function resourceScopeLabel(resource: Resource) {
-    const labels: Record<string, string> = {
-      platform: '平台',
-      team: '团队',
-      project: '项目'
-    };
-    return labels[scopeType(resource.scope_id)] ?? '资源';
-  }
-
   function mcpServerEndpointFor(resource: Resource) {
     const id = resource.agent_ref;
     if (!id) return '';
@@ -594,7 +585,7 @@
             {busy}
             {connectionBusyResourceIds}
             {scopeType}
-            {resourceScopeLabel}
+            {scopeName}
             {resourceIcon}
             {mcpServerEndpointFor}
             onSelect={(resource) => void loadResourceDetails(resource.id)}

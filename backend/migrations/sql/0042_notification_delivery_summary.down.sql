@@ -1,0 +1,1 @@
+DROP INDEX inspection_notifications_scope_completed_idx;

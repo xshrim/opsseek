@@ -171,7 +171,7 @@ func (s *Service) resolveRepositoryTools(ctx context.Context, item a.ContextReso
 			register(t.Name, func(c context.Context, a map[string]any) (any, error) {
 				limit := int(int64Arg(a, "page_size"))
 				if limit <= 0 {
-					limit = 1000
+					limit = rt.DefaultTreePageSize
 				}
 				return snapshot.TreePage(c, stringArg(a, "repository_path"), int(int64Arg(a, "start_offset")), limit, stringArg(a, "revision"))
 			})

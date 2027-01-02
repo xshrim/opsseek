@@ -319,6 +319,7 @@ type Summary struct {
 	TodaySucceededRuns int                        `json:"today_succeeded_runs"`
 	TodayFailedRuns    int                        `json:"today_failed_runs"`
 	TodayEventCount    int                        `json:"today_event_count"`
+	EventCount24h      int                        `json:"event_count_24h"`
 }
 
 const DefaultChannelRateLimit = 1000
@@ -333,18 +334,35 @@ type NotificationChannelPatch struct {
 	Labels             *map[string]string `json:"labels"`
 	Config             map[string]string  `json:"config"`
 }
+type NotificationChannelDraft struct {
+	ChannelID string            `json:"channel_id"`
+	Revision  int64             `json:"revision"`
+	ScopeID   string            `json:"scope_id"`
+	Kind      string            `json:"kind"`
+	Config    map[string]string `json:"config"`
+	ClearTLS  bool              `json:"clear_tls"`
+}
+
+type ChannelConnectionTest struct {
+	Status    string    `json:"status"`
+	Message   string    `json:"message"`
+	LatencyMS int64     `json:"latency_ms"`
+	CheckedAt time.Time `json:"checked_at"`
+}
+
 type NotificationChannel struct {
-	Revision           int64             `json:"revision"`
-	RateLimitPerMinute int               `json:"rate_limit_per_minute"`
-	ID                 string            `json:"id"`
-	ScopeID            string            `json:"scope_id"`
-	Name               string            `json:"name"`
-	Kind               string            `json:"kind"`
-	Config             map[string]string `json:"config"`
-	ConfigVersion      int               `json:"config_version"`
-	Status             string            `json:"status"`
-	Labels             map[string]string `json:"labels"`
-	Inherited          bool              `json:"inherited,omitempty"`
+	LastConnectionTest *ChannelConnectionTest `json:"last_connection_test,omitempty"`
+	Revision           int64                  `json:"revision"`
+	RateLimitPerMinute int                    `json:"rate_limit_per_minute"`
+	ID                 string                 `json:"id"`
+	ScopeID            string                 `json:"scope_id"`
+	Name               string                 `json:"name"`
+	Kind               string                 `json:"kind"`
+	Config             map[string]string      `json:"config"`
+	ConfigVersion      int                    `json:"config_version"`
+	Status             string                 `json:"status"`
+	Labels             map[string]string      `json:"labels"`
+	Inherited          bool                   `json:"inherited,omitempty"`
 
 	CreatedBy string `json:"created_by,omitempty"`
 	UpdatedBy string `json:"updated_by,omitempty"`
@@ -454,13 +472,14 @@ type RuleCondition struct {
 }
 
 type NotificationTarget struct {
-	Enabled         bool     `json:"enabled"`
-	Recipients      []string `json:"recipients"`
-	ChannelKind     string   `json:"-"`
-	ChannelID       string   `json:"channel_id"`
-	SubjectTemplate string   `json:"subject_template"`
-	BodyTemplate    string   `json:"body_template"`
-	BodyFormat      string   `json:"body_format"`
+	Enabled         bool              `json:"enabled"`
+	Recipients      []string          `json:"recipients"`
+	Tags            map[string]string `json:"tags"`
+	ChannelKind     string            `json:"-"`
+	ChannelID       string            `json:"channel_id"`
+	SubjectTemplate string            `json:"subject_template"`
+	BodyTemplate    string            `json:"body_template"`
+	BodyFormat      string            `json:"body_format"`
 }
 
 type NotificationRecord struct {
@@ -489,6 +508,7 @@ type NotificationJob struct {
 	ChannelID     string
 	Subject       string
 	Message       string
+	Tags          map[string]string
 	BodyFormat    string
 	Attempt       int
 	MaxAttempts   int

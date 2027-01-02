@@ -239,10 +239,17 @@ func (factory *agentToolFactory) resourceTools() ([]tool.Tool, error) {
 				if request.ObservationSink != nil {
 					request.ObservationSink(observed)
 				}
+				recommendations := []SkillRecommendation(nil)
+				if request.RecommendSkills != nil && status == StatusSucceeded {
+					recommendations = request.RecommendSkills(observed)
+				}
 				if request.Context.coverage != nil {
 					request.Context.coverage.observe(observed)
 				}
 				output := map[string]any{"evidence_id": evidenceID, "summary": observation}
+				if len(recommendations) > 0 {
+					output["skill_recommendations"] = recommendations
+				}
 				if stored {
 					output["observation_id"] = observationID
 					output["read_tool"] = "read_observation"
@@ -360,6 +367,10 @@ func (factory *agentToolFactory) internalTools() ([]tool.Tool, error) {
 				return map[string]any{"error": message, "error_code": code, "evidence_id": evidenceID, "untrusted": true}, nil
 			}
 			output := summarizeObservation(toolResult.Output)
+			recommendations := []SkillRecommendation(nil)
+			if request.RecommendSkills != nil && invokeErr == nil && def.Source != "diagnosis-scope" && def.Source != builtinSkillSource {
+				recommendations = request.RecommendSkills(ToolObservation{ExecutionID: request.ExecutionID, Type: "tool", ToolName: def.Name, ResourceID: call.ResourceID, Status: StatusSucceeded, Result: toolResult})
+			}
 			if retrieval, ok := toolResult.Output.(RetrievalResult); def.Source == "expert-knowledge" && ok {
 				value := scrubObservationText(redactValue(toolResult.Output))
 				id, stored := state.save(value)
@@ -394,6 +405,9 @@ func (factory *agentToolFactory) internalTools() ([]tool.Tool, error) {
 					})
 				}
 				response := map[string]any{"observation_id": id, "results": summaries, "readback_available": stored}
+				if len(recommendations) > 0 {
+					response["skill_recommendations"] = recommendations
+				}
 				if stored {
 					response["read_tool"] = "read_observation"
 				}
@@ -426,6 +440,12 @@ func (factory *agentToolFactory) internalTools() ([]tool.Tool, error) {
 				state.observe(def.Name, id, evidenceID, StatusSucceeded, value)
 				response["evidence_id"], response["observation_id"], response["readback_available"] = evidenceID, id, stored
 				output = response
+				if request.RecommendSkills != nil {
+					recommendations = request.RecommendSkills(ToolObservation{ExecutionID: request.ExecutionID, Type: "tool", ToolName: def.Name, ResourceID: call.ResourceID, Status: StatusSucceeded, Result: toolResult})
+				}
+				if len(recommendations) > 0 {
+					response["skill_recommendations"] = recommendations
+				}
 			}
 			if def.Source == builtinSkillSource {
 				output = toolResult.Output
@@ -441,6 +461,13 @@ func (factory *agentToolFactory) internalTools() ([]tool.Tool, error) {
 			}
 			if def.Source != builtinSkillSource {
 				output = boundedToolOutput(state, output)
+			}
+			if len(recommendations) > 0 {
+				if value, ok := output.(map[string]any); ok {
+					value["skill_recommendations"] = recommendations
+				} else {
+					output = map[string]any{"summary": output, "skill_recommendations": recommendations}
+				}
 			}
 			if request.EventSink != nil {
 				if err := request.EventSink(Event{ExecutionID: request.ExecutionID, Type: activityEventType(def.Source, "tool.completed"), Status: StatusSucceeded, Payload: toolEventPayload(call, def.Name, map[string]any{"output": output, "duration_ms": time.Since(started).Milliseconds(), "activity": def.Source})}); err != nil {

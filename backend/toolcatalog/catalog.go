@@ -421,7 +421,7 @@ func buildToolCatalog() []Group {
 		toolInfoGroup("代码库", repository.ListTools(), func(item repository.ToolInfo) (string, string) { return item.Name, item.Description }, func(name string) json.RawMessage {
 			switch name {
 			case "repository_tree":
-				return repoSchema(map[string]any{"repository_path": map[string]any{"type": "string", "description": "仓库根目录内的相对目录；省略或空值表示整个仓库。"}, "start_offset": map[string]any{"type": "integer", "minimum": 0, "description": "零起始文件偏移；续页使用前一页 next_offset。"}, "page_size": map[string]any{"type": "integer", "minimum": 1, "maximum": 1000, "description": "本页最多文件数，最大 1000。"}, "revision": stringProperty()})
+				return repoSchema(map[string]any{"repository_path": map[string]any{"type": "string", "description": "仓库根目录内的相对目录；省略或空值表示整个仓库。"}, "start_offset": map[string]any{"type": "integer", "minimum": 0, "description": "零起始文件偏移；续页使用前一页 next_offset。"}, "page_size": map[string]any{"type": "integer", "minimum": 1, "maximum": 1000, "default": 200, "description": "本页最多文件数，省略时默认 200，最大 1000；必须使用 next_offset 继续，直到 done=true。"}, "revision": stringProperty()})
 			case "repository_file":
 				return repoSchema(map[string]any{"file_path": requiredStringProperty("仓库根目录内的相对文件路径。"), "byte_offset": map[string]any{"type": "integer", "minimum": 0, "description": "零起始字节偏移；续读使用前一段返回的 next_offset。"}, "max_bytes": map[string]any{"type": "integer", "minimum": 1, "maximum": 1048576, "description": "本次最多读取的 UTF-8 字节数，最大 1 MiB。"}, "revision": stringProperty(), "__required": []string{"file_path"}})
 			case "repository_search":

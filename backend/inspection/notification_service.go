@@ -35,6 +35,7 @@ type notificationChannelStore interface {
 	UpdateConfiguredChannel(context.Context, NotificationChannel, []byte, string, string) (NotificationChannel, error)
 	DeleteConfiguredChannel(context.Context, string, string) error
 	ReserveChannelTest(context.Context, string) error
+	RecordChannelTest(context.Context, NotificationChannel, ChannelConnectionTest) error
 	ReserveChannelDraftTest(context.Context, string, string) error
 	GetAccessibleConfiguredChannel(context.Context, string, string) (encryptedChannel, error)
 }
@@ -54,6 +55,7 @@ type notificationRuleStore interface {
 }
 
 type notificationStore interface {
+	NotificationSummary(context.Context, string) (NotificationSummary, error)
 	notificationChannelStore
 	notificationRuleStore
 }
@@ -89,7 +91,7 @@ func (s *notificationService) ListChannelsPage(ctx context.Context, scopeID, que
 	}
 	items := make([]NotificationChannel, 0, len(result.Items))
 	for _, item := range result.Items {
-		if item.Channel.Inherited || !hasNotificationGrant(ctx, authorization.NotificationChannelManage, scopeID) {
+		if item.Channel.Inherited || !hasNotificationGrant(ctx, authorization.NotificationChannelManage, item.Channel.ScopeID) {
 			item.Channel.Config = nil
 			items = append(items, item.Channel)
 			continue
@@ -167,7 +169,7 @@ func sameDeliverySettings(a, b NotificationRule) bool {
 		}) &&
 		slices.EqualFunc(a.Targets, b.Targets, func(x, y NotificationTarget) bool {
 			return x.ChannelID == y.ChannelID && x.Enabled == y.Enabled && x.SubjectTemplate == y.SubjectTemplate &&
-				x.BodyTemplate == y.BodyTemplate && x.BodyFormat == y.BodyFormat && slices.Equal(x.Recipients, y.Recipients)
+				x.BodyTemplate == y.BodyTemplate && x.BodyFormat == y.BodyFormat && slices.Equal(x.Recipients, y.Recipients) && maps.Equal(x.Tags, y.Tags)
 		})
 }
 
@@ -179,7 +181,7 @@ func (s *notificationService) ListNotificationRulesPage(ctx context.Context, sco
 	for i := range result.Items {
 		item := &result.Items[i]
 		item.TargetCount = len(item.Targets)
-		if item.Inherited || !hasNotificationGrant(ctx, authorization.NotificationRuleManage, scopeID) {
+		if item.Inherited || !hasNotificationGrant(ctx, authorization.NotificationRuleManage, item.ScopeID) {
 			item.Targets = []NotificationTarget{}
 		}
 	}
@@ -318,12 +320,7 @@ func (s *notificationService) UpdateConfiguredChannel(ctx context.Context, id st
 		}
 		current.Channel.RateLimitPerMinute = *patch.RateLimitPerMinute
 	}
-	base := currentConfig
-	if patch.ClearTLS {
-		base = maps.Clone(currentConfig)
-		notification.ClearTLS(base)
-	}
-	merged := s.providers.MergeConfig(current.Channel.Kind, base, patch.Config)
+	merged := s.mergeChannelConfig(current.Channel.Kind, currentConfig, patch.Config, patch.ClearTLS)
 	previousStatus := current.Channel.Status
 	if err := s.providers.Validate(current.Channel.Kind, merged); err != nil {
 		return NotificationChannel{}, invalid(err.Error())
@@ -382,16 +379,46 @@ func (s *notificationService) DeleteConfiguredChannel(ctx context.Context, scope
 	return store.DeleteConfiguredChannel(ctx, id, scopeID)
 }
 
-func (s *notificationService) TestChannelDraft(ctx context.Context, scopeID, kind string, config map[string]string) error {
+func (s *notificationService) mergeChannelConfig(kind string, base, patch map[string]string, clearTLS bool) map[string]string {
+	if clearTLS {
+		base = maps.Clone(base)
+		notification.ClearTLS(base)
+	}
+	return s.providers.MergeConfig(kind, base, patch)
+}
+
+func (s *notificationService) TestChannelDraft(ctx context.Context, draft NotificationChannelDraft) error {
+	scopeID, kind, config := draft.ScopeID, strings.TrimSpace(draft.Kind), draft.Config
 	if validateNotificationScope(ctx, scopeID, authorization.NotificationTest) != nil ||
 		!hasNotificationGrant(ctx, authorization.NotificationChannelManage, scopeID) {
 		return authorization.ErrForbidden
 	}
-	kind = strings.TrimSpace(kind)
+	if draft.ChannelID != "" {
+		store, err := s.channelStore()
+		if err != nil {
+			return err
+		}
+		current, err := store.GetConfiguredChannel(ctx, draft.ChannelID, scopeID)
+		if err != nil {
+			return err
+		}
+		if current.Channel.Revision != draft.Revision || current.Channel.Kind != kind {
+			return ErrConflict
+		}
+		base, err := decryptNotificationConfig(s.cipher, current)
+		if err != nil {
+			return fmt.Errorf("decrypt notification channel configuration")
+		}
+		config = s.mergeChannelConfig(kind, base, config, draft.ClearTLS)
+	}
 	if err := s.providers.Validate(kind, config); err != nil {
 		return invalid(err.Error())
 	}
-	if err := s.store.ReserveChannelDraftTest(ctx, scopeID, kind); err != nil {
+	if draft.ChannelID == "" {
+		if err := s.store.ReserveChannelDraftTest(ctx, scopeID, kind); err != nil {
+			return err
+		}
+	} else if err := s.store.ReserveChannelTest(ctx, draft.ChannelID); err != nil {
 		return err
 	}
 	return s.sendChannelTest(ctx, kind, config)
@@ -419,7 +446,17 @@ func (s *notificationService) TestConfiguredChannel(ctx context.Context, scopeID
 	if err := store.ReserveChannelTest(ctx, id); err != nil {
 		return err
 	}
-	return s.sendChannelTest(ctx, item.Channel.Kind, config)
+	start := time.Now()
+	sendErr := s.sendChannelTest(ctx, item.Channel.Kind, config)
+	result := ChannelConnectionTest{Status: "succeeded", Message: "测试通知已发送", CheckedAt: start.UTC(), LatencyMS: time.Since(start).Milliseconds()}
+	if sendErr != nil {
+		// sendChannelTest only exposes sanitized messages.
+		result.Status, result.Message = "failed", sendErr.Error()
+	}
+	if err := store.RecordChannelTest(ctx, item.Channel, result); err != nil {
+		return err
+	}
+	return sendErr
 }
 
 func (s *notificationService) sendChannelTest(ctx context.Context, kind string, config map[string]string) error {

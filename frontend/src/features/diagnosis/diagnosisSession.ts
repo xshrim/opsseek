@@ -49,6 +49,7 @@ export const diagnosisEventTypes = [
   'execution.started',
   'execution.skill.activated',
   'execution.skill.skipped',
+  'execution.skill.recommended',
   'execution.completed',
   'execution.cancelled',
   'execution.failed',

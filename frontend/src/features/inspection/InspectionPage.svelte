@@ -27,6 +27,7 @@
     type Team
   } from '../../lib/api';
   import { errorMessage as formatErrorMessage } from '../../lib/errorMessage';
+  import { formatHourlyAverage } from '../../lib/format';
   import { localTimestamp } from '../../components/timeRange';
   import {
     History,
@@ -141,7 +142,8 @@
     today_run_count: 0,
     today_succeeded_runs: 0,
     today_failed_runs: 0,
-    today_event_count: 0
+    today_event_count: 0,
+    event_count_24h: 0
   };
   let summary = emptySummary;
   $: canManage = new Set(manageScopes.map((item) => item.id));
@@ -467,12 +469,9 @@
   <article>
     <span>今日执行</span>
     <strong>{summary.today_run_count}</strong>
-    <small>{summary.today_queued_runs} 个待执行</small>
-  </article>
-  <article>
-    <span>执行失败</span>
-    <strong>{summary.today_failed_runs}</strong>
-    <small>今日失败运行</small>
+    <small
+      >{summary.today_failed_runs} 次失败 · {summary.today_queued_runs} 个待执行</small
+    >
   </article>
   <article>
     <span
@@ -484,6 +483,11 @@
     >
     <strong>{summary.today_event_count}</strong>
     <small>今日新增事件</small>
+  </article>
+  <article data-tooltip="近 24 小时新增巡检事件数 ÷ 24">
+    <span>事件频率</span>
+    <strong>{formatHourlyAverage(summary.event_count_24h)}</strong>
+    <small>近24小时共 {summary.event_count_24h} 次</small>
   </article>
   <article>
     <span>今日成功率</span>
@@ -886,7 +890,6 @@
   }
   .task-name-cell small {
     color: var(--theme-fg-muted);
-    font-size: 0.76rem;
   }
   .task-labels {
     min-width: 60px;

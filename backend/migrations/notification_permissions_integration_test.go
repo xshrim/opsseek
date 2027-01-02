@@ -5,6 +5,10 @@ package migrations
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,6 +34,7 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 		_, err = pool.Exec(ctx, string(sql))
 		must(err)
 	}
+	migrate("0041_notification_open_ended_validity.down")
 	migrate("0032_notification_rule_valid_from.down")
 	migrate("0031_notification_rule_valid_until.down")
 	migrate("0030_notification_rule_labels.down")
@@ -63,7 +68,7 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 	migrate("0027_notification_channel_settings.down")
 	var legacyID string
 	must(pool.QueryRow(ctx, "INSERT INTO notification_channels(scope_id,name,kind,rate_limit_per_minute,deleted_at) VALUES($1,'legacy quota','webhook',123,now()) RETURNING id", root).Scan(&legacyID))
-	_, err = pool.Exec(ctx, "DELETE FROM schema_migrations WHERE version IN (25,26,27,29,30,31,32)")
+	_, err = pool.Exec(ctx, "DELETE FROM schema_migrations WHERE version IN (25,26,27,29,30,31,32,41)")
 	must(err)
 	must(Apply(ctx, pool))
 	upgraded, err := store.GetConfiguredChannel(ctx, ch.ID, root)
@@ -85,7 +90,7 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 			t.Fatalf("%s got %d channels", scope, len(items.Items))
 		}
 		for _, item := range items.Items {
-			if item.Config != nil || item.Inherited != (scope != item.ScopeID) {
+			if item.Config != nil || item.Inherited != (scope != root && scope != item.ScopeID) {
 				t.Fatal("unexpected configuration or inheritance flag in summary")
 			}
 		}
@@ -96,7 +101,25 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 	checkVisible("other", 1)
 	teamChannel, err := svc.CreateConfiguredChannel(admin, inspection.NotificationChannel{ScopeID: "team", Name: "team channel", Kind: "webhook", Labels: map[string]string{" env ": " prod ", "oncall": ""}}, config)
 	must(err)
-	checkVisible(root, 1)
+	checkVisible(root, 2)
+	rootOnly := primary(authorization.NotificationRead, root)
+	local, err := svc.ListChannelsPage(rootOnly, root, "", 1, 10)
+	must(err)
+	if local.Total != 1 || local.Items[0].ID != ch.ID {
+		t.Fatal("descendant channel outside read grant")
+	}
+	for _, owner := range []string{root, "team"} {
+		reader := authorization.WithCapabilityFilter(read, grant(authorization.NotificationChannelManage, owner))
+		list, err := svc.ListChannelsPage(reader, root, "env=prod", 1, 1)
+		must(err)
+		if list.Total != 1 || list.Items[0].Inherited || list.Items[0].ID != teamChannel.ID {
+			t.Fatal("expected team channel in platform workspace")
+		}
+		config := list.Items[0].Config
+		if (owner == "team" && config["url"] != "configured") || (owner == root && config != nil) {
+			t.Fatal("channel configuration must follow owner-scope permission")
+		}
+	}
 	tagged, err := svc.ListChannelsPage(read, "project", "env=prod oncall", 1, 10)
 	must(err)
 	if len(tagged.Items) != 1 || tagged.Items[0].ID != teamChannel.ID || tagged.Items[0].Config != nil || tagged.Items[0].Labels["env"] != "prod" {
@@ -158,6 +181,7 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := inspection.NotificationRule{ScopeID: "team", Name: "notice", ValidFrom: "2000-01-01", ValidUntil: "2099-12-31", Labels: map[string]string{" team ": " dba ", "夜间": ""}, ActiveDays: []string{"everyday"}, Targets: []inspection.NotificationTarget{{ChannelID: ch.ID, Enabled: true, SubjectTemplate: "scheduled", BodyTemplate: "{{.content}}"}}}
+	input.Targets[0].Tags = map[string]string{"{{.task}}-level": "{{.level}}"}
 	manager := primary(authorization.NotificationRuleManage, "team")
 	if _, err = svc.CreateNotificationRule(manager, input); !errors.Is(err, authorization.ErrForbidden) {
 		t.Fatal(err)
@@ -165,9 +189,36 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 	manager = authorization.WithCapabilityFilter(manager, grant(authorization.NotificationChannelUse, "team"))
 	rule, err := svc.CreateNotificationRule(manager, input)
 	must(err)
-	page, err := svc.ListNotificationRulesPage(read, "project", "team=dba 夜间", 1, 10)
+	teamManager := authorization.WithCapabilityFilter(read, grant(authorization.NotificationRuleManage, "team"))
+	rootManager := authorization.WithCapabilityFilter(read, grant(authorization.NotificationRuleManage, root))
+	for _, tc := range []struct {
+		reader           context.Context
+		workspace, query string
+	}{
+		{rootOnly, root, ""},
+		{read, "other", ""},
+		{rootManager, root, "scheduled"},
+		{teamManager, "project", "scheduled"},
+	} {
+		hidden, err := svc.ListNotificationRulesPage(tc.reader, tc.workspace, tc.query, 1, 10)
+		must(err)
+		if hidden.Total != 0 || len(hidden.Items) > 0 {
+			t.Fatalf("unexpected rule match in %s for %q", tc.workspace, tc.query)
+		}
+	}
+	summary, err := svc.ListNotificationRulesPage(rootManager, root, "team=dba", 1, 10)
 	must(err)
-	if len(page.Items) != 1 || page.Items[0].ValidFrom != input.ValidFrom || page.Items[0].ValidUntil != input.ValidUntil || page.Items[0].Labels["team"] != "dba" || page.Items[0].TargetCount != 1 || len(page.Items[0].Targets) != 0 {
+	if summary.Total != 1 || summary.Items[0].Inherited || len(summary.Items[0].Targets) != 0 || summary.Items[0].TargetCount != 1 {
+		t.Fatal("expected read-only team rule summary")
+	}
+	detail, err := svc.ListNotificationRulesPage(teamManager, root, "scheduled", 1, 10)
+	must(err)
+	if detail.Total != 1 || detail.Items[0].Inherited || detail.Items[0].ID != rule.ID || len(detail.Items[0].Targets) != 1 {
+		t.Fatal("expected editable team rule in platform workspace")
+	}
+	page, err := svc.ListNotificationRulesPage(teamManager, "project", "team=dba 夜间", 1, 10)
+	must(err)
+	if len(page.Items) != 1 || !page.Items[0].Inherited || page.Items[0].ValidFrom != input.ValidFrom || page.Items[0].ValidUntil != input.ValidUntil || page.Items[0].Labels["team"] != "dba" || page.Items[0].TargetCount != 1 || len(page.Items[0].Targets) != 0 {
 		t.Fatal("unexpected inherited target summary")
 	}
 	finishRun := func() string {
@@ -212,7 +263,7 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 		t.Fatal(sent, skipped)
 	}
 	future := "2099-12-30"
-	_, err = svc.UpdateNotificationRule(manager, rule.ID, inspection.NotificationRulePatch{ScopeID: "team", ValidFrom: &future})
+	_, err = svc.UpdateNotificationRule(manager, rule.ID, inspection.NotificationRulePatch{ScopeID: "team", ValidFrom: &future, ValidUntil: new(string)})
 	must(err)
 	must(pool.QueryRow(ctx, `SELECT notification_skip_reason,(SELECT count(*) FROM inspection_run_notifications WHERE run_id=$1) FROM inspection_runs WHERE id=$1`, finishRun()).Scan(&skipped, &sent))
 	if sent != 0 || skipped != "事件尚未进入通知规则的有效期限。" {
@@ -225,15 +276,30 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 	if sent != 0 || skipped != "事件已超出通知规则的有效期限。" {
 		t.Fatal(sent, skipped)
 	}
-	_, err = svc.UpdateNotificationRule(manager, rule.ID, inspection.NotificationRulePatch{ScopeID: "team", ValidFrom: new(string), ValidUntil: new(string)})
+	_, err = svc.UpdateNotificationRule(manager, rule.ID, inspection.NotificationRulePatch{ScopeID: "team", ValidUntil: new(string)})
 	must(err)
+	openRule, err := store.GetNotificationRule(ctx, "team", rule.ID)
+	must(err)
+	if openRule.ValidFrom != expired || openRule.ValidUntil != "" {
+		t.Fatal("clearing the end date must preserve the start date")
+	}
 	run := finishRun()
+	allDeliveries := primary(authorization.NotificationDeliveryRead, root, "team", "project")
+	checkDelivery := func(status string) {
+		t.Helper()
+		items, _, err := svc.ListNotificationRecordsPage(allDeliveries, root, rule.ID, 10, nil)
+		must(err)
+		if len(items) != 1 || items[0].RunID != run || items[0].Status != status || items[0].ErrorMessage != "" {
+			t.Fatalf("expected %s delivery without an error, got %+v", status, items)
+		}
+	}
+	checkDelivery("queued")
 	var id string
 	must(pool.QueryRow(ctx, `UPDATE inspection_run_notifications SET max_attempts=1,interruptions=2 WHERE run_id=$1 RETURNING id`, run).Scan(&id))
 	job, ok, err := store.ClaimNotification(ctx, id, "worker", time.Minute)
 	must(err)
-	if !ok {
-		t.Fatal("not claimed")
+	if !ok || job.Tags["task-level"] != "info" {
+		t.Fatal("missing notification or rendered tags", job.Tags)
 	}
 	name := "renamed"
 	renamed, err := svc.UpdateConfiguredChannel(admin, ch.ID, inspection.NotificationChannelPatch{ScopeID: root, Revision: ch.Revision, Name: &name, Labels: &map[string]string{"env": "prod"}, Config: map[string]string{"url": ""}})
@@ -256,6 +322,11 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 	if page.Total != 0 {
 		t.Fatal("removed label still matches")
 	}
+	childRecords, _, err := svc.ListNotificationRecordsPage(allDeliveries, root, rule.ID, 10, nil)
+	must(err)
+	if len(childRecords) != 1 || childRecords[0].ScopeID != "project" || childRecords[0].Message != "" {
+		t.Fatal("expected only the project delivery summary under the team rule")
+	}
 	deliveries := primary(authorization.NotificationDeliveryRead, "team")
 	records, _, err := svc.ListNotificationRecordsPage(deliveries, "team", rule.ID, 10, nil)
 	must(err)
@@ -272,7 +343,7 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 	deliveries = authorization.WithCapabilityFilter(deliveries, grant(authorization.NotificationRetry, "project"))
 	records, _, err = svc.ListNotificationRecordsPage(deliveries, "team", rule.ID, 10, nil)
 	must(err)
-	if len(records) != 1 || records[0].Message != "report" || records[0].RetryAttempt != 1 {
+	if len(records) != 1 || records[0].Message != "report" || records[0].RetryAttempt != 1 || records[0].ErrorMessage == "" {
 		t.Fatalf("unexpected record %+v", records)
 	}
 	events := primary(authorization.InspectionManage, "team", "project")
@@ -292,11 +363,12 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 	}
 	job, ok, err = store.ClaimNotification(ctx, id, "worker", time.Minute)
 	must(err)
-	if !ok || job.Attempt != 2 || job.MaxAttempts != 2 || job.Interruptions != 2 {
+	if !ok || job.Attempt != 2 || job.MaxAttempts != 2 || job.Interruptions != 2 || job.Tags["task-level"] != "info" {
 		t.Fatalf("unexpected retry budget %+v", job)
 	}
 	must(store.StartNotificationAttempt(ctx, job, "worker", "channel", "webhook", nil))
 	must(store.FinishNotification(ctx, job, "worker", nil))
+	checkDelivery("succeeded")
 	history, err = svc.EventNotifications(events, "project", run, 1, 10)
 	must(err)
 	if len(history.Items[0].Attempts) != 2 || history.Items[0].Status != "succeeded" {
@@ -335,8 +407,60 @@ func TestNotificationPermissionsAndInheritance(t *testing.T) {
 	_, err = pool.Exec(ctx, "UPDATE scopes SET status='disabled' WHERE id='team'")
 	must(err)
 	checkVisible("project", 0)
+	checkVisible(root, 1)
+	disabledRules, err := svc.ListNotificationRulesPage(read, root, "", 1, 10)
+	must(err)
+	if disabledRules.Total != 0 {
+		t.Fatal("disabled subtree should be excluded")
+	}
 	if _, err = store.GetAccessibleConfiguredChannel(ctx, ch.ID, "project"); !errors.Is(err, inspection.ErrNotFound) {
 		t.Fatal(err)
+	}
+}
+
+func TestNotificationOpenEndedValidityMigration(t *testing.T) {
+	ctx := t.Context()
+	pool := integrationPool(t)
+	if err := Apply(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	migrate := func(suffix string) error {
+		t.Helper()
+		sql, err := migrationFiles.ReadFile("sql/0041_notification_open_ended_validity" + suffix + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = pool.Exec(ctx, string(sql))
+		return err
+	}
+	if err := migrate(".down"); err != nil {
+		t.Fatal(err)
+	}
+	var id, owner string
+	if err := pool.QueryRow(ctx, `INSERT INTO inspection_notification_rules(scope_id,name,valid_from,valid_until)
+ SELECT id,'bounded','2028-02-29','2028-03-05' FROM scopes WHERE scope_type='platform' RETURNING id,scope_id`).Scan(&id, &owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(""); err != nil {
+		t.Fatal(err)
+	}
+	store := inspection.NewStore(pool)
+	old, err := store.GetNotificationRule(ctx, owner, id)
+	if err != nil || old.ValidFrom != "2028-02-29" || old.ValidUntil != "2028-03-05" {
+		t.Fatalf("upgrade changed existing dates: %v %v", old, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE inspection_notification_rules SET valid_until='2028-02-28' WHERE id=$1`, id); err == nil {
+		t.Fatal("reversed bounds accepted")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE inspection_notification_rules SET valid_until=NULL WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(".down"); err == nil {
+		t.Fatal("rollback must reject open-ended rules")
+	}
+	open, err := store.GetNotificationRule(ctx, owner, id)
+	if err != nil || open.ValidFrom != old.ValidFrom || open.ValidUntil != "" {
+		t.Fatalf("rollback changed open-ended validity: %v %v", open, err)
 	}
 }
 
@@ -378,5 +502,91 @@ func TestNotificationScheduleMigration(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM inspection_notification_rules
  WHERE name IN ('weekly','except') AND status='disabled'`).Scan(&stopped); err != nil || stopped != 2 {
 		t.Fatalf("rollback stopped %d unsupported rules: %v", stopped, err)
+	}
+}
+
+func TestNotificationChannelConnectionTest(t *testing.T) {
+	pool := integrationPool(t)
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(Apply(ctx, pool))
+	var scope string
+	must(pool.QueryRow(ctx, "SELECT id FROM scopes WHERE scope_type='platform'").Scan(&scope))
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("X-OpsSeek-Signature") == "" {
+			t.Error("expected a signed webhook")
+		}
+		if requests.Add(1) == 3 || r.URL.Path != "/saved" {
+			http.Error(w, "private provider error", 500)
+			return
+		}
+		w.WriteHeader(204)
+	}))
+	defer server.Close()
+	cipher, err := secret.NewLocalEncryptor(make([]byte, 32))
+	must(err)
+	store := inspection.NewStore(pool)
+	svc := inspection.NewService(store, nil).WithNotificationSecurity(cipher, notification.DefaultProviderRegistry())
+	grant := func(p authorization.Permission) authorization.ScopeFilter {
+		return authorization.ScopeFilter{Permission: p, ScopeIDs: []string{scope}}
+	}
+	admin := authorization.WithScopeFilter(ctx, grant(authorization.NotificationChannelManage))
+	tester := authorization.WithScopeFilter(ctx, grant(authorization.NotificationTest))
+	editor := authorization.WithCapabilityFilter(tester, grant(authorization.NotificationChannelManage))
+	ch, err := svc.CreateConfiguredChannel(admin, inspection.NotificationChannel{ScopeID: scope, Name: "test", Kind: "webhook"}, map[string]string{"url": server.URL + "/saved", "signing_secret": "test-only"})
+	must(err)
+	read := func() *inspection.ChannelConnectionTest {
+		t.Helper()
+		channels, err := svc.ListChannelsPage(authorization.WithScopeFilter(ctx, grant(authorization.NotificationRead)), scope, "", 0, 0)
+		must(err)
+		return channels.Items[0].LastConnectionTest
+	}
+	if read() != nil {
+		t.Fatal("new channel already tested")
+	}
+	must(svc.TestConfiguredChannel(tester, scope, ch.ID))
+	result := read()
+	if result == nil || result.Status != "succeeded" || result.CheckedAt.IsZero() || result.LatencyMS < 0 {
+		t.Fatalf("missing saved test: %+v", result)
+	}
+	draft := inspection.NotificationChannelDraft{ScopeID: scope, ChannelID: ch.ID, Kind: ch.Kind, Revision: ch.Revision}
+	if err := svc.TestChannelDraft(tester, draft); !errors.Is(err, authorization.ErrForbidden) {
+		t.Fatal("missing management grant", err)
+	}
+	must(svc.TestChannelDraft(editor, draft))
+	if *read() != *result {
+		t.Fatal("draft replaced saved connection test")
+	}
+	if err := svc.TestConfiguredChannel(tester, scope, ch.ID); !inspection.IsInvalid(err) {
+		t.Fatal("expected failure", err)
+	}
+	failed := read()
+	if failed.Status != "failed" || strings.Contains(failed.Message, "private") || requests.Load() != 3 {
+		t.Fatal(failed, requests.Load())
+	}
+	must(store.RecordChannelTest(ctx, ch, *result))
+	if read().Status != "failed" {
+		t.Fatal("stale result replaced newer test")
+	}
+	name := "renamed"
+	renamed, err := svc.UpdateConfiguredChannel(admin, ch.ID, inspection.NotificationChannelPatch{ScopeID: scope, Revision: ch.Revision, Name: &name})
+	must(err)
+	if read().Status != "failed" {
+		t.Fatal("rename cleared test")
+	}
+	if err := svc.TestChannelDraft(editor, draft); !errors.Is(err, inspection.ErrConflict) {
+		t.Fatal("stale draft", err)
+	}
+	_, err = svc.UpdateConfiguredChannel(admin, ch.ID, inspection.NotificationChannelPatch{ScopeID: scope, Revision: renamed.Revision, Config: map[string]string{"url": server.URL + "/changed"}})
+	must(err)
+	must(store.RecordChannelTest(ctx, ch, *result))
+	if read() != nil {
+		t.Fatal("old configuration test visible after change")
 	}
 }

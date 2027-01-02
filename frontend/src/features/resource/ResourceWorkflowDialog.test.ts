@@ -562,7 +562,7 @@ it('allows actions and bulk selection only on authorized inherited resources', a
       selectedScopeId: 'project',
       resources: items,
       scopeType: (id: string) => scopes.find((s) => s.id === id)?.type ?? '',
-      scopeName: (id: string) => id,
+      scopeName: (id: string) => scopes.find((s) => s.id === id)?.name ?? id,
       resourceIcon: () => '',
       formatDate: () => ''
     }
@@ -580,8 +580,12 @@ it('allows actions and bulk selection only on authorized inherited resources', a
   const [readonly, managed] = document.querySelectorAll(
     '.resource-catalog-row'
   );
-  expect(readonly.textContent).toContain('可查看');
-  expect(managed.textContent).toContain('可管理');
+  expect(readonly.querySelector('.scope-level-cell small')?.textContent).toBe(
+    'Platform'
+  );
+  expect(managed.querySelector('.scope-level-cell small')?.textContent).toBe(
+    scope.name
+  );
   expect(
     readonly.querySelectorAll('.resource-row-actions button:disabled')
   ).toHaveLength(2);

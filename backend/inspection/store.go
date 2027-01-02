@@ -146,6 +146,24 @@ func visibleInspectionScopes(ctx context.Context, parameter int) (string, []stri
 	) `, parameter), allowed
 }
 
+// Lists include the authorized inspection subtree plus read-only inherited
+// summaries. Require a complete active chain up to the root.
+func visibleNotificationScopes(ctx context.Context) (string, []string) {
+	cte, allowed := visibleInspectionScopes(ctx, 2)
+	return cte + `, ancestors(id,parent_id) AS (
+		SELECT id,parent_scope_id FROM scopes WHERE id=$1 AND status='active' AND deleted_at IS NULL
+		UNION
+		SELECT s.id,s.parent_scope_id FROM scopes s JOIN ancestors a ON s.id=a.parent_id
+		WHERE s.status='active' AND s.deleted_at IS NULL
+	), notification_scopes AS (
+		SELECT id,inherited FROM (
+			SELECT id,false AS inherited FROM visible_scopes
+			UNION ALL
+			SELECT id,true FROM ancestors WHERE id<>$1
+		) candidates WHERE EXISTS (SELECT 1 FROM ancestors WHERE parent_id IS NULL)
+	) `, allowed
+}
+
 func likePattern(value string) string {
 	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(value) + "%"
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { CalendarDays, X } from 'lucide-svelte';
+  import Switch from '../../components/Switch.svelte';
   import NotificationCalendar from './NotificationCalendar.svelte';
   import { dateKey, validityLabel } from './notificationSchedule';
 
@@ -15,13 +16,17 @@
   let start = '';
   let end = '';
 
-  $: draft = validityLabel(start, end || start);
+  let openEnded = false;
+  $: cutoff = openEnded ? '' : end || start;
+  $: draft =
+    openEnded && !start ? '请选择开始日期' : validityLabel(start, cutoff);
   $: label = open ? draft : validityLabel(from, until);
 
   async function toggle() {
     if (!open) {
       start = from;
       end = until;
+      openEnded = Boolean(from && !until);
       focusDate =
         from || until ? new Date((from || until) + 'T12:00') : new Date();
     }
@@ -34,7 +39,7 @@
 
   function selectDate(date: Date) {
     const day = dateKey(date);
-    if (!start || end) {
+    if (openEnded || !start || end) {
       start = day;
       end = '';
     } else if (day < start) {
@@ -57,7 +62,7 @@
 
   function apply() {
     from = start;
-    until = end || start;
+    until = cutoff;
     close();
   }
 
@@ -86,9 +91,10 @@
     on:click={toggle}
   >
     <CalendarDays size={14} />
-    <span class:empty={open ? !start && !end : !until}>{label}</span>
+    <span class:empty={open ? !start && !cutoff : !from && !until}>{label}</span
+    >
   </button>
-  {#if until}
+  {#if from || until}
     <button
       type="button"
       class="icon-button clear"
@@ -110,19 +116,25 @@
       role="group"
       aria-label="选择有效期限"
     >
+      <label class="open-ended">
+        不设截止日
+        <Switch ariaLabel="不设截止日" bind:checked={openEnded} />
+      </label>
       <NotificationCalendar
         bind:focusDate
-        period={{ start, end }}
+        period={{ start, end: openEnded ? start : end }}
         onSelect={selectDate}
       />
       <div class="draft" aria-live="polite">
         <strong>{draft}</strong>
         <span
-          >{start && !end
-            ? '可直接确定，或再选一天组成区间'
-            : start && end
-              ? '再次点选日期可重新选择'
-              : '点选一天设为单日，点选两天设为区间'}</span
+          >{openEnded
+            ? '从所选日期当天起生效，之后持续有效'
+            : start && !end
+              ? '可直接确定，或再选一天组成区间'
+              : start && end
+                ? '再次点选日期可重新选择'
+                : '点选一天设为单日，点选两天设为区间'}</span
         >
       </div>
       <div class="actions">
@@ -135,7 +147,7 @@
         <button
           type="button"
           class="primary"
-          disabled={!start && !end}
+          disabled={!start && !cutoff}
           on:click={apply}>确定</button
         >
       </div>
@@ -208,6 +220,15 @@
     border: 1px solid var(--theme-border);
     box-shadow: var(--theme-shadow-soft);
     border-radius: 7px;
+  }
+  .open-ended {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 2px 0 8px;
+    border-bottom: 1px solid var(--theme-divider);
+    font-size: 12px;
+    cursor: pointer;
   }
   .draft {
     display: grid;

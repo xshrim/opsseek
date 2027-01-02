@@ -153,6 +153,52 @@ func TestBuiltinSelectionDefersBroadContexts(t *testing.T) {
 	}
 }
 
+func TestBuiltinSelectionPreloadsQuestionRelevantCrossSourceSkills(t *testing.T) {
+	service := NewService(nil, nil, nil)
+	catalog := []engine.BuiltinSkillSummary{
+		{Source: "built-in", ID: "application-diagnosis-builtin", ApplicableObjects: "Application", Tags: "诊断,巡检"},
+		{Source: "built-in", ID: "repository-diagnosis-builtin", ApplicableObjects: "Repository", Tags: "诊断,代码,实现"},
+		{Source: "built-in", ID: "postgresql-diagnosis-builtin", ApplicableObjects: "PostgreSQL", Tags: "诊断,数据库,连接"},
+	}
+	items, err := service.SelectBuiltinSkills(context.Background(), "scope", engine.SkillSelectionContext{
+		Catalog: catalog, ObjectKinds: []string{"Application", "Repository", "PostgreSQL"}, Purpose: engine.PurposeDiagnosis,
+		Question: "请结合源码分析 Engine 的实现和数据库连接问题",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preloaded := map[string]bool{}
+	for _, item := range items {
+		preloaded[item.ID] = item.Preload
+	}
+	if !preloaded["repository-diagnosis-builtin"] || !preloaded["postgresql-diagnosis-builtin"] {
+		t.Fatalf("relevant source skills were not preloaded: %#v", items)
+	}
+}
+
+func TestBuiltinSelectionCarriesOverOnlyRelevantSkills(t *testing.T) {
+	service := NewService(nil, nil, nil)
+	catalog := []engine.BuiltinSkillSummary{
+		{Source: "built-in", ID: "repository-diagnosis-builtin", VersionID: "v1", ApplicableObjects: "Repository", Tags: "诊断,代码"},
+		{Source: "built-in", ID: "postgresql-diagnosis-builtin", VersionID: "v1", ApplicableObjects: "PostgreSQL", Tags: "诊断,数据库"},
+	}
+	items, err := service.SelectBuiltinSkills(context.Background(), "scope", engine.SkillSelectionContext{
+		Catalog: catalog, ObjectKinds: []string{"Repository", "PostgreSQL"}, Purpose: engine.PurposeDiagnosis,
+		Question: "继续分析源码实现", PreviousSkills: []engine.SkillActivationReference{{ID: "repository-diagnosis-builtin", VersionID: "v1"}, {ID: "postgresql-diagnosis-builtin", VersionID: "v1"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.ID == "repository-diagnosis-builtin" && (!item.Carryover || !item.Preload) {
+			t.Fatalf("relevant skill should carry over and preload: %#v", item)
+		}
+		if item.ID == "postgresql-diagnosis-builtin" && item.Preload {
+			t.Fatalf("unrelated previous skill should remain on demand: %#v", item)
+		}
+	}
+}
+
 func TestBuiltinSelectionMatchesObjectsAndRanksUsage(t *testing.T) {
 	input := engine.SkillSelectionContext{Purpose: engine.PurposeDiagnosis, Question: "数据库连接为什么耗尽"}
 	kinds := map[string]bool{"postgresql": true, "repository": true}

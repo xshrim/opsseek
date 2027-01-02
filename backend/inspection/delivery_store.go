@@ -28,7 +28,7 @@ func (s *store) createRunNotifications(ctx context.Context, tx pgx.Tx, runID str
 		if err != nil {
 			return mapError(err)
 		}
-		rules, err := scanNotificationRules(rows, event.ScopeID)
+		rules, err := scanNotificationRules(rows)
 		rows.Close()
 		if err != nil {
 			return err
@@ -56,12 +56,15 @@ func (s *store) createRunNotifications(ctx context.Context, tx pgx.Tx, runID str
 						return err
 					}
 				}
-				subject, body, templateErr := s.renderNotificationTemplate(target, data)
+				subject, body, tags, templateErr := s.renderNotificationTemplate(target, data)
 				values, missing := people.resolve(target)
 				problem := ""
 				if templateErr != nil {
 					values = nil
 					problem = "模板渲染失败或内容为空"
+					if errors.Is(templateErr, errNotificationTags) {
+						problem = errNotificationTags.Error()
+					}
 				} else if len(missing) > 0 {
 					roleNames := map[string]string{"@actor": "事件触发者", "@technical": "项目技术负责人", "@operations": "项目运维负责人", "@team": "团队负责人"}
 					for j, role := range missing {
@@ -77,15 +80,15 @@ func (s *store) createRunNotifications(ctx context.Context, tx pgx.Tx, runID str
  SELECT id,name,kind,config_version,ch.status='active' AND ch.deleted_at IS NULL AND ch.delivery_updated_at<=$14
  AND notification_channel_allows(ch,$2) AND notification_channel_allows(ch,$13) AS usable
  FROM notification_channels ch WHERE ch.id=$4
- ) INSERT INTO inspection_run_notifications(run_id,scope_id,rule_id,channel_id,subject,message,body_format,max_attempts,rule_name,rule_conditions,channel_name,channel_kind,config_version,target_position,recipient_position,recipients,status,error_message,completed_at)
- SELECT $1,$2,$3,id,CASE WHEN usable THEN $5 ELSE '' END,CASE WHEN usable THEN $6 ELSE '' END,$7,3,$8,$9,
+ ) INSERT INTO inspection_run_notifications(run_id,scope_id,rule_id,channel_id,subject,message,body_format,tags,max_attempts,rule_name,rule_conditions,channel_name,channel_kind,config_version,target_position,recipient_position,recipients,status,error_message,completed_at)
+ SELECT $1,$2,$3,id,CASE WHEN usable THEN $5 ELSE '' END,CASE WHEN usable THEN $6 ELSE '' END,$7,CASE WHEN usable THEN coalesce($15::jsonb,'{}'::jsonb) ELSE '{}'::jsonb END,3,$8,$9,
  name,kind,config_version,$10,pos,CASE WHEN usable AND recipient<>'' THEN ARRAY[recipient] ELSE '{}'::text[] END,
  CASE WHEN NOT usable THEN 'skipped' WHEN recipient='' AND $12::text<>'' THEN 'failed' ELSE 'queued' END,
  CASE WHEN NOT usable THEN '通道不可用、配置已变更或不在事件适用范围内' WHEN recipient='' THEN $12 ELSE '' END,
  CASE WHEN NOT usable OR (recipient='' AND $12<>'') THEN now() END
  FROM candidate CROSS JOIN unnest($11::text[]) WITH ORDINALITY AS recipients(recipient,pos)
  WHERE usable OR pos=1
- ON CONFLICT(run_id,rule_id,channel_id,target_position,recipient_position) DO NOTHING`, runID, event.ScopeID, rule.ID, target.ChannelID, subject, body, target.BodyFormat, rule.Name, rule.Conditions, i+1, values, problem, rule.ScopeID, event.CreatedAt)
+ ON CONFLICT(run_id,rule_id,channel_id,target_position,recipient_position) DO NOTHING`, runID, event.ScopeID, rule.ID, target.ChannelID, subject, body, target.BodyFormat, rule.Name, rule.Conditions, i+1, values, problem, rule.ScopeID, event.CreatedAt, tags)
 				if batch.Len() >= 32 {
 					if err := flush(); err != nil {
 						return err
@@ -120,8 +123,8 @@ func (s *store) ClaimNotification(ctx context.Context, id, owner string, lease t
  completed_at=CASE WHEN exhausted THEN now() END,
  error_message=CASE WHEN exhausted THEN '投递租约失效，已达重试上限' ELSE '' END,updated_at=now()
  FROM state WHERE job.id=state.id RETURNING job.*
- ) SELECT id,scope_id,channel_id,subject,message,body_format,attempt+1,max_attempts,config_version,recipients,lease_generation,interruptions FROM claimed WHERE status='leased'`,
-		owner, lease.String(), id).Scan(&j.ID, &j.ScopeID, &j.ChannelID, &j.Subject, &j.Message, &j.BodyFormat, &j.Attempt, &j.MaxAttempts, &j.ConfigVersion, &j.Recipients, &j.Generation, &j.Interruptions)
+ ) SELECT id,scope_id,channel_id,subject,message,body_format,tags,attempt+1,max_attempts,config_version,recipients,lease_generation,interruptions FROM claimed WHERE status='leased'`,
+		owner, lease.String(), id).Scan(&j.ID, &j.ScopeID, &j.ChannelID, &j.Subject, &j.Message, &j.BodyFormat, &j.Tags, &j.Attempt, &j.MaxAttempts, &j.ConfigVersion, &j.Recipients, &j.Generation, &j.Interruptions)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return NotificationJob{}, false, nil
 	}

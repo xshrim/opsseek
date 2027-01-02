@@ -166,12 +166,21 @@ type BuiltinPlanVersionResolver interface {
 }
 
 type SkillSelectionContext struct {
-	ResourceIDs []string
-	ObjectKinds []string
-	Purpose     Purpose
-	Question    string
-	Versions    map[string]string
-	Catalog     []BuiltinSkillSummary
+	ResourceIDs    []string
+	ObjectKinds    []string
+	Purpose        Purpose
+	Question       string
+	Versions       map[string]string
+	Catalog        []BuiltinSkillSummary
+	PreviousSkills []SkillActivationReference
+}
+
+// SkillActivationReference identifies a built-in skill that was already
+// loaded earlier in the same conversation. The next execution may reuse its
+// instructions without emitting a second activation action.
+type SkillActivationReference struct {
+	ID        string
+	VersionID string
 }
 
 type BuiltinSkillResolver interface {
@@ -196,6 +205,14 @@ type AutomaticSkill struct {
 	Reason    string
 	VersionID string
 	Preload   bool
+	Carryover bool
+}
+
+type SkillRecommendation struct {
+	ID        string `json:"id"`
+	VersionID string `json:"version_id,omitempty"`
+	Reason    string `json:"reason"`
+	Score     int    `json:"score,omitempty"`
 }
 
 // Expert is a versioned expert prompt contract. It
@@ -327,14 +344,16 @@ type Request struct {
 	ToolGateway     *PolicyGateway   `json:"-"`
 	// LocatorHints are server-owned external object locators derived from the
 	// selected application's bindings. They are never serialized into prompts.
-	LocatorHints           map[string]map[string]any `json:"-"`
-	ResolvedExpert         *Expert                   `json:"-"`
-	ResolvedExpertGroup    *ExpertGroup              `json:"-"`
-	Investigation          *InvestigationPolicy      `json:"-"`
-	InternalTools          []Tool                    `json:"-"`
-	ObservationSink        func(ToolObservation)     `json:"-"`
-	EvidenceSink           EvidenceSink              `json:"-"`
-	RequireEvidenceStorage bool                      `json:"-"`
+	LocatorHints           map[string]map[string]any                   `json:"-"`
+	ResolvedExpert         *Expert                                     `json:"-"`
+	ResolvedExpertGroup    *ExpertGroup                                `json:"-"`
+	Investigation          *InvestigationPolicy                        `json:"-"`
+	InternalTools          []Tool                                      `json:"-"`
+	ObservationSink        func(ToolObservation)                       `json:"-"`
+	RecommendSkills        func(ToolObservation) []SkillRecommendation `json:"-"`
+	EvidenceSink           EvidenceSink                                `json:"-"`
+	RequireEvidenceStorage bool                                        `json:"-"`
+	CoveragePolicy         *CoveragePolicy                             `json:"-"`
 	// EvidenceReferences are server-supplied evidence from delegated steps of this run.
 	EvidenceReferences []EvidenceReference `json:"-"`
 	EvidenceAccess     EvidenceAccess      `json:"-"`
@@ -491,8 +510,25 @@ type Result struct {
 	Evidence           []EvidenceReference    `json:"evidence,omitempty"`
 	CitedEvidenceIDs   []string               `json:"cited_evidence_ids,omitempty"`
 	EvidenceIncomplete bool                   `json:"evidence_incomplete,omitempty"`
+	Coverage           CoverageReport         `json:"coverage,omitempty"`
 	ErrorCode          string                 `json:"error_code,omitempty"`
 	ErrorMessage       string                 `json:"error_message,omitempty"`
+}
+
+// CoveragePolicy describes the minimum collection contract for one execution.
+// It reports gaps without turning every partial investigation into a runtime
+// failure. Domain adapters decide whether a reported gap is acceptable.
+type CoveragePolicy struct {
+	RequireEvidence   bool
+	RequireAllTargets bool
+}
+
+type CoverageReport struct {
+	Complete        bool     `json:"complete"`
+	TargetCount     int      `json:"target_count"`
+	ObservedTargets int      `json:"observed_targets"`
+	EvidenceCount   int      `json:"evidence_count"`
+	MissingTargets  []string `json:"missing_targets,omitempty"`
 }
 
 type TargetExecutionState struct {

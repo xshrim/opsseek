@@ -92,6 +92,7 @@ func registerInspectionRoutes(router chi.Router, service inspectionService, audi
 	router.With(guard(authorization.InspectionManage)).Get("/inspection-runs", h.listRuns)
 	router.With(guard(authorization.InspectionManage), h.notificationCapabilities(authorization.NotificationDeliveryRead, authorization.NotificationRetry)).Post("/inspection-events/{eventID}/redispatch", h.redispatchNotification)
 	router.Get("/notification-access", h.notificationAccess)
+	router.With(guard(authorization.NotificationRead), h.notificationCapabilities(authorization.NotificationDeliveryRead)).Get("/notification-summary", h.notificationSummary)
 	router.With(guard(authorization.NotificationRetry), h.notificationCapabilities(authorization.NotificationDeliveryRead)).Post("/notification-deliveries/{deliveryID}/retry", h.retryNotification)
 	router.With(guard(authorization.NotificationRead)).Get("/notification-providers", h.listNotificationProviders)
 	router.With(guard(authorization.NotificationChannelManage)).Post("/notification-channels", h.createConfiguredChannel)

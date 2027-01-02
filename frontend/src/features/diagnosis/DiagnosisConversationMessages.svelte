@@ -2,11 +2,12 @@
   import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
   import {
     Bot,
-    BookOpen,
     BookOpenCheck,
+    BookMarked,
     Check,
     Copy,
     GitFork,
+    Minimize2,
     Pencil,
     SearchCheck,
     Stethoscope,
@@ -366,7 +367,9 @@
       <span class="diagnosis-live-action-icon" aria-hidden="true"
         >{#if action.activity === 'skill'}<BookOpenCheck
             size={13}
-          />{:else if action.label === '检索知识'}<BookOpen
+          />{:else if action.activity === 'knowledge' || action.label === '检索知识'}<BookMarked
+            size={13}
+          />{:else if action.activity === 'context'}<Minimize2
             size={13}
           />{:else}<Wrench size={13} />{/if}</span
       >
@@ -420,7 +423,9 @@
         ><span class="diagnosis-live-action-icon" aria-hidden="true"
           >{#if item.activity === 'skill'}<BookOpenCheck
               size={13}
-            />{:else if item.label === '知识检索'}<BookOpen
+            />{:else if item.activity === 'knowledge' || item.label === '知识检索'}<BookMarked
+              size={13}
+            />{:else if item.activity === 'context'}<Minimize2
               size={13}
             />{:else}<Wrench size={13} />{/if}</span
         ><span class="diagnosis-action-summary-label">

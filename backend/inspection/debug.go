@@ -136,7 +136,7 @@ func (s *store) DebugProgress(ctx context.Context, scope, id, actor, cursor stri
  SELECT sequence,sequence>$5,type,occurred_at,payload
  FROM draft CROSS JOIN engine_execution_events WHERE execution_id=$1 AND scope_id=$2 AND actor_id=$3
  AND (sequence>$5 OR (type IN ('model.started','assistant.delta') AND sequence>=start))
- AND (type IN ('investigation.updated','investigation.progress','model.started','model.completed','model.failed','tool.requested','tool.completed','tool.failed','knowledge.requested','knowledge.completed','knowledge.failed')
+ AND (type IN ('investigation.updated','investigation.progress','execution.skill.recommended','model.started','model.completed','model.failed','tool.requested','tool.completed','tool.failed','knowledge.requested','knowledge.completed','knowledge.failed')
  OR (type='assistant.progress' AND payload->>'kind'='tool_decision')
  OR (type='assistant.delta' AND $4))
  ORDER BY sequence`, executionID, scope, actor, running, after, !hit && after > 0)

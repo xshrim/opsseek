@@ -8,86 +8,40 @@
   import { fieldLabels, eventKeys } from '../inspection/inspectionEvent';
   import type {
     NotificationChannel,
-    NotificationProvider,
-    InspectionNotificationRule
+    NotificationProvider
   } from '../../lib/api';
-  import { scopeContains, scopeName, type ScopeChoice } from '../../lib/scope';
-  export let target: InspectionNotificationRule['targets'][number];
+  import { scopeName, type ScopeChoice } from '../../lib/scope';
+  import NotificationRecipients from './NotificationRecipients.svelte';
+  import type { TargetDraft } from './notificationTags';
+  export let target: TargetDraft;
+  export let tagError = '';
   export let channels: NotificationChannel[];
   export let providers: NotificationProvider[] = [];
   export let scopes: ScopeChoice[] = [];
-  export let targetScopeId = '';
   export let index: number;
   export let remove: () => void;
-  const roles = [
-    ['@actor', '事件触发者'],
-    ['@technical', '项目技术负责人'],
-    ['@operations', '项目运维负责人'],
-    ['@team', '团队负责人']
-  ];
   const formats = [
     { value: 'markdown', label: 'Markdown' },
     { value: 'plain', label: '纯文本' },
     { value: 'html', label: 'HTML' }
   ];
   $: kind = channels.find((c) => c.id === target.channel_id)?.kind ?? '';
-  $: mail = ['mail', 'mailgun', 'mailtrap', 'sendgrid'].includes(kind);
-  $: sms = ['twilio', 'plivo', 'textmagic'].includes(kind);
-  $: dynamic = mail || sms || kind === 'webhook';
-  $: fixed =
-    !dynamic &&
-    ![
-      'slack',
-      'discord',
-      'telegram',
-      'wechat',
-      'viber',
-      'rocketchat',
-      'googlechat',
-      'pagerduty',
-      'matrix',
-      'pushbullet'
-    ].includes(kind);
   function channelScopeLabel(id: string | undefined) {
     return id ? scopeName(scopes, id) : '未指定级别';
   }
-  let rawRecipients = target.recipients
-    .filter((v) => !roles.some(([key]) => v === key))
-    .join(', ');
   function selectChannel(id: string) {
     if (target.channel_id === id) return;
-    rawRecipients = '';
     target.channel_id = id;
     target.recipients = [];
   }
-  const isRole = (v: string) => roles.some(([id]) => id === v);
-  function changeRecipients(raw: string) {
-    rawRecipients = raw;
-    target.recipients = [
-      ...target.recipients.filter(isRole),
-      ...raw
-        .split(/[,，;；\n]/)
-        .map((x) => x.trim())
-        .filter((x) => x && !isRole(x))
-    ];
-  }
-  function toggle(id: string) {
-    target.recipients = target.recipients.includes(id)
-      ? target.recipients.filter((v) => v !== id)
-      : [...target.recipients, id];
-  }
-  let title: HTMLInputElement, body: HTMLTextAreaElement;
-  let subject = false;
+  let body: HTMLTextAreaElement;
+  let focused: HTMLInputElement | HTMLTextAreaElement;
   async function insert(key: string) {
-    const input = subject ? title : body;
+    const input = focused ?? body;
     const text = '{{.' + key + '}}';
     const start = input.selectionStart ?? input.value.length;
-    const next =
-      input.value.slice(0, start) +
-      text +
-      input.value.slice(input.selectionEnd ?? start);
-    if (subject) target.subject_template = next;
-    else target.body_template = next;
+    input.setRangeText(text, start, input.selectionEnd ?? start, 'end');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
     input.focus();
     input.setSelectionRange(start + text.length, start + text.length);
@@ -121,13 +75,7 @@
         value={target.channel_id}
         on:change={(e) => selectChannel(String(e.detail))}
         options={channels
-          .filter(
-            (c) =>
-              c.status === 'active' &&
-              (!scopes.length ||
-                !targetScopeId ||
-                scopeContains(scopes, c.scope_id, targetScopeId))
-          )
+          .filter((c) => c.status === 'active')
           .map((c) => {
             const tags = labelTags(c.labels);
             const scope = c.inherited
@@ -152,29 +100,12 @@
         placeholder="选择通道"
       /></FormField
     >
-    <FormField label="通知对象"
-      ><input
-        type="text"
-        aria-label="通知对象"
-        disabled={fixed}
-        placeholder={fixed
-          ? '通道固定终端'
-          : (mail ? '邮箱' : sms ? '手机号' : '接收对象 ID') +
-            '，多个用逗号分隔，留空使用通道默认值'}
-        value={rawRecipients}
-        on:input={(e) => changeRecipients(e.currentTarget.value)}
-      /></FormField
-    >
+    <FormField label="通知对象" asLabel={false}>
+      {#key target.channel_id}
+        <NotificationRecipients {kind} bind:recipients={target.recipients} />
+      {/key}
+    </FormField>
   </div>
-  {#if dynamic}<div class="roles">
-      {#each roles as [id, label]}<label
-          ><input
-            type="checkbox"
-            checked={target.recipients.includes(id)}
-            on:change={() => toggle(id)}
-          />{label}</label
-        >{/each}
-    </div>{/if}
   <div class="pair title">
     <FormField label="通知标题" required
       ><input
@@ -182,8 +113,7 @@
         aria-label="通知标题"
         required
         maxlength="500"
-        bind:this={title}
-        on:focus={() => (subject = true)}
+        on:focus={(event) => (focused = event.currentTarget)}
         bind:value={target.subject_template}
       /></FormField
     >
@@ -195,6 +125,22 @@
       /></FormField
     >
   </div>
+  <FormField
+    label="通知标签"
+    labelNoteTone="muted"
+    labelNote="每行一个 key:value，键和值均支持事件字段和 Go 模板。点击下方事件字段可插入到光标处。"
+    error={tagError}
+  >
+    <textarea
+      class="tags-input"
+      aria-label="通知标签"
+      rows="2"
+      aria-invalid={!!tagError}
+      on:focus={(event) => (focused = event.currentTarget)}
+      bind:value={target.tagsText}
+      placeholder={'env: prod\n{{.project}}-level: {{printf "%s-%s" .task .level}}'}
+    ></textarea>
+  </FormField>
   <div class="content">
     <FormField label="通知内容" required
       ><textarea
@@ -203,7 +149,7 @@
         required
         maxlength="20000"
         bind:this={body}
-        on:focus={() => (subject = false)}
+        on:focus={(event) => (focused = event.currentTarget)}
         bind:value={target.body_template}
       ></textarea></FormField
     >
@@ -241,7 +187,6 @@
     border-radius: 4px 4px 0 0;
   }
   .target-head,
-  .roles,
   label {
     display: flex;
     align-items: center;
@@ -251,15 +196,12 @@
   .target-head strong {
     margin-right: auto;
   }
-  .roles {
-    flex-wrap: wrap;
-    column-gap: 14px;
-  }
   .pair,
   .content {
     display: grid;
     gap: 12px;
-    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    align-items: start;
   }
   .title,
   .content {
@@ -284,6 +226,9 @@
     line-height: 1.6;
     resize: vertical;
     min-height: 175px;
+  }
+  .tags-input {
+    min-height: 56px;
   }
   .fields {
     font-size: 12px;

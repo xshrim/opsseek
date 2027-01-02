@@ -382,7 +382,10 @@ func (o *Orchestrator) buildDiagnosisRequest(
 	if hasApplicationContext {
 		objectKinds = append(objectKinds, "application")
 	}
-	selection := &engine.SkillSelectionContext{ResourceIDs: targetIDs, ObjectKinds: objectKinds, Purpose: engine.PurposeDiagnosis, Question: diagnosisMessageContent(latestMessage)}
+	selection := &engine.SkillSelectionContext{ResourceIDs: targetIDs, ObjectKinds: objectKinds, Purpose: engine.PurposeDiagnosis, Question: diagnosisMessageContent(latestMessage), PreviousSkills: o.previousBuiltinSkills(ctx, session.ID)}
+	if len(selection.PreviousSkills) > 0 {
+		instruction += " 本会话之前已加载的内置技能会在当前轮复用，不要再次请求相同技能；只有版本变化或出现新的调查对象时才补充加载。prior_evidence 和历史对话中的工具结果可作为已有线索，除非需要确认实时变化或结果已过期，不要重复获取完全相同的信息。"
+	}
 	events = newExecutionEventCoordinator(o, session.ID, func(event engine.Event) error {
 		activation, ok := event.SkillActivation()
 		if !ok {
@@ -401,7 +404,7 @@ func (o *Orchestrator) buildDiagnosisRequest(
 		}
 		return nil
 	})
-	request = engine.Request{ExecutionID: run.executionID("main"), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, Targets: registry, BindingOptions: applicationBindings(session.ApplicationContext), DynamicResources: true, TrackTargetStates: true}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: remaining, Stream: true, EventSink: func(event engine.Event) error { return events.Handle(ctx, event) }, EvidenceSink: func(evidenceCtx context.Context, observed engine.ToolObservation) (string, error) {
+	request = engine.Request{ExecutionID: run.executionID("main"), ActorID: dereference(session.ActorUserID), ScopeID: session.ScopeID, ProviderID: session.ProviderID, ModelName: session.ModelName, Purpose: engine.PurposeDiagnosis, Profile: engine.ProfileInteractive, Instruction: instruction, Messages: engineMessages, Context: engine.ContextRequest{ResourceIDs: targetIDs, Targets: registry, BindingOptions: applicationBindings(session.ApplicationContext), DynamicResources: true, TrackTargetStates: true}, LocatorHints: buildApplicationLocatorHints(session.ApplicationContext), SkillID: effectiveSkillID, SkillSelection: selection, ExpertID: effectiveExpertID, ExpertVersionID: effectiveExpertVersionID, ExpertGroupID: effectiveExpertGroupID, ExpertGroupVersionID: effectiveExpertGroupVersionID, ResolvedExpert: resolvedExpert, ResolvedExpertGroup: resolvedExpertGroup, Input: input, InternalTools: scopeTools, Budget: remaining, CoveragePolicy: &engine.CoveragePolicy{RequireEvidence: len(targetIDs) > 0, RequireAllTargets: false}, Stream: true, EventSink: func(event engine.Event) error { return events.Handle(ctx, event) }, EvidenceSink: func(evidenceCtx context.Context, observed engine.ToolObservation) (string, error) {
 		return o.captureObservation(evidenceCtx, session.ID, run.ID, observed)
 	}, EvidenceAccess: o.canUseEvidence}
 	if o.resources != nil && (len(targetIDs) > 0 || len(scopeTools) > 0) {
@@ -419,6 +422,39 @@ func (o *Orchestrator) buildDiagnosisRequest(
 		}
 	}
 	return request, events, true
+}
+
+func (o *Orchestrator) previousBuiltinSkills(ctx context.Context, sessionID string) []engine.SkillActivationReference {
+	events, err := o.store.RecentEvents(ctx, sessionID, "", 0, 400)
+	if err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	result := make([]engine.SkillActivationReference, 0)
+	for _, event := range events {
+		if event.Type != "execution.skill.activated" {
+			continue
+		}
+		var payload struct {
+			Source    string `json:"source"`
+			ID        string `json:"id"`
+			SkillID   string `json:"skill_id"`
+			VersionID string `json:"skill_version_id"`
+		}
+		if json.Unmarshal(event.Payload, &payload) != nil || payload.Source != "context" {
+			continue
+		}
+		id := strings.TrimSpace(payload.ID)
+		if id == "" {
+			id = strings.TrimSpace(payload.SkillID)
+		}
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		result = append(result, engine.SkillActivationReference{ID: id, VersionID: strings.TrimSpace(payload.VersionID)})
+	}
+	return result
 }
 
 func (o *Orchestrator) completeDiagnosisReport(

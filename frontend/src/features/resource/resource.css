@@ -29,13 +29,11 @@
   min-width: 0;
   overflow: hidden;
   color: var(--theme-fg-subtle);
-  font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .resource-catalog-row .entity-summary > span:last-child strong {
   color: var(--theme-fg-strong);
-  font-size: 15px;
   font-weight: 650;
 }
 .resources-layout .resource-icon,
@@ -573,7 +571,6 @@
   padding: 0 12px;
   background: transparent;
   border: 0;
-  font-size: 10px;
 }
 .resource-expandable-table .expandable-table :is(th, td) {
   text-align: left;
@@ -712,9 +709,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.resource-scope-cell {
-  text-align: left;
 }
 .provider-purpose-cell {
   min-width: 0;

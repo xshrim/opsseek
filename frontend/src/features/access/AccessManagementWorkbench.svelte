@@ -523,8 +523,12 @@
                 </div>
               {:else if column.key === 'contact'}
                 <div class="access-user-contact">
-                  <span>{user.phone || '未填写电话'}</span>
-                  <span>{user.email || '未填写邮箱'}</span>
+                  <span class:table-placeholder={!user.phone}
+                    >{user.phone || '未填写电话'}</span
+                  >
+                  <small class:table-placeholder={!user.email}
+                    >{user.email || '未填写邮箱'}</small
+                  >
                 </div>
               {:else if column.key === 'permissions'}
                 <div class="access-user-permissions">
@@ -551,7 +555,9 @@
                       >
                     {/if}
                   {:else}
-                    <span class="permission-empty">当前范围无角色</span>
+                    <span class="permission-empty table-placeholder"
+                      >当前范围无角色</span
+                    >
                   {/if}
                 </div>
               {:else if column.key === 'status'}

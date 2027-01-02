@@ -23,6 +23,16 @@ func (r *Runtime) executeAgentAndFinalize(ctx context.Context, request Request, 
 	if request.Context.coverage != nil {
 		result.TargetStates = request.Context.coverage.snapshot(ctx.Err() != nil || result.Status == StatusCancelled)
 	}
+	result.Coverage = assessCoverage(request, result)
+	if request.CoveragePolicy != nil {
+		if err := sink(Event{Type: "execution.coverage.checked", Status: StatusRunning, Payload: map[string]any{
+			"complete": result.Coverage.Complete, "target_count": result.Coverage.TargetCount,
+			"observed_targets": result.Coverage.ObservedTargets, "evidence_count": result.Coverage.EvidenceCount,
+			"missing_targets": result.Coverage.MissingTargets,
+		}}); err != nil {
+			return result.fail(sink, "event_sink", err)
+		}
+	}
 	result.ExecutionID = request.ExecutionID
 	eventErr := lifecycle.firstSinkError()
 	switch {
@@ -85,6 +95,36 @@ func (r *Runtime) executeAgentAndFinalize(ctx context.Context, request Request, 
 		return result, err
 	}
 	return result, nil
+}
+
+func assessCoverage(request Request, result Result) CoverageReport {
+	policy := request.CoveragePolicy
+	report := CoverageReport{TargetCount: len(request.Context.ResourceIDs), EvidenceCount: len(result.Evidence)}
+	if len(result.TargetStates) > report.TargetCount {
+		report.TargetCount = len(result.TargetStates)
+	}
+	for _, state := range result.TargetStates {
+		if state.Status == "observed" || state.Status == "succeeded" {
+			report.ObservedTargets++
+			continue
+		}
+		if state.ResourceID != "" {
+			report.MissingTargets = append(report.MissingTargets, state.ResourceID)
+		}
+	}
+	if policy != nil && policy.RequireAllTargets && report.TargetCount > 0 && len(result.TargetStates) == 0 {
+		report.MissingTargets = append(report.MissingTargets, request.Context.ResourceIDs...)
+	}
+	report.Complete = len(report.MissingTargets) == 0
+	if policy != nil && policy.RequireEvidence && report.EvidenceCount == 0 {
+		report.Complete = false
+	}
+	if policy == nil || !policy.RequireAllTargets {
+		if report.EvidenceCount > 0 || report.TargetCount == 0 {
+			report.Complete = true
+		}
+	}
+	return report
 }
 
 func (r Result) fail(sink EventSink, code string, err error) (Result, error) {

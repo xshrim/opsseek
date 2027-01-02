@@ -63,7 +63,7 @@ for (const theme of ['light', 'dark']) {
       expect(metrics.gap).toBeGreaterThanOrEqual(0);
       expect(metrics.gap).toBeLessThanOrEqual(6);
       expect(metrics.offset).toBeLessThanOrEqual(2);
-      expect(metrics.font).toBe('10px');
+      expect(metrics.font).toBe('11px');
       await expect(status).toHaveCSS('color', metrics.color);
     }
     await expect(page.locator('#list-status .connection-test')).toHaveCSS(

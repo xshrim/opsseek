@@ -57,6 +57,7 @@ export type DiagnosisEvidenceTimelineItem = {
     | 'tool'
     | 'observation'
     | 'status';
+  activity?: 'knowledge' | 'context' | 'tool';
   title: string;
   detail?: string;
   status?: string;
@@ -216,7 +217,8 @@ export function diagnosisEvidenceTimeline(
       addChild({
         id: `event-${event.id}`,
         kind: 'status',
-        title: '已压缩执行上下文',
+        activity: 'context',
+        title: '压缩上下文',
         detail: jsonText({
           evicted_message_count: Number(payload.evicted_message_count ?? 0),
           evicted_observation_count: count,
@@ -281,6 +283,7 @@ export function diagnosisEvidenceTimeline(
       item = {
         id: `tool-${key}`,
         kind: 'tool',
+        activity: knowledgeEvent ? 'knowledge' : undefined,
         title: toolName(payload.tool),
         tool: toolName(payload.tool),
         status: '等待执行',
@@ -382,7 +385,7 @@ export function diagnosisEvidenceTimeline(
 export type DiagnosisLiveTimelineItem = {
   id: number;
   kind: 'analysis' | 'action' | 'investigation';
-  activity?: 'skill';
+  activity?: 'skill' | 'knowledge' | 'context';
   preloadDurationUs?: number;
   text?: string;
   purpose?: string;
@@ -616,6 +619,7 @@ export function diagnosisAnswerView(
     currentGroup = {
       id: event.id,
       kind: 'action',
+      activity: event.type.startsWith('knowledge.') ? 'knowledge' : undefined,
       label: event.type.startsWith('knowledge.') ? '知识检索' : '调用工具',
       tool: '',
       status: '执行中',
@@ -667,7 +671,8 @@ export function diagnosisAnswerView(
         id: event.id,
         kind: 'action',
         tool: 'context.compacted',
-        label: '压缩执行上下文',
+        activity: 'context',
+        label: '压缩上下文',
         status: '已完成',
         duration: diagnosisDurationMilliseconds(
           Number(payload.duration_ms ?? 0)

@@ -115,7 +115,16 @@ func TestNotificationRuleValidityPeriod(t *testing.T) {
 			t.Fatal("removing the start date must preserve the legacy cutoff")
 		}
 	}
-	for _, dates := range [][2]string{{"2027-02-29", "2028-02-29"}, {"2028-03-01", "2028-02-29"}, {"2028-03-01", ""}} {
+	open := base
+	open.ValidFrom = "2028-02-29"
+	if _, err := normalizeNotificationRule(open); err != nil {
+		t.Fatal(err)
+	}
+	if ruleIsActiveAtLocation(open, first.Add(-time.Nanosecond), zone) ||
+		!ruleIsActiveAtLocation(open, first, zone) || !ruleIsActiveAtLocation(open, first.AddDate(20, 0, 0), zone) {
+		t.Fatal("start-only validity should include the first local midnight and have no end")
+	}
+	for _, dates := range [][2]string{{"2027-02-29", "2028-02-29"}, {"2028-03-01", "2028-02-29"}, {"2027-02-29", ""}} {
 		base.ValidFrom, base.ValidUntil = dates[0], dates[1]
 		if _, err := normalizeNotificationRule(base); err == nil {
 			t.Errorf("accepted invalid period %v", dates)

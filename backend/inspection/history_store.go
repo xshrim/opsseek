@@ -173,16 +173,27 @@ func (s *store) Summary(ctx context.Context, scopeID string, taskIDs []string) (
 	item.TodayStart = localDayStart.UTC()
 	item.TomorrowStart = localDayStart.AddDate(0, 0, 1).UTC()
 	cte, allowed := visibleInspectionScopes(ctx, 3)
-	err := s.pool.QueryRow(ctx, cte+`SELECT
-		(SELECT count(*) FROM inspection_tasks WHERE deleted_at IS NULL AND scope_id IN (SELECT id FROM visible_scopes)),
-		(SELECT count(*) FROM inspection_tasks WHERE deleted_at IS NULL AND status='active' AND scope_id IN (SELECT id FROM visible_scopes)),
-		(SELECT count(*) FROM inspection_runs WHERE trigger<>'debug' AND status='queued' AND window_start>=$2 AND scope_id IN (SELECT id FROM visible_scopes)),
-		(SELECT count(*) FROM inspection_runs WHERE trigger<>'debug' AND window_start>=$2 AND scope_id IN (SELECT id FROM visible_scopes)),
-		(SELECT count(*) FROM inspection_runs WHERE trigger<>'debug' AND status='succeeded' AND window_start>=$2 AND scope_id IN (SELECT id FROM visible_scopes)),
-		(SELECT count(*) FROM inspection_runs WHERE trigger<>'debug' AND status='failed' AND window_start>=$2 AND scope_id IN (SELECT id FROM visible_scopes)),
-		(SELECT count(*) FROM inspection_events WHERE ctime>=$2 AND sid IN (SELECT id FROM visible_scopes)),
- coalesce((SELECT id FROM inspection_events WHERE sid IN (SELECT id FROM visible_scopes) ORDER BY ctime DESC,id DESC LIMIT 1),''),
- (SELECT jsonb_object_agg(task.id,`+latestTaskRun+`) FROM inspection_tasks task WHERE task.id=ANY($4::text[]) AND task.deleted_at IS NULL AND task.scope_id IN (SELECT id FROM visible_scopes))`, scopeID, localDayStart, allowed, taskIDs).Scan(&item.TaskCount, &item.ActiveTaskCount, &item.TodayQueuedRuns, &item.TodayRunCount, &item.TodaySucceededRuns, &item.TodayFailedRuns, &item.TodayEventCount, &item.LatestEventID, &item.LastRuns)
+	err := s.pool.QueryRow(ctx, cte+`, tasks AS (
+		SELECT count(*) AS total, count(*) FILTER (WHERE status='active') AS active
+		FROM inspection_tasks WHERE deleted_at IS NULL AND scope_id IN (SELECT id FROM visible_scopes)
+	), runs AS (
+		SELECT count(*) AS total, count(*) FILTER (WHERE status='queued') AS queued,
+			count(*) FILTER (WHERE status='succeeded') AS succeeded, count(*) FILTER (WHERE status='failed') AS failed
+		FROM inspection_runs WHERE trigger<>'debug' AND window_start>=$2 AND scope_id IN (SELECT id FROM visible_scopes)
+	), events AS (
+		SELECT count(*) FILTER (WHERE ctime>=$2) AS today,
+			count(*) FILTER (WHERE ctime>=now()-interval '24 hours') AS last_24h
+		FROM inspection_events WHERE sid IN (SELECT id FROM visible_scopes)
+			AND ctime>=least($2,now()-interval '24 hours') AND ctime<=now()
+	)
+	SELECT tasks.total, tasks.active, runs.queued, runs.total, runs.succeeded, runs.failed, events.today, events.last_24h,
+		coalesce((SELECT id FROM inspection_events WHERE sid IN (SELECT id FROM visible_scopes) ORDER BY ctime DESC,id DESC LIMIT 1),''),
+		(SELECT jsonb_object_agg(task.id,`+latestTaskRun+`) FROM inspection_tasks task
+		 WHERE task.id=ANY($4::text[]) AND task.deleted_at IS NULL AND task.scope_id IN (SELECT id FROM visible_scopes))
+	FROM tasks CROSS JOIN runs CROSS JOIN events`, scopeID, localDayStart, allowed, taskIDs).Scan(
+		&item.TaskCount, &item.ActiveTaskCount, &item.TodayQueuedRuns, &item.TodayRunCount,
+		&item.TodaySucceededRuns, &item.TodayFailedRuns, &item.TodayEventCount, &item.EventCount24h,
+		&item.LatestEventID, &item.LastRuns)
 	if err != nil {
 		return Summary{}, mapError(err)
 	}

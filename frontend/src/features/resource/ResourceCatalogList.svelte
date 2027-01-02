@@ -1,8 +1,5 @@
 <script lang="ts">
-  import {
-    hasResourcePermission,
-    resourcePermissionLabel
-  } from '../access/accessUtils';
+  import { hasResourcePermission } from '../access/accessUtils';
   import ExpandableTable from '../../components/ExpandableTable.svelte';
   import type { ReadonlyTableColumn } from '../../components/ReadonlyTable.svelte';
   import ConnectionTest from '../../components/ConnectionTest.svelte';
@@ -10,7 +7,7 @@
   import Switch from '../../components/Switch.svelte';
   import ResourceBrandIcon from '../../components/ResourceBrandIcon.svelte';
   import TagList from '../../components/TagList.svelte';
-  import ScopeLevelBadge from '../../components/ScopeLevelBadge.svelte';
+  import ScopeLevelCell from '../../components/ScopeLevelCell.svelte';
   import { labelTags } from '../../lib/labels';
   import { resourceHasConnector } from '../../lib/resources';
   import type { ConnectionCheck, Resource } from '../../lib/api';
@@ -29,7 +26,7 @@
   export let busy = false;
   export let connectionBusyResourceIds: string[] = [];
   export let scopeType: (id: string) => string;
-  export let resourceScopeLabel: (resource: Resource) => string;
+  export let scopeName: (id: string) => string;
   export let resourceIcon: (kind: string) => string;
   export let mcpServerEndpointFor: (resource: Resource) => string = () => '';
   export let onSelect: (resource: Resource) => void = () => {};
@@ -42,7 +39,7 @@
   const columns: ReadonlyTableColumn[] = [
     { key: 'resource', label: '资源', width: '300px' },
     { key: 'category', label: '类型', width: '75px' },
-    { key: 'scope', label: '级别', width: '58px' },
+    { key: 'scope', label: '级别', width: '114px' },
     { key: 'labels', label: '标签' },
     { key: 'application', label: '引用', width: '56px' },
     {
@@ -112,6 +109,7 @@
     {@const resource = row as Resource}
     {@const resourceCheck = resourceConnectionChecks[resource.id]}
     {#if column.key === 'resource'}
+      {@const endpoint = endpointLabel(resource, resourceCheck)}
       <span class="entity-summary"
         ><span class="catalog-icon"
           ><ResourceBrandIcon
@@ -124,8 +122,8 @@
           /></span
         ><span
           ><strong>{resource.name}</strong><small
-            data-tooltip={endpointLabel(resource, resourceCheck)}
-            >{endpointLabel(resource, resourceCheck)}</small
+            class:table-placeholder={endpoint.startsWith('未设置')}
+            data-tooltip={endpoint}>{endpoint}</small
           ></span
         ></span
       >
@@ -138,13 +136,10 @@
           >{/if}</span
       >
     {:else if column.key === 'scope'}
-      <span class="resource-cell resource-scope-cell"
-        ><ScopeLevelBadge
-          className="resource-scope-badge"
-          type={scopeType(resource.scope_id) as 'platform' | 'team' | 'project'}
-          label={resourceScopeLabel(resource)}
-        /><small>{resourcePermissionLabel(resource)}</small></span
-      >
+      <ScopeLevelCell
+        level={scopeType(resource.scope_id)}
+        name={scopeName(resource.scope_id)}
+      />
     {:else if column.key === 'labels'}
       <TagList
         tags={labelTags(resource.labels)}

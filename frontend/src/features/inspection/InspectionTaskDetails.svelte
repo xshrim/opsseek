@@ -24,10 +24,9 @@
 <div class="inspection-task-details">
   <div class="inspection-task-detail description">
     <span>任务描述</span>
-    <strong data-tooltip={description}>{description}</strong>
-  </div>
-  <div class="inspection-task-detail">
-    <span>所属级别</span><strong>{scopeLabel || task.scope_id}</strong>
+    <strong data-tooltip={description} data-tooltip-overflow
+      >{description}</strong
+    >
   </div>
   <div class="inspection-task-detail">
     <span>定时计划</span><strong>{task.cron || '未配置'}</strong>
@@ -36,15 +35,15 @@
     <span>巡检模型</span><strong>{model}</strong>
   </div>
   <div class="inspection-task-detail">
+    <span>所属级别</span><strong>{scopeLabel || task.scope_id}</strong>
+  </div>
+  <div class="inspection-task-detail">
     <span>巡检目标</span>
     <strong
       >{targets} 个（范围 {task.target_scope_ids.length} · 资源 {task
         .target_resource_ids.length} · 应用 {task.target_application_ids
         .length}）</strong
     >
-  </div>
-  <div class="inspection-task-detail">
-    <span>状态</span><strong>{statusLabel(task.status)}</strong>
   </div>
   <div class="inspection-task-detail">
     <span>使用技能</span><strong>{task.skill_id || '未配置'}</strong>
@@ -71,6 +70,9 @@
   <div class="inspection-task-detail tags">
     <span>任务标签</span>
     <TagList tags={labels} emptyText="未设置标签" />
+  </div>
+  <div class="inspection-task-detail">
+    <span>状态</span><strong>{statusLabel(task.status)}</strong>
   </div>
 </div>
 
@@ -102,23 +104,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .inspection-task-detail.description {
-    grid-column: span 2;
-  }
   .inspection-task-detail.tags :global(.tag-list) {
     margin-top: 4px;
-  }
-  @media (max-width: 900px) {
-    .inspection-task-details {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-  @media (max-width: 540px) {
-    .inspection-task-details {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .inspection-task-detail.description {
-      grid-column: auto;
-    }
   }
 </style>

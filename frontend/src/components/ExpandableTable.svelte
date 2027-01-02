@@ -8,6 +8,7 @@
   export let rowKey: (row: Row) => string = (row) =>
     String((row as { id?: unknown }).id);
   export let expandable = false;
+  export let canExpandRow: (row: Row) => boolean = () => true;
   export let singleExpand = false;
   export let selectable = false;
   export let selectedIds: string[] = [];
@@ -52,6 +53,7 @@
     selectAllInput.indeterminate = someSelected && !allSelected;
 
   function toggleExpanded(row: Row) {
+    if (!canExpandRow(row)) return;
     const id = rowKey(row);
     const next = new Set(expandedIds);
     const expanded = !next.has(id);
@@ -142,7 +144,8 @@
       <tbody>
         {#each filteredRows as row (rowKey(row))}
           {@const id = rowKey(row)}
-          {@const expanded = expandedIds.has(id)}
+          {@const canExpand = expandable && canExpandRow(row)}
+          {@const expanded = canExpand && expandedIds.has(id)}
           <tr
             class:selected={selectedIds.includes(id)}
             class={rowClass(row)}
@@ -150,7 +153,7 @@
               const target = event.target as HTMLElement;
               onRowClick(row);
               if (
-                expandable &&
+                canExpand &&
                 !target.closest('button, input, a, select, textarea')
               )
                 toggleExpanded(row);
@@ -158,18 +161,21 @@
           >
             {#if expandable && togglePlacement === 'column'}
               <td class="expandable-table-toggle-cell">
-                <button
-                  type="button"
-                  class="expandable-table-toggle"
-                  aria-label={`${expanded ? '折叠' : '展开'} ${rowLabel(row)}`}
-                  aria-expanded={expanded}
-                  on:click|stopPropagation={() => toggleExpanded(row)}
-                >
-                  {#if expanded}<ChevronDown
-                      size={15}
-                      aria-hidden="true"
-                    />{:else}<ChevronRight size={15} aria-hidden="true" />{/if}
-                </button>
+                {#if canExpand}<button
+                    type="button"
+                    class="expandable-table-toggle"
+                    aria-label={`${expanded ? '折叠' : '展开'} ${rowLabel(row)}`}
+                    aria-expanded={expanded}
+                    on:click|stopPropagation={() => toggleExpanded(row)}
+                  >
+                    {#if expanded}<ChevronDown
+                        size={15}
+                        aria-hidden="true"
+                      />{:else}<ChevronRight
+                        size={15}
+                        aria-hidden="true"
+                      />{/if}
+                  </button>{/if}
               </td>
             {/if}
             {#if selectable}
@@ -186,7 +192,7 @@
             {/if}
             {#each columns as column (column.key)}
               <td
-                class={column.className ?? ''}
+                class="expandable-table-cell {column.className ?? ''}"
                 style:text-align={column.align}
               >
                 <slot
@@ -282,9 +288,28 @@
     background: var(--theme-bg-subtle);
     border-top: 1px solid var(--theme-divider);
     border-bottom: 1px solid var(--theme-divider);
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 650;
     white-space: nowrap;
+  }
+
+  .expandable-table-cell {
+    font-size: 12px;
+  }
+
+  .expandable-table-cell :global(.tag),
+  .expandable-table-cell :global(.scope-level-badge) {
+    font-size: inherit;
+  }
+
+  .expandable-table-cell :global(:where(small)),
+  .expandable-table-cell :global(.table-secondary) {
+    font-size: 10px;
+  }
+
+  .expandable-table-cell :global(.table-placeholder),
+  .expandable-table-cell :global(.tag-list-empty) {
+    font-size: 11px;
   }
 
   .expandable-table tbody > tr:not(.expandable-table-details-row) > td {

@@ -1,6 +1,11 @@
 <script lang="ts">
+  import {
+    createNotificationSummary,
+    deliveryMetrics
+  } from './notificationSummary';
   import { createStatusUpdates, withStatus } from '../../lib/statusUpdates';
   import { changedFields } from '../../lib/changes';
+  import ScopeLevelCell from '../../components/ScopeLevelCell.svelte';
   import TagList from '../../components/TagList.svelte';
   import { formatLabels, labelTags, parseLabels } from '../../lib/labels';
   import EmptyState from '../../components/EmptyState.svelte';
@@ -17,6 +22,8 @@
     tlsError,
     providerConfig
   } from './channelTLS';
+  import { onDestroy } from 'svelte';
+  import NotificationChannelRow from './NotificationChannelRow.svelte';
   import NotificationChannelFields from './NotificationChannelFields.svelte';
   import {
     activeSchedule,
@@ -29,6 +36,11 @@
   } from './notificationSchedule';
   import NotificationValidity from './NotificationValidity.svelte';
   import NotificationScheduleFields from './NotificationScheduleFields.svelte';
+  import {
+    parseNotificationTags,
+    targetDraft,
+    type TargetDraft
+  } from './notificationTags';
   import NotificationTargetEditor from './NotificationTargetEditor.svelte';
   import TextInput from '../../components/TextInput.svelte';
   import SearchInput from '../../components/SearchInput.svelte';
@@ -40,14 +52,10 @@
   import { pageSizePreference } from '../../lib/paginationPreferences';
   import {
     AlertTriangle,
-    Bell,
     Copy,
-    ChevronDown,
-    ChevronRight,
     Pencil,
     Plus,
     RefreshCw,
-    Send,
     Trash2,
     X
   } from 'lucide-svelte';
@@ -63,7 +71,7 @@
   } from '../../lib/api';
   import { errorMessage as formatErrorMessage } from '../../lib/errorMessage';
   import {
-    scopesInWorkspace,
+    scopeContains,
     scopeName,
     scopeType,
     type ScopeChoice
@@ -81,14 +89,28 @@
   $: canRead = access['notification:read']?.includes(scopeId) ?? false;
   $: canManageChannels =
     access['notification:channel:manage']?.includes(scopeId) ?? false;
-  $: canTest = access['notification:test']?.includes(scopeId) ?? false;
+  $: canManageRule = (rule: InspectionNotificationRule) =>
+    !rule.inherited &&
+    Boolean(access['notification:rule:manage']?.includes(rule.scope_id));
+  $: canEditRule = (rule: InspectionNotificationRule) =>
+    canManageRule(rule) &&
+    Boolean(access['notification:channel:use']?.includes(rule.scope_id));
   $: canManageRules =
-    access['notification:rule:manage']?.includes(scopeId) ?? false;
-  $: canEditRules =
-    canManageRules &&
-    Boolean(access['notification:channel:use']?.includes(scopeId));
+    Boolean(access['notification:rule:manage']?.includes(scopeId)) ||
+    rules.some(canManageRule);
+  $: canEditHere = Boolean(
+    access['notification:rule:manage']?.includes(scopeId) &&
+    access['notification:channel:use']?.includes(scopeId)
+  );
+  $: deliveryScope = (rule: InspectionNotificationRule) =>
+    rule.inherited ? scopeId : rule.scope_id;
+  $: canReadRecords = (rule: InspectionNotificationRule) =>
+    Boolean(
+      access['notification:delivery:read']?.includes(deliveryScope(rule))
+    );
   $: canReadDelivery =
-    access['notification:delivery:read']?.includes(scopeId) ?? false;
+    Boolean(access['notification:delivery:read']?.includes(scopeId)) ||
+    rules.some(canReadRecords);
   let retryTarget: NotificationRecord | undefined;
   let targetChannels: NotificationChannel[] = [];
   let targetGeneration = 0;
@@ -106,8 +128,11 @@
     available: NotificationChannel[]
   ) {
     const generation = ++targetGeneration;
+    // Management lists include descendants. Rules can only use local or inherited channels.
+    const usable = (channel: NotificationChannel) =>
+      channel.scope_id === owner || channel.inherited;
     if (!owner || owner === workspace) {
-      targetChannels = available;
+      targetChannels = owner ? available.filter(usable) : [];
       targetLoading = false;
       targetError = '';
       return;
@@ -117,7 +142,8 @@
     targetChannels = [];
     try {
       const items = await api.notificationChannels(owner);
-      if (generation === targetGeneration) targetChannels = items;
+      if (generation === targetGeneration)
+        targetChannels = items.filter(usable);
     } catch (error) {
       if (generation === targetGeneration)
         targetError = describeError(
@@ -178,7 +204,10 @@
   let exception = exceptionDraft();
   let exceptionEnabled = false;
 
-  let ruleTargets: InspectionNotificationRule['targets'] = [];
+  let ruleTargets: TargetDraft[] = [];
+  $: targetTags = ruleTargets.map((target) =>
+    parseNotificationTags(target.tagsText)
+  );
   $: invalidSchedule =
     scheduleInvalid(active) || (exceptionEnabled && scheduleInvalid(exception));
   $: ruleIncomplete =
@@ -188,6 +217,7 @@
     Boolean(targetError) ||
     !ruleTargets.length ||
     ruleTargets.some((target) => !target.channel_id) ||
+    targetTags.some(({ error }) => error) ||
     invalidSchedule;
 
   const defaultSubject = 'OpsSeek 巡检 · {{.task}} · {{.level}}';
@@ -245,19 +275,24 @@
   let ruleDialogOpen = false;
   let selectedRuleIds: string[] = [];
   let ruleDeleteTargets: InspectionNotificationRule[] = [];
-  $: activeChannelCount = channels.filter(
-    (channel) => channel.status === 'active'
-  ).length;
-  $: activeRuleCount = rules.filter((rule) => rule.status === 'active').length;
-  $: ownerOptions = scopesInWorkspace(scopes, scopeId).map(({ id }) => {
-    const path = scopePath(id);
-    return {
-      value: id,
-      label: scopeLabel(id),
-      tooltip: path,
-      searchFields: { path }
-    };
-  });
+  const summary = createNotificationSummary();
+  $: void summary.load(canRead ? scopeId : '');
+  $: metrics = deliveryMetrics($summary);
+  $: summaryPlaceholder = $summary === null ? '统计暂不可用' : '正在读取…';
+  function refreshSummary() {
+    if (canRead) void summary.load(scopeId);
+  }
+  $: ownerOptions = scopes
+    .filter(({ id }) => scopeContains(scopes, scopeId, id))
+    .map(({ id }) => {
+      const path = scopePath(id);
+      return {
+        value: id,
+        label: scopeLabel(id),
+        tooltip: path,
+        searchFields: { path }
+      };
+    });
 
   $: channelOwnerOptions = ownerOptions.filter(({ value }) =>
     access['notification:channel:manage']?.includes(value)
@@ -377,7 +412,7 @@
     openChannel(channel);
     editingChannelId = '';
     tls = channelTLS();
-    channelScopeId = scopeId;
+    if (channel.inherited) channelScopeId = scopeId;
     channelName = `${channel.name}（副本）`;
   }
   async function saveChannel(status: 'active' | 'disabled' = 'active') {
@@ -404,6 +439,7 @@
           status
         });
       }
+      refreshSummary();
       void loadChannels();
       channelName = '';
       channelConfig = {};
@@ -436,8 +472,15 @@
         }),
       (updated, status) => {
         channels = channels.map((item) =>
-          item.id === updated.id ? { ...item, ...updated } : item
+          item.id === updated.id
+            ? {
+                ...item,
+                ...updated,
+                last_connection_test: updated.last_connection_test
+              }
+            : item
         );
+        refreshSummary();
         if (loading) void loadChannels();
         onNotice(status === 'active' ? '通知通道已启用。' : '通知通道已停用。');
       },
@@ -451,15 +494,34 @@
     );
   }
 
+  let testingIds = new Set<string>();
+  let disposed = false;
+  onDestroy(() => {
+    disposed = true;
+    channelGeneration++;
+  });
+
   async function testChannel(channel: NotificationChannel) {
-    busyAction = `test-${channel.id}`;
+    if (
+      testingIds.has(channel.id) ||
+      channel.inherited ||
+      !access['notification:test']?.includes(channel.scope_id) ||
+      channel.status !== 'active'
+    )
+      return;
+    testingIds = new Set(testingIds).add(channel.id);
+    const workspace = scopeId;
+    const current = () => !disposed && scopeId === workspace;
     try {
       await api.testConfiguredNotificationChannel(channel.id, channel.scope_id);
-      onNotice(`已向「${channel.name}」发送测试通知。`);
+      if (current()) onNotice(`已向「${channel.name}」发送测试通知。`);
     } catch (error) {
-      onError(describeError(error, '测试通知通道失败', '测试通知通道'));
+      if (current())
+        onError(describeError(error, '测试通知通道失败', '测试通知通道'));
     } finally {
-      busyAction = '';
+      if (current()) await loadChannels();
+      testingIds.delete(channel.id);
+      testingIds = new Set(testingIds);
     }
   }
 
@@ -470,6 +532,7 @@
         channel.id,
         channel.scope_id
       );
+      refreshSummary();
       channels = channels.filter((item) => item.id !== channel.id);
       onNotice(`通知通道「${channel.name}」已删除。`);
     } catch (error) {
@@ -496,6 +559,7 @@
       );
       if (retryTarget !== target) return;
       retryTarget = undefined;
+      refreshSummary();
       onNotice('已重新加入投递队列。');
       if (recordsRuleID) await loadRuleRecords(recordsRuleID);
     } catch (error) {
@@ -542,7 +606,7 @@
   }
   function resetRule() {
     editingRule = undefined;
-    ruleScopeId = canEditRules ? scopeId : (ruleOwnerOptions[0]?.value ?? '');
+    ruleScopeId = canEditHere ? scopeId : (ruleOwnerOptions[0]?.value ?? '');
     ruleName = '';
     ruleValidFrom = '';
     ruleValidUntil = '';
@@ -569,10 +633,7 @@
     active = activeSchedule(rule);
     exceptionEnabled = Boolean(rule.exception_schedule?.days?.length);
     exception = exceptionDraft(rule.exception_schedule);
-    ruleTargets = rule.targets.map((item) => ({
-      ...item,
-      recipients: [...item.recipients]
-    }));
+    ruleTargets = rule.targets.map(targetDraft);
     ruleDialogOpen = true;
   }
 
@@ -584,6 +645,7 @@
   }
   const ruleColumns: ReadonlyTableColumn[] = [
     { key: 'name', label: '规则名称' },
+    { key: 'scope', label: '规则级别', width: '114px' },
     { key: 'conditions', label: '匹配条件' },
     { key: 'time', label: '生效时段' },
     { key: 'channels', label: '通知目标' },
@@ -606,6 +668,7 @@
         enabled: true,
         channel_id: channelID,
         recipients: [],
+        tagsText: '',
         subject_template: defaultSubject,
         body_template: defaultBody,
         body_format: 'markdown'
@@ -619,7 +682,7 @@
     rule: InspectionNotificationRule,
     expanded: boolean
   ) {
-    if (!canReadDelivery) return;
+    if (!canReadRecords(rule)) return;
     resetRecords();
     if (expanded) {
       recordsRuleID = rule.id;
@@ -637,7 +700,14 @@
     recordsError = '';
   }
   async function loadRuleRecords(ruleID: string, append = false) {
-    if (recordsLoading || (append && recordsLoadingMore)) return;
+    const rule = rules.find((item) => item.id === ruleID);
+    if (
+      !rule ||
+      !canReadRecords(rule) ||
+      recordsLoading ||
+      (append && recordsLoadingMore)
+    )
+      return;
     const generation = ++recordsRequestGeneration;
     const requestedScopeID = scopeId;
     const cursor = append ? recordsCursor : undefined;
@@ -652,7 +722,7 @@
     try {
       const page = await api.inspectionNotificationRecords(
         ruleID,
-        requestedScopeID,
+        deliveryScope(rule),
         cursor,
         notificationRecordPageSize
       );
@@ -738,7 +808,7 @@
       if (recordsRuleID && !rules.some((item) => item.id === recordsRuleID))
         resetRecords();
       selectedRuleIds = selectedRuleIds.filter((id) =>
-        result.items.some((item) => item.id === id && !item.inherited)
+        result.items.some((item) => item.id === id && canManageRule(item))
       );
       ruleTotal = result.total ?? result.items.length;
     } catch (error) {
@@ -785,15 +855,29 @@
                 : {}
             }
           : {}),
-        targets: ruleTargets
+        targets: ruleTargets.map(({ tagsText, ...target }, index) => ({
+          ...target,
+          tags: targetTags[index].tags
+        }))
       };
       if (previous)
         await api.updateInspectionNotificationRule(previous.id, {
           revision: previous.revision,
-          ...changedFields({ labels: {}, ...previous }, body),
+          ...changedFields(
+            {
+              labels: {},
+              ...previous,
+              targets: previous.targets.map((target) => ({
+                ...target,
+                tags: target.tags ?? {}
+              }))
+            },
+            body
+          ),
           scope_id: ruleScopeId
         });
       else await api.createInspectionNotificationRule(body);
+      refreshSummary();
       void loadRulePage();
       resetRule();
       ruleDialogOpen = false;
@@ -822,6 +906,7 @@
             ? { ...rule, status: updated.status, revision: updated.revision }
             : rule
         );
+        refreshSummary();
         // Server-side searches can match the status as well as rule metadata.
         if (rulePageLoading || ruleQuery.trim())
           void loadRulePage(!rulePageLoading);
@@ -834,6 +919,7 @@
     busyAction = `rule-${rule.id}`;
     try {
       await api.deleteInspectionNotificationRule(rule.id, rule.scope_id);
+      refreshSummary();
       rules = rules.filter((item) => item.id !== rule.id);
       void loadRulePage();
       if (editingRuleId === rule.id) resetRule();
@@ -848,9 +934,7 @@
     ruleDeleteTargets = selectedRuleIds
       .map((id) => rules.find((rule) => rule.id === id))
       .filter((rule): rule is InspectionNotificationRule =>
-        Boolean(
-          canManageRules && rule && !rule.inherited && rule.scope_id === scopeId
-        )
+        Boolean(rule && canManageRule(rule))
       );
   }
   async function deleteSelectedRules() {
@@ -864,6 +948,7 @@
         describeError
       );
       if (targets !== ruleDeleteTargets) return;
+      refreshSummary();
       rules = rules.filter((rule) => !removed.has(rule.id));
       selectedRuleIds = failedIds;
       ruleDeleteTargets = [];
@@ -885,23 +970,35 @@
     <section class="notification-summary summary-grid" aria-label="通知统计">
       <article>
         <span>通知通道</span>
-        <strong>{channels.length}</strong>
-        <small>已配置通道</small>
+        <strong>{$summary?.channels ?? '—'}</strong>
+        <small
+          >{$summary
+            ? `${$summary.active_channels} 个启用`
+            : summaryPlaceholder}</small
+        >
       </article>
       <article>
         <span>通知规则</span>
-        <strong>{ruleTotal}</strong>
-        <small>当前范围规则</small>
+        <strong>{$summary?.rules ?? '—'}</strong>
+        <small data-tooltip="按规则启用状态统计，不受列表筛选和分页影响"
+          >{$summary
+            ? `${$summary.active_rules} 个生效`
+            : summaryPlaceholder}</small
+        >
       </article>
-      <article>
-        <span>启用通道</span>
-        <strong>{activeChannelCount}</strong>
-        <small>当前范围启用</small>
+      <article
+        data-tooltip="近 24 小时投递成功数 ÷ 已完成投递数，不含跳过、排队和投递中的记录"
+      >
+        <span>通知成功率</span>
+        <strong>{metrics.success}</strong>
+        <small>{metrics.successNote}</small>
       </article>
-      <article>
-        <span>生效规则</span>
-        <strong>{activeRuleCount}</strong>
-        <small>当前页生效</small>
+      <article
+        data-tooltip="近 24 小时已完成投递数 ÷ 24，同一条投递重试只计一次"
+      >
+        <span>通知频率</span>
+        <strong>{metrics.frequency}</strong>
+        <small>{metrics.frequencyNote}</small>
       </article>
     </section>
     <div class="notification-workspace">
@@ -924,7 +1021,10 @@
               class="icon-button list-action"
               type="button"
               disabled={loading}
-              on:click={() => loadChannels()}
+              on:click={() => {
+                refreshSummary();
+                void loadChannels();
+              }}
               aria-label="刷新通知通道"
               data-tooltip="刷新通知通道"
               ><RefreshCw size={15} class={loading ? 'spin' : ''} /></button
@@ -954,81 +1054,32 @@
         {:else}
           <div class="channel-list compact-scrollbar">
             {#each visibleChannels as channel (channel.id)}
-              <article class="channel-row">
-                <span class="channel-icon"><Bell size={17} /></span>
-                <div class="channel-main">
-                  <strong>{channel.name}</strong><span
-                    >{channel.kind} · {channel.rate_limit_per_minute ?? 1000} 次/分钟
-                    · {channel.inherited ? '继承通道' : '本级通道'}</span
-                  ><small
-                    >{channel.inherited ? '继承自 ' : ''}{scopeLabel(
-                      channel.scope_id
-                    )}</small
-                  >
-                  {#if Object.keys(channel.labels ?? {}).length}
-                    <TagList
-                      tags={labelTags(channel.labels)}
-                      fit
-                      maxItems={3}
-                    />
-                  {/if}
-                </div>
-                <Switch
-                  checked={$channelUpdates.get(channel.id) ??
-                    channel.status === 'active'}
-                  pending={$channelUpdates.has(channel.id)}
-                  disabled={!!busyAction ||
-                    channel.inherited ||
-                    !canManageChannels}
-                  ariaLabel={channel.status === 'active'
-                    ? `停用通道 ${channel.name}`
-                    : `启用通道 ${channel.name}`}
-                  tooltip={channel.status === 'active'
-                    ? '停用通道'
-                    : '启用通道'}
-                  on:change={() => void toggleChannel(channel)}
-                />
-                <div class="inline-actions">
-                  {#if canManageChannels && !channel.inherited}<button
-                      type="button"
-                      class="icon-button edit-action"
-                      disabled={!!busyAction}
-                      aria-label={`编辑通道 ${channel.name}`}
-                      data-tooltip="编辑通道"
-                      on:click={() => openChannel(channel)}
-                      ><Pencil size={15} /></button
-                    >{/if}
-                  {#if canTest && !channel.inherited}<button
-                      class="icon-button list-action"
-                      type="button"
-                      disabled={busyAction !== '' ||
-                        channel.status !== 'active'}
-                      on:click={() => testChannel(channel)}
-                      data-tooltip="测试通道"
-                      aria-label={`测试通道 ${channel.name}`}
-                      ><Send size={15} /></button
-                    >
-                  {/if}
-                  {#if canManageChannels && channel.inherited}<button
-                      class="icon-button list-action"
-                      type="button"
-                      disabled={busyAction !== ''}
-                      on:click={() => copyChannel(channel)}
-                      data-tooltip="复制通道类型，需重新填写配置"
-                      aria-label={`复制通道 ${channel.name} 到当前级别`}
-                      ><Copy size={15} /></button
-                    >{/if}
-                  {#if canManageChannels && !channel.inherited}<button
-                      class="icon-button delete-action"
-                      type="button"
-                      disabled={busyAction !== ''}
-                      on:click={() => deleteChannel(channel)}
-                      data-tooltip="删除通道"
-                      aria-label={`删除 ${channel.name}`}
-                      ><Trash2 size={15} /></button
-                    >{/if}
-                </div>
-              </article>
+              <NotificationChannelRow
+                {channel}
+                level={scopeType(scopes, channel.scope_id)}
+                owner={scopeLabel(channel.scope_id)}
+                providerName={providers.find(
+                  (provider) => provider.kind === channel.kind
+                )?.name ?? channel.kind}
+                canManage={channel.inherited
+                  ? canManageChannels
+                  : Boolean(
+                      access['notification:channel:manage']?.includes(
+                        channel.scope_id
+                      )
+                    )}
+                canTest={Boolean(
+                  access['notification:test']?.includes(channel.scope_id)
+                )}
+                busy={!!busyAction}
+                testing={testingIds.has(channel.id)}
+                pending={$channelUpdates.get(channel.id)}
+                onTest={() => void testChannel(channel)}
+                onToggle={() => toggleChannel(channel)}
+                onEdit={() => openChannel(channel)}
+                onCopy={() => copyChannel(channel)}
+                onDelete={() => void deleteChannel(channel)}
+              />
             {:else}
               <EmptyState className="empty-state"
                 >{channelTerms.length
@@ -1082,7 +1133,7 @@
                 label="有效期限"
                 asLabel={false}
                 labelNoteTone="muted"
-                labelNote="点选一天或连续点选起止日期，含首尾两天。按运行环境时区计算，留空长期有效。"
+                labelNote="可选单日或起止日期。开启「不设截止日」后，从所选日期起长期有效。留空则始终有效。"
               >
                 <NotificationValidity
                   bind:from={ruleValidFrom}
@@ -1125,7 +1176,7 @@
               />
             </FormField>
             <fieldset>
-              <legend>
+              <legend class="notification-condition-legend">
                 匹配条件
                 <small
                   class="notification-legend-note"
@@ -1282,10 +1333,10 @@
               {#each ruleTargets as target, index (target)}
                 <NotificationTargetEditor
                   bind:target
+                  tagError={targetTags[index].error}
                   channels={targetChannels}
                   {providers}
                   {scopes}
-                  targetScopeId={ruleScopeId}
                   {index}
                   remove={() => removeRuleTarget(index)}
                 />
@@ -1294,7 +1345,20 @@
                 type="button"
                 class="quiet-button add-target"
                 disabled={targetLoading || !!targetError}
-                on:click={() => addRuleTarget()}>添加通知目标</button
+                on:click={() => addRuleTarget()}
+                ><span>添加通知目标</span><svg
+                  width="12"
+                  height="6"
+                  viewBox="0 0 12 6"
+                  aria-hidden="true"
+                  ><path
+                    d="m1 1 5 4 5-4"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linejoin="round"
+                  /></svg
+                ></button
               >
             </fieldset>
           </form></ModalDialog
@@ -1318,7 +1382,10 @@
               class="secondary"
               type="button"
               disabled={rulePageLoading}
-              on:click={() => loadRulePage()}
+              on:click={() => {
+                refreshSummary();
+                void loadRulePage();
+              }}
               aria-label="刷新通知规则"
               data-tooltip="刷新通知规则"
               ><RefreshCw
@@ -1366,50 +1433,32 @@
             rows={rules}
             selectable={canManageRules}
             expandable={canReadDelivery}
+            canExpandRow={canReadRecords}
             singleExpand
-            togglePlacement="cell"
             bind:selectedIds={selectedRuleIds}
-            canSelectRow={(rule) =>
-              canManageRules &&
-              !rule.inherited &&
-              rule.scope_id === scopeId &&
-              !busyAction}
+            canSelectRow={(rule) => canManageRule(rule) && !busyAction}
             onRowToggle={toggleRuleRecords}
             emptyText={ruleQuery.trim()
               ? '没有匹配的通知规则。'
               : '当前范围还没有通知规则。'}
             emptyRowBorder={false}
           >
-            <svelte:fragment
-              slot="cell"
-              let:row
-              let:column
-              let:expanded
-              let:toggle
-            >
+            <svelte:fragment slot="cell" let:row let:column>
               {@const rule = row as InspectionNotificationRule}
               {#if column.key === 'name'}
-                {#if canReadDelivery}<button
-                    class="rule-expand-button"
-                    type="button"
-                    aria-label={`${expanded ? '折叠' : '展开'} ${rule.name}`}
-                    aria-expanded={expanded}
-                    on:click|stopPropagation={toggle}
-                  >
-                    {#if expanded}<ChevronDown size={14} />{:else}<ChevronRight
-                        size={14}
-                      />{/if}
-                    <strong data-tooltip={rule.name}>{rule.name}</strong>
-                  </button>
-                {:else}<strong>{rule.name}</strong>{/if}
-                <small class="rule-scope"
-                  >{rule.inherited ? '继承自 ' : ''}{scopeLabel(rule.scope_id)} ·
-                  {rule.inherited
-                    ? '下级范围生效'
-                    : '当前级别及下级范围生效'}</small
+                <strong class="rule-name" data-tooltip={rule.name}
+                  >{rule.name}</strong
+                >
+                {@const validity = validityLabel(
+                  rule.valid_from,
+                  rule.valid_until
+                )}
+                <small
+                  class="rule-validity"
+                  data-tooltip={`有效期限 · ${validity}`}>{validity}</small
                 >
                 {#if Object.keys(rule.labels ?? {}).length}
-                  <div class="rule-labels" class:expandable={canReadDelivery}>
+                  <div class="rule-labels table-secondary">
                     <TagList
                       tags={labelTags(rule.labels)}
                       fit
@@ -1419,6 +1468,12 @@
                     />
                   </div>
                 {/if}
+              {:else if column.key === 'scope'}
+                <ScopeLevelCell
+                  level={scopeType(scopes, rule.scope_id)}
+                  name={scopeName(scopes, rule.scope_id)}
+                  inherited={rule.inherited}
+                />
               {:else if column.key === 'conditions'}
                 <span class="rule-conditions-text"
                   >{rule.conditions.length
@@ -1445,16 +1500,6 @@
                     >例外 · {excluded}</small
                   >
                 {/if}
-                {#if rule.valid_until}
-                  <small
-                    class="exception-summary"
-                    data-tooltip="按运行环境时区计算，含起止日期"
-                    >{rule.valid_from ? '有效期 · ' : ''}{validityLabel(
-                      rule.valid_from,
-                      rule.valid_until
-                    )}</small
-                  >
-                {/if}
               {:else if column.key === 'channels'}
                 {rule.target_count ?? rule.targets?.length ?? 0} 个目标
               {:else if column.key === 'status'}
@@ -1463,9 +1508,8 @@
                     rule.status === 'active'}
                   pending={$ruleUpdates.has(rule.id)}
                   disabled={busyAction !== '' ||
-                    rule.inherited ||
-                    !canManageRules ||
-                    (rule.status !== 'active' && !canEditRules)}
+                    !canManageRule(rule) ||
+                    (rule.status !== 'active' && !canEditRule(rule))}
                   ariaLabel={rule.status === 'active'
                     ? `停用 ${rule.name}`
                     : `启用 ${rule.name}`}
@@ -1477,9 +1521,7 @@
                   <button
                     class="icon-button edit-action"
                     type="button"
-                    disabled={busyAction !== '' ||
-                      rule.inherited ||
-                      !canEditRules}
+                    disabled={busyAction !== '' || !canEditRule(rule)}
                     on:click={() => editRule(rule)}
                     data-tooltip="编辑规则"
                     aria-label={`编辑 ${rule.name}`}
@@ -1487,7 +1529,7 @@
                   >{#if rule.inherited}<button
                       class="icon-button list-action"
                       type="button"
-                      disabled={!canEditRules || busyAction !== ''}
+                      disabled={!canEditHere || busyAction !== ''}
                       on:click={() => copyRule(rule)}
                       data-tooltip="复制匹配条件和时段，需重新选择通知目标"
                       aria-label={`复制规则 ${rule.name} 到当前级别`}
@@ -1495,7 +1537,7 @@
                     >{:else}<button
                       class="icon-button delete-action"
                       type="button"
-                      disabled={!canManageRules || busyAction !== ''}
+                      disabled={!canManageRule(rule) || busyAction !== ''}
                       on:click={() => deleteRule(rule)}
                       data-tooltip="删除规则"
                       aria-label={`删除 ${rule.name}`}
@@ -1547,28 +1589,20 @@
                 {:else if !recordsError}
                   <p class="muted">该规则暂无通知记录。</p>
                 {/if}
-                {#if recordsError && notificationRecords.length}<p
-                    class="notification-record-error"
-                    role="alert"
-                  >
-                    {recordsError}<button
+                {#if recordsError}
+                  <p class="notification-error" role="alert">
+                    <span>{recordsError}</span>
+                    <button
                       class="quiet-button"
                       type="button"
-                      on:click={() => void loadRuleRecords(rule.id, true)}
-                      >重试</button
+                      on:click={() =>
+                        void loadRuleRecords(
+                          rule.id,
+                          notificationRecords.length > 0
+                        )}>重试</button
                     >
-                  </p>{/if}
-                {#if recordsError && !notificationRecords.length}<p
-                    class="notification-record-error"
-                    role="alert"
-                  >
-                    {recordsError}<button
-                      class="quiet-button"
-                      type="button"
-                      on:click={() => void loadRuleRecords(rule.id)}
-                      >重试</button
-                    >
-                  </p>{/if}
+                  </p>
+                {/if}
                 {#if recordsHasMore && !recordsLoading}<div
                     class="notification-records-load-more"
                   >
@@ -1647,7 +1681,8 @@
           on:submit|preventDefault={() => saveChannel()}
         >
           <NotificationChannelFields
-            editing={Boolean(editingChannelId)}
+            {editingChannelId}
+            {editingRevision}
             {providers}
             ownerOptions={channelOwnerOptions}
             canTest={access['notification:test']?.includes(channelScopeId) ??
@@ -1709,39 +1744,39 @@
     align-items: center;
     padding-inline: 12px;
   }
-  @container (max-width: 250px) {
+  @container (width < 300px) {
     .notification-channel-panel .panel-heading {
       gap: 4px;
       padding-inline: 6px;
     }
+    .notification-channel-panel .notification-heading-copy h2 small {
+      margin-left: 0;
+      font-size: 11px;
+    }
+  }
+  @container (width < 250px) {
+    .notification-channel-panel .panel-heading {
+      grid-template-columns: minmax(0, 1fr) auto;
+      padding-block: 5px;
+    }
+    .notification-channel-panel .notification-heading-copy {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    .notification-channel-panel .notification-heading-copy p {
+      margin: 0;
+      font-size: 11px;
+    }
   }
   .channel-list {
     display: grid;
-    gap: 0.6rem;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 9px;
+    padding: 10px;
     overflow-y: auto;
-  }
-  .channel-row {
-    display: grid;
-    gap: 0.7rem;
-    overflow-wrap: anywhere;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: start;
-    padding: 0.8rem;
-    border: 1px solid var(--theme-border);
-    border-radius: 0.45rem;
-    background: var(--theme-bg-raised);
-  }
-  .notification-channel-panel .inline-actions:empty {
-    display: none;
-  }
-  .notification-channel-panel .inline-actions {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 2px;
-    grid-column: 1 / -1;
-    padding-top: 0.35rem;
-    border-top: 1px solid var(--theme-border);
   }
   .notification-rule-panel .inline-actions {
     display: flex;
@@ -1773,20 +1808,16 @@
   .exception-warning {
     color: var(--theme-danger);
   }
-  .rule-scope {
+  .rule-validity {
     display: block;
-    margin: 3px 0 0 20px;
+    margin-top: 3px;
     color: var(--theme-fg-muted);
-    font-size: 10px;
     white-space: nowrap;
   }
   .rule-labels {
     margin-top: 4px;
     max-width: 220px;
     min-width: 0;
-  }
-  .rule-labels.expandable {
-    margin-left: 20px;
   }
   .rule-conditions-text {
     overflow-wrap: anywhere;
@@ -1834,6 +1865,11 @@
     gap: 0.45rem;
     color: var(--theme-danger);
     margin-bottom: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+  .notification-error .quiet-button {
+    flex: none;
+    white-space: nowrap;
   }
   .notification-state {
     display: flex;
@@ -1847,19 +1883,12 @@
     display: grid;
     gap: 0.45rem;
   }
-  .rule-expand-button {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    max-width: 240px;
-    padding: 0;
-    color: var(--theme-fg);
-    font: inherit;
-    background: transparent;
-    border: 0;
-    text-align: left;
+  .notification-rule-panel :global(.expandable-table-toggle) {
+    margin-inline: auto;
   }
-  .rule-expand-button strong {
+  .rule-name {
+    display: block;
+    max-width: 240px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1897,30 +1926,35 @@
     color: var(--theme-fg-muted);
     font-size: 0.75rem;
   }
-  .notification-record-error {
+  .notification-record-row .notification-record-error {
     grid-column: 1 / -1;
-    color: var(--theme-danger) !important;
+    color: var(--theme-danger);
   }
   .notification-legend-note {
     display: inline-grid;
-    width: 7px;
-    height: 7px;
-    margin-left: 3px;
+    flex: 0 0 10px;
+    width: 10px;
+    height: 10px;
+    margin: 0;
     color: var(--theme-fg-muted);
-    vertical-align: -1px;
     cursor: help;
     opacity: 0.72;
+  }
+  .notification-condition-legend {
+    display: flex;
+    align-items: center;
+    gap: 5px;
   }
   .notification-legend-note::before {
     display: grid;
     width: 100%;
     height: 100%;
-    border: 0.5px solid currentColor;
+    border: 1px solid currentColor;
     border-radius: 50%;
     content: 'i';
-    font-size: 5px;
+    font-size: 7px;
     font-weight: 700;
-    line-height: 6px;
+    line-height: 8px;
     place-items: center;
   }
   .condition-first-spacer {
@@ -1937,9 +1971,13 @@
   }
   .add-target {
     position: relative;
-    display: block;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
     width: 100%;
-    height: 12px;
+    height: 18px;
     margin-top: 10px;
     padding: 0;
     border: 0;
@@ -1950,12 +1988,12 @@
     line-height: 12px;
     text-align: center;
   }
-  /* Keep the thin button easy to click without increasing its layout height. */
   .add-target::before {
     content: '';
     position: absolute;
-    inset: -6px 0;
+    inset: -3px 0;
   }
+  .notification-error .quiet-button:enabled:is(:hover, :focus-visible, :active),
   #notification-rule-form
     :global(.quiet-button:enabled:is(:hover, :focus-visible, :active)) {
     background: var(--theme-bg-accent-soft);
@@ -1979,24 +2017,6 @@
   }
   :global(.dialog.modal-dialog.notification-channel-dialog) {
     width: min(780px, calc(100vw - 40px));
-  }
-  .channel-icon {
-    display: grid;
-    place-items: center;
-    width: 2rem;
-    height: 2rem;
-    color: var(--theme-icon-fg);
-    background: var(--theme-icon-bg);
-    border-radius: 0.4rem;
-  }
-  .channel-main {
-    min-width: 0;
-    display: grid;
-    gap: 0.25rem;
-  }
-  .channel-main span {
-    color: var(--theme-fg-muted);
-    font-size: 0.78rem;
   }
   .rule-condition.with-label {
     grid-template-columns:
@@ -2048,7 +2068,7 @@
     .notification-rule-panel .notification-heading-copy {
       flex-basis: auto;
     }
-    .notification-heading-copy h2 small {
+    .notification-rule-panel .notification-heading-copy h2 small {
       display: none;
     }
   }

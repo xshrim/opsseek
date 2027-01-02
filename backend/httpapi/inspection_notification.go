@@ -13,13 +13,14 @@ import (
 )
 
 type notificationAdminService interface {
+	NotificationSummary(context.Context, string) (inspection.NotificationSummary, error)
 	RetryNotification(context.Context, string, string, int) error
 	RedispatchNotification(context.Context, string, string) error
 	ListNotificationProviders(context.Context, string) ([]inspection.NotificationProvider, error)
 	CreateConfiguredChannel(context.Context, inspection.NotificationChannel, map[string]string) (inspection.NotificationChannel, error)
 	UpdateConfiguredChannel(context.Context, string, inspection.NotificationChannelPatch) (inspection.NotificationChannel, error)
 	DeleteConfiguredChannel(context.Context, string, string) error
-	TestChannelDraft(context.Context, string, string, map[string]string) error
+	TestChannelDraft(context.Context, inspection.NotificationChannelDraft) error
 	TestConfiguredChannel(context.Context, string, string) error
 	CreateNotificationRule(context.Context, inspection.NotificationRule) (inspection.NotificationRule, error)
 	UpdateNotificationRule(context.Context, string, inspection.NotificationRulePatch) (inspection.NotificationRule, error)
@@ -53,6 +54,15 @@ type notificationRuleRequest struct {
 	ActiveRanges      []inspection.NotificationTimeRange `json:"active_ranges"`
 
 	Targets []inspection.NotificationTarget `json:"targets"`
+}
+
+func (h inspectionHandler) notificationSummary(w http.ResponseWriter, r *http.Request) {
+	summary, err := h.service.NotificationSummary(r.Context(), r.URL.Query().Get("scope_id"))
+	if err != nil {
+		writeInspectionError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
 }
 
 func (h inspectionHandler) listChannels(w http.ResponseWriter, r *http.Request) {
@@ -128,19 +138,19 @@ func (h inspectionHandler) deleteConfiguredChannel(w http.ResponseWriter, r *htt
 }
 
 func (h inspectionHandler) testChannelDraft(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		ScopeID string            `json:"scope_id"`
-		Kind    string            `json:"kind"`
-		Config  map[string]string `json:"config"`
-	}
+	var body inspection.NotificationChannelDraft
 	if !decodeRequest(w, r, &body) {
 		return
 	}
-	if err := h.service.TestChannelDraft(r.Context(), body.ScopeID, body.Kind, body.Config); err != nil {
+	if err := h.service.TestChannelDraft(r.Context(), body); err != nil {
 		writeInspectionError(w, r, err)
 		return
 	}
-	h.recordNotificationAudit(r, "notification.channel.test_draft", "notification_provider", body.Kind, body.ScopeID)
+	if body.ChannelID != "" {
+		h.recordNotificationAudit(r, "notification.channel.test_draft", "notification_channel", body.ChannelID, body.ScopeID)
+	} else {
+		h.recordNotificationAudit(r, "notification.channel.test_draft", "notification_provider", body.Kind, body.ScopeID)
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
 }
 

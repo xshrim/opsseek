@@ -1387,7 +1387,7 @@
   border: 0;
   border-radius: 4px;
   transition: background-color 120ms ease;
-  font-size: 10px;
+  font-size: 12px;
   width: 100%;
   justify-content: flex-start;
   text-align: left;
@@ -1423,7 +1423,7 @@
   color: var(--diagnosis-teal);
   background: var(--theme-diagnosis-kind-bg);
   border-radius: 3px;
-  font-size: 9px;
+  font-size: 12px;
   line-height: 1.25;
 }
 .diagnosis-investigation-detail {
@@ -1657,6 +1657,7 @@
 .diagnosis-live-action small {
   color: var(--diagnosis-subtle);
   white-space: nowrap;
+  font-size: 10px;
 }
 @media (max-width: 720px) {
   .diagnosis-message-f.user .diagnosis-edit-box {

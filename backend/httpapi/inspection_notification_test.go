@@ -93,7 +93,8 @@ func TestNotificationAccessAndRetryAudit(t *testing.T) {
 	}
 }
 
-func (s *notificationRetryStub) TestChannelDraft(ctx context.Context, scope, kind string, config map[string]string) error {
+func (s *notificationRetryStub) TestChannelDraft(ctx context.Context, draft inspection.NotificationChannelDraft) error {
+	scope, kind, config := draft.ScopeID, draft.Kind, draft.Config
 	test, _ := authorization.ScopeFilterFromContext(ctx)
 	manage, _ := authorization.CapabilityFilterFromContext(ctx, authorization.NotificationChannelManage)
 	if test.Permission != authorization.NotificationTest || !test.Allows(scope) || !manage.Allows(scope) || kind != "webhook" || config["url"] != "https://example.invalid/secret" {
@@ -161,8 +162,10 @@ func TestNotificationRuleValidityRequests(t *testing.T) {
 		code               int
 		from, until        string
 	}{
+		{"POST", "/inspection-notification-rules", `{"scope_id":"scope-1","valid_from":"2099-12-01"}`, http.StatusCreated, "2099-12-01", ""},
 		{"POST", "/inspection-notification-rules", `{"scope_id":"scope-1","valid_from":"2099-12-01","valid_until":"2099-12-31"}`, http.StatusCreated, "2099-12-01", "2099-12-31"},
 		{"PATCH", "/inspection-notification-rules/rule", `{"scope_id":"scope-1","name":"updated"}`, http.StatusOK, "2099-12-01", "2099-12-31"},
+		{"PATCH", "/inspection-notification-rules/rule", `{"scope_id":"scope-1","valid_until":""}`, http.StatusOK, "2099-12-01", ""},
 		{"PATCH", "/inspection-notification-rules/rule", `{"scope_id":"scope-1","valid_from":"","valid_until":""}`, http.StatusOK, "", ""},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))

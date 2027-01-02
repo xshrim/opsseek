@@ -242,7 +242,7 @@ export function scheduleTracks(ranges: TimeRange[]) {
 }
 
 export function validityLabel(from = '', until = '') {
-  if (!until) return '长期有效';
+  if (!until) return from ? from + ' 起长期有效' : '长期有效';
   if (!from) return '有效至 ' + until;
   return from === until ? from : from + ' 至 ' + until;
 }

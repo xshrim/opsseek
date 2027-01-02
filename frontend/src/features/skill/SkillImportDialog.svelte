@@ -1470,7 +1470,7 @@
           {#if column.key === 'name'}<strong
               >{row.document.frontmatter.name || '无法解析'}</strong
             >
-            <p class="skill-hint">{row.root}</p>
+            <p class="skill-hint table-secondary">{row.root}</p>
             <p>{row.document.frontmatter.description}</p>
           {:else if column.key === 'report'}
             {#if !row.issues.length}<span

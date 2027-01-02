@@ -23,7 +23,9 @@
   export let channelRate = 1000;
   export let tls = channelTLS();
   export let tlsEnabled = false;
-  export let editing = false;
+  export let editingChannelId = '';
+  export let editingRevision = 0;
+  $: editing = Boolean(editingChannelId);
   export let canTest = false;
   export let busy = false;
   export let testing = false;
@@ -51,9 +53,7 @@
   let succeeded = false;
   let revision = 0;
   $: showTest =
-    !editing &&
-    canTest &&
-    ownerOptions.some(({ value }) => value === channelScopeId);
+    canTest && ownerOptions.some(({ value }) => value === channelScopeId);
   // Ignore responses for a previous selection, even after switching back.
   $: if (channelKind && channelScopeId && channelConfig && tls && showTest)
     resetTest();
@@ -69,7 +69,10 @@
       return;
     resetTest();
     const missing = selectedProvider.fields.find(
-      (field) => field.required && !channelConfig[field.name]?.trim()
+      (field) =>
+        field.required &&
+        !(editing && field.secret) &&
+        !channelConfig[field.name]?.trim()
     );
     const invalid = providerSection.querySelector<
       HTMLInputElement | HTMLTextAreaElement
@@ -91,7 +94,14 @@
       await api.testNotificationChannelDraft(
         channelScopeId,
         channelKind,
-        providerConfig(channelConfig, tls, tlsEnabled)
+        providerConfig(channelConfig, tls, tlsEnabled),
+        editingChannelId
+          ? {
+              channel_id: editingChannelId,
+              revision: editingRevision,
+              clear_tls: tls.clear
+            }
+          : undefined
       );
       if (current !== revision) return;
       const ms = Math.round(performance.now() - start);
